@@ -1209,23 +1209,49 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         instructionFailure=message;return false;
     };
     auto guardFail=[&](const char *why){result.Status=std::string(why)+instructionFailure;return result;};
-    if(!SurfaceExactModule("client.dll",0x6ad26f17,0x133a000,client)||
-       !SurfaceExactModule("materialsystem.dll",0x6ac56a08,0x141000,ms)||
-       !SurfaceExactModule("shaderapidx9.dll",0x6ac412f6,0xdb000,shader)||
+    auto exactModule=[&](const char *name,DWORD stamp,DWORD size,SurfaceAddress &base){
+        if(SurfaceExactModule(name,stamp,size,base))return true;
+        instructionFailure=std::string(" [module identity: ")+name+"]";return false;
+    };
+    // Never relax pointer identity. Report precisely which live read or
+    // comparison failed and the observed module-relative identity (not ASLR).
+    auto pointerLabel=[&](SurfaceAddress ptr){
+        if(!ptr)return std::string("null");
+        const std::pair<SurfaceAddress,const char *> modules[]={{client,"client.dll"},{ms,"materialsystem.dll"},{shader,"shaderapidx9.dll"}};
+        const SurfaceAddress sizes[]={0x133a000,0x141000,0xdb000};
+        for(unsigned i=0;i<3;++i)if(modules[i].first&&ptr>=modules[i].first&&ptr-modules[i].first<sizes[i]){
+            char buf[96]{};std::snprintf(buf,sizeof(buf),"%s+0x%llx",modules[i].second,static_cast<unsigned long long>(ptr-modules[i].first));
+            return std::string(buf);
+        }
+        return std::string("outside audited modules");
+    };
+    auto readPointer=[&](SurfaceAddress address,SurfaceAddress &out,const char *label){
+        if(SurfaceGet(address,out)&&out)return true;
+        instructionFailure=std::string(" [")+label+": unreadable or null]";return false;
+    };
+    auto identity=[&](SurfaceAddress address,SurfaceAddress &out,SurfaceAddress expected,const char *label){
+        if(!readPointer(address,out,label))return false;
+        if(out==expected)return true;
+        instructionFailure=std::string(" [")+label+": expected "+pointerLabel(expected)+", observed "+pointerLabel(out)+"]";return false;
+    };
+    if(!exactModule("client.dll",0x6ad26f17,0x133a000,client)||
+       !exactModule("materialsystem.dll",0x6ac56a08,0x141000,ms)||
+       !exactModule("shaderapidx9.dll",0x6ac412f6,0xdb000,shader)||
        !guardedMatch(client,0x8e1510,{0xf6,0x81,0xfa,0x03,0,0,0x01,0x75,0x03,0x33,0xc0,0xc3,0x48,0x8b,0x81,0x48,0x01,0,0,0xc3})||
        !guardedMatch(client,0x8f5950,{0x33,0xc0,0x49,0x89,0,0x8b,0x41,0x60,0xc1,0xe8,0x1f,0x34,1,0x41,0x88,0x40,0x14})||
        !guardedMatch(client,0x8fab1e,{0xf3,0x44,0x0f,0x10,0x4b,0x10})||
        !guardedMatch(client,0x8e4938,{0x41,0xff,0x52,0x48})||
        !guardedMatch(client,0x8f5b23,{0xe8,0x98,0x4f,0,0})||
-       !SurfaceGet(client+0x1199678,materials)||!materials||
-       !SurfaceGet(ms+0x112068,globalMaterials)||globalMaterials!=materials||
-       !SurfaceGet(materials,vt)||vt!=ms+0xb7470||
-       !SurfaceGet(vt+0x310,fn)||fn!=ms+0x16c20||
+       !readPointer(client+0x1199678,materials,"client material system global +0x1199678")||
+       !identity(ms+0x112068,globalMaterials,materials,"material system global +0x112068 vs client interface")||
+       !identity(materials,vt,ms+0xb7470,"material system vtable")||
+       !identity(vt+0x310,fn,ms+0x16c20,"material system GetRenderContext slot +0x310")||
        !guardedMatch(ms,0x16c20,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20})||
-       !SurfaceGet(ms+0x107248,api)||!SurfaceGet(api,vt)||vt!=shader+0x7cce8||
-       !SurfaceGet(vt+0x6d8,fn)||fn!=shader+0x17250||
-       !SurfaceGet(vt+0x820,fn)||fn!=shader+0x25dd0||
-       !SurfaceGet(vt+0x590,fn)||fn!=shader+0x1b940||
+       !readPointer(ms+0x107248,api,"shader API global +0x107248")||
+       !identity(api,vt,shader+0x7cce8,"ShaderApi030 vtable")||
+       !identity(vt+0x6d8,fn,shader+0x17250,"shader vertex description slot +0x6d8")||
+       !identity(vt+0x820,fn,shader+0x25dd0,"shader vertex stride slot +0x820")||
+       !identity(vt+0x590,fn,shader+0x1b940,"shader vertex capacity slot +0x590")||
        !guardedMatch(shader,0x1b940,{0x8b,0x81,0xe8,0x2d,0,0,0xc3})||
        !guardedMatch(shader,0x25dd0,{0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xda,0xe8,0x42,0x94,0xfe,0xff})||
        !guardedMatch(shader,0xf220,{0x48,0x8d,0x05,0x59,0x27,0x09,0,0xc3})||

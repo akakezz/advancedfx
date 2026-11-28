@@ -1529,6 +1529,7 @@ void SceneCacheDrawModels()
             if (Mirv_Tf2_DrawScenePose(*drawEntity, status, owner, textured, view,&modelStages)) ++submitted;
             else {lastFailure=status;lastFailureAsset=entity.ModelPose->ModelInfo->Name;if(status.find("queue is behind")!=std::string::npos) ++queueSkips;else ++otherSkips;}
             stages.DecalBatchesRequested+=modelStages.DecalBatchesRequested;stages.DecalBatchesSubmitted+=modelStages.DecalBatchesSubmitted;
+            stages.Appearance.Merge(modelStages.Appearance);
             double total=0;
             for(std::size_t i=0;i<modelStages.Ms.size();++i){stages.Ms[i]+=modelStages.Ms[i];total+=modelStages.Ms[i];}
             if(total>slowest){slowest=total;slowAsset=&entity.ModelPose->ModelInfo->Name;}
@@ -1543,6 +1544,7 @@ void SceneCacheDrawModels()
         g_ScenePerf.ModelDraw.Add(begin,tick);
         for(std::size_t i=0;i<stages.Ms.size();++i)g_ScenePerf.StudioStages.Ms[i]+=stages.Ms[i];
         g_ScenePerf.StudioStages.DecalBatchesRequested+=stages.DecalBatchesRequested;g_ScenePerf.StudioStages.DecalBatchesSubmitted+=stages.DecalBatchesSubmitted;
+        g_ScenePerf.StudioStages.Appearance.Merge(stages.Appearance);
         if(slowAsset&&slowest>g_ScenePerf.SlowestModelMs){g_ScenePerf.SlowestModelMs=slowest;g_ScenePerf.SlowestModelAsset=*slowAsset;g_ScenePerf.SlowestModelTick=tick;}
         (nativeView==0?g_ScenePerf.MainModelDraw:nativeView>0?g_ScenePerf.OtherModelDraw:g_ScenePerf.UnknownModelDraw).Add(begin,tick);
         if(!lastFailure.empty()){g_ScenePerf.LastModelFailureTick=tick;g_ScenePerf.LastModelFailureAsset=lastFailureAsset;}
@@ -2590,7 +2592,19 @@ static std::string SceneValidationReport(){
     unsigned pending=0,peak=0;Mirv_Tf2_SceneRenderStatus(pending,peak);
     out<<"Studio submissions "<<g_SceneReplaySubmitted<<"/"<<g_SceneReplayAttempted<<", queue skips "<<g_SceneReplayQueueSkips<<", other skips "<<g_SceneReplayOtherSkips<<", outstanding owners "<<pending<<", peak "<<peak<<"\n"
        <<"Last studio failure: "<<g_SceneReplayLastFailure<<"\n"
-       <<"Lighting: "<<g_SceneLightingStatus<<"\n"
+       <<"Studio hook initialization: "<<Mirv_Tf2_SceneStudioInstallStatus()<<"\n";
+    if(auto status=std::atomic_load(&g_SceneModelStatus))out<<"Last studio replay status: "<<*status<<"\n";
+    const auto &appearance=g_ScenePerf.StudioStages.Appearance;
+    out<<"Studio appearance since profile reset: scoped "<<appearance.Scoped<<", unscoped "<<appearance.Unscoped
+       <<", scoped with native local lights retained "<<appearance.PartialLights<<"\n";
+    auto appearanceRange=[&](const char *label,const advancedfx::SceneCache::StudioAppearanceRange &range){
+        out<<label<<": "<<range.Count<<" samples";
+        if(range.Count)for(unsigned i=0;i<4;++i)out<<" "<<"RGBA"[i]<<"="<<range.Min[i]<<".."<<range.Max[i];
+        out<<"\n";
+    };
+    appearanceRange("Prior native producer RGB/alpha",appearance.Before);
+    appearanceRange("Prepared producer RGB/alpha (setter observation, not GPU readback)",appearance.Prepared);
+    out<<"Lighting: "<<g_SceneLightingStatus<<"\n"
        <<"Native particle replay tick "<<g_SceneParticleReplayTick<<": "<<g_SceneParticleReplayResult.Status<<"\n"
        <<"Legacy replay tick "<<g_SceneLegacyReplayTick<<": "<<g_SceneLegacyReplayResult.Status<<"\n"
        <<"Live particle isolation: "<<g_SceneParticleIsolationStatus<<"\n"

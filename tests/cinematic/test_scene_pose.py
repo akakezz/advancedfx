@@ -252,6 +252,14 @@ int main(){
    {SceneStudioScope scope(&fixture.Studio,info,true,entity,nullptr);}
    assert(studioSetterCalls==unknownCalls+8); // unknown state: old explicit behavior
    g_SceneStudioState=previous;}
+  {advancedfx::SceneCache::StudioAppearanceAudit first,second;
+   float black[3]{0,0,0},white[3]{1,1,1};
+   first.Unscoped=1;first.Before.Add(black,.25f);
+   second.Scoped=1;second.PartialLights=1;second.Before.Add(white,.75f);second.Prepared.Add(white,1.f);
+   first.Merge(second);
+   assert(first.Scoped==1&&first.Unscoped==1&&first.PartialLights==1&&first.Before.Count==2&&
+          first.Before.Min[0]==0&&first.Before.Max[0]==1&&first.Before.Min[3]==.25f&&first.Before.Max[3]==.75f&&
+          first.Prepared.Count==1&&first.Prepared.Min[3]==1.f);}
   // Historical lighting must be submitted in both the draw info and studio setters,
   // then restore the exact prior slot, values and descriptor array.
   {using namespace advancedfx::SceneLighting;

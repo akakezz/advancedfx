@@ -163,10 +163,54 @@ BOOL AfxDetourPtr(PVOID* ptr, PVOID myFunc, PVOID* outTrueFunc)
 		if(outTrueFunc) *outTrueFunc = *ptr;
 		*ptr = myFunc;
 
-		return VirtualProtect(ptr, sizeof(PVOID), oldProtect, NULL);
+        DWORD temporaryProtect=0;
+		return VirtualProtect(ptr, sizeof(PVOID), oldProtect, &temporaryProtect);
 	}
 
 	return FALSE;
+}
+
+AfxPtrBatchResult AfxDetourPtrBatch(PVOID *table,SIZE_T tableCount,const AfxPtrHook *hooks,SIZE_T count)
+{
+    using Result=AfxPtrBatchResult;
+    // Bound the span and require it to occupy a single committed memory
+    // region with one protection value. Never restore mixed protections
+    // from a single VirtualProtect old-protection result.
+    if(!table||!hooks||!count||count>32||!tableCount||tableCount>512)
+        return Result::InvalidTable;
+    const auto start=reinterpret_cast<ULONG_PTR>(table);
+    const SIZE_T bytes=tableCount*sizeof(PVOID);
+    if(start%sizeof(PVOID)||start>~ULONG_PTR(0)-bytes)return Result::InvalidTable;
+    MEMORY_BASIC_INFORMATION region{};
+    if(!VirtualQuery(table,&region,sizeof(region))||region.State!=MEM_COMMIT||
+       (region.Protect&PAGE_GUARD)||!(region.Protect&0xff)||(region.Protect&0xff)==PAGE_NOACCESS)
+        return Result::InvalidTable;
+    const auto base=reinterpret_cast<ULONG_PTR>(region.BaseAddress);
+    if(start<base||start-base>region.RegionSize||bytes>region.RegionSize-(start-base))
+        return Result::InvalidTable;
+    for(SIZE_T i=0;i<count;++i){
+        const auto &h=hooks[i];
+        if(h.Slot>=tableCount||!h.Expected||!h.Replacement||h.Expected==h.Replacement||!h.Original||
+           *h.Original||table[h.Slot]!=h.Expected)return Result::UnexpectedSlot;
+        const auto out=reinterpret_cast<ULONG_PTR>(h.Original);
+        if(out>=start&&out<start+bytes)return Result::UnexpectedSlot;
+        for(SIZE_T j=0;j<i;++j)
+            if(h.Slot==hooks[j].Slot||h.Original==hooks[j].Original)return Result::UnexpectedSlot;
+    }
+    DWORD oldProtect=0;
+    if(!VirtualProtect(table,bytes,PAGE_EXECUTE_READWRITE,&oldProtect))return Result::ProtectFailed;
+    // Original functions must be available before replacement pointers
+    // become visible. This is a startup transaction, not a thread barrier.
+    for(SIZE_T i=0;i<count;++i)*hooks[i].Original=hooks[i].Expected;
+    for(SIZE_T i=0;i<count;++i)table[hooks[i].Slot]=hooks[i].Replacement;
+    DWORD temporaryProtect=0;
+    if(VirtualProtect(table,bytes,oldProtect,&temporaryProtect))return Result::Installed;
+    // Failed protection changes leave the page writable. Restore slots
+    // before clearing originals; report even a second restoration failure.
+    for(SIZE_T i=0;i<count;++i)table[hooks[i].Slot]=hooks[i].Expected;
+    for(SIZE_T i=0;i<count;++i)*hooks[i].Original=nullptr;
+    return VirtualProtect(table,bytes,oldProtect,&temporaryProtect)?
+        Result::RolledBack:Result::RollbackProtectionFailed;
 }
 
 void Asm32ReplaceWithJmp(void * replaceAt, size_t countBytes, void * jmpTo)

@@ -506,6 +506,7 @@ struct MirvTf2SceneEntity
 void Mirv_Tf2_CollectSceneEntities(bool projectiles, bool weapons, bool cosmetics, bool ragdolls, bool gibs, bool buildings, bool props,
 	std::vector<MirvTf2SceneEntity> &out, bool generic = false);
 void Mirv_Tf2_InstallSceneStudioState(void *studio);
+const char *Mirv_Tf2_SceneStudioInstallStatus();
 // Same ordinary view, engine-thread, transient observation; only value data enters history.
 bool Mirv_Tf2_BeginSceneLightingAudit(bool enabled);
 void Mirv_Tf2_FinishSceneLightingAudit(int frame);

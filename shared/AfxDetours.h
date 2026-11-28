@@ -23,7 +23,22 @@ void *DetourApply(BYTE *orig, BYTE *hook, int len);
 /// </remarks>
 void *DetourClassFunc(BYTE *src, const BYTE *dst, const int len);
 
+// FALSE may mean protection restoration failed after publishing the hook.
+// Startup callers requiring all-or-nothing installation should use the batch.
 BOOL AfxDetourPtr(PVOID* ptr, PVOID myFunc, PVOID* outTrueFunc);
+
+// For a verified, quiescent vtable at startup only. No concurrent table
+// modifications or calls into these slots during installation/rollback.
+struct AfxPtrHook {
+    SIZE_T Slot;
+    PVOID Expected, Replacement;
+    PVOID *Original;
+};
+enum class AfxPtrBatchResult {
+    Installed, InvalidTable, UnexpectedSlot, ProtectFailed,
+    RolledBack, RollbackProtectionFailed
+};
+AfxPtrBatchResult AfxDetourPtrBatch(PVOID *table,SIZE_T tableCount,const AfxPtrHook *hooks,SIZE_T count);
 
 void MdtMemAccessBegin(LPVOID lpAddress, size_t size, MdtMemBlockInfos *mdtMemBlockInfos);
 void MdtMemAccessEnd(MdtMemBlockInfos *mdtMemBlockInfos);

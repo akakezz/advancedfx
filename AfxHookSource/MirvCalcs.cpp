@@ -10961,6 +10961,9 @@ struct SceneStudioState
 };
 static thread_local SceneStudioState g_SceneStudioState;
 static bool g_SceneStudioStateInstalled = false;
+// Startup publishes immutable diagnostic strings. Reading this does not
+// call the native studio or touch render state.
+static std::atomic<const char *> g_SceneStudioInstallStatus{"Not attempted"};
 #if defined(_WIN64) && defined(_WIN32)
 static bool SceneRefreshNativeStudioState(void *studio);
 #endif
@@ -11981,11 +11984,15 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
     // has an observed ambient/light state to restore after this submission.
     bool studioStateReady=textured&&g_SceneStudioStateInstalled;
     bool lightsRestorable=true;
+    bool nativeAppearanceRead=false;
 #if defined(_WIN64) && defined(_WIN32)
     // A setter observer is not authoritative after an unobserved internal
     // context write. Restore valid ambient/modulation independently of
     // unsupported local-light state; never overwrite unknown local lights.
-    if(studioStateReady)studioStateReady=SceneRefreshNativeStudioState(studio);
+    // Read the exact producer state even if hook installation failed.
+    // This is diagnostic only; an uninstalled scope must not write it.
+    if(textured)nativeAppearanceRead=SceneRefreshNativeStudioState(studio);
+    studioStateReady=studioStateReady&&nativeAppearanceRead;
     lightsRestorable=studioStateReady&&(g_SceneStudioState.Known&8)&&g_SceneStudioState.LightOwner==studio;
 #endif
     const auto *lighting=entity.ModelLighting.get();
@@ -12020,7 +12027,17 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
 	} restore{studio, overrideMaterial, overrideType, material != nullptr};
 	const int flags = 0x04 | 0x20 | (material || textured ? 0 : 0x80); // NO_FLEXES | NO_SHADOWS, fallback WIREFRAME
 	const SOURCESDK::Vector origin(entity.Origin[0], entity.Origin[1], entity.Origin[2]);
+    if(timings&&textured&&nativeAppearanceRead)
+        timings->Appearance.Before.Add(g_SceneStudioState.Color,g_SceneStudioState.Alpha);
 	SceneStudioScope studioScope(studio, info, studioStateReady,entity,lighting,lightsRestorable);
+    if(timings&&textured){
+        auto &a=timings->Appearance;
+        if(studioScope.Active){
+            ++a.Scoped;if(!lightsRestorable)++a.PartialLights;
+            if(nativeAppearanceRead&&(g_SceneStudioState.Known&3)==3)
+                a.Prepared.Add(g_SceneStudioState.Color,g_SceneStudioState.Alpha);
+        }else ++a.Unscoped;
+    }
     std::unique_ptr<SceneStudioUse> queuedUse;
     if(batchOwner&&!batch->Immediate){
         queuedUse=std::make_unique<SceneStudioUse>(batchOwner);
@@ -12470,7 +12487,12 @@ static bool SceneRefreshNativeStudioState(void *studio){
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleA("studiorender.dll"));
     const auto address=reinterpret_cast<std::uintptr_t>(studio);
     std::uintptr_t vt=0;
-    if(!g_SceneStudioStateInstalled||!base||!SceneLightingRead(address,vt)||vt!=base+0x81120||
+    IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};
+    if(!base||!SceneLightingRead(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||
+       dos.e_lfanew<=0||dos.e_lfanew>0x1000||!SceneLightingRead(base+dos.e_lfanew,nt)||
+       nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||
+       nt.FileHeader.TimeDateStamp!=0x6ac412f0||nt.OptionalHeader.SizeOfImage!=0x43d000||
+       !SceneLightingRead(address,vt)||vt!=base+0x81120||
        !SceneLightingMatch(base,0x5994a,{0x0f,0x10,0x02,0x48,0x8d,0xb9,0x88,0,0,0,0x0f,0x11,0x07})||
        !SceneLightingMatch(base,0x59be2,{0x48,0x8d,0xb1,0xe8,0,0,0})||
        !SceneLightingMatch(base,0x59c00,{0x41,0x89,0x86,0x48,0x02,0,0})||
@@ -12583,9 +12605,19 @@ bool Mirv_Tf2_CaptureSceneLighting(int frame,const void *renderable,advancedfx::
     return false;
 #endif
 }
+const char *Mirv_Tf2_SceneStudioInstallStatus(){
+    return g_SceneStudioInstallStatus.load();
+}
 void Mirv_Tf2_InstallSceneStudioState(void *studio)
 {
-	if (!studio || g_SceneOriginalColor) return;
+    if(g_SceneStudioStateInstalled)return;
+    if(!studio){g_SceneStudioInstallStatus="VStudioRender025 unavailable";return;}
+    // The batch installer never leaves a partly published set of hooks.
+    // An unexpected externally modified slot is not safe to retry blindly.
+    if(g_SceneOriginalColor||g_SceneOriginalAlpha||g_SceneOriginalAmbient3||
+       g_SceneOriginalAmbient4||g_SceneOriginalLights){
+        g_SceneStudioInstallStatus="Unexpected retained original hook pointer";return;
+    }
 #ifdef _WIN64
     // Both ambient overloads are ABI-sensitive: calling the float4 setter
     // with an 18-float array reads beyond that array. Verify the exact
@@ -12596,11 +12628,22 @@ void Mirv_Tf2_InstallSceneStudioState(void *studio)
        !SceneLightingRead(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||dos.e_lfanew>0x1000||
        !SceneLightingRead(base+dos.e_lfanew,nt)||nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||
        nt.FileHeader.TimeDateStamp!=0x6ac412f0||nt.OptionalHeader.SizeOfImage!=0x43d000||
-       !SceneLightingRead(reinterpret_cast<std::uintptr_t>(studio),nativeTable)||nativeTable!=base+0x81120)return;
+       !SceneLightingRead(reinterpret_cast<std::uintptr_t>(studio),nativeTable)||nativeTable!=base+0x81120){
+        g_SceneStudioInstallStatus="Studio module/build/interface identity failed";return;
+    }
     const std::pair<unsigned,std::uintptr_t> slots[]={{16,0x599e0},{17,0x59940},{18,0x59bd0},{27,0x59b30},{28,0x59930}};
     for(const auto &slot:slots){
         std::uintptr_t target=0;
-        if(!SceneLightingRead(nativeTable+slot.first*sizeof(void*),target)||target!=base+slot.second)return;
+        if(!SceneLightingRead(nativeTable+slot.first*sizeof(void*),target)||target!=base+slot.second){
+            switch(slot.first){
+                case 16:g_SceneStudioInstallStatus="Studio RGB ambient slot mismatch";break;
+                case 17:g_SceneStudioInstallStatus="Studio RGBA ambient slot mismatch";break;
+                case 18:g_SceneStudioInstallStatus="Studio local lights slot mismatch";break;
+                case 27:g_SceneStudioInstallStatus="Studio color slot mismatch";break;
+                case 28:g_SceneStudioInstallStatus="Studio alpha slot mismatch";break;
+            }
+            return;
+        }
     }
     if(!SceneLightingMatch(base,0x599ea,{0x8b,0x02,0x48,0x8d,0xb9,0x88,0,0,0,0x89,0x07})||
        !SceneLightingMatch(base,0x599a9,{0xff,0x90,0x80,0,0,0})||
@@ -12608,16 +12651,37 @@ void Mirv_Tf2_InstallSceneStudioState(void *studio)
        !SceneLightingMatch(base,0x59977,{0x0f,0x10,0x4a,0x50,0x0f,0x11,0x4f,0x50})||
        !SceneLightingMatch(base,0x59c00,{0x41,0x89,0x86,0x48,0x02,0,0})||
        !SceneLightingMatch(base,0x59b30,{0x8b,0x02,0x89,0x81,0x4c,0x02,0,0})||
-       !SceneLightingMatch(base,0x59930,{0xf3,0x0f,0x11,0x89,0x58,0x02,0,0}))return;
+       !SceneLightingMatch(base,0x59930,{0xf3,0x0f,0x11,0x89,0x58,0x02,0,0})){
+        g_SceneStudioInstallStatus="Studio setter instruction identity failed";return;
+    }
 #endif
-	auto table = *static_cast<void ***>(studio);
-	bool ok = true;
-	ok &= !!AfxDetourPtr(reinterpret_cast<PVOID *>(&table[27]), reinterpret_cast<PVOID>(SceneStudioColor), reinterpret_cast<PVOID *>(&g_SceneOriginalColor));
-	ok &= !!AfxDetourPtr(reinterpret_cast<PVOID *>(&table[28]), reinterpret_cast<PVOID>(SceneStudioAlpha), reinterpret_cast<PVOID *>(&g_SceneOriginalAlpha));
-	ok &= !!AfxDetourPtr(reinterpret_cast<PVOID *>(&table[advancedfx::SceneLighting::AmbientRgbSlot]), reinterpret_cast<PVOID>(SceneStudioAmbient3), reinterpret_cast<PVOID *>(&g_SceneOriginalAmbient3));
-	ok &= !!AfxDetourPtr(reinterpret_cast<PVOID *>(&table[advancedfx::SceneLighting::AmbientRgbaSlot]), reinterpret_cast<PVOID>(SceneStudioAmbient4), reinterpret_cast<PVOID *>(&g_SceneOriginalAmbient4));
-	ok &= !!AfxDetourPtr(reinterpret_cast<PVOID *>(&table[18]), reinterpret_cast<PVOID>(SceneStudioLights), reinterpret_cast<PVOID *>(&g_SceneOriginalLights));
-	g_SceneStudioStateInstalled = ok;
+    auto table = *static_cast<void ***>(studio);
+#ifdef _WIN64
+    auto expected=[&](unsigned i)->PVOID{
+        for(const auto &slot:slots)if(slot.first==i)return reinterpret_cast<PVOID>(base+slot.second);
+        return nullptr;
+    };
+#else
+    auto expected=[&](unsigned i)->PVOID{return table[i];};
+#endif
+    const AfxPtrHook hooks[]={
+        {27,expected(27),reinterpret_cast<PVOID>(SceneStudioColor),reinterpret_cast<PVOID *>(&g_SceneOriginalColor)},
+        {28,expected(28),reinterpret_cast<PVOID>(SceneStudioAlpha),reinterpret_cast<PVOID *>(&g_SceneOriginalAlpha)},
+        {advancedfx::SceneLighting::AmbientRgbSlot,expected(advancedfx::SceneLighting::AmbientRgbSlot),reinterpret_cast<PVOID>(SceneStudioAmbient3),reinterpret_cast<PVOID *>(&g_SceneOriginalAmbient3)},
+        {advancedfx::SceneLighting::AmbientRgbaSlot,expected(advancedfx::SceneLighting::AmbientRgbaSlot),reinterpret_cast<PVOID>(SceneStudioAmbient4),reinterpret_cast<PVOID *>(&g_SceneOriginalAmbient4)},
+        {18,expected(18),reinterpret_cast<PVOID>(SceneStudioLights),reinterpret_cast<PVOID *>(&g_SceneOriginalLights)}
+    };
+    using Result=AfxPtrBatchResult;
+    const auto result=AfxDetourPtrBatch(table,29,hooks,sizeof(hooks)/sizeof(hooks[0]));
+    g_SceneStudioStateInstalled=result==Result::Installed;
+    switch(result){
+        case Result::Installed:g_SceneStudioInstallStatus="Installed all five studio setters";break;
+        case Result::InvalidTable:g_SceneStudioInstallStatus="Studio table memory validation failed";break;
+        case Result::UnexpectedSlot:g_SceneStudioInstallStatus="Studio table changed before installation";break;
+        case Result::ProtectFailed:g_SceneStudioInstallStatus="Studio table write protection change failed";break;
+        case Result::RolledBack:g_SceneStudioInstallStatus="Studio hook installation rolled back (restore protection failed)";break;
+        case Result::RollbackProtectionFailed:g_SceneStudioInstallStatus="WARNING: studio slots rolled back, page protection restoration failed";break;
+    }
 }
 
 IMirvVecAngCalc *Mirv_Tf2_RetargetCamera(IMirvVecAngCalc *calc, int entity, int bone, int mode)

@@ -28,10 +28,36 @@ public:
 	static constexpr size_t MaxBones = 128; // TF2 / Source SDK 2013 studio limit.
 	using Matrix = std::array<float, 12>;
     // CPU wall time, not GPU completion. Ordered, exclusive stages per call.
+    struct StudioAppearanceRange {
+        std::uint64_t Count=0;
+        std::array<float,4> Min{},Max{};
+        void Add(const float *rgb,float alpha){
+            const std::array<float,4> value={rgb[0],rgb[1],rgb[2],alpha};
+            if(!std::all_of(value.begin(),value.end(),[](float v){return std::isfinite(v);}))return;
+            if(!Count)Min=Max=value;
+            else for(unsigned i=0;i<4;++i){Min[i]=(std::min)(Min[i],value[i]);Max[i]=(std::max)(Max[i],value[i]);}
+            ++Count;
+        }
+        void Merge(const StudioAppearanceRange &other){
+            if(!other.Count)return;
+            if(!Count){*this=other;return;}
+            for(unsigned i=0;i<4;++i){Min[i]=(std::min)(Min[i],other.Min[i]);Max[i]=(std::max)(Max[i],other.Max[i]);}
+            Count+=other.Count;
+        }
+    };
+    struct StudioAppearanceAudit {
+        std::uint64_t Scoped=0,Unscoped=0,PartialLights=0;
+        StudioAppearanceRange Before,Prepared;
+        void Merge(const StudioAppearanceAudit &other){
+            Scoped+=other.Scoped;Unscoped+=other.Unscoped;PartialLights+=other.PartialLights;
+            Before.Merge(other.Before);Prepared.Merge(other.Prepared);
+        }
+    };
     struct ReplayTimings {
         enum Stage { Preflight, Asset, Bones, State, Draw, Retirement, Count };
         std::array<double,Count> Ms{};
         std::uint64_t DecalBatchesRequested=0,DecalBatchesSubmitted=0;
+        StudioAppearanceAudit Appearance;
     };
 	struct Model
 	{

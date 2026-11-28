@@ -148,6 +148,7 @@ void Mirv_Tf2_SceneRenderFrame(){}
 bool Mirv_Tf2_BeginSceneStudioBatch(bool){return false;}void Mirv_Tf2_EndSceneStudioBatch(){}
 void Mirv_Tf2_SceneAssetResidency(bool){}void Mirv_Tf2_SceneAssetStatus(unsigned &n,unsigned long long &h,unsigned long long &a){n=0;h=a=0;}
 void Mirv_Tf2_SceneRenderStatus(unsigned &pending,unsigned &peak){pending=peak=0;}
+const char *Mirv_Tf2_SceneStudioInstallStatus(){return "Fixture: installed";}
 
 constexpr int MIRV_TF2_MAX_BONES=256;
 struct MirvTf2BoneName_t{char name[64];int parent;};

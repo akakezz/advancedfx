@@ -690,3 +690,23 @@ restorable, and preserve the original strict decode for other consumers.
 Add portable tests for the split and scope restoration. This removes a
 concrete path to inheriting unrelated ambient/color, but whether it explains
 the user's black-model screenshot is not yet proven. No native ABI change.
+
+### Phase 33A — repair hook installation and observe rendering prerequisites
+
+User report with 158 cached studio models and 1771 active modern particles
+showed black/near-transparent models even with captured lighting/color
+disabled, and generic queued material lifetime ABI failure before geometry.
+Research found the existing AfxDetourPtr returned VirtualProtect with a
+null old-protection output after writing the hook. Fix this call; the
+studio installer uses an all-or-nothing verified five-slot batch at
+quiescent initialization, including rollback on protection restoration
+failure. No new draw stages, camera state, or native ABI assumptions.
+The report exposes exact studio installer outcome, scoped/unscoped counts,
+and prior native RGB/alpha vs prepared producer-side setter observations.
+Read-only native appearance inspection remains available when hooks fail;
+never apply setters without verified hook installation and native read.
+Queued modern preflight now identifies each previously generic module,
+global pointer or vtable failure with the expected/observed module-relative
+identity, keeping every previous guard. No expanded particle support.
+Portable mock protection tests cover startup success, preflight rejection,
+write failure and rollback; actual Windows/game validation still required.
