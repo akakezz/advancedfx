@@ -10968,10 +10968,10 @@ struct SceneStudioScope
 {
 	void *Studio;
 	SceneStudioState Previous;
-	bool Active;
+	bool Active, RestoreLights;
 	SceneStudioScope(void *studio, const SceneStudioInfo &info, bool textured,const advancedfx::SceneCache::Entity &entity,
-                     const advancedfx::SceneLighting::Sample *lighting)
-		: Studio(studio), Previous(g_SceneStudioState), Active(textured && g_SceneStudioStateInstalled)
+                     const advancedfx::SceneLighting::Sample *lighting,bool restoreLights=true)
+		: Studio(studio), Previous(g_SceneStudioState), Active(textured && g_SceneStudioStateInstalled), RestoreLights(restoreLights)
 	{
 		if (!Active) return;
         const float white[3]{1,1,1};
@@ -10989,8 +10989,8 @@ struct SceneStudioScope
         if(!(s.Known&4)||s.AmbientOwner!=Studio||s.AmbientSlot!=ambientSlot||
            std::memcmp(currentAmbient,ambient,advancedfx::SceneLighting::AmbientWordCount(ambientSlot)*sizeof(float)))
             SceneInterfaceCall<void,const float *>(Studio,ambientSlot,ambient);
-        if(!(s.Known&8)||s.LightOwner!=Studio||s.LightCount!=info.LightCount||
-           std::memcmp(s.Lights,info.LightDescriptors,std::size_t(info.LightCount)*sizeof(s.Lights[0])))
+        if(RestoreLights&&(!(s.Known&8)||s.LightOwner!=Studio||s.LightCount!=info.LightCount||
+           std::memcmp(s.Lights,info.LightDescriptors,std::size_t(info.LightCount)*sizeof(s.Lights[0]))))
             SceneInterfaceCall<void,int,const float *>(Studio,18,info.LightCount,&info.LightDescriptors[0][0]);
 	}
 	~SceneStudioScope()
@@ -11009,7 +11009,7 @@ struct SceneStudioScope
             SceneInterfaceCall<void,const float *>(Studio,Previous.AmbientSlot,Previous.AmbientSlot==advancedfx::SceneLighting::AmbientRgbaSlot?Previous.Ambient4:Previous.Ambient3);
         const bool lightsEqual=s.LightCount==Previous.LightCount&&s.LightCount>=0&&s.LightCount<=4&&
             !std::memcmp(s.Lights,Previous.Lights,size_t(s.LightCount)*sizeof(s.Lights[0]));
-        if(!(known&8)||!lightsEqual)
+        if(RestoreLights&&(!(known&8)||!lightsEqual))
             SceneInterfaceCall<void,int,const float *>(Studio,18,Previous.LightCount,&Previous.Lights[0][0]);
 	}
 };
@@ -11980,13 +11980,16 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
     // Replay only an owned validated sample when the exact studio instance
     // has an observed ambient/light state to restore after this submission.
     bool studioStateReady=textured&&g_SceneStudioStateInstalled;
+    bool lightsRestorable=true;
 #if defined(_WIN64) && defined(_WIN32)
     // A setter observer is not authoritative after an unobserved internal
-    // context write. Never restore guessed defaults on the verified x64 ABI.
+    // context write. Restore valid ambient/modulation independently of
+    // unsupported local-light state; never overwrite unknown local lights.
     if(studioStateReady)studioStateReady=SceneRefreshNativeStudioState(studio);
+    lightsRestorable=studioStateReady&&(g_SceneStudioState.Known&8)&&g_SceneStudioState.LightOwner==studio;
 #endif
     const auto *lighting=entity.ModelLighting.get();
-    if(!studioStateReady||(g_SceneStudioState.Known&12)!=12||
+    if(!studioStateReady||!lightsRestorable||(g_SceneStudioState.Known&12)!=12||
        g_SceneStudioState.AmbientOwner!=studio||g_SceneStudioState.LightOwner!=studio||!lighting||!lighting->Valid())lighting=nullptr;
     if(textured){
         for(unsigned face=0;face<6;++face)for(unsigned channel=0;channel<3;++channel)
@@ -12017,7 +12020,7 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
 	} restore{studio, overrideMaterial, overrideType, material != nullptr};
 	const int flags = 0x04 | 0x20 | (material || textured ? 0 : 0x80); // NO_FLEXES | NO_SHADOWS, fallback WIREFRAME
 	const SOURCESDK::Vector origin(entity.Origin[0], entity.Origin[1], entity.Origin[2]);
-	SceneStudioScope studioScope(studio, info, studioStateReady,entity,lighting);
+	SceneStudioScope studioScope(studio, info, studioStateReady,entity,lighting,lightsRestorable);
     std::unique_ptr<SceneStudioUse> queuedUse;
     if(batchOwner&&!batch->Immediate){
         queuedUse=std::make_unique<SceneStudioUse>(batchOwner);
@@ -12047,7 +12050,7 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
 		status = "Cached model cleanup callback could not be submitted.";
 		return false;
 	}
-	status = textured ? (studioScope.Active ? (lighting?"Drawing native textured cached models (captured model lighting).":"Drawing native textured cached models (isolated neutral lighting).") :
+	status = textured ? (studioScope.Active ? (lighting?"Drawing native textured cached models (captured model lighting).":(lightsRestorable?"Drawing native textured cached models (isolated neutral lighting).":"Drawing native textured cached models (neutral ambient; existing local lights retained).")) :
 	         "Drawing native textured cached models (restorable studio state unavailable).") :
 	         material ? "Drawing category-colored cached models."
 	                  : "Drawing default cached wireframe; category material requires VMaterialSystem082.";
@@ -12476,7 +12479,8 @@ static bool SceneRefreshNativeStudioState(void *studio){
        !SceneLightingMatch(base,0x59930,{0xf3,0x0f,0x11,0x89,0x58,0x02,0,0}))return false;
     std::array<unsigned char,0x1d4> raw{};
     advancedfx::SceneLighting::NativeStudioValues values;
-    if(!SceneLightingRead(address+0x88,raw)||!advancedfx::SceneLighting::NativeStudioValues::Decode(raw,values))return false;
+    if(!SceneLightingRead(address+0x88,raw)||!advancedfx::SceneLighting::NativeStudioValues::DecodeAppearance(raw,values))return false;
+    const bool lightsRestorable=advancedfx::SceneLighting::NativeStudioValues::DecodeLights(raw,values);
     auto &s=g_SceneStudioState;
     const bool alphaOne=values.Ambient[3]==1.f&&values.Ambient[7]==1.f&&values.Ambient[11]==1.f&&
         values.Ambient[15]==1.f&&values.Ambient[19]==1.f&&values.Ambient[23]==1.f;
@@ -12486,8 +12490,11 @@ static bool SceneRefreshNativeStudioState(void *studio){
     std::memcpy(s.Ambient4,values.Ambient.data(),sizeof(s.Ambient4));
     for(unsigned face=0;face<6;++face)std::memcpy(s.Ambient3+face*3,values.Ambient.data()+face*4,3*sizeof(float));
     std::memcpy(s.Color,values.Color.data(),sizeof(s.Color));s.Alpha=values.Alpha;
-    std::memcpy(s.Lights,values.Lights.data(),sizeof(s.Lights));s.LightCount=values.Count;
-    s.AmbientOwner=s.LightOwner=studio;s.Known=15;
+    if(lightsRestorable){
+        std::memcpy(s.Lights,values.Lights.data(),sizeof(s.Lights));s.LightCount=values.Count;
+        s.LightOwner=studio;
+    }else s.LightOwner=nullptr;
+    s.AmbientOwner=studio;s.Known=7u|(lightsRestorable?8u:0u);
     return true;
 }
 #endif

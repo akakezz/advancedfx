@@ -678,3 +678,15 @@ historical lighting capture but uses neutral replay by default. Exact old
 studio signature bytes and all 37 queued billboard instruction anchors
 matched the supplied binaries. Black-model cause not yet proven; neutral
 replay needs a runtime comparison. Portable and Windows checks pending.
+
+### Phase 32B — separate studio appearance and local-light restoration
+
+The exact x64 studio state refresh formerly disabled every scoped setter
+if its combined decode failed. Split independent validated ambient/color/
+alpha state from local lights: a non-round-trippable local descriptor no
+longer prevents neutral ambient and modulation. Leave unknown local lights
+untouched, disallow captured lighting unless the entire prior state is
+restorable, and preserve the original strict decode for other consumers.
+Add portable tests for the split and scope restoration. This removes a
+concrete path to inheriting unrelated ambient/color, but whether it explains
+the user's black-model screenshot is not yet proven. No native ABI change.

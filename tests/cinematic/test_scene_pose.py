@@ -241,7 +241,13 @@ int main(){
    const auto calls=studioSetterCalls;
    {SceneStudioScope scope(&fixture.Studio,info,true,entity,nullptr);}
    assert(studioSetterCalls==calls); // known equal state: no setters or restoration
-   g_SceneStudioState.Known=0;
+   // Restorable appearance must not depend on restorable local lights.
+   g_SceneStudioState.LightCount=1;g_SceneStudioState.Lights[0][0]=.7f;
+   g_SceneStudioState.Ambient3[0]=.12f;g_SceneStudioState.AmbientSlot=16;
+   {SceneStudioScope scope(&fixture.Studio,info,true,entity,nullptr,false);
+    assert(g_SceneStudioState.Ambient3[0]==.55f&&g_SceneStudioState.LightCount==1&&g_SceneStudioState.Lights[0][0]==.7f);}
+   assert(g_SceneStudioState.Ambient3[0]==.12f&&g_SceneStudioState.LightCount==1&&g_SceneStudioState.Lights[0][0]==.7f);
+   g_SceneStudioState=SceneStudioState{};g_SceneStudioState.Known=0;
    {SceneStudioScope scope(&fixture.Studio,info,true,entity,nullptr);}
    assert(studioSetterCalls==calls+8); // unknown state: old explicit behavior
    g_SceneStudioState=previous;}

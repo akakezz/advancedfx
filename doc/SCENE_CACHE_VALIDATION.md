@@ -78,3 +78,6 @@ mirv_cache visuals lighting 0. These do not require a new capture. Compare
 immediate and queued context separately, and retain the full validation
 report, not just the FPS phase lines. If neutral models are also black,
 report that explicitly; actual appearance restoration needs runtime validation.
+
+The renderer now restores validated ambient and modulation independently if
+local lights cannot be restored; unknown local lights are left untouched.

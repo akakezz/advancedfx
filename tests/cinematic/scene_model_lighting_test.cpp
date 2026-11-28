@@ -12,6 +12,9 @@ int main(){
     NativeStudioValues previousState;
     assert(NativeStudioValues::Decode(native,previousState)&&previousState.Count==1&&previousState.Ambient[23]==.75f&&previousState.Alpha==.4f&&previousState.Lights[0]==stored);
     studioPut(0x1c0,int(5));assert(!NativeStudioValues::Decode(native,previousState)&&previousState.Count==1);
+    NativeStudioValues appearanceOnly;
+    assert(NativeStudioValues::DecodeAppearance(native,appearanceOnly)&&appearanceOnly.Color[0]==.1f&&appearanceOnly.Ambient[23]==.75f);
+    assert(!NativeStudioValues::DecodeLights(native,appearanceOnly)&&appearanceOnly.Color[0]==.1f&&appearanceOnly.Count==0);
     studioPut(0x1c0,int(1));stored[19]=9;studioPut(0x60,stored);assert(!NativeStudioValues::Decode(native,previousState));
     stored[19]=1;studioPut(0x60,stored);studioPut(0x1d0,float(NAN));assert(!NativeStudioValues::Decode(native,previousState));
     studioPut(0x1d0,.4f);studioPut(0x1c0,int(0));assert(NativeStudioValues::Decode(native,previousState)&&previousState.Count==0&&previousState.Lights[0]==Descriptor{});

@@ -57,15 +57,24 @@ struct NativeStudioValues {
     std::array<float,3> Color{};
     float Alpha=1;
     int Count=0;
-    static bool Decode(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){
+    // Ambient and modulation can be restored independently of local
+    // lights. A light descriptor that is not round-trippable through the
+    // native setter must not discard valid, restorable appearance.
+    static bool DecodeAppearance(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){
         NativeStudioValues next;
         std::memcpy(next.Ambient.data(),raw.data(),96);
-        std::memcpy(&next.Count,raw.data()+0x1c0,4);
         std::memcpy(next.Color.data(),raw.data()+0x1c4,12);
         std::memcpy(&next.Alpha,raw.data()+0x1d0,4);
-        if(next.Count<0||next.Count>4||!std::isfinite(next.Alpha)||std::abs(next.Alpha)>1e6f)return false;
+        if(!std::isfinite(next.Alpha)||std::abs(next.Alpha)>1e6f)return false;
         for(float f:next.Ambient)if(!std::isfinite(f)||std::abs(f)>1e6f)return false;
         for(float f:next.Color)if(!std::isfinite(f)||std::abs(f)>1e6f)return false;
+        out=next;return true;
+    }
+    static bool DecodeLights(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){
+        NativeStudioValues next=out;
+        next.Lights={};
+        std::memcpy(&next.Count,raw.data()+0x1c0,4);
+        if(next.Count<0||next.Count>4)return false;
         if(next.Count)std::memcpy(next.Lights.data(),raw.data()+0x60,std::size_t(next.Count)*sizeof(Descriptor));
         for(int i=0;i<next.Count;++i){
             const auto &light=next.Lights[i];
@@ -78,6 +87,11 @@ struct NativeStudioValues {
             // state that cannot be restored through that exact setter.
             if(light[19]!=flags)return false;
         }
+        out=next;return true;
+    }
+    static bool Decode(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){
+        NativeStudioValues next;
+        if(!DecodeAppearance(raw,next)||!DecodeLights(raw,next))return false;
         out=next;return true;
     }
 };
