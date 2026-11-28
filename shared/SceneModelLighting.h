@@ -60,14 +60,26 @@ struct NativeStudioValues {
     // Ambient and modulation can be restored independently of local
     // lights. A light descriptor that is not round-trippable through the
     // native setter must not discard valid, restorable appearance.
-    static bool DecodeAppearance(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){
-        NativeStudioValues next;
-        std::memcpy(next.Ambient.data(),raw.data(),96);
+    // Color/alpha setters only copy the producer's float values. Ambient
+    // has a different native setter and validity contract; never let an
+    // unusable ambient cube veto a valid, independently restorable modulation.
+    static bool DecodeModulation(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){
+        NativeStudioValues next=out;
         std::memcpy(next.Color.data(),raw.data()+0x1c4,12);
         std::memcpy(&next.Alpha,raw.data()+0x1d0,4);
         if(!std::isfinite(next.Alpha)||std::abs(next.Alpha)>1e6f)return false;
-        for(float f:next.Ambient)if(!std::isfinite(f)||std::abs(f)>1e6f)return false;
         for(float f:next.Color)if(!std::isfinite(f)||std::abs(f)>1e6f)return false;
+        out=next;return true;
+    }
+    static bool DecodeAmbient(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){
+        NativeStudioValues next=out;
+        std::memcpy(next.Ambient.data(),raw.data(),96);
+        for(float f:next.Ambient)if(!std::isfinite(f)||std::abs(f)>1e6f)return false;
+        out=next;return true;
+    }
+    static bool DecodeAppearance(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){
+        NativeStudioValues next;
+        if(!DecodeModulation(raw,next)||!DecodeAmbient(raw,next))return false;
         out=next;return true;
     }
     static bool DecodeLights(const std::array<unsigned char,0x1d4> &raw,NativeStudioValues &out){

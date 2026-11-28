@@ -2596,7 +2596,8 @@ static std::string SceneValidationReport(){
     if(auto status=std::atomic_load(&g_SceneModelStatus))out<<"Last studio replay status: "<<*status<<"\n";
     const auto &appearance=g_ScenePerf.StudioStages.Appearance;
     out<<"Studio appearance since profile reset: scoped "<<appearance.Scoped<<", unscoped "<<appearance.Unscoped
-       <<", scoped with native local lights retained "<<appearance.PartialLights<<"\n";
+       <<", scoped with native local lights retained "<<appearance.PartialLights
+       <<", scoped with native ambient retained "<<appearance.PartialAmbient<<"\n";
     auto appearanceRange=[&](const char *label,const advancedfx::SceneCache::StudioAppearanceRange &range){
         out<<label<<": "<<range.Count<<" samples";
         if(range.Count)for(unsigned i=0;i<4;++i)out<<" "<<"RGBA"[i]<<"="<<range.Min[i]<<".."<<range.Max[i];

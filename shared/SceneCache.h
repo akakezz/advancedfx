@@ -46,10 +46,10 @@ public:
         }
     };
     struct StudioAppearanceAudit {
-        std::uint64_t Scoped=0,Unscoped=0,PartialLights=0;
+        std::uint64_t Scoped=0,Unscoped=0,PartialLights=0,PartialAmbient=0;
         StudioAppearanceRange Before,Prepared;
         void Merge(const StudioAppearanceAudit &other){
-            Scoped+=other.Scoped;Unscoped+=other.Unscoped;PartialLights+=other.PartialLights;
+            Scoped+=other.Scoped;Unscoped+=other.Unscoped;PartialLights+=other.PartialLights;PartialAmbient+=other.PartialAmbient;
             Before.Merge(other.Before);Prepared.Merge(other.Prepared);
         }
     };

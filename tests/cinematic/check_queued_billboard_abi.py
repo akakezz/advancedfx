@@ -2,7 +2,7 @@
 """Offline verification of exact queued billboard instruction anchors.
 
 No DLL execution, networking or external dependencies. Pass the directory
-containing the exact x64 client/materialsystem/shaderapidx9 binaries.
+containing the exact x64 client/materialsystem/shaderapidx9/shaderapivk binaries.
 """
 import argparse
 import hashlib
@@ -14,6 +14,7 @@ MODULES = {
     "client": ("client.dll", "b6f45c74805edacf0cf61d965f658158fc22960f66d583ef3a6549eb56696b95"),
     "ms": ("materialsystem.dll", "a58d9afd625cb3b3fe9a3588a8d8192325897c803272075e97600b36383cbd7d"),
     "shader": ("shaderapidx9.dll", "42550472d89798cf18c577763a2fd193576da4bdce48b5f725ffec8991a182da"),
+    "shaderVk": ("shaderapivk.dll", "f3facdf489349d5abdf723c35ea93d809111351115f081221a88e89f334e84e3"),
 }
 
 class PE:
@@ -29,6 +30,7 @@ class PE:
         magic, = struct.unpack_from("<H", data, off + 24)
         if machine != 0x8664 or magic != 0x20b:
             raise ValueError("not an x64 PE32+ image")
+        self.image_base, = struct.unpack_from("<Q", data, off + 48)
         self.sections = []
         for i in range(count):
             _, virtual_size, rva, size, start = struct.unpack_from(
@@ -57,7 +59,7 @@ def main():
         images[key] = PE(data)
     source = args.source.read_text(encoding="utf-8-sig")
     body = source.split("Mirv_Tf2_RenderQueuedBillboards(", 1)[1].split("Mirv_Tf2_RenderNativeParticles(", 1)[0]
-    pattern = r"(?:guardedMatch|SurfaceMatch)\((client|ms|shader),\s*(0x[0-9a-fA-F]+),\s*\{([^}]+)\}\)"
+    pattern = r"(?:guardedMatch|SurfaceMatch)\((client|ms|shader|shaderVk),\s*(0x[0-9a-fA-F]+),\s*\{([^}]+)\}\)"
     matches = list(re.finditer(pattern, body))
     if len(matches) < 30:
         raise SystemExit("Too few anchors recognized; update parser for changed source")
@@ -71,7 +73,20 @@ def main():
             failures += 1
             print(f"{MODULES[module][0]}+0x{address:x}: expected {expected.hex(' ')}, found {actual.hex(' ')}")
     print(f"{len(matches)-failures}/{len(matches)} instruction anchors match exact DLLs.")
-    return int(bool(failures))
+    # Check the three native shader interface slots as well as their code.
+    tables = {
+        "shader": (0x7cce8, (0x17250, 0x25dd0, 0x1b940)),
+        "shaderVk": (0x79c68, (0x17200, 0x25d60, 0x1b8f0)),
+    }
+    slot_failures = 0
+    for module, (table, targets) in tables.items():
+        for slot, target in zip((0x6d8, 0x820, 0x590), targets):
+            actual, = struct.unpack("<Q", images[module].read(table + slot, 8))
+            if actual != images[module].image_base + target:
+                slot_failures += 1
+                print(f"{MODULES[module][0]}: vtable slot +0x{slot:x} mismatch")
+    print(f"{6-slot_failures}/6 shader interface slots match exact DLLs.")
+    return int(bool(failures or slot_failures))
 
 if __name__ == "__main__":
     raise SystemExit(main())

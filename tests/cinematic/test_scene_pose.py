@@ -247,6 +247,14 @@ int main(){
    {SceneStudioScope scope(&fixture.Studio,info,true,entity,nullptr,false);
     assert(g_SceneStudioState.Ambient3[0]==.55f&&g_SceneStudioState.LightCount==1&&g_SceneStudioState.Lights[0][0]==.7f);}
    assert(g_SceneStudioState.Ambient3[0]==.12f&&g_SceneStudioState.LightCount==1&&g_SceneStudioState.Lights[0][0]==.7f);
+   // A bad ambient cube must not prevent known modulation from round-tripping.
+   g_SceneStudioState.Known=3;g_SceneStudioState.Color[0]=.2f;g_SceneStudioState.Alpha=.3f;
+   const auto modulationCalls=studioSetterCalls;
+   {SceneStudioScope scope(&fixture.Studio,info,true,entity,nullptr,false,false);
+    assert(scope.Active&&g_SceneStudioState.Color[0]==1.f&&g_SceneStudioState.Alpha==1.f);
+    assert(g_SceneStudioState.Ambient3[0]==.12f&&g_SceneStudioState.LightCount==1&&g_SceneStudioState.Lights[0][0]==.7f);}
+   assert(studioSetterCalls==modulationCalls+4&&g_SceneStudioState.Color[0]==.2f&&g_SceneStudioState.Alpha==.3f);
+   assert(g_SceneStudioState.Ambient3[0]==.12f&&g_SceneStudioState.LightCount==1&&g_SceneStudioState.Lights[0][0]==.7f);
    g_SceneStudioState=SceneStudioState{};g_SceneStudioState.Known=0;
    const auto unknownCalls=studioSetterCalls;
    {SceneStudioScope scope(&fixture.Studio,info,true,entity,nullptr);}
@@ -255,9 +263,9 @@ int main(){
   {advancedfx::SceneCache::StudioAppearanceAudit first,second;
    float black[3]{0,0,0},white[3]{1,1,1};
    first.Unscoped=1;first.Before.Add(black,.25f);
-   second.Scoped=1;second.PartialLights=1;second.Before.Add(white,.75f);second.Prepared.Add(white,1.f);
+   second.Scoped=1;second.PartialLights=1;second.PartialAmbient=1;second.Before.Add(white,.75f);second.Prepared.Add(white,1.f);
    first.Merge(second);
-   assert(first.Scoped==1&&first.Unscoped==1&&first.PartialLights==1&&first.Before.Count==2&&
+   assert(first.Scoped==1&&first.Unscoped==1&&first.PartialLights==1&&first.PartialAmbient==1&&first.Before.Count==2&&
           first.Before.Min[0]==0&&first.Before.Max[0]==1&&first.Before.Min[3]==.25f&&first.Before.Max[3]==.75f&&
           first.Prepared.Count==1&&first.Prepared.Min[3]==1.f);}
   // Historical lighting must be submitted in both the draw info and studio setters,

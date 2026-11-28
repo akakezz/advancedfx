@@ -10965,16 +10965,16 @@ static bool g_SceneStudioStateInstalled = false;
 // call the native studio or touch render state.
 static std::atomic<const char *> g_SceneStudioInstallStatus{"Not attempted"};
 #if defined(_WIN64) && defined(_WIN32)
-static bool SceneRefreshNativeStudioState(void *studio);
+static bool SceneRefreshNativeStudioState(void *studio,const char *&diagnostic);
 #endif
 struct SceneStudioScope
 {
 	void *Studio;
 	SceneStudioState Previous;
-	bool Active, RestoreLights;
+	bool Active, RestoreLights, RestoreAmbient;
 	SceneStudioScope(void *studio, const SceneStudioInfo &info, bool textured,const advancedfx::SceneCache::Entity &entity,
-                     const advancedfx::SceneLighting::Sample *lighting,bool restoreLights=true)
-		: Studio(studio), Previous(g_SceneStudioState), Active(textured && g_SceneStudioStateInstalled), RestoreLights(restoreLights)
+                     const advancedfx::SceneLighting::Sample *lighting,bool restoreLights=true,bool restoreAmbient=true)
+		: Studio(studio), Previous(g_SceneStudioState), Active(textured && g_SceneStudioStateInstalled), RestoreLights(restoreLights&&restoreAmbient), RestoreAmbient(restoreAmbient)
 	{
 		if (!Active) return;
         const float white[3]{1,1,1};
@@ -10989,8 +10989,8 @@ struct SceneStudioScope
         const int ambientSlot=lighting?lighting->AmbientSlot:advancedfx::SceneLighting::AmbientRgbSlot;
         const float *ambient=lighting?lighting->Ambient.data():&info.AmbientCube[0][0];
         const auto *currentAmbient=ambientSlot==advancedfx::SceneLighting::AmbientRgbaSlot?s.Ambient4:s.Ambient3;
-        if(!(s.Known&4)||s.AmbientOwner!=Studio||s.AmbientSlot!=ambientSlot||
-           std::memcmp(currentAmbient,ambient,advancedfx::SceneLighting::AmbientWordCount(ambientSlot)*sizeof(float)))
+        if(RestoreAmbient&&(!(s.Known&4)||s.AmbientOwner!=Studio||s.AmbientSlot!=ambientSlot||
+           std::memcmp(currentAmbient,ambient,advancedfx::SceneLighting::AmbientWordCount(ambientSlot)*sizeof(float))))
             SceneInterfaceCall<void,const float *>(Studio,ambientSlot,ambient);
         if(RestoreLights&&(!(s.Known&8)||s.LightOwner!=Studio||s.LightCount!=info.LightCount||
            std::memcmp(s.Lights,info.LightDescriptors,std::size_t(info.LightCount)*sizeof(s.Lights[0]))))
@@ -11008,7 +11008,7 @@ struct SceneStudioScope
         const bool ambientEqual=s.AmbientSlot==Previous.AmbientSlot&&
             (Previous.AmbientSlot==advancedfx::SceneLighting::AmbientRgbaSlot?std::equal(s.Ambient4,s.Ambient4+24,Previous.Ambient4):
              std::equal(s.Ambient3,s.Ambient3+18,Previous.Ambient3));
-        if(!(known&4)||!ambientEqual)
+        if(RestoreAmbient&&(!(known&4)||!ambientEqual))
             SceneInterfaceCall<void,const float *>(Studio,Previous.AmbientSlot,Previous.AmbientSlot==advancedfx::SceneLighting::AmbientRgbaSlot?Previous.Ambient4:Previous.Ambient3);
         const bool lightsEqual=s.LightCount==Previous.LightCount&&s.LightCount>=0&&s.LightCount<=4&&
             !std::memcmp(s.Lights,Previous.Lights,size_t(s.LightCount)*sizeof(s.Lights[0]));
@@ -11983,17 +11983,19 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
     // Replay only an owned validated sample when the exact studio instance
     // has an observed ambient/light state to restore after this submission.
     bool studioStateReady=textured&&g_SceneStudioStateInstalled;
-    bool lightsRestorable=true;
+    bool lightsRestorable=true,ambientRestorable=true;
     bool nativeAppearanceRead=false;
+    const char *nativeAppearanceStatus=nullptr;
 #if defined(_WIN64) && defined(_WIN32)
     // A setter observer is not authoritative after an unobserved internal
     // context write. Restore valid ambient/modulation independently of
     // unsupported local-light state; never overwrite unknown local lights.
     // Read the exact producer state even if hook installation failed.
     // This is diagnostic only; an uninstalled scope must not write it.
-    if(textured)nativeAppearanceRead=SceneRefreshNativeStudioState(studio);
+    if(textured)nativeAppearanceRead=SceneRefreshNativeStudioState(studio,nativeAppearanceStatus);
     studioStateReady=studioStateReady&&nativeAppearanceRead;
-    lightsRestorable=studioStateReady&&(g_SceneStudioState.Known&8)&&g_SceneStudioState.LightOwner==studio;
+    ambientRestorable=studioStateReady&&(g_SceneStudioState.Known&4)&&g_SceneStudioState.AmbientOwner==studio;
+    lightsRestorable=ambientRestorable&&(g_SceneStudioState.Known&8)&&g_SceneStudioState.LightOwner==studio;
 #endif
     const auto *lighting=entity.ModelLighting.get();
     if(!studioStateReady||!lightsRestorable||(g_SceneStudioState.Known&12)!=12||
@@ -12029,11 +12031,11 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
 	const SOURCESDK::Vector origin(entity.Origin[0], entity.Origin[1], entity.Origin[2]);
     if(timings&&textured&&nativeAppearanceRead)
         timings->Appearance.Before.Add(g_SceneStudioState.Color,g_SceneStudioState.Alpha);
-	SceneStudioScope studioScope(studio, info, studioStateReady,entity,lighting,lightsRestorable);
+	SceneStudioScope studioScope(studio, info, studioStateReady,entity,lighting,lightsRestorable,ambientRestorable);
     if(timings&&textured){
         auto &a=timings->Appearance;
         if(studioScope.Active){
-            ++a.Scoped;if(!lightsRestorable)++a.PartialLights;
+            ++a.Scoped;if(!lightsRestorable)++a.PartialLights;if(!ambientRestorable)++a.PartialAmbient;
             if(nativeAppearanceRead&&(g_SceneStudioState.Known&3)==3)
                 a.Prepared.Add(g_SceneStudioState.Color,g_SceneStudioState.Alpha);
         }else ++a.Unscoped;
@@ -12067,10 +12069,11 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
 		status = "Cached model cleanup callback could not be submitted.";
 		return false;
 	}
-	status = textured ? (studioScope.Active ? (lighting?"Drawing native textured cached models (captured model lighting).":(lightsRestorable?"Drawing native textured cached models (isolated neutral lighting).":"Drawing native textured cached models (neutral ambient; existing local lights retained).")) :
+	status = textured ? (studioScope.Active ? (lighting?"Drawing native textured cached models (captured model lighting).":(!ambientRestorable?"Drawing native textured cached models (scoped modulation; native ambient and lights retained).":lightsRestorable?"Drawing native textured cached models (isolated neutral lighting).":"Drawing native textured cached models (neutral ambient; existing local lights retained).")) :
 	         "Drawing native textured cached models (restorable studio state unavailable).") :
 	         material ? "Drawing category-colored cached models."
 	                  : "Drawing default cached wireframe; category material requires VMaterialSystem082.";
+    if(nativeAppearanceStatus){status+=" [studio producer: ";status+=nativeAppearanceStatus;status+="]";}
 	return true;
 }
 void Mirv_Tf2_SceneRenderFrame()
@@ -12483,7 +12486,7 @@ static bool SceneInstallModelDecalObservation(){
     g_SceneDecalBase=base;g_SceneDecalThread=GetCurrentThreadId();return true;
 }
 #if defined(_WIN32)
-static bool SceneRefreshNativeStudioState(void *studio){
+static bool SceneRefreshNativeStudioState(void *studio,const char *&diagnostic){
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleA("studiorender.dll"));
     const auto address=reinterpret_cast<std::uintptr_t>(studio);
     std::uintptr_t vt=0;
@@ -12491,33 +12494,65 @@ static bool SceneRefreshNativeStudioState(void *studio){
     if(!base||!SceneLightingRead(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||
        dos.e_lfanew<=0||dos.e_lfanew>0x1000||!SceneLightingRead(base+dos.e_lfanew,nt)||
        nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||
-       nt.FileHeader.TimeDateStamp!=0x6ac412f0||nt.OptionalHeader.SizeOfImage!=0x43d000||
-       !SceneLightingRead(address,vt)||vt!=base+0x81120||
-       !SceneLightingMatch(base,0x5994a,{0x0f,0x10,0x02,0x48,0x8d,0xb9,0x88,0,0,0,0x0f,0x11,0x07})||
-       !SceneLightingMatch(base,0x59be2,{0x48,0x8d,0xb1,0xe8,0,0,0})||
-       !SceneLightingMatch(base,0x59c00,{0x41,0x89,0x86,0x48,0x02,0,0})||
-       !SceneLightingMatch(base,0x212f6,{0x0f,0x2e,0x51,0xe4,0x89,0x39})||
-       !SceneLightingMatch(base,0x59b32,{0x89,0x81,0x4c,0x02,0,0})||
-       !SceneLightingMatch(base,0x59930,{0xf3,0x0f,0x11,0x89,0x58,0x02,0,0}))return false;
+       nt.FileHeader.TimeDateStamp!=0x6ac412f0||nt.OptionalHeader.SizeOfImage!=0x43d000){
+        diagnostic="studio module identity failed";return false;
+    }
+    if(!SceneLightingRead(address,vt)||vt!=base+0x81120){
+        diagnostic="studio producer vtable mismatch";return false;
+    }
+    // The two modulation setters are pure stores. Authorize their state
+    // independently from ambient/local-light instruction anchors and reads.
+    if(!SceneLightingMatch(base,0x59b30,{0x8b,0x02,0x89,0x81,0x4c,0x02,0,0,0x8b,0x42,0x04,0x89,0x81,0x50,0x02,0,0,0x8b,0x42,0x08,0x89,0x81,0x54,0x02,0,0,0xc3})||
+       !SceneLightingMatch(base,0x59930,{0xf3,0x0f,0x11,0x89,0x58,0x02,0,0,0xc3})){
+        diagnostic="studio modulation setter instruction identity failed";return false;
+    }
     std::array<unsigned char,0x1d4> raw{};
+    std::array<unsigned char,16> modulation{};
     advancedfx::SceneLighting::NativeStudioValues values;
-    if(!SceneLightingRead(address+0x88,raw)||!advancedfx::SceneLighting::NativeStudioValues::DecodeAppearance(raw,values))return false;
-    const bool lightsRestorable=advancedfx::SceneLighting::NativeStudioValues::DecodeLights(raw,values);
+    if(!SceneLightingRead(address+0x24c,modulation)){
+        diagnostic="RGB/alpha producer read failed";return false;
+    }
+    std::memcpy(raw.data()+0x1c4,modulation.data(),modulation.size());
+    if(!advancedfx::SceneLighting::NativeStudioValues::DecodeModulation(raw,values)){
+        diagnostic="RGB/alpha producer values not finite/bounded";return false;
+    }
     auto &s=g_SceneStudioState;
+    std::memcpy(s.Color,values.Color.data(),sizeof(s.Color));s.Alpha=values.Alpha;
+    s.Known=3;s.AmbientOwner=nullptr;s.LightOwner=nullptr;
+    std::array<unsigned char,96> ambient{};
+    if(!SceneLightingMatch(base,0x599ea,{0x8b,0x02,0x48,0x8d,0xb9,0x88,0,0,0,0x89,0x07})||
+       !SceneLightingMatch(base,0x5994a,{0x0f,0x10,0x02,0x48,0x8d,0xb9,0x88,0,0,0,0x0f,0x11,0x07})){
+        diagnostic="modulation valid; ambient setter identity failed";return true;
+    }
+    if(!SceneLightingRead(address+0x88,ambient)){
+        diagnostic="modulation valid; ambient producer read failed";return true;
+    }
+    std::memcpy(raw.data(),ambient.data(),ambient.size());
+    if(!advancedfx::SceneLighting::NativeStudioValues::DecodeAmbient(raw,values)){
+        diagnostic="modulation valid; ambient values not finite/bounded";return true;
+    }
     const bool alphaOne=values.Ambient[3]==1.f&&values.Ambient[7]==1.f&&values.Ambient[11]==1.f&&
         values.Ambient[15]==1.f&&values.Ambient[19]==1.f&&values.Ambient[23]==1.f;
-    // Preserve the RGB setter path when all six alpha components are
-    // exactly one; either overload represents that state losslessly.
     s.AmbientSlot=alphaOne?advancedfx::SceneLighting::AmbientRgbSlot:advancedfx::SceneLighting::AmbientRgbaSlot;
     std::memcpy(s.Ambient4,values.Ambient.data(),sizeof(s.Ambient4));
     for(unsigned face=0;face<6;++face)std::memcpy(s.Ambient3+face*3,values.Ambient.data()+face*4,3*sizeof(float));
-    std::memcpy(s.Color,values.Color.data(),sizeof(s.Color));s.Alpha=values.Alpha;
-    if(lightsRestorable){
-        std::memcpy(s.Lights,values.Lights.data(),sizeof(s.Lights));s.LightCount=values.Count;
-        s.LightOwner=studio;
-    }else s.LightOwner=nullptr;
-    s.AmbientOwner=studio;s.Known=7u|(lightsRestorable?8u:0u);
-    return true;
+    s.AmbientOwner=studio;s.Known|=4;
+    std::array<unsigned char,0x164> lights{};
+    if(!SceneLightingMatch(base,0x59be2,{0x48,0x8d,0xb1,0xe8,0,0,0})||
+       !SceneLightingMatch(base,0x59c00,{0x41,0x89,0x86,0x48,0x02,0,0})||
+       !SceneLightingMatch(base,0x212f6,{0x0f,0x2e,0x51,0xe4,0x89,0x39})){
+        diagnostic="modulation/ambient valid; local-light setter identity failed";return true;
+    }
+    if(!SceneLightingRead(address+0xe8,lights)){
+        diagnostic="modulation/ambient valid; local-light producer read failed";return true;
+    }
+    std::memcpy(raw.data()+0x60,lights.data(),lights.size());
+    if(!advancedfx::SceneLighting::NativeStudioValues::DecodeLights(raw,values)){
+        diagnostic="modulation/ambient valid; local lights not round-trippable";return true;
+    }
+    std::memcpy(s.Lights,values.Lights.data(),sizeof(s.Lights));s.LightCount=values.Count;
+    s.LightOwner=studio;s.Known|=8;
+    diagnostic="modulation/ambient/local lights validated";return true;
 }
 #endif
 static void SceneObserveLighting(void *self,const void *state,const float *position,void *cache,bool a,bool b,bool *c,SceneStudioInfo *info,const void *model,int flags){

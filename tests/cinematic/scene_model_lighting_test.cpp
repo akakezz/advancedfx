@@ -18,6 +18,13 @@ int main(){
     studioPut(0x1c0,int(1));stored[19]=9;studioPut(0x60,stored);assert(!NativeStudioValues::Decode(native,previousState));
     stored[19]=1;studioPut(0x60,stored);studioPut(0x1d0,float(NAN));assert(!NativeStudioValues::Decode(native,previousState));
     studioPut(0x1d0,.4f);studioPut(0x1c0,int(0));assert(NativeStudioValues::Decode(native,previousState)&&previousState.Count==0&&previousState.Lights[0]==Descriptor{});
+    // Invalid ambient must never invalidate otherwise valid RGB/alpha.
+    studioPut(0,float(NAN));NativeStudioValues modulationOnly;
+    assert(NativeStudioValues::DecodeModulation(native,modulationOnly)&&modulationOnly.Color[0]==.1f&&modulationOnly.Alpha==.4f);
+    assert(!NativeStudioValues::DecodeAmbient(native,modulationOnly)&&!NativeStudioValues::DecodeAppearance(native,modulationOnly));
+    assert(modulationOnly.Color[0]==.1f&&modulationOnly.Alpha==.4f);
+    studioPut(0,priorAmbient);studioPut(0x1d0,float(NAN));
+    assert(NativeStudioValues::DecodeAmbient(native,modulationOnly)&&!NativeStudioValues::DecodeModulation(native,modulationOnly));
     float rgb[18]{};for(unsigned i=0;i<18;++i)rgb[i]=float(i+1)/64;
     float ambient[24]{};for(unsigned i=0;i<24;++i)ambient[i]=float(i+1)/32;
     Sample rgbOnly;assert(Sample::Capture(16,rgb,0,nullptr,rgbOnly)&&rgbOnly.AmbientWords()==18);

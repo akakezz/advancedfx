@@ -1199,12 +1199,14 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         return fail("Queued billboard overlay requires complete appearance, stationary TF2 x64 and actual queued rendering.");
     if(Mirv_Tf2_SceneRenderViewId()!=0)return result;
     result.MainView=true;
-    SurfaceAddress client=0,ms=0,shader=0,materials=0,globalMaterials=0,vt=0,fn=0,api=0;
+    SurfaceAddress client=0,ms=0,shader=0,shaderVk=0,materials=0,globalMaterials=0,vt=0,fn=0,api=0;
+    SurfaceAddress vertexStrideFn=0;
+    const char *shaderBackend=nullptr;
     std::string instructionFailure;
     auto guardedMatch=[&](SurfaceAddress base,SurfaceAddress rva,std::initializer_list<unsigned char> bytes){
         if(SurfaceMatch(base,rva,bytes))return true;
         char message[96]{};
-        const char *module=base==client?"client.dll":base==ms?"materialsystem.dll":"shaderapidx9.dll";
+        const char *module=base==client?"client.dll":base==ms?"materialsystem.dll":base==shaderVk?"shaderapivk.dll":"shaderapidx9.dll";
         std::snprintf(message,sizeof(message)," [%s+0x%llx]",module,static_cast<unsigned long long>(rva));
         instructionFailure=message;return false;
     };
@@ -1217,13 +1219,25 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     // comparison failed and the observed module-relative identity (not ASLR).
     auto pointerLabel=[&](SurfaceAddress ptr){
         if(!ptr)return std::string("null");
-        const std::pair<SurfaceAddress,const char *> modules[]={{client,"client.dll"},{ms,"materialsystem.dll"},{shader,"shaderapidx9.dll"}};
-        const SurfaceAddress sizes[]={0x133a000,0x141000,0xdb000};
-        for(unsigned i=0;i<3;++i)if(modules[i].first&&ptr>=modules[i].first&&ptr-modules[i].first<sizes[i]){
+        const std::pair<SurfaceAddress,const char *> modules[]={{client,"client.dll"},{ms,"materialsystem.dll"},{shader,"shaderapidx9.dll"},{shaderVk,"shaderapivk.dll"}};
+        const SurfaceAddress sizes[]={0x133a000,0x141000,0xdb000,0xd7000};
+        for(unsigned i=0;i<4;++i)if(modules[i].first&&ptr>=modules[i].first&&ptr-modules[i].first<sizes[i]){
             char buf[96]{};std::snprintf(buf,sizeof(buf),"%s+0x%llx",modules[i].second,static_cast<unsigned long long>(ptr-modules[i].first));
             return std::string(buf);
         }
-        return std::string("outside audited modules");
+        HMODULE other=nullptr;
+        if(GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                             reinterpret_cast<LPCSTR>(ptr),&other)){
+            char path[MAX_PATH]{};
+            const DWORD n=GetModuleFileNameA(other,path,MAX_PATH);
+            if(n&&n<MAX_PATH){
+                const char *name=path;for(const char *p=path;*p;++p)if(*p=='\\'||*p=='/')name=p+1;
+                char label[128]{};std::snprintf(label,sizeof(label),"%s+0x%llx (unaudited)",name,
+                    static_cast<unsigned long long>(ptr-reinterpret_cast<SurfaceAddress>(other)));
+                return std::string(label);
+            }
+        }
+        return std::string("outside loaded image modules");
     };
     auto readPointer=[&](SurfaceAddress address,SurfaceAddress &out,const char *label){
         if(SurfaceGet(address,out)&&out)return true;
@@ -1236,7 +1250,6 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     };
     if(!exactModule("client.dll",0x6ad26f17,0x133a000,client)||
        !exactModule("materialsystem.dll",0x6ac56a08,0x141000,ms)||
-       !exactModule("shaderapidx9.dll",0x6ac412f6,0xdb000,shader)||
        !guardedMatch(client,0x8e1510,{0xf6,0x81,0xfa,0x03,0,0,0x01,0x75,0x03,0x33,0xc0,0xc3,0x48,0x8b,0x81,0x48,0x01,0,0,0xc3})||
        !guardedMatch(client,0x8f5950,{0x33,0xc0,0x49,0x89,0,0x8b,0x41,0x60,0xc1,0xe8,0x1f,0x34,1,0x41,0x88,0x40,0x14})||
        !guardedMatch(client,0x8fab1e,{0xf3,0x44,0x0f,0x10,0x4b,0x10})||
@@ -1247,19 +1260,50 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
        !identity(materials,vt,ms+0xb7470,"material system vtable")||
        !identity(vt+0x310,fn,ms+0x16c20,"material system GetRenderContext slot +0x310")||
        !guardedMatch(ms,0x16c20,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20})||
-       !readPointer(ms+0x107248,api,"shader API global +0x107248")||
-       !identity(api,vt,shader+0x7cce8,"ShaderApi030 vtable")||
-       !identity(vt+0x6d8,fn,shader+0x17250,"shader vertex description slot +0x6d8")||
-       !identity(vt+0x820,fn,shader+0x25dd0,"shader vertex stride slot +0x820")||
-       !identity(vt+0x590,fn,shader+0x1b940,"shader vertex capacity slot +0x590")||
-       !guardedMatch(shader,0x1b940,{0x8b,0x81,0xe8,0x2d,0,0,0xc3})||
-       !guardedMatch(shader,0x25dd0,{0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xda,0xe8,0x42,0x94,0xfe,0xff})||
-       !guardedMatch(shader,0xf220,{0x48,0x8d,0x05,0x59,0x27,0x09,0,0xc3})||
-       !guardedMatch(shader,0x25dec,{0x49,0xff,0xa0,0,0x01,0,0})||
-       !guardedMatch(shader,0xa5a0,{0x48,0x89,0x53,0x58})||
-       !guardedMatch(shader,0xa6c0,{0x48,0x89,0x43,0x78})||
-       !guardedMatch(shader,0xa74e,{0x48,0x89,0x06})||
-       !guardedMatch(shader,0xa922,{0x44,0x89,0x4b,0x48})||
+       !readPointer(ms+0x107248,api,"shader API global +0x107248"))
+        return guardFail("Queued billboard module/material lifetime ABI guard failed.");
+    // The material system's live ShaderApi030 object selects the renderer.
+    // Both shipped x64 backends are separately audited; a merely loaded
+    // shader DLL is not proof that its object is the active interface.
+    if(!SurfaceExactModule("shaderapidx9.dll",0x6ac412f6,0xdb000,shader))shader=0;
+    if(!SurfaceExactModule("shaderapivk.dll",0x6ac412f6,0xd7000,shaderVk))shaderVk=0;
+    if(!readPointer(api,vt,"ShaderApi030 vtable"))
+        return guardFail("Queued billboard shader ABI guard failed.");
+    if(shader&&vt==shader+0x7cce8){
+        shaderBackend="shaderapidx9.dll";
+        if(!identity(vt+0x6d8,fn,shader+0x17250,"shader vertex description slot +0x6d8")||
+           !identity(vt+0x820,fn,shader+0x25dd0,"shader vertex stride slot +0x820")||
+           !identity(vt+0x590,fn,shader+0x1b940,"shader vertex capacity slot +0x590")||
+           !guardedMatch(shader,0x1b940,{0x8b,0x81,0xe8,0x2d,0,0,0xc3})||
+           !guardedMatch(shader,0x25dd0,{0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xda,0xe8,0x42,0x94,0xfe,0xff})||
+           !guardedMatch(shader,0xf220,{0x48,0x8d,0x05,0x59,0x27,0x09,0,0xc3})||
+           !guardedMatch(shader,0x25dec,{0x49,0xff,0xa0,0,0x01,0,0})||
+           !guardedMatch(shader,0xa5a0,{0x48,0x89,0x53,0x58})||
+           !guardedMatch(shader,0xa6c0,{0x48,0x89,0x43,0x78})||
+           !guardedMatch(shader,0xa74e,{0x48,0x89,0x06})||
+           !guardedMatch(shader,0xa922,{0x44,0x89,0x4b,0x48}))
+            return guardFail("Queued billboard DX9 shader ABI guard failed.");
+        vertexStrideFn=shader+0x25dd0;
+    }else if(shaderVk&&vt==shaderVk+0x79c68){
+        shaderBackend="shaderapivk.dll";
+        if(!identity(vt+0x6d8,fn,shaderVk+0x17200,"Vulkan vertex description slot +0x6d8")||
+           !identity(vt+0x820,fn,shaderVk+0x25d60,"Vulkan vertex stride slot +0x820")||
+           !identity(vt+0x590,fn,shaderVk+0x1b8f0,"Vulkan vertex capacity slot +0x590")||
+           !guardedMatch(shaderVk,0x1b8f0,{0x8b,0x81,0xe8,0x2d,0,0,0xc3})||
+           !guardedMatch(shaderVk,0x25d60,{0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xda,0xe8,0x62,0x94,0xfe,0xff})||
+           !guardedMatch(shaderVk,0xf1d0,{0x48,0x8d,0x05,0x69,0xe7,0x08,0,0xc3})||
+           !guardedMatch(shaderVk,0x25d7c,{0x49,0xff,0xa0,0,0x01,0,0})||
+           !guardedMatch(shaderVk,0xa550,{0x48,0x89,0x53,0x58})||
+           !guardedMatch(shaderVk,0xa670,{0x48,0x89,0x43,0x78})||
+           !guardedMatch(shaderVk,0xa6fe,{0x48,0x89,0x06})||
+           !guardedMatch(shaderVk,0xa8d2,{0x44,0x89,0x4b,0x48}))
+            return guardFail("Queued billboard Vulkan shader ABI guard failed.");
+        vertexStrideFn=shaderVk+0x25d60;
+    }else{
+        instructionFailure=" [ShaderApi030 vtable: expected exact DX9 or Vulkan interface, observed "+pointerLabel(vt)+"]";
+        return guardFail("Queued billboard shader ABI guard failed.");
+    }
+    if(
        !guardedMatch(ms,0x7a30,{0xf0,0xff,0x41,0x24,0xc3})||
        !guardedMatch(ms,0x6550,{0xf0,0xff,0x49,0x24,0xc3})||
        !guardedMatch(ms,0x7710,{0x48,0x8d,0x81,0xd0,0,0,0,0xc3})||
@@ -1493,7 +1537,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         }
         auto size=nativeVertexSizes.find(material.Format);
         if(size==nativeVertexSizes.end()){
-            const int actualSize=reinterpret_cast<VertexSize>(shader+0x25dd0)(reinterpret_cast<void*>(api),material.Format);
+            const int actualSize=reinterpret_cast<VertexSize>(vertexStrideFn)(reinterpret_cast<void*>(api),material.Format);
             size=nativeVertexSizes.emplace(material.Format,actualSize).first;
         }
         // Native MaxVertices (0x2c750) divides the same buffer byte count
@@ -1563,7 +1607,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         // RestoreBinding runs before the per-batch MaterialPin, including
         // every early continue above.
     }
-    result.Status="Experimental queued CPU billboard overlay: "+std::to_string(result.Particles)+" submitted / "+
+    result.Status=std::string("Experimental queued CPU billboard overlay [")+shaderBackend+"]: "+std::to_string(result.Particles)+" submitted / "+
         std::to_string(frame.Active)+" historical particles; "+std::to_string(result.Trees)+" batches, "+
         std::to_string(culled)+" invisible, excluded collections (shape/material/geometry/mesh) "+
         std::to_string(unsupported)+"/"+std::to_string(materialRejected)+"/"+std::to_string(geometryRejected)+"/"+
