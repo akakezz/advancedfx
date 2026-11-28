@@ -442,6 +442,34 @@ bool SceneParticleMaterialIdentity(std::uint64_t material,std::string &name,std:
        !SurfaceGet(real+0x68,format)||!format)return false;
     return SurfaceMaterialName(real,name)&&!name.empty()&&name.size()<=259;
 }
+// Full-body FNV-1a verification of the exact position/radius/alpha kernels,
+// native heap-sort and its comparator, plus every referenced SIMD constant.
+// None of the four kernels has a call instruction or writable global access.
+static bool SceneNativeListFunctions(SurfaceAddress client,advancedfx::NativeParticles::Billboard::NativeListFunctions &out){
+    using F=advancedfx::NativeParticles::Billboard::NativeListFunctions;
+    struct Region{std::uint32_t Rva,Bytes;std::uint64_t Hash;};
+    constexpr Region regions[]={
+        {0x914350,0x295,0x38475bf95328b40dULL},{0x9145f0,0x219,0xbc451b0d40d881c7ULL},
+        {0x914810,0x275,0x38f95ce1f6f31c29ULL},{0x914a90,0x207,0x15c5414b6c4d1e5eULL},
+        {0x9141c0,0x190,0x61e578581bccda08ULL},{0x1940a0,0x8,0xcb563ff3d8ec84d4ULL},
+        {0xdfc110,0x10,0x88201fb960ff6465ULL},{0xdfc120,0x10,0xba01ef54a0fea6c5ULL},
+        {0xdfc150,0x10,0x25eaf1e5024d2c65ULL},{0xdfc180,0x10,0x61608f765810f945ULL},
+        {0xdfc1a0,0x10,0x62552b9ea71e5908ULL},{0xdfc230,0x10,0x88df29ad6c6b243dULL},
+        {0xe0fb10,0x10,0x9a3a3fcd4dc12b7dULL}
+    };
+    out={};
+    std::array<unsigned char,0x300> bytes{};
+    for(const auto &r:regions){
+        if(r.Bytes>bytes.size()||!SurfaceRead(client+r.Rva,bytes.data(),r.Bytes))return false;
+        std::uint64_t hash=14695981039346656037ULL;
+        for(unsigned i=0;i<r.Bytes;++i)hash=(hash^bytes[i])*1099511628211ULL;
+        if(hash!=r.Hash)return false;
+    }
+    for(unsigned i=0;i<4;++i)out.Kernels[i]=reinterpret_cast<F::Kernel>(client+regions[i].Rva);
+    out.SortRows=reinterpret_cast<F::Sort>(client+regions[4].Rva);
+    out.Less=reinterpret_cast<F::Compare>(client+regions[5].Rva);
+    return out.Ready();
+}
 bool SceneParticleLoadedMaterials(SurfaceAddress ms,SurfaceAddress system,const std::set<std::string> &wanted,
     std::map<std::string,SurfaceAddress> &out){
     out.clear();if(wanted.empty())return true;
@@ -1414,6 +1442,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
        !guardedMatch(ms,0xab69,{0x48,0xff,0x20}))
         return guardFail("Queued billboard module/material lifetime ABI guard failed.");
     const auto start=std::chrono::steady_clock::now();
+    Billboard::NativeListFunctions nativeList;
+    const bool nativeListVerified=SceneNativeListFunctions(client,nativeList);
     std::set<std::string> wanted;
     std::size_t recordedCandidates=0,recordedParticles=0;
     for(const auto &c:frame.Collections)if(c.Active&&c.Sprite.Ready()){
@@ -1573,7 +1603,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     // owned memory rather than retaining any native resource between frames.
     static thread_local Billboard::MeshCache geometryCache;
     geometryCache.Begin(sample);
-    std::size_t decodeHits=0,meshHits=0;
+    std::size_t decodeHits=0,meshHits=0,nativeLists=0,independentLists=0;
     const auto begin=reinterpret_cast<NoArg>(ms+0x2a940);
     owner.End=reinterpret_cast<NoArg>(ms+0x2ba90);
     begin(context);owner.Begun=true;
@@ -1625,11 +1655,12 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         if(material.Format!=c.Sprite.Format){++materialReasons["captured/live vertex format differs"];++materialRejected;++result.Rejected;continue;}
         const auto meshFormat=Billboard::DynamicFormat(material.Format);
         const auto geometryStart=std::chrono::steady_clock::now();
-        const auto geometry=geometryCache.Get(sample,i,camera,meshFormat);
+        const auto geometry=geometryCache.Get(sample,i,camera,meshFormat,nativeListVerified?&nativeList:nullptr);
         result.PlanMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-geometryStart).count();
         decodeHits+=geometry.DecodeHit;meshHits+=geometry.MeshHit;
         if(!geometry.Packed){++geometryRejected;++result.Rejected;continue;}
         const auto &packed=*geometry.Packed;
+        if(geometry.NativeList)++nativeLists;else ++independentLists;
         culled+=geometry.Culled;
         if(!geometry.Visible)continue;
         const int nv=static_cast<int>(packed.Vertices.size()/packed.Stride),ni=static_cast<int>(packed.Indices.size());
@@ -1714,6 +1745,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         std::to_string(unsupported)+"/"+std::to_string(materialRejected)+"/"+std::to_string(geometryRejected)+"/"+
         std::to_string(meshRejected)+". Live effects retained; native queue submission is not pixel validation.";
     result.Status+=" Recorded contracts "+std::to_string(recordedCandidates)+" collections / "+std::to_string(recordedParticles)+" particles; loaded materials "+std::to_string(loadedMaterials.size())+"/"+std::to_string(wanted.size())+". No live emitter witness. Budget-excluded "+std::to_string(limited)+", skipped after mesh failure "+std::to_string(afterFailure)+".";
+    result.Status+=" Native draw-list ABI "+std::string(nativeListVerified?"verified":"unavailable")+"; prepared collections native/independent "+std::to_string(nativeLists)+"/"+std::to_string(independentLists)+".";
     if(firstMeshFailure)result.Status+=" First mesh failure: "+std::string(firstMeshFailure)+".";
     result.Status+=" Owned geometry cache: decode hits "+std::to_string(decodeHits)+
         ", packed mesh hits "+std::to_string(meshHits)+", cached collections "+std::to_string(geometryCache.Count())+

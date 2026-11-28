@@ -414,6 +414,43 @@ int main(){
     check(Billboard::Build(particles,cam,false,mesh)&&std::abs(mesh.Vertices[0].Position[0]-1)<1e-5f,"rotation affects owned geometry");
     auto badCamera=cam;badCamera.View[12]=1;
     check(!Billboard::Build(particles,badCamera,true,mesh)&&mesh.Vertices.empty()&&mesh.Indices.empty(),"invalid camera clears geometry");
+    // Native draw-list fixtures: actual native ABI writes padded rows;
+    // emulate that contract without executing the game in portable CI.
+    {
+        auto nativeBill=bill;auto &sp=nativeBill.Collections[0].Sprite;
+        sp.Ordinary=true;sp.Material="particle/test";sp.Format=0x40205;
+        sp.SortKnown=true;sp.Sort=true;sp.BoundsKnown=true;sp.Bounds={-1,-1,-5,1,1,3};
+        check(Billboard::NativeListMode(sp,cam.Origin)==0,"native sorted/camera inside mode");
+        check(Billboard::NativeListMode(sp,Point{2,0,0})==1,"native sorted/camera outside mode");
+        sp.Sort=false;check(Billboard::NativeListMode(sp,cam.Origin)==2&&Billboard::NativeListMode(sp,Point{2,0,0})==3,"native unsorted modes");sp.Sort=true;
+        using Row=Billboard::NativeDrawRow;
+        Billboard::NativeListFunctions native;
+        native.Kernels.fill(+[](void *out,const float *,const float *,const void *scale,const void *input){
+            const auto *bytes=static_cast<const unsigned char*>(input);
+            int count=0;std::uint64_t pos=0,stride=0;
+            std::memcpy(&count,bytes+0x38,4);std::memcpy(&pos,bytes+0x2310,8);std::memcpy(&stride,bytes+0x2510,8);
+            check(count==3&&pos&&stride==12&&static_cast<const unsigned char*>(scale)[12]==0,"private kernel input fields");
+            auto *rows=static_cast<Row*>(out);
+            rows[0]={0x40800000u,0,1,0x4b00007fu};rows[1]={0x41800000u,1,2,0x4b000080u};
+            rows[2]={0x40800000u,2,3,0};rows[3]={0,3,1,0};
+        });
+        native.Less=+[](const void *a,const void *b){return static_cast<const Row*>(a)->Key<static_cast<const Row*>(b)->Key;};
+        native.SortRows=+[](void *p,int count,Billboard::NativeListFunctions::Compare less){auto *r=static_cast<Row*>(p);std::sort(r,r+count,[&](const Row &a,const Row &b){return less(&a,&b);});};
+        std::vector<Billboard::Particle> prepared,ordered;
+        check(Billboard::Prepare(nativeBill,0,prepared)&&Billboard::PrepareNativeList(nativeBill,0,cam,native,prepared,ordered)&&
+            ordered.size()==3&&ordered[0].Index==1&&ordered[0].Radius==2&&ordered[0].Color[3]==128,"native ordered radius and opacity");
+        check(Billboard::Build(ordered,cam,false,mesh,true)&&mesh.Visible==2&&mesh.Vertices[0].Position[2]==-4,"native draw order preserved");
+        Row invalid[3]={{0,0,1,0},{0,0,1,0},{0,2,1,0}};
+        check(!Billboard::ApplyNativeDrawRows(prepared,invalid,3,false,ordered)&&ordered.empty(),"duplicate native row rejected");
+        Billboard::MeshCache nativeCache;auto nativeLease=std::make_shared<const Frame>(nativeBill);
+        auto n=nativeCache.Get(nativeLease,0,cam,0x40205,&native);
+        check(n.Packed&&n.NativeList&&!n.MeshHit,"native mesh cache initial build");
+        n=nativeCache.Get(nativeLease,0,cam,0x40205,&native);check(n.Packed&&n.NativeList&&n.MeshHit,"native mesh cache reuse");
+        n=nativeCache.Get(nativeLease,0,cam,0x40205);check(n.Packed&&!n.NativeList&&!n.MeshHit,"kernel availability invalidates packed geometry");
+        // A native no-cull list may contain a behind-camera particle: leave
+        // clipping to the engine rather than silently applying another policy.
+        prepared[2].Color[3]=64;check(Billboard::Build(prepared,cam,false,mesh,true)&&mesh.Visible==3,"native no-cull policy retained");
+    }
     // Exact queued staging descriptor and world-space packed vertex payload.
     Billboard::PackedMesh packedMesh;
     check(Billboard::Build(particles,cam,true,mesh)&&Billboard::PackWorld(mesh,cam,0x40205,packedMesh)&&

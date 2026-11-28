@@ -60,7 +60,7 @@ public:
     struct Result {
         const PackedMesh *Packed=nullptr;
         std::size_t Visible=0,Culled=0;
-        bool DecodeHit=false,MeshHit=false;
+        bool DecodeHit=false,MeshHit=false,NativeList=false;
     };
     void Begin(const std::shared_ptr<const Frame> &sample){
         // Compare the owning lease, not tick or a bare recycled address.
@@ -68,7 +68,7 @@ public:
         if(!old||old!=sample){Entries.clear();CachedParticles=0;Source=sample;}
     }
     Result Get(const std::shared_ptr<const Frame> &sample,std::size_t index,
-               const Camera &camera,std::uint64_t format){
+               const Camera &camera,std::uint64_t format,const NativeListFunctions *native=nullptr){
         Begin(sample);
         if(!sample||index>=sample->Collections.size()||!CameraValid(camera)||!PackedStride(format))return {};
         const auto active=sample->Collections[index].Active;
@@ -78,18 +78,18 @@ public:
                 // Do not evict other collections while walking the same frame.
                 // One transient workspace retains its capacity only.
                 Transient.DecodeValid=false;Transient.Decoded=false;Transient.MeshValid=false;
-                return Fill(*sample,index,camera,format,Transient);
+                return Fill(*sample,index,camera,format,Transient,native);
             }
             found=Entries.try_emplace(index).first;
             CachedParticles+=active;
         }
-        return Fill(*sample,index,camera,format,found->second);
+        return Fill(*sample,index,camera,format,found->second,native);
     }
     std::size_t Count()const{return Entries.size();}
     std::size_t Particles()const{return CachedParticles;}
 private:
     struct Entry {
-        bool Decoded=false,DecodeValid=false,MeshValid=false;
+        bool Decoded=false,DecodeValid=false,MeshValid=false,NativeList=false;
         std::vector<Particle> Values;
         Camera LastCamera{};
         std::uint64_t Format=0;
@@ -99,26 +99,36 @@ private:
     static bool SameCamera(const Camera &a,const Camera &b){
         return a.View==b.View&&a.Origin==b.Origin&&a.Forward==b.Forward;
     }
-    Result Fill(const Frame &sample,std::size_t index,const Camera &camera,std::uint64_t format,Entry &e){
+    Result Fill(const Frame &sample,std::size_t index,const Camera &camera,std::uint64_t format,Entry &e,const NativeListFunctions *native){
         Result r;r.DecodeHit=e.Decoded;
         if(!e.Decoded){
             e.DecodeValid=Prepare(sample,index,e.Values);e.Decoded=true;e.MeshValid=false;
         }
         if(!e.DecodeValid)return r;
-        r.MeshHit=e.MeshValid&&e.Format==format&&SameCamera(e.LastCamera,camera);
+        const auto &collection=sample.Collections[index];
+        const auto &sprite=collection.Sprite;
+        const bool useNative=native&&native->Ready()&&NativeListEligible(collection);
+        r.MeshHit=e.MeshValid&&e.Format==format&&e.NativeList==useNative&&SameCamera(e.LastCamera,camera);
         if(!r.MeshHit){
             e.MeshValid=false;
-            const auto &sprite=sample.Collections[index].Sprite;
-            if(!Build(e.Values,camera,!sprite.SortKnown||sprite.Sort,Workspace)||!PackWorld(Workspace,camera,format,e.Packed))return r;
-            e.LastCamera=camera;e.Format=format;e.Visible=Workspace.Visible;e.Culled=Workspace.Culled;e.MeshValid=true;
+            const std::vector<Particle> *values=&e.Values;
+            if(useNative){
+                // A failed native record is not silently replaced by a
+                // different geometry policy. Skip the malformed collection.
+                if(!PrepareNativeList(sample,index,camera,*native,e.Values,NativeOrdered))return r;
+                values=&NativeOrdered;
+            }
+            if(!Build(*values,camera,!sprite.SortKnown||sprite.Sort,Workspace,useNative)||!PackWorld(Workspace,camera,format,e.Packed))return r;
+            e.LastCamera=camera;e.Format=format;e.NativeList=useNative;e.Visible=Workspace.Visible;e.Culled=Workspace.Culled;e.MeshValid=true;
         }
-        r.Packed=&e.Packed;r.Visible=e.Visible;r.Culled=e.Culled;return r;
+        r.Packed=&e.Packed;r.Visible=e.Visible;r.Culled=e.Culled;r.NativeList=e.NativeList;return r;
     }
     std::weak_ptr<const Frame> Source;
     std::map<std::size_t,Entry> Entries;
     std::size_t CachedParticles=0;
     Entry Transient;
     Mesh Workspace;
+    std::vector<Particle> NativeOrdered;
 };
 // Native LockMesh writes through +0x100 inclusive. Keep the descriptor
 // opaque/aligned; decode fields explicitly, not by casting to a guessed SDK

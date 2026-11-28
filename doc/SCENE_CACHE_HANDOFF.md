@@ -786,3 +786,31 @@ normalize only for native staging and stride, accept bit 8 as non-stream in
 the two audited shader layout/size functions. Do not admit extra attributes.
 This is a wider historical input contract and actual queued geometry support,
 not yet direct invocation of the native general renderer. Legacy untouched.
+
+### Native draw-list preparation from owned historical attributes
+
+Exact x64 client 0x914ca0 selects four leaf SIMD kernels based on the
+definition's sort byte and whether the camera lies inside collection bounds.
+Sorted inside/outside: 0x914350/0x9145f0. Unsorted inside/outside:
+0x914810/0x914a90. All four use position/radius/alpha/alpha2 arrays at
+collection +0x2310/+0x2328/+0x2348/+0x2390, strides +0x2510/+0x2528/
++0x2548/+0x2590, active +0x38 and a caller scale record (flag +0xc).
+They write 16-byte rows (distance bits, index, radius, alpha word), padded
+to four particles. No calls or global writes in the four kernels.
+0x9141c0 heap-sort uses comparator 0x1940a0 on the distance word; native
+CPU geometry at 0x8faf70..0x8faf8e traverses the rows backward.
+Use private prefix with only these fields and read-only historical attribute
+pointers, caller-owned padded rows, zero scale, full-body FNV checks for
+six code regions and seven RIP-relative constants. No native collection
+creation, global sort scratch, manager accounting, material or queue calls
+during this stage. Require known bounds/sort, normalized alpha and validated
+rows; unknown contract or unavailable ABI uses existing independent path;
+invalid native output skips collection. Cache keys distinguish native from
+independent geometry. Native cull decision remains native; don't re-cull
+the no-cull branch in the independent quad generator. Exact offline
+x64 Microsoft-ABI probe mapped the original PE sections and exercised all
+four leaf routines plus native sort with five active particles, padded to
+eight, confirming indices/radius/alpha and behind-camera behavior.
+No full TF2 execution or queued GPU validation. Native preparation now used
+in queued sprite replay; final quad generation/packing still independent.
+Do not claim trails, ropes, general native renderer or live isolation.
