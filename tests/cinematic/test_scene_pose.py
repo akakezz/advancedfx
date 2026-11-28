@@ -248,8 +248,9 @@ int main(){
     assert(g_SceneStudioState.Ambient3[0]==.55f&&g_SceneStudioState.LightCount==1&&g_SceneStudioState.Lights[0][0]==.7f);}
    assert(g_SceneStudioState.Ambient3[0]==.12f&&g_SceneStudioState.LightCount==1&&g_SceneStudioState.Lights[0][0]==.7f);
    g_SceneStudioState=SceneStudioState{};g_SceneStudioState.Known=0;
+   const auto unknownCalls=studioSetterCalls;
    {SceneStudioScope scope(&fixture.Studio,info,true,entity,nullptr);}
-   assert(studioSetterCalls==calls+8); // unknown state: old explicit behavior
+   assert(studioSetterCalls==unknownCalls+8); // unknown state: old explicit behavior
    g_SceneStudioState=previous;}
   // Historical lighting must be submitted in both the draw info and studio setters,
   // then restore the exact prior slot, values and descriptor array.

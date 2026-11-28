@@ -342,6 +342,8 @@ s=s.replace('ImGui::MenuItem("Edit")','trackSeekMenuItem("Edit")').replace('ImGu
 s=s.replace('ImGui::TextUnformatted(text.c_str());','TestRecordHudText(text); ImGui::TextUnformatted(text.c_str());',1)
 s=s.replace('ImGui::TreeNode("Bounding box filters")','trackTree("Bounding box filters")')
 s=s.replace('ImGui::TreeNode("Trail categories")','trackTree("Trail categories")')
+for label in ("Diagnostic overlays", "Additional capture channels", "Particle options", "Historical surfaces", "Performance"):
+    s=s.replace(f'ImGui::TreeNode("{label}")',f'trackTree("{label}")')
 s=s.replace('ImGui::CollapsingHeader(', 'trackHeader(').replace('ImGui::TreeNode("Player filter (optional)")','trackTree("Player filter (optional)")')
 # Exercise MSVC's Windows macro environment after headers, including the
 # cache diagnostics and held-key controls, rather than relying on MinGW defaults.
@@ -1256,7 +1258,8 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  g_ScenePreview=g_SceneRecord=false;SceneClearHistory();
  check(SceneSelectCacheMode(true)&&g_SceneRenderSnapshot&&g_SceneQueuedBillboards&&!g_SceneReplayLighting&&!g_SceneReplayModulation,"New mode explicitly enables queued experiment with neutral model appearance");
  menuFrame();menuFrame();
- check(widgets.count("Scene cache mode")&&widgets.count("Appearance")&&widgets.count("Queued modern billboards (experimental)")&&widgets.count("Diagnostic overlays"),"New menu exposes queued modern mode and grouped diagnostics");
+ for(const char *label:{"Scene cache mode","Appearance","Queued modern billboards (experimental)","Diagnostic overlays"})
+  check(widgets.count(label),(std::string("New scene cache control exists: ")+label).c_str());
  check(!widgets.count("Player models")&&!widgets.count("Draw cached bounds")&&!widgets.count("Queued legacy anchored-page overlay"),"New menu hides category filters and collapsed secondary settings");
  g_SceneRecord=true;check(!SceneSelectCacheMode(false)&&g_SceneRenderSnapshot,"Mode cannot change while recording");g_SceneRecord=false;
  check(SceneSelectCacheMode(false)&&!g_SceneRenderSnapshot&&!g_SceneQueuedBillboards&&!g_SceneNativeParticleReplay,"Legacy mode restores diagnostic capture semantics");
