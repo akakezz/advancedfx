@@ -14,6 +14,11 @@ replacement. BUILD_IDENTITY.txt identifies the commit and SHA256 hashes.
    In a fresh session (or after explicitly running mirv_cache clear),
    run mirv_cache validate setup. It requires actual immediate context,
    empty history and no active operations. It does not seek or start capture.
+   It selects New scene cache, captures historical lighting but initially
+   uses neutral model appearance, and enables the experimental queued modern
+   billboard overlay for the automatic benchmark. The Scene Cache menu
+   has separate Legacy diagnostic and New renderable modes; switching
+   requires stopped operations and explicitly cleared retained history.
 3. Run mirv_cache record 1, resume the demo, record the interval once.
    Stop with mirv_cache record 0 and pause/freeze. Do not seek the live demo
    during the retained take test.
@@ -27,7 +32,9 @@ replacement. BUILD_IDENTITY.txt identifies the commit and SHA256 hashes.
 5. Run mirv_cache perf bench once. Close console and leave camera/transport
    unchanged. The automatic suite compares full immediate, models-only
    immediate, models-only queued, optional queued decal visibility and a
-   queued legacy anchored-page overlay comparison.
+   queued legacy anchored-page overlay comparison, followed by an
+   independent queued modern billboard overlay phase (10 queued phases
+   when both decals and legacy are enabled).
    It saves partial results and restores the original benchmark queue cvar
    and scene settings. Use mirv_cache perf bench report for progress/path
    or mirv_cache perf bench cancel to abort.
@@ -47,8 +54,11 @@ supports verified precached proxy-free spark/muzzle materials and unambiguous
 named subtextures on those exact live material pages. Live effects remain
 (duplicates are possible). It needs one immediate legacy replay to install
 its private matrix observer before the queued comparison. Surviving fading
-decal opacity, modern particles, named legacy materials on other pages and
-historical shadows still need immediate rendering.
+decal opacity, full modern particle replay, named legacy materials on other
+pages and historical shadows still need immediate rendering. The queued
+modern experiment supports only a narrow ordinary billboard subset;
+material/sprite-sheet exclusions can still yield zero submissions. Live
+effects are not suppressed in queued mode.
 Model/displacement decals, pose-accurate atlas silhouettes, baked lighting
 and world lighting remain incomplete. Unsupported effects may stay live.
 
@@ -61,3 +71,10 @@ crashes, revert to the backed-up DLL and matching resources.
 Studio model decals are experimental in the same historical decal toggle. Capture uses the existing model-lighting audit (enabled by setup). Check the report's inventory/geometry/directly skinnable counts and requested/submitted native material batches. Include a model with attached marks and scrub across creation/removal; move the camera. Single-bone rigid and directly mapped animated base-pose geometry are supported only in immediate mode; flex morph history, unsupported generated vertices, missing materials, LOD mismatch and queued model decal replay are not implemented. No submission count certifies visual coverage.
 
 Optional shadow-atlas diagnostic: `mirv_cache surfaces atlasCapture 1` before a fresh short capture interval (default off; synchronous GPU readback may be slow). Report shows exact-frame image status and independent 16 MiB retained payload. Atlas texture replay is not implemented yet; projected blobs remain the expected visual fallback. Do not judge atlas fidelity from capture counters alone.
+
+If cached models appear black, use New scene cache > Preview > Appearance >
+Neutral (recommended), or run mirv_cache visuals modulation 0 and
+mirv_cache visuals lighting 0. These do not require a new capture. Compare
+immediate and queued context separately, and retain the full validation
+report, not just the FPS phase lines. If neutral models are also black,
+report that explicitly; actual appearance restoration needs runtime validation.

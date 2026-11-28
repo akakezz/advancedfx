@@ -663,3 +663,18 @@ Report the first mesh failure stage, budget exclusions and collections
 skipped after failure, distinctly from material/shape/geometry failures.
 No expanded eligibility, native lifetime or isolation changes. Build and
 actual rendering validation remain pending.
+
+### Phase 32A — runtime feedback: black models, two-mode UI, queued test activation
+
+User reported black cached models and crowded overlay. Screenshot explicitly
+showed modern queued overlay OFF, and benchmark had nine queued phases
+rather than ten. Do not conclude the queued renderer passed or failed from
+that run. Replace the old full-renderable checkbox with a mode selector.
+Legacy retains category filters and diagnostic drawing; New uses separate
+model appearance, particle, surface, performance and collapsed advanced
+capture/debug sections. No implicit cache deletion or global cvar changes.
+Validation setup now enables modern queued comparison explicitly, keeps
+historical lighting capture but uses neutral replay by default. Exact old
+studio signature bytes and all 37 queued billboard instruction anchors
+matched the supplied binaries. Black-model cause not yet proven; neutral
+replay needs a runtime comparison. Portable and Windows checks pending.
