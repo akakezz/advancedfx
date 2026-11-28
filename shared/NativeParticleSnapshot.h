@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <type_traits>
+#include <functional>
 #include <string>
 #include <vector>
 #include "ParticleHistoryCodec.h"
@@ -57,6 +58,14 @@ enum RenderFamily : std::uint32_t {
     RenderSheetUnknown=512,RenderPostUnknown=1024
 };
 constexpr std::uint32_t RenderFamilyMask=2047;
+// Owned render contract for the independently submitted ordinary CPU sprite.
+// No requirement for a live effect, a leaf definition, or a factory initializer.
+struct RecordedSprite {
+    std::string Material;
+    std::uint64_t Format=0;
+    bool Ordinary=false;
+    bool Ready()const{return Ordinary&&!Material.empty()&&Format!=0;}
+};
 struct Collection {
     int Parent=-1; // frame-local collection index, never a live pointer
     std::uint32_t Active=0, PointStart=0, PointCount=0, Mask=0;
@@ -64,6 +73,7 @@ struct Collection {
     bool HasTime=false;
     std::uint32_t RenderFamilies=RenderUnknown|RenderSheetUnknown|RenderPostUnknown;
     std::array<char,128> Name{};
+    RecordedSprite Sprite;
     std::array<AttributeBlock,Layout::AttributeCount> Attributes{};
 };
 struct Frame {
@@ -76,8 +86,9 @@ struct Frame {
     std::size_t AppearanceRejected=0, NamedCollections=0, SharedConstantWords=0;
     std::vector<Collection> Collections;
     std::vector<std::uint32_t> Words;
-    std::size_t Bytes() const {return sizeof(Frame)+Points.capacity()*sizeof(Point)+Status.capacity()+
-        Collections.capacity()*sizeof(Collection)+Words.capacity()*sizeof(std::uint32_t);}
+    std::size_t Bytes() const {std::size_t bytes=sizeof(Frame)+Points.capacity()*sizeof(Point)+Status.capacity()+
+        Collections.capacity()*sizeof(Collection)+Words.capacity()*sizeof(std::uint32_t);
+        for(const auto &c:Collections)bytes+=c.Sprite.Material.capacity();return bytes;}
 };
 // Bit-preserving access to packed historical attributes, not engine memory.
 // Constant data contains one four-wide block; the lane index still matters.
@@ -99,7 +110,8 @@ inline bool Float(const Frame &f,const Collection &c,unsigned a,unsigned particl
 // Reader signature: bool(address, destination, size). Caller must establish a
 // quiescent engine-thread capture boundary and verify module identity.
 template<class Reader>
-Frame Capture(Address module,int tick,Reader read,bool appearance=false) {
+Frame Capture(Address module,int tick,Reader read,bool appearance=false,
+    const std::function<bool(Address,std::string&,std::uint64_t&)> &materialIdentity={}) {
     using namespace Layout;
     Frame f; f.Tick=tick; f.Appearance=appearance;
     auto get=[&](Address a,auto &v){return a>=0x10000 && read(a,&v,sizeof(v));};
@@ -114,6 +126,7 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false) {
     // width and all lane bits; varying blocks are kept independent.
     std::map<std::array<std::uint32_t,13>,std::uint32_t> constants;
     std::map<Address,std::uint32_t> rendererFamilies; // callback-local definition lookup only
+    std::map<Address,RecordedSprite> materialIdentities;
     auto bad=[&](){++f.Rejected;f.Complete=false;};
     auto appearanceBad=[&](){++f.AppearanceRejected;f.AppearanceComplete=false;};
     auto copyAppearance=[&](Address c,Collection &item,Address capturedXyz,Address capturedStride,bool havePosition) {
@@ -164,6 +177,30 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false) {
         item.RenderFamilies&=~(RenderSheetUnknown|RenderPostUnknown);
         if(!get(c+0x10,sheet))item.RenderFamilies|=RenderSheetUnknown;else if(sheet)item.RenderFamilies|=RenderSheet;
         if(!get(c+0x2788,post))item.RenderFamilies|=RenderPostUnknown;else if(post)item.RenderFamilies|=RenderPost;
+        // Capture the exact simple CPU branch's inputs while the effect exists.
+        // Children are captured independently; no recursive factory invocation.
+        if(materialIdentity&&item.RenderFamilies==RenderSprite&&def>=0x10000&&def<=UINT64_MAX-0x3fa){
+            int count=0,orientation=-1;Address array=0,op=0,vt=0,fn=0,offsets=0,offset=0,scratch=0,scratchSize=0,material=0;
+            unsigned char aux=1,flags=0;float z=1;
+            const bool ordinary=get(def+0x278,count)&&count==1&&get(def+0x268,array)&&get(array,op)&&
+                get(op,vt)&&vt==module+0xe0a2b8&&get(vt+0x48,fn)&&fn==module+0x8f5a00&&
+                get(op+0x74,orientation)&&orientation==0&&get(def+0x218,scratchSize)&&scratchSize<=0x100000&&
+                get(def+0x348,offsets)&&get(offsets,offset)&&offset<=scratchSize&&scratchSize-offset>=0x15&&
+                get(c+0x2278,scratch)&&scratch>=0x10000&&scratch<=UINT64_MAX-offset-0x15&&
+                get(scratch+offset+0x14,aux)&&!aux&&get(scratch+offset+0x10,z)&&z==0&&
+                get(def+0x3fa,flags)&&(flags&1)&&get(def+0x148,material)&&material>=0x10000;
+            if(ordinary){
+                auto found=materialIdentities.find(material);
+                if(found==materialIdentities.end()){
+                    RecordedSprite identity;
+                    identity.Ordinary=materialIdentity(material,identity.Material,identity.Format)&&
+                        !identity.Material.empty()&&identity.Material.size()<=259&&identity.Format;
+                    if(!identity.Ordinary)identity={};
+                    found=materialIdentities.emplace(material,std::move(identity)).first;
+                }
+                item.Sprite=found->second;
+            }
+        }
         std::array<Address,AttributeCount> pointers{},strides{};
         // One bounded read of the two verified attribute tables, with the
         // original narrow fallback for inaccessible intervening bytes.
@@ -619,6 +656,8 @@ inline Bytes Pack(const Frame &f) {
     for(const auto &c:f.Collections) {
         w.U(static_cast<std::uint32_t>(c.Parent+1));w.U(c.Active);w.U(c.PointStart);w.U(c.PointCount);w.U(c.Mask);
         w.F(c.Time);w.U(c.HasTime?1:0);w.U(c.RenderFamilies);
+        w.U(c.Sprite.Ordinary?1:0);w.U(static_cast<std::uint32_t>(c.Sprite.Format));w.U(static_cast<std::uint32_t>(c.Sprite.Format>>32));
+        w.Text(c.Sprite.Material.data(),c.Sprite.Material.size());
         const auto end=std::find(c.Name.begin(),c.Name.end(),'\0');
         w.Text(c.Name.data(),std::size_t(end-c.Name.begin()));
         for(unsigned a=0;a<Layout::AttributeCount;++a) if(c.Mask&(1u<<a)) {
@@ -648,6 +687,10 @@ inline bool Unpack(const Bytes &bytes,int tick,Frame &out) {
         c.Parent=static_cast<int>(parent)-1;c.Active=r.U();c.PointStart=r.U();c.PointCount=r.U();c.Mask=r.U();
         c.Time=r.F();c.HasTime=r.U()!=0;c.RenderFamilies=r.U();
         if(c.RenderFamilies&~RenderFamilyMask)return false;
+        const auto ordinary=r.U(),formatLo=r.U(),formatHi=r.U();
+        c.Sprite.Ordinary=ordinary==1;c.Sprite.Format=std::uint64_t(formatLo)|(std::uint64_t(formatHi)<<32);
+        if(ordinary>1||!r.Text(c.Sprite.Material,259)||
+           (c.Sprite.Ordinary?(!c.Sprite.Ready()||c.RenderFamilies!=RenderSprite):(!c.Sprite.Material.empty()||c.Sprite.Format)))return false;
         std::string name;
         if(!r.Text(name,c.Name.size()-1)||c.Active>Layout::MaxPerCollection||c.PointStart>points||c.PointCount>points-c.PointStart||
            c.Mask>>Layout::AttributeCount)return false;

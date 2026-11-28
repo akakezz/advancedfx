@@ -94,6 +94,22 @@ int main(){
     Frame familyRoundTrip;check(HistoryStorage::Unpack(HistoryStorage::Pack(app),20,familyRoundTrip)&&familyRoundTrip.Collections[1].RenderFamilies==app.Collections[1].RenderFamilies,"renderer census round trip");
     put(def+0x278,257);auto unknownRenderer=Capture(base,20,read,true);put(def+0x278,2);
     check(unknownRenderer.AppearanceComplete&&(unknownRenderer.Collections[0].RenderFamilies&RenderUnknown),"unrecognized renderer metadata does not invalidate existing appearance");
+    // A parent with children can own its own independent ordinary sprite.
+    // Capture-time material lookup is not required at replay.
+    constexpr Address contractOffsets=0x59000000,contractScratch=0x5a000000,contractMaterial=0x5b000000;
+    put(def+0x278,1);put(renderOp+0x74,0);put(def+0x218,Address(32));
+    put(def+0x348,contractOffsets);put(contractOffsets,Address(0));put(coll+0x2278,contractScratch);
+    put(contractScratch+0x14,static_cast<unsigned char>(0));put(contractScratch+0x10,0.f);
+    put(def+0x3fa,static_cast<unsigned char>(1));put(def+0x148,contractMaterial);
+    unsigned materialReads=0;
+    auto recorded=Capture(base,20,read,true,[&](Address m,std::string &n,std::uint64_t &fmt){
+        ++materialReads;if(m!=contractMaterial)return false;n="particle/test";fmt=0x40205;return true;});
+    check(materialReads==1&&recorded.Collections[0].Sprite.Ready()&&!recorded.Collections[1].Sprite.Ready(),
+        "capture material name and format without requiring leaf or later witness");
+    Frame decodedContract;check(HistoryStorage::Unpack(HistoryStorage::Pack(recorded),20,decodedContract)&&
+        decodedContract.Collections[0].Sprite.Material=="particle/test"&&decodedContract.Collections[0].Sprite.Format==0x40205,
+        "owned render contract history round trip");
+    put(def+0x278,2);
     check(app.Collections[0].Parent==-1&&app.Collections[1].Parent==0&&app.Collections[1].PointStart==5,"frame-local hierarchy");
     check(std::string(app.Collections[0].Name.data())=="test_effect"&&app.Collections[0].HasTime&&app.Collections[0].Time==2.5f,"owned definition name and clock");
     float v=0;std::uint32_t bits=0;

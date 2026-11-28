@@ -744,3 +744,22 @@ from owned historical inputs and native renderer code; raw captured screen-
 facing vertices alone cannot support free camera movement. Prove queue
 ownership and cleanup on a bounded native renderer before extending coverage.
 No claim of queued particle visual success until real in-game tests.
+
+### Capture-owned modern sprite material contract
+
+The user confirmed legacy Engineer dissolve particles work under queued preview.
+Preserve that separate native simple-emitter path. Modern ordinary CPU sprite
+contract is captured from the exact renderer, orientation, collection scratch,
+sheet/post flags and material at the historical tick. Parent collections may
+own their own independent sprite, so no leaf or factory-initializer requirement.
+History owns name and format, not native pointers. Replay walks the existing
+material dictionary (system+0x350 nodes, +0x358 capacity, +0x360 root,
++0x362 count; 24-byte entries, left/right/parent +0/+2/+4, material +8),
+checks bounds, parent links, count, stable header, exact material vtable/name
+getter and format. It does not create/load materials or look for active future
+emitters. Same recorded/current vertex format, proxy-free precached material,
+existing queued mesh guards and native material pinning remain mandatory.
+This is still the independent ordinary sprite geometry renderer, not general
+native renderer replay. Sheet/trail/rope/alternate shader support and native
+producer-side renderer lifetime remain open. Report actual historical formats
+before extending the packing contract. No model or legacy replay changes.

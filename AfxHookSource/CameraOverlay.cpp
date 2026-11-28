@@ -2579,6 +2579,11 @@ static std::string SceneValidationReport(){
         const std::pair<std::uint32_t,const char *> kinds[]={{RenderSprite,"sprite"},{RenderTrail,"trail"},{RenderRope,"rope"},
             {RenderVelocity,"velocity"},{RenderOther,"other"},{RenderNoOperators,"no renderer"},{RenderUnknown,"unknown"},
             {RenderSheet,"sheet"},{RenderPost,"post"},{RenderSheetUnknown,"sheet unknown"},{RenderPostUnknown,"post unknown"}};
+        std::size_t contracts=0,contractParticles=0;std::map<std::uint64_t,std::size_t> formats;
+        for(const auto &c:p->Collections)if(c.Active&&c.Sprite.Ready()){++contracts;contractParticles+=c.Active;formats[c.Sprite.Format]+=c.Active;}
+        out<<"Historical ordinary sprite contracts: "<<contracts<<" collections / "<<contractParticles<<" particles; vertex formats (particles):";
+        for(const auto &entry:formats)out<<" 0x"<<std::hex<<entry.first<<std::dec<<"="<<entry.second;
+        out<<"\n";
         out<<"Historical registered render families (active collections/particles; nonexclusive, not draw coverage):";
         for(const auto &kind:kinds){
             std::size_t collections=0,particles=0;

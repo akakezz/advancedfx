@@ -95,6 +95,9 @@ extern CommandSystem g_CommandSystem;
 extern WrpVEngineClient * g_VEngineClient;
 
 HMODULE g_H_EngineDll = 0;
+#ifdef _WIN64
+namespace {bool SceneParticleMaterialIdentity(std::uint64_t material,std::string &name,std::uint64_t &format);}
+#endif
 
 advancedfx::NativeParticles::Frame Mirv_Tf2_CaptureNativeParticles(int tick, bool appearance)
 {
@@ -144,7 +147,8 @@ advancedfx::NativeParticles::Frame Mirv_Tf2_CaptureNativeParticles(int tick, boo
         f.Status+="; appearance layout guard failed";
         return f;
     }
-    return Capture(base,tick,read,appearance);
+    // Renderer metadata is supplementary; failure never discards particle attributes.
+    return Capture(base,tick,read,appearance,SceneParticleMaterialIdentity);
 #else
     return failure;
 #endif
@@ -408,6 +412,68 @@ bool Mirv_Tf2_SceneDrawVisibility(const char *name,float &value,bool write)
 #include "Tf2SceneSurfaces.inl"
 #include "../shared/NativeParticleBillboard.h"
 #include "../shared/NativeParticleMesh.h"
+
+// The material dictionary stores ordinary 24-byte RB-tree nodes. Use the
+// verified name and format of an already loaded material, never a factory
+// or FindMaterial call that may load assets. All native addresses are local.
+#ifdef _WIN64
+namespace {
+bool SceneParticleMaterialIdentity(std::uint64_t material,std::string &name,std::uint64_t &format){
+    SurfaceAddress ms=0,vt=0,real=material,fn=0;
+    if(!SurfaceExactModule("materialsystem.dll",0x6ac56a08,0x141000,ms)||!SurfaceGet(material,vt))return false;
+    if(vt==ms+0xb4ba0){
+        if(!SurfaceGet(vt,fn)||fn!=ms+0xad70||!SurfaceGet(material+8,real)||!SurfaceGet(real,vt))return false;
+    }
+    if(vt!=ms+0xb4ec0||!SurfaceGet(vt,fn)||fn!=ms+0x6fe0||
+       !SurfaceMatch(ms,0x6fe0,{0x48,0x83,0xc1,0x20,0xe9,0x87,0xfa,0x06,0})||
+       !SurfaceGet(vt+0xa0,fn)||fn!=ms+0x78f0||
+       !SurfaceMatch(ms,0x78f0,{0x48,0x8b,0x41,0x68,0xc3})||
+       !SurfaceGet(real+0x68,format)||!format)return false;
+    return SurfaceMaterialName(real,name)&&!name.empty()&&name.size()<=259;
+}
+bool SceneParticleLoadedMaterials(SurfaceAddress ms,SurfaceAddress system,const std::set<std::string> &wanted,
+    std::map<std::string,SurfaceAddress> &out){
+    out.clear();if(wanted.empty())return true;
+    if(!SurfaceMatch(ms,0x15e60,{0x0f,0xb7,0x81,0x60,0x03,0,0})||
+       !SurfaceMatch(ms,0x15e7d,{0x49,0x8b,0x91,0x50,0x03,0,0})||
+       !SurfaceMatch(ms,0x169d0,{0x0f,0xb7,0xc2,0x48,0x8d,0x14,0x40,0x48,0x8b,0x81,0x50,0x03,0,0,0x48,0x8b,0x44,0xd0,0x08,0xc3})||
+       !SurfaceMatch(ms,0x16b50,{0x0f,0xb7,0x81,0x62,0x03,0,0,0xc3}))return false;
+    SurfaceAddress nodes=0;int capacity=0;std::uint16_t root=0xffff,count=0;
+    if(!SurfaceGet(system+0x350,nodes)||!SurfaceGet(system+0x358,capacity)||!SurfaceGet(system+0x360,root)||
+       !SurfaceGet(system+0x362,count)||capacity<0||capacity>65536||count>capacity||
+       (count&&(!nodes||nodes>UINT64_MAX-24*std::uint64_t(capacity))))return false;
+    constexpr std::uint16_t invalid=0xffff;
+    std::vector<std::pair<std::uint16_t,std::uint16_t>> pending;
+    if(root!=invalid)pending.emplace_back(root,invalid);
+    std::set<std::uint16_t> visited;
+    std::set<std::string> ambiguous;
+    while(!pending.empty()){
+        const auto item=pending.back();pending.pop_back();
+        const auto i=item.first;if(i>=capacity||!visited.insert(i).second||visited.size()>count)return false;
+        std::array<unsigned char,24> node{};
+        if(!SurfaceRead(nodes+24*std::uint64_t(i),node.data(),node.size()))return false;
+        std::uint16_t left=invalid,right=invalid,parent=invalid;
+        SurfaceAddress material=0;
+        std::memcpy(&left,node.data(),2);std::memcpy(&right,node.data()+2,2);std::memcpy(&parent,node.data()+4,2);
+        std::memcpy(&material,node.data()+8,8);
+        if(parent!=item.second||left==i||right==i)return false;
+        if(left!=invalid)pending.emplace_back(left,i);
+        if(right!=invalid)pending.emplace_back(right,i);
+        std::string name;std::uint64_t format=0;
+        if(SceneParticleMaterialIdentity(material,name,format)&&wanted.count(name)){
+            auto added=out.emplace(name,material);
+            if(!added.second&&added.first->second!=material)ambiguous.insert(name);
+        }
+    }
+    SurfaceAddress afterNodes=0;int afterCapacity=0;std::uint16_t afterRoot=invalid,afterCount=0;
+    if(visited.size()!=count||!SurfaceGet(system+0x350,afterNodes)||afterNodes!=nodes||
+       !SurfaceGet(system+0x358,afterCapacity)||afterCapacity!=capacity||!SurfaceGet(system+0x360,afterRoot)||afterRoot!=root||
+       !SurfaceGet(system+0x362,afterCount)||afterCount!=count)return false;
+    for(const auto &name:ambiguous)out.erase(name);
+    return true;
+}
+}
+#endif
 
 #ifdef _WIN64
 namespace {
@@ -1337,16 +1403,16 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
        !guardedMatch(ms,0xab69,{0x48,0xff,0x20}))
         return guardFail("Queued billboard module/material lifetime ABI guard failed.");
     const auto start=std::chrono::steady_clock::now();
-    bool complete=false;std::map<std::string,Address> witnesses;
     std::set<std::string> wanted;
-    for(const auto &c:frame.Collections)if(c.Active){
-        const auto end=std::find(c.Name.begin(),c.Name.end(),'\0');
-        if(end!=c.Name.begin()&&end!=c.Name.end())wanted.emplace(c.Name.begin(),end);
+    std::size_t recordedCandidates=0,recordedParticles=0;
+    for(const auto &c:frame.Collections)if(c.Active&&c.Sprite.Ready()){
+        wanted.insert(c.Sprite.Material);++recordedCandidates;recordedParticles+=c.Active;
     }
-    if(wanted.empty())return fail("No named active historical billboard candidates.");
-    AuditRegisteredSpriteFactories(client,SurfaceRead,complete,&witnesses,&wanted);
-    if(!complete)return fail("Queued billboard registered witness unavailable.");
-    if(witnesses.empty())return fail("No current ordinary no-sheet sprite material witnesses; live effects retained.");
+    if(wanted.empty())return fail("No historical ordinary CPU sprite render contracts; live effects retained.");
+    std::map<std::string,Address> loadedMaterials;
+    if(!SceneParticleLoadedMaterials(ms,materials,wanted,loadedMaterials))
+        return fail("Queued historical material dictionary unavailable.");
+    if(loadedMaterials.empty())return fail("No captured sprite materials are currently loaded; live effects retained.");
     result.GateMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
 
     using NoArg=void(*)(void*);using Getter=void*(*)(void*);
@@ -1438,7 +1504,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             // The native ordinary CPU branch tests shader flags2 bit 16.
             // Also exclude materials with orientation parameters entirely;
             // this experiment never invokes a shared material-variable setter.
-            if(!Billboard::PackedStride(format))return false;
+            if(!Billboard::PackedStride(format)){materialReason="unsupported recorded vertex format";return false;}
             materialReason="shader flags / variable layout";
             Address vars=0,flagVar=0;unsigned char count=0;std::uint32_t flags2=0;
             if(!SurfaceGet(real+0x2a,count)||count<3||!SurfaceGet(real+0x50,vars)||!vars||
@@ -1531,9 +1597,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         ++result.Attempts;
         if(stopped){++afterFailure;++result.Rejected;continue;}
         if(result.Trees>=128||result.Particles+c.Active>8192){++limited;++result.Rejected;continue;}
-        const auto end=std::find(c.Name.begin(),c.Name.end(),'\0');
-        const auto found=end==c.Name.end()?witnesses.end():witnesses.find(std::string(c.Name.begin(),end));
-        if(found==witnesses.end()){++unsupported;++result.Rejected;continue;}
+        if(!c.Sprite.Ready()){++unsupported;++result.Rejected;continue;}
+        const auto found=loadedMaterials.find(c.Sprite.Material);
+        if(found==loadedMaterials.end()){++materialReasons["captured material not loaded"];++materialRejected;++result.Rejected;continue;}
         const auto ptr=found->second;
         auto mat=validated.find(ptr);
         if(mat==validated.end()&&!rejectedMaterials.count(ptr)){
@@ -1543,6 +1609,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         }
         if(mat==validated.end()){++materialReasons[rejectedMaterials.at(ptr)];++materialRejected;++result.Rejected;continue;}
         const auto &material=mat->second;
+        if(material.Format!=c.Sprite.Format){++materialReasons["captured/live vertex format differs"];++materialRejected;++result.Rejected;continue;}
         const auto geometryStart=std::chrono::steady_clock::now();
         const auto geometry=geometryCache.Get(sample,i,camera,material.Format);
         result.PlanMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-geometryStart).count();
@@ -1632,7 +1699,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         std::to_string(culled)+" invisible, excluded collections (shape/material/geometry/mesh) "+
         std::to_string(unsupported)+"/"+std::to_string(materialRejected)+"/"+std::to_string(geometryRejected)+"/"+
         std::to_string(meshRejected)+". Live effects retained; native queue submission is not pixel validation.";
-    result.Status+=" Budget-excluded "+std::to_string(limited)+", skipped after mesh failure "+std::to_string(afterFailure)+".";
+    result.Status+=" Recorded contracts "+std::to_string(recordedCandidates)+" collections / "+std::to_string(recordedParticles)+" particles; loaded materials "+std::to_string(loadedMaterials.size())+"/"+std::to_string(wanted.size())+". No live emitter witness. Budget-excluded "+std::to_string(limited)+", skipped after mesh failure "+std::to_string(afterFailure)+".";
     if(firstMeshFailure)result.Status+=" First mesh failure: "+std::string(firstMeshFailure)+".";
     result.Status+=" Owned geometry cache: decode hits "+std::to_string(decodeHits)+
         ", packed mesh hits "+std::to_string(meshHits)+", cached collections "+std::to_string(geometryCache.Count())+
