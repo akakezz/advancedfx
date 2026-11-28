@@ -50,6 +50,14 @@ int main(){
     char text[128]="test_effect";
     put(def+DefinitionName,name);put(name,text);
     put(coll+Definition,def);put(child+Definition,def);put(coll+Clock,2.5f);put(child+Clock,1.5f);
+    // Definition metadata is captured independently of future live witnesses.
+    constexpr Address renderArray=0x55000000,renderOp=0x56000000,trailOp=0x57000000;
+    put(def+0x268,renderArray);put(def+0x278,2);
+    put(renderArray,renderOp);put(renderArray+8,trailOp);
+    put(renderOp,base+0xe0a2b8);put(base+0xe0a2b8+0x48,base+0x8f5a00);
+    put(trailOp,base+0xe0a408);put(base+0xe0a408+0x48,base+0x8f67f0);
+    put(coll+0x10,Address(0));put(coll+0x2788,Address(0));
+    put(child+0x10,Address(0x58000000));put(child+0x2788,Address(0));
     std::array<Address,AttributeCount> pointers{},strides{};
     pointers[Position]=xyz;strides[Position]=12;
     pointers[Radius]=radius;strides[Radius]=4;
@@ -82,6 +90,10 @@ int main(){
     auto narrowApp=Capture(base,20,narrowCapture,true);
     check(HistoryStorage::Pack(app)==HistoryStorage::Pack(narrowApp),"capture table fallback preserves packed snapshot");
     check(app.Complete&&app.AppearanceComplete&&app.Collections.size()==2&&app.NamedCollections==2,"full appearance metadata");
+    check(app.Collections[0].RenderFamilies==(RenderSprite|RenderTrail)&&app.Collections[1].RenderFamilies==(RenderSprite|RenderTrail|RenderSheet),"capture-time registered renderer families and collection sheet state");
+    Frame familyRoundTrip;check(HistoryStorage::Unpack(HistoryStorage::Pack(app),20,familyRoundTrip)&&familyRoundTrip.Collections[1].RenderFamilies==app.Collections[1].RenderFamilies,"renderer census round trip");
+    put(def+0x278,257);auto unknownRenderer=Capture(base,20,read,true);put(def+0x278,2);
+    check(unknownRenderer.AppearanceComplete&&(unknownRenderer.Collections[0].RenderFamilies&RenderUnknown),"unrecognized renderer metadata does not invalidate existing appearance");
     check(app.Collections[0].Parent==-1&&app.Collections[1].Parent==0&&app.Collections[1].PointStart==5,"frame-local hierarchy");
     check(std::string(app.Collections[0].Name.data())=="test_effect"&&app.Collections[0].HasTime&&app.Collections[0].Time==2.5f,"owned definition name and clock");
     float v=0;std::uint32_t bits=0;

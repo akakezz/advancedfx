@@ -49,11 +49,20 @@ struct AttributeBlock {
     std::uint32_t Start=0, Count=0;
     std::uint8_t Stride=0; // 0: constant lanes, 4: scalar, 12: vec3
 };
+// Capture-time definition census: owned flags only, never native pointers.
+// These describe registered renderer families, NOT actual pixel visibility.
+enum RenderFamily : std::uint32_t {
+    RenderSprite=1,RenderTrail=2,RenderRope=4,RenderVelocity=8,RenderOther=16,
+    RenderNoOperators=32,RenderUnknown=64,RenderSheet=128,RenderPost=256,
+    RenderSheetUnknown=512,RenderPostUnknown=1024
+};
+constexpr std::uint32_t RenderFamilyMask=2047;
 struct Collection {
     int Parent=-1; // frame-local collection index, never a live pointer
     std::uint32_t Active=0, PointStart=0, PointCount=0, Mask=0;
     float Time=0;
     bool HasTime=false;
+    std::uint32_t RenderFamilies=RenderUnknown|RenderSheetUnknown|RenderPostUnknown;
     std::array<char,128> Name{};
     std::array<AttributeBlock,Layout::AttributeCount> Attributes{};
 };
@@ -104,6 +113,7 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false) {
     // Intern identical constant SIMD blocks within a snapshot. Keys include
     // width and all lane bits; varying blocks are kept independent.
     std::map<std::array<std::uint32_t,13>,std::uint32_t> constants;
+    std::map<Address,std::uint32_t> rendererFamilies; // callback-local definition lookup only
     auto bad=[&](){++f.Rejected;f.Complete=false;};
     auto appearanceBad=[&](){++f.AppearanceRejected;f.AppearanceComplete=false;};
     auto copyAppearance=[&](Address c,Collection &item,Address capturedXyz,Address capturedStride,bool havePosition) {
@@ -127,6 +137,33 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false) {
         if(get(c+Clock,item.Time)&&std::isfinite(item.Time)) item.HasTime=true;
         else appearanceBad();
         if(!item.Active) return; // empty nodes still preserve hierarchy/name/clock
+        // The exact client Render at 0x8e4840 dispatches definition +0x268
+        // array / +0x278 count through each operator's virtual +0x48.
+        // Inventory at capture time instead of guessing from future live effects.
+        if(def>=0x10000){
+            auto known=rendererFamilies.find(def);
+            if(known==rendererFamilies.end()){
+                std::uint32_t families=0;int count=-1;Address array=0;
+                if(!get(def+0x278,count)||count<0||count>256)families=RenderUnknown;
+                else if(!count)families=RenderNoOperators;
+                else if(!get(def+0x268,array)||array<0x10000||array>UINT64_MAX-8*std::uint64_t(count))families=RenderUnknown;
+                else for(int i=0;i<count;++i){
+                    Address op=0,vt=0,fn=0;
+                    if(!get(array+8*std::uint64_t(i),op)||!get(op,vt)||vt<0x10000||vt>UINT64_MAX-0x48||!get(vt+0x48,fn)||!fn){families|=RenderUnknown;continue;}
+                    if(vt==module+0xe0a2b8&&fn==module+0x8f5a00)families|=RenderSprite;
+                    else if(vt==module+0xe0a408&&fn==module+0x8f67f0)families|=RenderTrail;
+                    else if(vt==module+0xe0a558&&fn==module+0x8f7370)families|=RenderRope;
+                    else if(vt==module+0xe0a6a8&&fn==module+0x8f98b0)families|=RenderVelocity;
+                    else families|=RenderOther;
+                }
+                known=rendererFamilies.emplace(def,families).first;
+            }
+            item.RenderFamilies=known->second;
+        }
+        Address sheet=0,post=0;
+        item.RenderFamilies&=~(RenderSheetUnknown|RenderPostUnknown);
+        if(!get(c+0x10,sheet))item.RenderFamilies|=RenderSheetUnknown;else if(sheet)item.RenderFamilies|=RenderSheet;
+        if(!get(c+0x2788,post))item.RenderFamilies|=RenderPostUnknown;else if(post)item.RenderFamilies|=RenderPost;
         std::array<Address,AttributeCount> pointers{},strides{};
         // One bounded read of the two verified attribute tables, with the
         // original narrow fallback for inaccessible intervening bytes.
@@ -581,7 +618,7 @@ inline Bytes Pack(const Frame &f) {
     w.U(static_cast<std::uint32_t>(f.Collections.size()));
     for(const auto &c:f.Collections) {
         w.U(static_cast<std::uint32_t>(c.Parent+1));w.U(c.Active);w.U(c.PointStart);w.U(c.PointCount);w.U(c.Mask);
-        w.F(c.Time);w.U(c.HasTime?1:0);
+        w.F(c.Time);w.U(c.HasTime?1:0);w.U(c.RenderFamilies);
         const auto end=std::find(c.Name.begin(),c.Name.end(),'\0');
         w.Text(c.Name.data(),std::size_t(end-c.Name.begin()));
         for(unsigned a=0;a<Layout::AttributeCount;++a) if(c.Mask&(1u<<a)) {
@@ -609,7 +646,9 @@ inline bool Unpack(const Bytes &bytes,int tick,Frame &out) {
         auto &c=f.Collections[i];const auto parent=r.U();
         if(parent>i)return false;
         c.Parent=static_cast<int>(parent)-1;c.Active=r.U();c.PointStart=r.U();c.PointCount=r.U();c.Mask=r.U();
-        c.Time=r.F();c.HasTime=r.U()!=0;std::string name;
+        c.Time=r.F();c.HasTime=r.U()!=0;c.RenderFamilies=r.U();
+        if(c.RenderFamilies&~RenderFamilyMask)return false;
+        std::string name;
         if(!r.Text(name,c.Name.size()-1)||c.Active>Layout::MaxPerCollection||c.PointStart>points||c.PointCount>points-c.PointStart||
            c.Mask>>Layout::AttributeCount)return false;
         std::copy(name.begin(),name.end(),c.Name.begin());

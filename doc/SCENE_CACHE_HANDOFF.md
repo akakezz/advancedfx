@@ -710,3 +710,37 @@ global pointer or vtable failure with the expected/observed module-relative
 identity, keeping every previous guard. No expanded particle support.
 Portable mock protection tests cover startup success, preflight rejection,
 write failure and rollback; actual Windows/game validation still required.
+
+
+### Queued particle redesign checkpoint (after 18b68ce)
+
+User-confirmed neutral model state recovery at e38588f; captured appearance
+works with both modulation and lighting enabled at 18b68ce. Keep explicit
+studio isolation untouched. Normal appearance menu now offers neutral and
+captured appearance; independent console flags remain diagnostic controls.
+
+Runtime report: DX9 relocated shader table passes factory/slot checks, but
+0/3422 historical particles submitted; 133 active collections excluded by
+current witness/shape and six by vertex format. Current CPU billboard overlay
+is deliberately narrow and reconstructs approximate geometry from historical
+attributes plus a *future* live effect witness. Do not expand the vertex
+format allowlist or bypass detached collection lifetime guards as a supposed
+full particle solution. Retain the existing immediate native replay and the
+queued overlay as experiments.
+
+First redesign step: capture owned registered renderer-family flags (exact
+client operator array +0x268, count +0x278, virtual render +0x48; four audited
+sprite/trail/rope/velocity targets) and collection sheet/post presence at
+recording time. Preserve unknowns separately from existing appearance validity.
+Persist through in-memory compressed history; report historical nonexclusive
+collection/particle counts at the sampled tick. This is a definition census,
+not native draw coverage. No pointers in history, no native rendering changes.
+
+Next research target: actual ordinary producer-side render dispatch and the
+render-input contract per renderer family, including sheet animation, control
+points, orientation, material identity, sorting, and which data the native
+queue owns at submission. Prefer rebuilding native camera-dependent geometry
+from owned historical inputs and native renderer code; raw captured screen-
+facing vertices alone cannot support free camera movement. Prove queue
+ownership and cleanup on a bounded native renderer before extending coverage.
+No claim of queued particle visual success until real in-game tests.

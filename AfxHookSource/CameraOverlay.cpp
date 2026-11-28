@@ -2573,9 +2573,20 @@ static std::string SceneValidationReport(){
         out<<"Studio decal inventory (capture only): known models "<<decalKnown<<"/"<<studio<<", affected "<<decalModels<<", batches "<<decalBatches<<", vertices "<<decalVertices<<", indices "<<decalIndices<<", geometry models "<<decalGeometry<<", geometry bytes "<<decalGeometryBytes<<", directly skinnable batches "<<decalSkinBatches<<"\n";
     }else out<<"Published model sample: unavailable\n";
     out<<"Studio decal replay (rigid/direct-skinned immediate only): submitted "<<g_ScenePerf.StudioStages.DecalBatchesSubmitted<<"/"<<g_ScenePerf.StudioStages.DecalBatchesRequested<<" material batches\n";
-    if(auto p=g_SceneNativeParticles.ShareForPreview(tick))
+    if(auto p=g_SceneNativeParticles.ShareForPreview(tick)){
         out<<"Modern sample: "<<p->Tick<<", complete "<<p->Complete<<", appearance complete "<<p->AppearanceComplete<<", collections "<<p->Collections.size()<<", active "<<p->Active<<", rejected "<<p->Rejected<<", appearance rejected "<<p->AppearanceRejected<<"\n";
-    else out<<"Modern sample: unavailable\n";
+        using namespace advancedfx::NativeParticles;
+        const std::pair<std::uint32_t,const char *> kinds[]={{RenderSprite,"sprite"},{RenderTrail,"trail"},{RenderRope,"rope"},
+            {RenderVelocity,"velocity"},{RenderOther,"other"},{RenderNoOperators,"no renderer"},{RenderUnknown,"unknown"},
+            {RenderSheet,"sheet"},{RenderPost,"post"},{RenderSheetUnknown,"sheet unknown"},{RenderPostUnknown,"post unknown"}};
+        out<<"Historical registered render families (active collections/particles; nonexclusive, not draw coverage):";
+        for(const auto &kind:kinds){
+            std::size_t collections=0,particles=0;
+            for(const auto &c:p->Collections)if(c.Active&&(c.RenderFamilies&kind.first)){++collections;particles+=c.Active;}
+            out<<" "<<kind.second<<" "<<collections<<"/"<<particles<<";";
+        }
+        out<<"\n";
+    }else out<<"Modern sample: unavailable\n";
     if(auto p=g_SceneLegacyHistory.ShareForPreview(tick))
         out<<"Legacy sample: "<<p->Tick<<", complete "<<p->Complete<<", particles "<<p->Particles.size()<<", rejected "<<p->Rejected<<", unknown material "<<p->UnknownMaterials<<", other rejected "<<p->OtherRejected<<", manager active "<<p->ObservedActive<<" (known "<<p->ObservedActiveKnown<<"), uncaptured "<<p->UncapturedActive()<<", manager-wide isolation ready "<<p->RecordedIsolationReady()<<"\n";
     else out<<"Legacy sample: unavailable\n";
@@ -7590,15 +7601,19 @@ static void DrawSceneCacheMenu(int playhead)
         if(g_SceneRenderSnapshot){
             ImGui::Separator();
             ImGui::TextUnformatted("Model appearance");
-            int appearance=int(g_SceneReplayModulation)+2*int(g_SceneReplayLighting);
-            const char *appearanceModes[]={"Neutral (recommended)","Captured color / alpha","Captured lighting","Captured lighting and color"};
-            if(ImGui::Combo("Appearance",&appearance,appearanceModes,4)){
-                g_SceneReplayModulation=(appearance&1)!=0;g_SceneReplayLighting=(appearance&2)!=0;++g_SceneDrawEpoch;
+            // Normal use needs one complete captured appearance option.
+            // Preserve independent developer console switches for A/B tests.
+            const char *appearanceLabel=g_SceneReplayModulation&&g_SceneReplayLighting?"Captured appearance":
+                !g_SceneReplayModulation&&!g_SceneReplayLighting?"Neutral appearance":"Custom (console diagnostics)";
+            if(ImGui::BeginCombo("Appearance",appearanceLabel)){
+                if(ImGui::Selectable("Neutral appearance",!g_SceneReplayModulation&&!g_SceneReplayLighting))SceneNeutralModelAppearance();
+                if(ImGui::Selectable("Captured appearance",g_SceneReplayModulation&&g_SceneReplayLighting)){
+                    g_SceneReplayModulation=g_SceneReplayLighting=true;++g_SceneDrawEpoch;
+                }
+                ImGui::EndCombo();
             }
-            if(appearance){
-                DrawOverlayHint("Historical lighting and modulation are experimental. If models turn black, return to Neutral.");
-                if(ImGui::Button("Restore neutral models"))SceneNeutralModelAppearance();
-            }
+            if(g_SceneReplayLighting||g_SceneReplayModulation)
+                DrawOverlayHint("Captured appearance uses recorded lighting, color and opacity when available; uncaptured lighting uses neutral fallback.");
             ImGui::Separator();
             ImGui::TextUnformatted("Particles");
             int particleMode=g_SceneNativeParticleReplay?1:g_SceneNativeParticleMarkers?(g_SceneNativeParticleStyled?2:3):0;
