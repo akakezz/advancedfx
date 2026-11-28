@@ -2599,6 +2599,7 @@ static std::string SceneValidationReport(){
        <<", scoped with native local lights retained "<<appearance.PartialLights
        <<", scoped with native ambient retained "<<appearance.PartialAmbient
        <<", explicit observer fallback "<<appearance.ObserverFallback<<"\n";
+    out<<"Historical lighting submissions: native-state "<<appearance.HistoricalNative<<", observed-state "<<appearance.HistoricalObserved<<"\n";
     auto appearanceRange=[&](const char *label,const advancedfx::SceneCache::StudioAppearanceRange &range){
         out<<label<<": "<<range.Count<<" samples";
         if(range.Count)for(unsigned i=0;i<4;++i)out<<" "<<"RGBA"[i]<<"="<<range.Min[i]<<".."<<range.Max[i];

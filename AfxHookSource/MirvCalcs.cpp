@@ -11005,7 +11005,12 @@ struct SceneStudioScope
 };
 // A failed native read must not veto the original observer-based isolation.
 // Roll back partial refresh results before falling back to the saved observer
-// state; historical lighting requires a fully verified native state on Windows.
+// state; historical lighting may use matching, known setter observations,
+// as in the original historical-lighting implementation.
+static bool SceneStudioLightingRestorable(const SceneStudioState &state,const void *studio){
+    return studio&&(state.Known&12)==12&&state.AmbientOwner==studio&&state.LightOwner==studio&&
+        advancedfx::SceneLighting::AmbientWordCount(state.AmbientSlot)!=0&&state.LightCount>=0&&state.LightCount<=4;
+}
 struct SceneStudioReplayState {
     bool Ready=false,Native=false,ObserverFallback=false,Historical=false;
     static SceneStudioReplayState Select(bool installed,bool slotsVerified,bool nativeComplete,bool nativeRequired){
@@ -11013,7 +11018,7 @@ struct SceneStudioReplayState {
         state.Ready=installed&&slotsVerified;
         state.Native=state.Ready&&nativeComplete;
         state.ObserverFallback=state.Ready&&nativeRequired&&!nativeComplete;
-        state.Historical=state.Ready&&(!nativeRequired||nativeComplete);
+        state.Historical=state.Ready; // actual sample and observer-owner gates below
         return state;
     }
 };
@@ -12000,11 +12005,11 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
     if(!slotsVerified)nativeAppearanceStatus=slotStatus;
 #endif
     const bool studioStateReady=replayState.Ready;
-    // The fallback is deliberately limited to neutral lighting. Preserve the
-    // optional captured-light implementation only when native state is verified.
+    // Opt-in historical lighting restores the original observed-state path.
+    // Neutral isolation is unchanged. Require known ambient/light state from
+    // this exact producer, even when the optional native read is unavailable.
     const auto *lighting=entity.ModelLighting.get();
-    if(!replayState.Historical||(g_SceneStudioState.Known&12)!=12||
-       g_SceneStudioState.AmbientOwner!=studio||g_SceneStudioState.LightOwner!=studio||!lighting||!lighting->Valid())lighting=nullptr;
+    if(!replayState.Historical||!SceneStudioLightingRestorable(g_SceneStudioState,studio)||!lighting||!lighting->Valid())lighting=nullptr;
     if(textured){
         for(unsigned face=0;face<6;++face)for(unsigned channel=0;channel<3;++channel)
             info.AmbientCube[face][channel]=lighting?lighting->Ambient[face*(lighting->AmbientSlot==advancedfx::SceneLighting::AmbientRgbaSlot?4:3)+channel]:.55f;
@@ -12041,6 +12046,7 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
         auto &a=timings->Appearance;
         if(studioScope.Active){
             ++a.Scoped;if(replayState.ObserverFallback)++a.ObserverFallback;
+            if(lighting){if(replayState.Native)++a.HistoricalNative;else ++a.HistoricalObserved;}
             if((g_SceneStudioState.Known&3)==3)
                 a.Prepared.Add(g_SceneStudioState.Color,g_SceneStudioState.Alpha);
         }else ++a.Unscoped;
@@ -12074,7 +12080,7 @@ bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity &entity, std::s
 		status = "Cached model cleanup callback could not be submitted.";
 		return false;
 	}
-	status = textured ? (studioScope.Active ? (lighting?"Drawing native textured cached models (captured model lighting).":replayState.ObserverFallback?"Drawing native textured cached models (explicit isolated neutral lighting; observer fallback).":"Drawing native textured cached models (explicit isolated neutral lighting).") :
+	status = textured ? (studioScope.Active ? (lighting?(replayState.ObserverFallback?"Drawing native textured cached models (captured model lighting; observer fallback).":"Drawing native textured cached models (captured model lighting)."):replayState.ObserverFallback?"Drawing native textured cached models (explicit isolated neutral lighting; observer fallback).":"Drawing native textured cached models (explicit isolated neutral lighting).") :
 	         "Drawing native textured cached models (restorable studio state unavailable).") :
 	         material ? "Drawing category-colored cached models."
 	                  : "Drawing default cached wireframe; category material requires VMaterialSystem082.";

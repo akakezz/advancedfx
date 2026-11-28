@@ -1262,14 +1262,29 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
        !guardedMatch(ms,0x16c20,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xec,0x20})||
        !readPointer(ms+0x107248,api,"shader API global +0x107248"))
         return guardFail("Queued billboard module/material lifetime ABI guard failed.");
-    // The material system's live ShaderApi030 object selects the renderer.
-    // Both shipped x64 backends are separately audited; a merely loaded
-    // shader DLL is not proof that its object is the active interface.
+    // Identify the live ShaderApi030 instance using the audited device
+    // factory's active object global, not the storage address of its vtable.
+    // A copied vtable is permitted only if every required slot still points
+    // to the exact verified implementation for the same backend.
     if(!SurfaceExactModule("shaderapidx9.dll",0x6ac412f6,0xdb000,shader))shader=0;
     if(!SurfaceExactModule("shaderapivk.dll",0x6ac412f6,0xd7000,shaderVk))shaderVk=0;
     if(!readPointer(api,vt,"ShaderApi030 vtable"))
         return guardFail("Queued billboard shader ABI guard failed.");
-    if(shader&&vt==shader+0x7cce8){
+    // materialsystem's factory call for the literal ShaderApi030 interface.
+    if(!guardedMatch(ms,0x127f5,{0x33,0xd2,0x48,0x8d,0x0d,0xea,0x57,0x0a,0,0xff,0x93,0x28,0x2f,0,0,0x48,0x89,0x05,0x3d,0x4a,0x0f,0}))
+        return guardFail("Queued billboard shader factory call identity failed.");
+    Address dx9Active=0,vkActive=0;
+    const bool dx9Factory=shader&&guardedMatch(shader,0x2801d,{0x48,0x8d,0x15,0x2c,0x4b,0x05,0,0x48,0x8b,0xcf,0xe8,0xb4,0x7c,0x01,0,0x85,0xc0,0x75,0x12,0x48,0x8b,0x05,0x31,0xe5,0x07,0})&&SurfaceGet(shader+0xa6568,dx9Active);
+    const bool vkFactory=shaderVk&&guardedMatch(shaderVk,0x27f1d,{0x48,0x8d,0x15,0xac,0x1b,0x05,0,0x48,0x8b,0xcf,0xe8,0x74,0x77,0x01,0,0x85,0xc0,0x75,0x12,0x48,0x8b,0x05,0xf1,0xa5,0x07,0})&&SurfaceGet(shaderVk+0xa2528,vkActive);
+    const int backendOwner=Billboard::ShaderFactoryOwner(api,dx9Factory?dx9Active:0,vkFactory?vkActive:0);
+    const bool dx9Owner=backendOwner==1,vkOwner=backendOwner==2;
+    if(!backendOwner){
+        instructionFailure=" [ShaderApi030 factory owner ambiguous or mismatched"+std::string("")+"; live table "+pointerLabel(vt)+"; DX9 active "+pointerLabel(dx9Active)+"; Vulkan active "+pointerLabel(vkActive)+"]";
+        return guardFail("Queued billboard shader ABI guard failed.");
+    }
+    instructionFailure.clear();
+    const bool copiedShaderTable=dx9Owner?vt!=shader+0x7cce8:vt!=shaderVk+0x79c68;
+    if(dx9Owner){
         shaderBackend="shaderapidx9.dll";
         if(!identity(vt+0x6d8,fn,shader+0x17250,"shader vertex description slot +0x6d8")||
            !identity(vt+0x820,fn,shader+0x25dd0,"shader vertex stride slot +0x820")||
@@ -1284,7 +1299,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
            !guardedMatch(shader,0xa922,{0x44,0x89,0x4b,0x48}))
             return guardFail("Queued billboard DX9 shader ABI guard failed.");
         vertexStrideFn=shader+0x25dd0;
-    }else if(shaderVk&&vt==shaderVk+0x79c68){
+    }else if(vkOwner){
         shaderBackend="shaderapivk.dll";
         if(!identity(vt+0x6d8,fn,shaderVk+0x17200,"Vulkan vertex description slot +0x6d8")||
            !identity(vt+0x820,fn,shaderVk+0x25d60,"Vulkan vertex stride slot +0x820")||
@@ -1299,10 +1314,15 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
            !guardedMatch(shaderVk,0xa8d2,{0x44,0x89,0x4b,0x48}))
             return guardFail("Queued billboard Vulkan shader ABI guard failed.");
         vertexStrideFn=shaderVk+0x25d60;
-    }else{
-        instructionFailure=" [ShaderApi030 vtable: expected exact DX9 or Vulkan interface, observed "+pointerLabel(vt)+"]";
-        return guardFail("Queued billboard shader ABI guard failed.");
     }
+    // Both verified shader helpers dispatch through the mesh manager singleton.
+    // Check its live description and stride targets before entering any mesh code.
+    const Address meshManager=dx9Owner?shader+0xa1980:shaderVk+0x9d940;
+    Address managerTable=0;
+    if(!readPointer(meshManager,managerTable,"shader mesh manager vtable")||
+       !identity(managerTable+0xf0,fn,dx9Owner?shader+0xa530:shaderVk+0xa4e0,"mesh manager vertex description")||
+       !identity(managerTable+0x100,fn,dx9Owner?shader+0x11e20:shaderVk+0x11dd0,"mesh manager vertex stride"))
+        return guardFail("Queued billboard shader mesh manager ABI guard failed.");
     if(
        !guardedMatch(ms,0x7a30,{0xf0,0xff,0x41,0x24,0xc3})||
        !guardedMatch(ms,0x6550,{0xf0,0xff,0x49,0x24,0xc3})||
@@ -1607,7 +1627,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         // RestoreBinding runs before the per-batch MaterialPin, including
         // every early continue above.
     }
-    result.Status=std::string("Experimental queued CPU billboard overlay [")+shaderBackend+"]: "+std::to_string(result.Particles)+" submitted / "+
+    result.Status=std::string("Experimental queued CPU billboard overlay [")+shaderBackend+(copiedShaderTable?", relocated table; factory and slots verified":", native table")+"]: "+std::to_string(result.Particles)+" submitted / "+
         std::to_string(frame.Active)+" historical particles; "+std::to_string(result.Trees)+" batches, "+
         std::to_string(culled)+" invisible, excluded collections (shape/material/geometry/mesh) "+
         std::to_string(unsupported)+"/"+std::to_string(materialRejected)+"/"+std::to_string(geometryRejected)+"/"+

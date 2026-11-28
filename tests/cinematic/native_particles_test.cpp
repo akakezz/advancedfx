@@ -9,6 +9,8 @@ using namespace advancedfx::NativeParticles;
 static void check(bool b,const char *s){if(!b){std::cerr<<s<<"\n";std::exit(1);}}
 int main(){
     using namespace Layout;
+    check(Billboard::ShaderFactoryOwner(100,100,0)==1&&Billboard::ShaderFactoryOwner(200,0,200)==2,"active shader factory owner");
+    check(!Billboard::ShaderFactoryOwner(100,100,100)&&!Billboard::ShaderFactoryOwner(100,200,300)&&!Billboard::ShaderFactoryOwner(0,0,0),"reject ambiguous, foreign or null shader factory owner");
     constexpr Address base=0x10000000, root=0x20000000, child=0x30000000, xyz=0x40000000;
     std::map<Address,unsigned char> bytes;
     auto put=[&](Address a,const auto &v){const auto *p=reinterpret_cast<const unsigned char*>(&v);for(std::size_t i=0;i<sizeof(v);++i)bytes[a+i]=p[i];};

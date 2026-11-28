@@ -47,9 +47,11 @@ public:
     };
     struct StudioAppearanceAudit {
         std::uint64_t Scoped=0,Unscoped=0,PartialLights=0,PartialAmbient=0,ObserverFallback=0;
+        std::uint64_t HistoricalNative=0,HistoricalObserved=0;
         StudioAppearanceRange Before,Prepared;
         void Merge(const StudioAppearanceAudit &other){
             Scoped+=other.Scoped;Unscoped+=other.Unscoped;PartialLights+=other.PartialLights;PartialAmbient+=other.PartialAmbient;ObserverFallback+=other.ObserverFallback;
+            HistoricalNative+=other.HistoricalNative;HistoricalObserved+=other.HistoricalObserved;
             Before.Merge(other.Before);Prepared.Merge(other.Prepared);
         }
     };

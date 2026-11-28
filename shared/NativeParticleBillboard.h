@@ -7,6 +7,12 @@ namespace advancedfx { namespace NativeParticles {
 // renderer, material or mesh pointers. Material selection and mesh submission
 // are separate responsibilities. Not a pixel-equivalent native renderer.
 namespace Billboard {
+// Exact factory globals identify one active backend; null, neither, or two
+// owners are rejected. Live function-slot and code validation remains mandatory.
+inline int ShaderFactoryOwner(Address api,Address dx9,Address vk){
+    const bool d=api&&api==dx9,v=api&&api==vk;
+    return d==v?0:d?1:2;
+}
 struct Camera {
     // Row-major world-to-view affine matrix (native GetMatrix(0) convention).
     std::array<float,16> View{};

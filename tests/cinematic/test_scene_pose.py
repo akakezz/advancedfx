@@ -243,11 +243,16 @@ int main(){
    assert(studioSetterCalls==calls+8); // equal observations must not elide explicit setter calls
    // An unsupported native read must not deactivate the neutral scope.
    const auto fallback=SceneStudioReplayState::Select(true,true,false,true);
-   assert(fallback.Ready&&fallback.ObserverFallback&&!fallback.Native&&!fallback.Historical);
+   assert(fallback.Ready&&fallback.ObserverFallback&&!fallback.Native&&fallback.Historical);
    const auto rejected=SceneStudioReplayState::Select(true,false,false,true);
    assert(!rejected.Ready&&!rejected.ObserverFallback&&!rejected.Historical);
    const auto verified=SceneStudioReplayState::Select(true,true,true,true);
    assert(verified.Ready&&verified.Native&&verified.Historical&&!verified.ObserverFallback);
+   // Historical lighting is opt-in and additionally needs matching observed state.
+   assert(SceneStudioLightingRestorable(g_SceneStudioState,&fixture.Studio));
+   assert(!SceneStudioLightingRestorable(g_SceneStudioState,nullptr));
+   g_SceneStudioState.Known&=~8u;assert(!SceneStudioLightingRestorable(g_SceneStudioState,&fixture.Studio));
+   g_SceneStudioState.Known|=8u;
    const auto recoveredCalls=studioSetterCalls;
    {SceneStudioScope scope(&fixture.Studio,info,fallback.Ready,entity,nullptr);
     assert(scope.Active&&g_SceneStudioState.Alpha==1.f&&g_SceneStudioState.LightCount==0);}
@@ -274,9 +279,9 @@ int main(){
   {advancedfx::SceneCache::StudioAppearanceAudit first,second;
    float black[3]{0,0,0},white[3]{1,1,1};
    first.Unscoped=1;first.Before.Add(black,.25f);
-   second.Scoped=1;second.PartialLights=1;second.PartialAmbient=1;second.ObserverFallback=1;second.Before.Add(white,.75f);second.Prepared.Add(white,1.f);
+   second.Scoped=1;second.PartialLights=1;second.PartialAmbient=1;second.ObserverFallback=1;second.HistoricalObserved=1;second.Before.Add(white,.75f);second.Prepared.Add(white,1.f);
    first.Merge(second);
-   assert(first.Scoped==1&&first.Unscoped==1&&first.PartialLights==1&&first.PartialAmbient==1&&first.ObserverFallback==1&&first.Before.Count==2&&
+   assert(first.Scoped==1&&first.Unscoped==1&&first.PartialLights==1&&first.PartialAmbient==1&&first.ObserverFallback==1&&first.HistoricalObserved==1&&first.Before.Count==2&&
           first.Before.Min[0]==0&&first.Before.Max[0]==1&&first.Before.Min[3]==.25f&&first.Before.Max[3]==.75f&&
           first.Prepared.Count==1&&first.Prepared.Min[3]==1.f);}
   // Historical lighting must be submitted in both the draw info and studio setters,
