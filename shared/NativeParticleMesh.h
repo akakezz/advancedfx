@@ -5,7 +5,11 @@ namespace advancedfx { namespace NativeParticles { namespace Billboard {
 // Exact TF2 x64 shaderapidx9 CMeshMgr::ComputeVertexDescription subset.
 // Position float3, BGRA byte4, texture coordinate float2. Optional native
 // padding to 32 bytes; never guess extra streams or compressed attributes.
+// Native queued dynamic setup clears VERTEX_FORMAT_COMPRESSED (bit 10).
+inline std::uint64_t DynamicFormat(std::uint64_t material){return material&~std::uint64_t(0x400);}
 inline unsigned PackedStride(std::uint64_t format){
+    // Bit 8 does not add a stream in either audited shader backend.
+    format&=~std::uint64_t(0x100);
     return format==0x40005u?32u:format==0x40205u?24u:0u;
 }
 struct PackedMesh {
@@ -104,7 +108,8 @@ private:
         r.MeshHit=e.MeshValid&&e.Format==format&&SameCamera(e.LastCamera,camera);
         if(!r.MeshHit){
             e.MeshValid=false;
-            if(!Build(e.Values,camera,true,Workspace)||!PackWorld(Workspace,camera,format,e.Packed))return r;
+            const auto &sprite=sample.Collections[index].Sprite;
+            if(!Build(e.Values,camera,!sprite.SortKnown||sprite.Sort,Workspace)||!PackWorld(Workspace,camera,format,e.Packed))return r;
             e.LastCamera=camera;e.Format=format;e.Visible=Workspace.Visible;e.Culled=Workspace.Culled;e.MeshValid=true;
         }
         r.Packed=&e.Packed;r.Visible=e.Visible;r.Culled=e.Culled;return r;

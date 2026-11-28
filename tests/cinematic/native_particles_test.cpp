@@ -9,6 +9,12 @@ using namespace advancedfx::NativeParticles;
 static void check(bool b,const char *s){if(!b){std::cerr<<s<<"\n";std::exit(1);}}
 int main(){
     using namespace Layout;
+    unsigned sheetIndex=0;
+    check(SpriteSheetIndex(1.5f,1.f,2.f,1.f,1.f,false,false,false,sheetIndex)&&sheetIndex==512,"native sheet age and rate");
+    check(SpriteSheetIndex(3.f,1.f,1.f,1.f,1.f,true,false,true,sheetIndex)&&sheetIndex==1023,"fit lifetime clamp");
+    check(SpriteSheetIndex(3.5f,1.f,1.f,1.f,2.f,false,true,false,sheetIndex)&&sheetIndex==256,"sequence duration and wrap");
+    check(!SpriteSheetIndex(0.f,1.f,1.f,1.f,1.f,false,false,false,sheetIndex),"negative historical age rejected");
+    check(Billboard::DynamicFormat(0x40705)==0x40305&&Billboard::PackedStride(0x40305)==24&&!Billboard::PackedStride(0x40705),"native dynamic mesh strips compression only, shader flag is non-stream");
     check(Billboard::ShaderFactoryOwner(100,100,0)==1&&Billboard::ShaderFactoryOwner(200,0,200)==2,"active shader factory owner");
     check(!Billboard::ShaderFactoryOwner(100,100,100)&&!Billboard::ShaderFactoryOwner(100,200,300)&&!Billboard::ShaderFactoryOwner(0,0,0),"reject ambiguous, foreign or null shader factory owner");
     constexpr Address base=0x10000000, root=0x20000000, child=0x30000000, xyz=0x40000000;
@@ -109,6 +115,30 @@ int main(){
     Frame decodedContract;check(HistoryStorage::Unpack(HistoryStorage::Pack(recorded),20,decodedContract)&&
         decodedContract.Collections[0].Sprite.Material=="particle/test"&&decodedContract.Collections[0].Sprite.Format==0x40205,
         "owned render contract history round trip");
+    // Capture an animated sheet from the actual historical collection, then
+    // destroy its witness in the fixture. The decoded cache owns the UVs.
+    constexpr Address sheetObject=0x58000000,sheetRows=0x5c000000,seqAttr=0x5d000000,bornAttr=0x5e000000;
+    put(child+0x2278,contractScratch);put(def+0x3f8,static_cast<unsigned char>(0));
+    put(child+0x22c4,std::array<float,6>{-1,-2,-3,1,2,3});
+    put(renderOp+0x68,1.f);put(renderOp+0x70,static_cast<unsigned char>(0));put(renderOp+0x71,static_cast<unsigned char>(0));
+    put(sheetObject+8,sheetRows);put(sheetObject+0x288,2);put(sheetObject+0x208,static_cast<unsigned char>(0));put(sheetObject+0x388,1.f);
+    put(child+Xyz+8*Sequence,seqAttr);put(child+XyzStride+8*Sequence,Address(0));
+    put(child+Xyz+8*Created,bornAttr);put(child+XyzStride+8*Created,Address(0));
+    put(seqAttr,std::array<float,4>{0,0,0,0});put(bornAttr,std::array<float,4>{1.f,1.25f,0,0});
+    const SpriteUv firstUv{.25f,.25f,.5f,.5f},secondUv{.5f,.5f,.75f,.75f};
+    put(sheetRows+512*0x44,firstUv);put(sheetRows+256*0x44,secondUv);
+    auto atlas=Capture(base,20,read,true,[&](Address m,std::string &n,std::uint64_t &fmt){
+        if(m!=contractMaterial)return false;n="particle/test";fmt=0x40205;return true;});
+    check(atlas.Collections[1].Sprite.Ready()&&atlas.Collections[1].Sprite.Uvs==std::vector<SpriteUv>{firstUv,secondUv}&&
+        atlas.Collections[1].Sprite.SortKnown&&!atlas.Collections[1].Sprite.Sort&&atlas.Collections[1].Sprite.BoundsKnown,
+        "capture per-particle historical sheet samples, sort and bounds");
+    put(sheetRows+512*0x44,SpriteUv{0,0,1,1});put(child+0x10,Address(0));
+    Frame atlasRoundTrip;check(HistoryStorage::Unpack(HistoryStorage::Pack(atlas),20,atlasRoundTrip)&&
+        atlasRoundTrip.Collections[1].Sprite.Uvs==std::vector<SpriteUv>{firstUv,secondUv},"historical sheet UVs are owned");
+    put(child+0x10,sheetObject);put(sheetObject+0x288,0);
+    auto badAtlas=Capture(base,20,read,true,[&](Address,std::string &n,std::uint64_t &fmt){n="particle/test";fmt=0x40205;return true;});
+    check(badAtlas.AppearanceComplete&&!badAtlas.Collections[1].Sprite.Ready(),"invalid sheet selection rejects only replay contract");
+    put(child+Xyz+8*Sequence,Address(0));put(child+Xyz+8*Created,Address(0));put(child+0x2278,Address(0));
     put(def+0x278,2);
     check(app.Collections[0].Parent==-1&&app.Collections[1].Parent==0&&app.Collections[1].PointStart==5,"frame-local hierarchy");
     check(std::string(app.Collections[0].Name.data())=="test_effect"&&app.Collections[0].HasTime&&app.Collections[0].Time==2.5f,"owned definition name and clock");
@@ -374,6 +404,12 @@ int main(){
     check(mesh.Vertices[0].Position==Point{-1,-1,-4}&&mesh.Vertices[1].Position==Point{-1,1,-4}&&mesh.Vertices[2].Position==Point{1,1,-4}&&mesh.Vertices[3].Position==Point{1,-1,-4},"native-style quad and far-to-near sort");
     check(mesh.Vertices[0].UV==std::array<float,2>{0,1}&&mesh.Indices==std::vector<std::uint16_t>{0,1,2,0,2,3,4,5,6,4,6,7},"quad UV and indices");
     check(Billboard::Build(particles,cam,false,mesh)&&mesh.Vertices[0].Position[2]==-2,"unsorted source order");
+    {auto sheetBill=bill;auto &sp=sheetBill.Collections[0].Sprite;sp.Uvs={{.25f,.5f,.5f,.75f},{0,0,.25f,.25f},{0,0,1,1}};sp.ZOffset=.5f;
+     std::vector<Billboard::Particle> sheetParticles;Billboard::Mesh sheetMesh;
+     check(Billboard::Prepare(sheetBill,0,sheetParticles)&&Billboard::Build(sheetParticles,cam,false,sheetMesh)&&
+        sheetMesh.Vertices[0].UV==std::array<float,2>{.25f,.75f}&&sheetMesh.Vertices[0].Position[2]==-1.5f,"recorded UV and camera-relative z offset");
+     sp.SortKnown=true;sp.Sort=false;check(Billboard::Prepare(sheetBill,0,sheetParticles)&&sheetParticles[0].Index==2,"recorded unsorted native reverse traversal");
+     sp.Uvs.pop_back();check(!Billboard::Prepare(sheetBill,0,sheetParticles),"partial sheet UV payload rejected");}
     particles[0].Rotation=1.57079632679f;
     check(Billboard::Build(particles,cam,false,mesh)&&std::abs(mesh.Vertices[0].Position[0]-1)<1e-5f,"rotation affects owned geometry");
     auto badCamera=cam;badCamera.View[12]=1;

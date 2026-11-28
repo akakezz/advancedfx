@@ -148,7 +148,18 @@ advancedfx::NativeParticles::Frame Mirv_Tf2_CaptureNativeParticles(int tick, boo
         return f;
     }
     // Renderer metadata is supplementary; failure never discards particle attributes.
-    return Capture(base,tick,read,appearance,SceneParticleMaterialIdentity);
+    // Separate exact anchors for recorded sprite contracts, including sheet
+    // selector, its allocation size and animation constant. If these fail,
+    // retain the original attribute capture without authorizing queued sprites.
+    const bool spriteContract=appearance&&match(0x8f5b23,{0xe8,0x98,0x4f,0,0})&&
+        match(0x914cc4,{0x48,0x8b,0x41,0x58,0x0f,0xb6,0xb0,0xf8,0x03,0,0})&&
+        match(0x914d04,{0x0f,0x2f,0x83,0xc4,0x22,0,0})&&
+        match(0x8fb1ba,{0x80,0x78,0x70,0})&&match(0x8fb236,{0x41,0x83,0xbc,0x96,0x88,0x02,0,0,1})&&
+        match(0x8fb288,{0x48,0x6b,0xf0,0x44,0x49,0x03,0x74,0xd6,0x08})&&
+        match(0x8e6597,{0xb8,0,0x04,0,0,0x0f,0x44,0xc1,0x8b,0xc8,0xb8,0x44,0,0,0})&&
+        match(0xb00e30,{0,0,0x80,0x44});
+    if(spriteContract)return Capture(base,tick,read,appearance,SceneParticleMaterialIdentity);
+    return Capture(base,tick,read,appearance);
 #else
     return failure;
 #endif
@@ -1446,6 +1457,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         return fail("Queued billboard mesh slot changed.");
     if(!guardedMatch(ms,0x2c53a,{0x48,0x8b,0x8e,0x10,0x03,0,0})||
        !guardedMatch(ms,0x2c557,{0xe8,0x44,0x11,0,0})||
+       !guardedMatch(ms,0x2d7aa,{0x48,0x0f,0xba,0xf1,0x0a,0x48,0x89,0x0b})||
+       !guardedMatch(ms,0x2c778,{0x48,0x0f,0xba,0xf2,0x0a})||
        !guardedMatch(ms,0x2cd6c,{0x44,0x0f,0xb7,0x41,0x68,0x48,0x8b,0x49,0x28,0xe8,0x56,0xd8,0xff,0xff})||
        !guardedMatch(ms,0x2cdb7,{0x48,0x8b,0x4f,0x28,0x8b,0xd6,0xe8,0x5e,0xd6,0xff,0xff,0x48,0x89,0x47,0x58})||
        !guardedMatch(ms,0x2cde2,{0x4d,0x89,0x1a})||
@@ -1504,7 +1517,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             // The native ordinary CPU branch tests shader flags2 bit 16.
             // Also exclude materials with orientation parameters entirely;
             // this experiment never invokes a shared material-variable setter.
-            if(!Billboard::PackedStride(format)){materialReason="unsupported recorded vertex format";return false;}
+            if(!Billboard::PackedStride(Billboard::DynamicFormat(format))){materialReason="unsupported recorded vertex format";return false;}
             materialReason="shader flags / variable layout";
             Address vars=0,flagVar=0;unsigned char count=0;std::uint32_t flags2=0;
             if(!SurfaceGet(real+0x2a,count)||count<3||!SurfaceGet(real+0x50,vars)||!vars||
@@ -1610,8 +1623,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         if(mat==validated.end()){++materialReasons[rejectedMaterials.at(ptr)];++materialRejected;++result.Rejected;continue;}
         const auto &material=mat->second;
         if(material.Format!=c.Sprite.Format){++materialReasons["captured/live vertex format differs"];++materialRejected;++result.Rejected;continue;}
+        const auto meshFormat=Billboard::DynamicFormat(material.Format);
         const auto geometryStart=std::chrono::steady_clock::now();
-        const auto geometry=geometryCache.Get(sample,i,camera,material.Format);
+        const auto geometry=geometryCache.Get(sample,i,camera,meshFormat);
         result.PlanMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-geometryStart).count();
         decodeHits+=geometry.DecodeHit;meshHits+=geometry.MeshHit;
         if(!geometry.Packed){++geometryRejected;++result.Rejected;continue;}
@@ -1622,10 +1636,10 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         if(!SurfaceQueuedMeshIdle(ms,context)||MaterialSystem_IsImmediate()){
             rejectMesh("context changed or mesh already busy",true);continue;
         }
-        auto size=nativeVertexSizes.find(material.Format);
+        auto size=nativeVertexSizes.find(meshFormat);
         if(size==nativeVertexSizes.end()){
-            const int actualSize=reinterpret_cast<VertexSize>(vertexStrideFn)(reinterpret_cast<void*>(api),material.Format);
-            size=nativeVertexSizes.emplace(material.Format,actualSize).first;
+            const int actualSize=reinterpret_cast<VertexSize>(vertexStrideFn)(reinterpret_cast<void*>(api),meshFormat);
+            size=nativeVertexSizes.emplace(meshFormat,actualSize).first;
         }
         // Native MaxVertices (0x2c750) divides the same buffer byte count
         // by the shader's stride. Check stride first and perform the bounded
@@ -1656,7 +1670,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         if(!actual||actual!=expectedMesh||!SurfaceQueuedMeshIdle(ms,context)){
             rejectMesh("dynamic mesh identity or staging state",true);continue;
         }
-        if(!SurfaceGet(actual+0x40,fmt)||fmt!=material.Format||!SurfaceGet(actual+0x68,stride)||stride!=packed.Stride){
+        if(!SurfaceGet(actual+0x40,fmt)||fmt!=meshFormat||!SurfaceGet(actual+0x68,stride)||stride!=packed.Stride){
             discard(nativeMesh);rejectMesh("dynamic mesh format or stride",true);continue;
         }
         primitive(nativeMesh,2);

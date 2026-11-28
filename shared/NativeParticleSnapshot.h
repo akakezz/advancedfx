@@ -60,12 +60,40 @@ enum RenderFamily : std::uint32_t {
 constexpr std::uint32_t RenderFamilyMask=2047;
 // Owned render contract for the independently submitted ordinary CPU sprite.
 // No requirement for a live effect, a leaf definition, or a factory initializer.
+using SpriteUv=std::array<float,4>; // u0,v0,u1,v1
+inline bool SpriteUvValid(const SpriteUv &uv){
+    return std::all_of(uv.begin(),uv.end(),[](float v){return std::isfinite(v)&&v>=0&&v<=1;});
+}
 struct RecordedSprite {
     std::string Material;
     std::uint64_t Format=0;
-    bool Ordinary=false;
+    bool Ordinary=false,SortKnown=false,Sort=true,BoundsKnown=false;
+    float ZOffset=0;
+    std::array<float,6> Bounds{};
+    std::vector<SpriteUv> Uvs; // empty = native full-texture UVs; otherwise one rect per active particle
     bool Ready()const{return Ordinary&&!Material.empty()&&Format!=0;}
 };
+inline bool SpriteBoundsValid(const std::array<float,6> &b){
+    for(unsigned i=0;i<3;++i)if(!std::isfinite(b[i])||!std::isfinite(b[i+3])||b[i]>b[i+3])return false;
+    return true;
+}
+// Exact 64-sequence, 1024-sample lookup used by the native CPU renderer.
+// This operates only on owned values; reject unbounded/negative animation
+// phases instead of emulating overflow or native out-of-range accesses.
+inline bool SpriteSheetIndex(float time,float created,float life,float rate,float duration,
+    bool fitLifetime,bool scaleSequence,bool clamp,unsigned &index){
+    if(!std::isfinite(time)||!std::isfinite(created)||!std::isfinite(life)||!std::isfinite(rate)||time<created||rate<0)return false;
+    float multiplier=0;
+    if(fitLifetime)multiplier=life>0?1024.f/life:0.f;
+    else{
+        multiplier=rate*1024.f;
+        if(scaleSequence){if(!std::isfinite(duration)||duration<=0)return false;multiplier/=duration;}
+    }
+    const float phase=(time-created)*multiplier;
+    if(!std::isfinite(phase)||phase<0||double(phase)>2147483647.)return false;
+    const auto sample=static_cast<unsigned>(phase);
+    index=clamp?(std::min)(sample,1023u):sample&1023u;return true;
+}
 struct Collection {
     int Parent=-1; // frame-local collection index, never a live pointer
     std::uint32_t Active=0, PointStart=0, PointCount=0, Mask=0;
@@ -88,7 +116,7 @@ struct Frame {
     std::vector<std::uint32_t> Words;
     std::size_t Bytes() const {std::size_t bytes=sizeof(Frame)+Points.capacity()*sizeof(Point)+Status.capacity()+
         Collections.capacity()*sizeof(Collection)+Words.capacity()*sizeof(std::uint32_t);
-        for(const auto &c:Collections)bytes+=c.Sprite.Material.capacity();return bytes;}
+        for(const auto &c:Collections)bytes+=c.Sprite.Material.capacity()+c.Sprite.Uvs.capacity()*sizeof(SpriteUv);return bytes;}
 };
 // Bit-preserving access to packed historical attributes, not engine memory.
 // Constant data contains one four-wide block; the lane index still matters.
@@ -127,6 +155,7 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false,
     std::map<std::array<std::uint32_t,13>,std::uint32_t> constants;
     std::map<Address,std::uint32_t> rendererFamilies; // callback-local definition lookup only
     std::map<Address,RecordedSprite> materialIdentities;
+    std::size_t sheetUvCount=0; // bounded across the whole frame
     auto bad=[&](){++f.Rejected;f.Complete=false;};
     auto appearanceBad=[&](){++f.AppearanceRejected;f.AppearanceComplete=false;};
     auto copyAppearance=[&](Address c,Collection &item,Address capturedXyz,Address capturedStride,bool havePosition) {
@@ -179,7 +208,8 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false,
         if(!get(c+0x2788,post))item.RenderFamilies|=RenderPostUnknown;else if(post)item.RenderFamilies|=RenderPost;
         // Capture the exact simple CPU branch's inputs while the effect exists.
         // Children are captured independently; no recursive factory invocation.
-        if(materialIdentity&&item.RenderFamilies==RenderSprite&&def>=0x10000&&def<=UINT64_MAX-0x3fa){
+        Address spriteOperator=0;
+        if(materialIdentity&&(item.RenderFamilies==RenderSprite||item.RenderFamilies==(RenderSprite|RenderSheet))&&def>=0x10000&&def<=UINT64_MAX-0x3fa){
             int count=0,orientation=-1;Address array=0,op=0,vt=0,fn=0,offsets=0,offset=0,scratch=0,scratchSize=0,material=0;
             unsigned char aux=1,flags=0;float z=1;
             const bool ordinary=get(def+0x278,count)&&count==1&&get(def+0x268,array)&&get(array,op)&&
@@ -187,7 +217,7 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false,
                 get(op+0x74,orientation)&&orientation==0&&get(def+0x218,scratchSize)&&scratchSize<=0x100000&&
                 get(def+0x348,offsets)&&get(offsets,offset)&&offset<=scratchSize&&scratchSize-offset>=0x15&&
                 get(c+0x2278,scratch)&&scratch>=0x10000&&scratch<=UINT64_MAX-offset-0x15&&
-                get(scratch+offset+0x14,aux)&&!aux&&get(scratch+offset+0x10,z)&&z==0&&
+                get(scratch+offset+0x14,aux)&&!aux&&get(scratch+offset+0x10,z)&&std::isfinite(z)&&std::abs(z)<=100000.f&&
                 get(def+0x3fa,flags)&&(flags&1)&&get(def+0x148,material)&&material>=0x10000;
             if(ordinary){
                 auto found=materialIdentities.find(material);
@@ -199,6 +229,13 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false,
                     found=materialIdentities.emplace(material,std::move(identity)).first;
                 }
                 item.Sprite=found->second;
+                if(item.Sprite.Ready()){
+                    spriteOperator=op;item.Sprite.ZOffset=z;
+                    unsigned char sort=0;
+                    if(get(def+0x3f8,sort)&&sort<=1){item.Sprite.SortKnown=true;item.Sprite.Sort=sort!=0;}
+                    std::array<float,6> bounds{};
+                    if(get(c+0x22c4,bounds)&&SpriteBoundsValid(bounds)){item.Sprite.BoundsKnown=true;item.Sprite.Bounds=bounds;}
+                }
             }
         }
         std::array<Address,AttributeCount> pointers{},strides{};
@@ -253,6 +290,50 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false,
             }
             item.Attributes[a]={static_cast<std::uint32_t>(start),static_cast<std::uint32_t>(words),static_cast<std::uint8_t>(stride)};
             item.Mask|=1u<<a;
+        }
+        // Capture sheet UVs AFTER copying indexed attributes. The native
+        // renderer reads the same sequence, age, and lifetime to select an
+        // already generated sample; no texture/sheet address survives here.
+        if(item.Sprite.Ready()&&sheet){
+            bool ok=item.HasTime&&spriteOperator>=0x10000&&spriteOperator<=UINT64_MAX-0x74&&
+                sheet>=0x10000&&sheet<=UINT64_MAX-0x488&&item.Active<=MaxDetachedActive&&
+                item.Active<=MaxPoints-sheetUvCount;
+            float rate=0;unsigned char fit=0,scale=0;
+            ok=ok&&get(spriteOperator+0x68,rate)&&get(spriteOperator+0x70,fit)&&get(spriteOperator+0x71,scale)&&fit<=1&&scale<=1;
+            struct SequenceInfo {Address Samples=0;int Count=0;unsigned char Clamp=0;float Duration=0;};
+            std::map<unsigned,SequenceInfo> sequences;
+            std::map<unsigned,SpriteUv> samples; // sequence*1024+index, callback-local
+            if(ok)item.Sprite.Uvs.reserve(item.Active);
+            for(unsigned i=0;ok&&i<item.Active;++i){
+                float seq=0;
+                if(!Float(f,item,Sequence,i,0,seq)||seq<0||seq>=64){ok=false;break;}
+                const auto sequence=static_cast<unsigned>(seq);
+                auto found=sequences.find(sequence);
+                if(found==sequences.end()){
+                    SequenceInfo info;
+                    if(!get(sheet+8+8*sequence,info.Samples)||info.Samples<0x10000||info.Samples>UINT64_MAX-1024*0x44||
+                       !get(sheet+0x288+4*sequence,info.Count)||info.Count<=0||info.Count>1024||
+                       !get(sheet+0x208+sequence,info.Clamp)||info.Clamp>1||
+                       !get(sheet+0x388+4*sequence,info.Duration)){ok=false;break;}
+                    found=sequences.emplace(sequence,info).first;
+                }
+                const auto &info=found->second;
+                unsigned index=0;
+                if(info.Count!=1){
+                    float created=0,life=0;
+                    if(!Float(f,item,Created,i,0,created)||(fit&&!Float(f,item,Life,i,0,life))||
+                       !SpriteSheetIndex(item.Time,created,life,rate,info.Duration,fit!=0,scale!=0,info.Clamp!=0,index)){ok=false;break;}
+                }
+                const unsigned key=sequence*1024+index;
+                auto uv=samples.find(key);
+                if(uv==samples.end()){
+                    SpriteUv value{};
+                    if(!get(info.Samples+0x44*index,value)||!SpriteUvValid(value)){ok=false;break;}
+                    uv=samples.emplace(key,value).first;
+                }
+                item.Sprite.Uvs.push_back(uv->second);
+            }
+            if(!ok)item.Sprite={};else sheetUvCount+=item.Sprite.Uvs.size();
         }
     };
     auto walk=[&](auto &&self,Address c,bool child,unsigned depth,int parent)->void {
@@ -658,6 +739,9 @@ inline Bytes Pack(const Frame &f) {
         w.F(c.Time);w.U(c.HasTime?1:0);w.U(c.RenderFamilies);
         w.U(c.Sprite.Ordinary?1:0);w.U(static_cast<std::uint32_t>(c.Sprite.Format));w.U(static_cast<std::uint32_t>(c.Sprite.Format>>32));
         w.Text(c.Sprite.Material.data(),c.Sprite.Material.size());
+        w.U((c.Sprite.SortKnown?1u:0u)|(c.Sprite.Sort?2u:0u)|(c.Sprite.BoundsKnown?4u:0u));w.F(c.Sprite.ZOffset);
+        if(c.Sprite.BoundsKnown)for(float v:c.Sprite.Bounds)w.F(v);
+        w.U(static_cast<std::uint32_t>(c.Sprite.Uvs.size()));for(const auto &uv:c.Sprite.Uvs)for(float v:uv)w.F(v);
         const auto end=std::find(c.Name.begin(),c.Name.end(),'\0');
         w.Text(c.Name.data(),std::size_t(end-c.Name.begin()));
         for(unsigned a=0;a<Layout::AttributeCount;++a) if(c.Mask&(1u<<a)) {
@@ -681,6 +765,7 @@ inline bool Unpack(const Bytes &bytes,int tick,Frame &out) {
     const auto collections=r.U();
     if(!r.Ok||collections>Layout::MaxCollections||collections>(bytes.size()-r.Pos)/32)return false;
     f.Collections.resize(collections);
+    std::size_t sheetUvCount=0;
     for(std::size_t i=0;i<collections;++i) {
         auto &c=f.Collections[i];const auto parent=r.U();
         if(parent>i)return false;
@@ -690,7 +775,16 @@ inline bool Unpack(const Bytes &bytes,int tick,Frame &out) {
         const auto ordinary=r.U(),formatLo=r.U(),formatHi=r.U();
         c.Sprite.Ordinary=ordinary==1;c.Sprite.Format=std::uint64_t(formatLo)|(std::uint64_t(formatHi)<<32);
         if(ordinary>1||!r.Text(c.Sprite.Material,259)||
-           (c.Sprite.Ordinary?(!c.Sprite.Ready()||c.RenderFamilies!=RenderSprite):(!c.Sprite.Material.empty()||c.Sprite.Format)))return false;
+           (c.Sprite.Ordinary?(!c.Sprite.Ready()||(c.RenderFamilies!=RenderSprite&&c.RenderFamilies!=(RenderSprite|RenderSheet))):(!c.Sprite.Material.empty()||c.Sprite.Format)))return false;
+        const auto spriteFlags=r.U();c.Sprite.SortKnown=(spriteFlags&1)!=0;c.Sprite.Sort=(spriteFlags&2)!=0;c.Sprite.BoundsKnown=(spriteFlags&4)!=0;
+        c.Sprite.ZOffset=r.F();
+        if(spriteFlags>7||!std::isfinite(c.Sprite.ZOffset)||std::abs(c.Sprite.ZOffset)>100000.f)return false;
+        if(c.Sprite.BoundsKnown){for(float &v:c.Sprite.Bounds)v=r.F();if(!SpriteBoundsValid(c.Sprite.Bounds))return false;}
+        const auto uvs=r.U();
+        if(!r.Ok||uvs>Layout::MaxDetachedActive||uvs>Layout::MaxPoints-sheetUvCount||uvs>(bytes.size()-r.Pos)/16||
+           (c.Sprite.Ready()&&(c.RenderFamilies&RenderSheet)?uvs!=c.Active:uvs!=0))return false;
+        c.Sprite.Uvs.resize(uvs);sheetUvCount+=uvs;
+        for(auto &uv:c.Sprite.Uvs){for(float &v:uv)v=r.F();if(!SpriteUvValid(uv))return false;}
         std::string name;
         if(!r.Text(name,c.Name.size()-1)||c.Active>Layout::MaxPerCollection||c.PointStart>points||c.PointCount>points-c.PointStart||
            c.Mask>>Layout::AttributeCount)return false;

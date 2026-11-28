@@ -61,6 +61,15 @@ def main():
     body = source.split("Mirv_Tf2_RenderQueuedBillboards(", 1)[1].split("Mirv_Tf2_RenderNativeParticles(", 1)[0]
     pattern = r"(?:guardedMatch|SurfaceMatch)\((client|ms|shader|shaderVk),\s*(0x[0-9a-fA-F]+),\s*\{([^}]+)\}\)"
     matches = list(re.finditer(pattern, body))
+    # Audit the material dictionary and capture-time sprite selector as well.
+    material_body = source.split("bool SceneParticleLoadedMaterials(",1)[1].split("// The exact C_SimpleEmitter",1)[0]
+    matches += list(re.finditer(pattern, material_body))
+    capture_body = source.split("const bool spriteContract=",1)[1].split("if(spriteContract)",1)[0]
+    capture_pattern = r"match\((0x[0-9a-fA-F]+),\s*\{([^}]+)\}\)"
+    for match in re.finditer(capture_pattern, capture_body):
+        address, values = match.groups()
+        # Convert to the same module-qualified match shape used below.
+        matches.extend(re.finditer(pattern, f"SurfaceMatch(client,{address},{{{values}}})"))
     if len(matches) < 30:
         raise SystemExit("Too few anchors recognized; update parser for changed source")
     failures = 0

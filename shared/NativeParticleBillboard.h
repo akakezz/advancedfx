@@ -23,6 +23,8 @@ struct Particle {
     float Radius=0,Rotation=0;
     std::array<std::uint8_t,4> Color{}; // RGBA
     std::uint32_t Index=0;
+    SpriteUv Uv{0,0,1,1};
+    float ZOffset=0;
 };
 struct Vertex {
     Point Position{}; // view space; caller must use identity model/view
@@ -71,11 +73,16 @@ inline bool Prepare(const Frame &f,std::size_t index,std::vector<Particle> &out)
     const auto &c=f.Collections[index];
     if(c.Active>Layout::MaxDetachedActive)return false;
     if(!c.Active)return true;
+    if(!c.Sprite.Uvs.empty()&&c.Sprite.Uvs.size()!=c.Active)return false;
+    if(!std::isfinite(c.Sprite.ZOffset))return false;
     for(unsigned a:{unsigned(Position),unsigned(Radius),unsigned(Rotation),unsigned(Tint),unsigned(Alpha),unsigned(Alpha2)})
         if(!BlockValid(f,c,a))return false;
     out.reserve(c.Active);
     for(unsigned i=0;i<c.Active;++i){
-        Particle p;p.Index=i;float rgb[3]{},alpha=0,alpha2=0;
+        Particle p;p.Index=i;p.ZOffset=c.Sprite.ZOffset;
+        if(!c.Sprite.Uvs.empty())p.Uv=c.Sprite.Uvs[i];
+        if(!SpriteUvValid(p.Uv)){out.clear();return false;}
+        float rgb[3]{},alpha=0,alpha2=0;
         bool ok=true;
         for(unsigned k=0;k<3;++k)
             ok=ok&&Float(f,c,Position,i,k,p.Position[k])&&Float(f,c,Tint,i,k,rgb[k]);
@@ -89,13 +96,14 @@ inline bool Prepare(const Frame &f,std::size_t index,std::vector<Particle> &out)
         p.Color={ColorByte(rgb[0]),ColorByte(rgb[1]),ColorByte(rgb[2]),ColorByte(combined)};
         out.push_back(p);
     }
+    if(c.Sprite.SortKnown&&!c.Sprite.Sort)std::reverse(out.begin(),out.end()); // native reverse traversal
     return true;
 }
 // Native ordinary CPU geometry has the same four-corner structure. This
 // independent implementation uses standard sin/cos and explicit rounding,
 // center-based culling and a deterministic distance sort. Native visibility,
-// approximate trig and overdraw policy may differ. No sprite sheet, normal,
-// trail, rope, shader orientation or z-offset support.
+// approximate trig and overdraw policy may differ. Recorded sheet rectangles
+// and camera-facing z offset are supported; other renderer types are not.
 inline bool Build(const std::vector<Particle> &particles,const Camera &camera,bool sort,Mesh &out){
     out.Clear();
     if(particles.size()>Layout::MaxDetachedActive||!CameraValid(camera))return false;
@@ -110,13 +118,20 @@ inline bool Build(const std::vector<Particle> &particles,const Camera &camera,bo
     }
     if(sort)std::stable_sort(visible.begin(),visible.end(),[](const Item &a,const Item &b){return a.Distance>b.Distance;});
     out.Vertices.reserve(visible.size()*4);out.Indices.reserve(visible.size()*6);
-    constexpr std::array<std::array<float,2>,4> uv{{{0,1},{0,0},{1,0},{1,1}}};
     for(const auto &item:visible){
         const auto &p=*item.P;
+        if(!SpriteUvValid(p.Uv)||!std::isfinite(p.ZOffset)){out.Clear();return false;}
+        Point position=p.Position;
+        if(p.ZOffset!=0){
+            const Point delta={camera.Origin[0]-position[0],camera.Origin[1]-position[1],camera.Origin[2]-position[2]};
+            const auto factor=double(p.ZOffset)/std::sqrt(Dot(delta,delta)+1.e-10);
+            for(unsigned k=0;k<3;++k)position[k]=static_cast<float>(position[k]+delta[k]*factor);
+        }
+        const std::array<std::array<float,2>,4> uv{{{p.Uv[0],p.Uv[3]},{p.Uv[0],p.Uv[1]},{p.Uv[2],p.Uv[1]},{p.Uv[2],p.Uv[3]}}};
         Point center{};
         for(unsigned k=0;k<3;++k)
-            center[k]=static_cast<float>(double(camera.View[4*k])*p.Position[0]+double(camera.View[4*k+1])*p.Position[1]+
-                double(camera.View[4*k+2])*p.Position[2]+camera.View[4*k+3]);
+            center[k]=static_cast<float>(double(camera.View[4*k])*position[0]+double(camera.View[4*k+1])*position[1]+
+                double(camera.View[4*k+2])*position[2]+camera.View[4*k+3]);
         const float s=std::sin(p.Rotation),c=std::cos(p.Rotation);
         const float a=(s-c)*p.Radius,b=(s+c)*p.Radius;
         const std::array<Point,4> corners{{{center[0]+a,center[1]-b,center[2]},

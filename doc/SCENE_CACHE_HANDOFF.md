@@ -763,3 +763,26 @@ This is still the independent ordinary sprite geometry renderer, not general
 native renderer replay. Sheet/trail/rope/alternate shader support and native
 producer-side renderer lifetime remain open. Report actual historical formats
 before extending the packing contract. No model or legacy replay changes.
+
+### Historical CPU sprite sheets and native dynamic format
+
+Exact client disassembly: sort definition byte +0x3f8 at 0x914cc4;
+collection bounds +0x22c4..+0x22d8 at 0x914d04..0x914d56. Sprite scratch
++0x10 provides z offset toward the current camera (0x8fb03c..0x8fb0dd).
+The native sheet allocation at 0x8e6597..0x8e65b9 uses 64 sequence pointers,
+one 0x44-byte row for single frames or 1024 rows for animated sequences.
+Renderer 0x8fb1b3..0x8fb28c selects using op+0x70 lifetime fit, +0x71 duration
+scale, +0x68 rate, sheet+0x208 clamp, +0x288 frame count, +0x388 duration,
+collection clock and historical creation/lifetime/sequence. 1024.f at
+client+0xb00e30. Capture the selected first UV rectangle as four floats per
+particle, not the sheet pointer; reject invalid or incomplete selection.
+Capture historical sort flag and finite bounds; bounds are inventory only,
+not yet used for culling. CPU replay uses the captured atlas UV and z offset
+with the preview camera. Still single orientation-zero sprite operator,
+no auxiliary control point or post callback, no shader orientation/proxies.
+Native material queued setup 0x2d7aa clears bit 10 before dynamic allocation;
+MaxVertices 0x2c778 does the same. Preserve recorded raw format for identity,
+normalize only for native staging and stride, accept bit 8 as non-stream in
+the two audited shader layout/size functions. Do not admit extra attributes.
+This is a wider historical input contract and actual queued geometry support,
+not yet direct invocation of the native general renderer. Legacy untouched.
