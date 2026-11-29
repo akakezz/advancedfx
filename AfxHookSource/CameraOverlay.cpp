@@ -263,6 +263,10 @@ static bool SceneCanDrawModels()
 }
 
 static unsigned long long g_ScenePoseCaptured = 0, g_ScenePoseFailures = 0;
+// Diagnostics only: keep a bounded list for the most recent accepted capture,
+// not extra strings in every retained scene frame.
+static int g_ScenePoseFailureTick=-1;
+static std::vector<std::string> g_ScenePoseFailureExamples;
 static bool SceneResolvePlayer(int index, int &user, ScenePlayerSelection &selection)
 {
 	char name[128];
@@ -731,6 +735,7 @@ static void SceneClearHistory()
     g_SceneReplayCallbacks=g_SceneReplayAttempted=g_SceneReplaySubmitted=g_SceneReplayQueueSkips=g_SceneReplayOtherSkips=0;
     g_SceneReplayFrame=-1;g_SceneReplayFrameCallbacks=g_SceneReplayMaxCallbacks=0;g_SceneReplayLastFailure.clear();
 	g_ScenePoseCaptured = g_ScenePoseFailures = 0;
+    g_ScenePoseFailureTick=-1;g_ScenePoseFailureExamples.clear();
 	SceneResetProfile();
 	g_SceneLastTick = -1;g_SceneCaptureResetPending=false;
 	g_ScenePerf={};
@@ -1053,6 +1058,7 @@ void SceneCacheFrame(bool capture)
 		unsigned int playerPoses = 0, projectilePoses = 0, weaponPoses = 0, cosmeticPoses = 0, failures = 0;
 		unsigned int ragdollPoses = 0, gibPoses = 0, buildingPoses = 0, propPoses = 0, otherPoses = 0;
 		std::string lastIssue;
+        std::vector<std::string> poseFailures;
 		for (auto &row : entities)
 		{
 			auto &entity = row.Snapshot;
@@ -1126,6 +1132,9 @@ void SceneCacheFrame(bool capture)
 					++g_ScenePoseFailures;
 					++failures;
 					lastIssue = "Entity " + std::to_string(row.Index) + ": " + status;
+                    if(poseFailures.size()<64)
+                        poseFailures.push_back("Entity "+std::to_string(row.Index)+" category "+std::to_string(entity.Category)+
+                            " identity "+std::to_string(entity.Identity)+": "+status);
 				}
 			}
 			frame.Entities.push_back(std::move(entity));
@@ -1164,6 +1173,7 @@ void SceneCacheFrame(bool capture)
             Mirv_Tf2_BeginSceneLightingAudit(false);
 		}
 		const bool modelAccepted=SceneCommitCaptureFrame(std::move(frame),tick);
+        if(modelAccepted){g_ScenePoseFailureTick=tick;g_ScenePoseFailureExamples=std::move(poseFailures);}
         if(!modelAccepted)g_ScenePoseStatus=g_SceneCaptureResetPending?
             "New take rejected; previous model/effect histories preserved. Waiting for a valid new take.":
             "Scene frame rejected (invalid data or payload budget too small).";
@@ -2650,6 +2660,8 @@ static std::string SceneValidationReport(){
         out<<"Published model sample: tick "<<view->DemoTime/SceneTickInterval()<<"; studio "<<studio<<", brush wire "<<brush<<", missing pose "<<missing<<", lit "<<lit<<", local lights "<<local<<", known modulation "<<modulated<<"\n";
         out<<"Studio decal inventory (capture only): known models "<<decalKnown<<"/"<<studio<<", affected "<<decalModels<<", batches "<<decalBatches<<", vertices "<<decalVertices<<", indices "<<decalIndices<<", geometry models "<<decalGeometry<<", geometry bytes "<<decalGeometryBytes<<", directly skinnable batches "<<decalSkinBatches<<"\n";
     }else out<<"Published model sample: unavailable\n";
+    out<<"Last accepted model capture tick "<<g_ScenePoseFailureTick<<"; up to 64 capture failure examples (not necessarily the requested preview tick): "<<g_ScenePoseFailureExamples.size()<<"\n";
+    for(const auto &failure:g_ScenePoseFailureExamples)out<<"  "<<failure<<"\n";
     out<<"Studio decal replay (rigid/direct-skinned immediate only): submitted "<<g_ScenePerf.StudioStages.DecalBatchesSubmitted<<"/"<<g_ScenePerf.StudioStages.DecalBatchesRequested<<" material batches\n";
     if(auto p=g_SceneNativeParticles.ShareForPreview(tick)){
         out<<"Modern sample: "<<p->Tick<<", complete "<<p->Complete<<", appearance complete "<<p->AppearanceComplete<<", collections "<<p->Collections.size()<<", active "<<p->Active<<", rejected "<<p->Rejected<<", appearance rejected "<<p->AppearanceRejected<<"\n";
