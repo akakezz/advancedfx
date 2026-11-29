@@ -1297,10 +1297,23 @@ bool SceneCacheSuppressLiveParticles()
     const bool benchOff=g_SceneBench.Active&&!g_SceneBench.ModelsOnly&&(g_SceneBench.Phase==4||g_SceneBench.Phase==14)&&g_SceneBench.Native;
     auto deny=[](const char *why){g_SceneIsolationEligibility=why;return false;};
     if(!g_SceneSuppressLiveParticles||!g_ScenePreview||(!g_SceneNativeParticleReplay&&!benchOff)||
-       !SceneCanDrawModels()||!SceneCacheView()||!Mirv_Tf2_ParticleIsolationReady())return deny("Off, no preview, or unsupported context.");
+       !SceneCanDrawModels()||!SceneCacheView())return deny("Off, no preview, or unsupported context.");
+    const bool immediate=MaterialSystem_IsImmediate();
+    const bool queuedHistoricalOnly=!immediate&&!g_SceneBench.Active&&g_SceneRenderSnapshot&&g_SceneQueuedNative&&
+        Mirv_Tf2_SceneStationaryReady()&&MaterialSystem_CanExecuteOnRenderThread();
+    if(!Mirv_Tf2_ParticleIsolationReady()&&!queuedHistoricalOnly)return deny("Off, no preview, or unsupported context.");
     const int tick=int(std::floor(g_SceneCursor/SceneTickInterval()+1e-9));
     const auto sample=g_SceneNativeParticles.ShareForPreview(tick);
     if(!sample)return deny("No retained modern particle sample.");
+    // Renderable queued preview is historical-only when isolation is
+    // requested. Missing renderer families must not be replaced by
+    // particles from a different tick. Keep the established strict
+    // complete-only policy for immediate/legacy and benchmark modes.
+    if(queuedHistoricalOnly){
+        if(!sample->Complete||!sample->Appearance)return deny("Queued historical-only: no complete retained particle sample; live effects retained.");
+        g_SceneIsolationEligibility="Queued historical-only requested: unsupported historical modern/legacy effects may be absent. Not pixel coverage. Use particles isolate 0 to retain live effects.";
+        return true;
+    }
     if(!ScenePrepareParticles(sample)->IsolationReady())return deny("Recorded modern prerequisites incomplete; live effects retained.");
     // Keep intentional benchmark ablations independent of previous phase outcomes.
     if(!g_SceneBench.Active&&g_SceneIsolationFailed.Contains(g_SceneNativeParticles.Revision,sample->Tick))
@@ -2823,11 +2836,11 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
         advancedfx::Message("Shadow atlas pixel capture %d (surfaces atlasCapture 0|1); %zu bytes / 16 MiB; capture only.\n",int(g_SceneAtlasCapture),g_SceneSurfaces.AtlasBytes);
         if(const auto resolved=g_SceneSurfaces.ResolvePreview(tick)){
             const auto &sample=resolved.Value;
-            advancedfx::Message("Surface requested tick %d; resolved shadows %d, decals %d (-1 unavailable, bounded prior samples). Shadows ready %d, observed %zu, unobserved %zu; decals ready %d, ordinary world %zu, unsupported %zu.\n",tick,resolved.ShadowTick,resolved.DecalTick,int(sample.ShadowsReady),sample.Shadows?sample.Shadows->size():0,sample.ShadowsUnobserved,int(sample.DecalsReady),sample.Decals?sample.Decals->size():0,sample.DecalsUnsupported);
+            advancedfx::Message("Surface requested tick %d; resolved shadows %d, decals %d (-1 unavailable, bounded prior samples). Shadows ready %d, observed %zu, unobserved %zu; decals ready %d, world records %zu (including displacement metadata), unsupported geometry/types %zu.\n",tick,resolved.ShadowTick,resolved.DecalTick,int(sample.ShadowsReady),sample.Shadows?sample.Shadows->size():0,sample.ShadowsUnobserved,int(sample.DecalsReady),sample.Decals?sample.Decals->size():0,sample.DecalsUnsupported);
             advancedfx::Message("Atlas pixels: %s; %zu bytes.\n",advancedfx::SceneSurfaces::AtlasReadLabel(sample.AtlasStatus),sample.Atlas?sample.Atlas->Bytes():0);
             if(resolved.DecalTick>=0){
                 std::size_t geometry=0;if(sample.Decals)for(const auto &d:*sample.Decals)geometry+=d.HasGeometry();
-                advancedfx::Message("Historical decal rejection breakdown: %s. Clipped ordinary main-world geometry %zu/%zu; detached removed-mark replay experimental; unsupported types and unreplaced surviving opacity remain incomplete.\n",sample.UnsupportedDecals.Describe().c_str(),geometry,sample.Decals?sample.Decals->size():0);
+                advancedfx::Message("Historical decal rejection breakdown: %s. Clipped ordinary main-world geometry %zu/%zu records; displacement metadata is visibility-only; detached removed-mark replay experimental; unsupported types and unreplaced surviving opacity remain incomplete.\n",sample.UnsupportedDecals.Describe().c_str(),geometry,sample.Decals?sample.Decals->size():0);
             }
         }
         else advancedfx::Message("Surface tick %d: no bounded prior sample.\n",tick);
