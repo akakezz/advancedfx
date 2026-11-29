@@ -7139,6 +7139,7 @@ namespace
 struct ScenePlayerFields
 {
 	int Life = -1, Effects = -1, Team = -1, MoveParent = -1, CollisionGroup = -1, Skin = -1;
+	int ModelIndex = -1, NetworkOrigin = -1, NetworkAngles = -1;
 };
 static std::map<const Tf2FixRecvTable *, ScenePlayerFields> g_ScenePlayerFields;
 static ScenePlayerFields SceneFindPlayerFields(const Tf2FixRecvTable *table)
@@ -7158,6 +7159,12 @@ static ScenePlayerFields SceneFindPlayerFields(const Tf2FixRecvTable *table)
 				continue;
 			if (prop.Type == 6 && !std::strcmp(prop.Name, "baseclass"))
 				base = &prop;
+			// Only the direct DT_BaseEntity fields, not arbitrary nested proxies.
+			if (table->Name && !std::strcmp(table->Name,"DT_BaseEntity") && prop.Offset > 0) {
+				if (prop.Type == 0 && !std::strcmp(prop.Name,"m_nModelIndex")) fields.ModelIndex=offset+prop.Offset;
+				if (prop.Type == 2 && !std::strcmp(prop.Name,"m_vecOrigin") && offset+prop.Offset<=65524) fields.NetworkOrigin=offset+prop.Offset;
+				if (prop.Type == 2 && !std::strcmp(prop.Name,"m_angRotation") && offset+prop.Offset<=65524) fields.NetworkAngles=offset+prop.Offset;
+			}
 			if (prop.Type != 0)
 				continue;
 			if (fields.Life < 0 && !std::strcmp(prop.Name, "m_lifeState"))
@@ -7191,6 +7198,31 @@ static const ScenePlayerFields &SceneFieldsForTable(const Tf2FixRecvTable *table
 		found = g_ScenePlayerFields.emplace(table, SceneFindPlayerFields(table)).first;
 	}
 	return found->second;
+}
+// Read-only decoder-backed diagnostic. Source SDK C_BaseEntity stores the
+// model index as a short, and these two receive props as three floats.
+// No guessed offsets, proxy replacement, or historical world-transform claims.
+unsigned Mirv_Tf2_SceneNetworkFields(const void *object,const void *clientClass,int &model,float origin[3],float angles[3],std::uint32_t &parent)
+{
+    model=0;parent=0xffffffff;
+    if(!object||!clientClass)return 0;
+    const auto table=static_cast<const Tf2FixClientClass *>(clientClass)->Table;
+    if(!table)return 0;
+    const auto &f=SceneFieldsForTable(table);
+    const auto bytes=static_cast<const unsigned char *>(object);
+    auto read=[&](int off,void *dest,size_t size){
+        SIZE_T got=0;
+        return off>=0&&ReadProcessMemory(GetCurrentProcess(),bytes+off,dest,size,&got)&&got==size;
+    };
+    auto vector=[&](int off,float *v){
+        return read(off,v,3*sizeof(float))&&std::all_of(v,v+3,[](float x){return std::isfinite(x)&&std::abs(x)<=1.e7f;});
+    };
+    unsigned mask=0;std::int16_t index=0;
+    if(read(f.ModelIndex,&index,sizeof(index))){model=index;mask|=1;}
+    if(vector(f.NetworkOrigin,origin))mask|=2;
+    if(vector(f.NetworkAngles,angles))mask|=4;
+    if(read(f.MoveParent,&parent,sizeof(parent)))mask|=8;
+    return mask;
 }
 void Mirv_Tf2_SceneSkinTeam(const void *object, const void *clientClass, int &skin, int &team)
 {
