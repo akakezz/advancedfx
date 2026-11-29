@@ -201,6 +201,9 @@ static bool g_SurfaceGatherInstalled=false;
 static thread_local bool g_SurfaceQueueRequested=false;
 static thread_local int g_SurfaceQueuedGroup=-1;
 static thread_local std::map<SurfaceAddress,LiveDecal> g_SurfaceQueuedHidden;
+static thread_local std::map<SurfaceAddress,LiveDecal> g_SurfaceDisplacementHidden;
+static std::size_t g_SurfaceDisplacementCalls=0,g_SurfaceDisplacementSkips=0,g_SurfaceDisplacementRejected=0;
+static bool g_SurfaceDisplacementInstalled=false;
 // Material witnesses belong only to this ordinary view; native live records
 // already retain these materials. Never resolve/load an absent material for queued replay.
 static thread_local std::map<std::string,LiveDecal> g_SurfaceQueuedMaterials;
@@ -558,6 +561,111 @@ static bool SurfaceQueuedLiveIdentity(const LiveDecal &live,bool visibilityOnly)
         (flags&0x2000)==(live.NativeFlags&0x2000)&&
         (visibilityOnly||(!(flags&0x2000)&&!live.Value.Displacement))&&
         SurfaceGet(receiver,surfaceFlags)&&bool(surfaceFlags&0x800)==live.Value.Displacement&&SurfaceObservationMatches(o,live);
+}
+// Native displacement batching consumes a different producer-side list.
+// Keep engine decal records and allocator links unchanged. Substitute only
+// the current bucket heads with private read-only lists for the duration
+// of the exact synchronous producer draw (the mesh queue owns its bytes).
+using DisplacementDrawFn=void(*)(int,int);
+static DisplacementDrawFn g_SurfaceDisplacementDraw=nullptr;
+struct DisplacementNode {SurfaceAddress Decal=0,Prev=0,Next=0;};
+static_assert(sizeof(DisplacementNode)==24,"native displacement list ABI");
+struct DisplacementBucket {
+    SurfaceAddress HeadAddress=0,Original=0,Replacement=0;
+    std::vector<DisplacementNode> Nodes;
+    std::size_t Hidden=0;
+};
+static void SurfaceDisplacementDrawHook(int group,int category){
+    const auto base=g_SurfaceDecalBase;
+    const auto caller=reinterpret_cast<SurfaceAddress>(_ReturnAddress())-base;
+    if(!g_SurfaceDecalGate||!g_SurfaceReplayActive||GetCurrentThreadId()!=g_SurfaceDecalThread||
+       group!=0||category<0||category>2||caller!=0xc75d6+SurfaceAddress(category)*12||
+       Mirv_Tf2_SceneRenderViewId()!=0||g_SurfaceDisplacementHidden.empty()||
+       (!MaterialSystem_IsImmediate()&&!MaterialSystem_CanExecuteOnRenderThread())){
+        g_SurfaceDisplacementDraw(group,category);return;
+    }
+    ++g_SurfaceDisplacementCalls;
+    NativeWorld world;
+    SurfaceAddress rows=0;int rowCount=0;std::uint32_t epoch=0;
+    std::vector<DisplacementBucket> buckets;
+    auto prepare=[&](){
+        if(!SurfaceWorld(base,world)||!SurfaceSameWorld(world,g_SurfaceWorld)||
+           !SurfaceGet(base+0x6a5560,rows)||!SurfaceGet(base+0x6a5570,rowCount)||rowCount<0||rowCount>4096||
+           (rowCount&&!rows)||!SurfaceGet(base+0x6a4c28,epoch))return false;
+        std::size_t entries=0,visits=0;
+        for(int row=0;row<rowCount;++row){
+            const auto header=rows+SurfaceAddress(row)*0x1f8+SurfaceAddress(category)*0x20;
+            SurfaceAddress data=0;int count=0;
+            if(!SurfaceGet(header+0x18,data)||!SurfaceGet(header+0x28,count)||count<0||
+               std::size_t(count)>65536-entries||(count&&!data))return false;
+            entries+=count;
+            for(int i=0;i<count;++i){
+                const auto address=data+SurfaceAddress(i)*16;
+                std::uint32_t stamp=0;SurfaceAddress head=0;
+                if(!SurfaceGet(address+8,stamp)||!SurfaceGet(address,head))return false;
+                if(stamp!=epoch||!head)continue;
+                DisplacementNode first;
+                if(!SurfaceGet(head,first))return false;
+                if(first.Prev==head&&first.Next==head)continue;
+                DisplacementBucket bucket;bucket.HeadAddress=address;bucket.Original=head;
+                SurfaceAddress prev=first.Prev,material=0;bool homogeneous=true;
+                for(auto node=head;node;){
+                    DisplacementNode record;SurfaceAddress mat=0;
+                    if(++visits>65536||!SurfaceGet(node,record)||!record.Decal||
+                       record.Prev!=prev||record.Next==node||!SurfaceGet(record.Decal+0x18,mat)||!mat)return false;
+                    if(!material)material=mat;else if(material!=mat)homogeneous=false;
+                    auto hidden=g_SurfaceDisplacementHidden.find(record.Decal);
+                    if(hidden!=g_SurfaceDisplacementHidden.end()&&SurfaceQueuedLiveIdentity(hidden->second,true))++bucket.Hidden;
+                    else bucket.Nodes.push_back({record.Decal,0,0});
+                    prev=node;node=record.Next;
+                }
+                // Keep the original first material contract and all visible
+                // decal order. An unusual mixed bucket is left native.
+                if(bucket.Hidden&&homogeneous)buckets.push_back(std::move(bucket));
+            }
+        }
+        SurfaceAddress checkRows=0;int checkCount=0;std::uint32_t checkEpoch=0;
+        if(!SurfaceGet(base+0x6a5560,checkRows)||checkRows!=rows||!SurfaceGet(base+0x6a5570,checkCount)||checkCount!=rowCount||
+           !SurfaceGet(base+0x6a4c28,checkEpoch)||checkEpoch!=epoch)return false;
+        for(auto &bucket:buckets){
+            SurfaceAddress head=0;std::uint32_t stamp=0;
+            if(!SurfaceGet(bucket.HeadAddress,head)||head!=bucket.Original||
+               !SurfaceGet(bucket.HeadAddress+8,stamp)||stamp!=epoch||
+               !SurfaceWritable(bucket.HeadAddress,sizeof(SurfaceAddress)))return false;
+            for(std::size_t n=0;n<bucket.Nodes.size();++n){
+                auto &v=bucket.Nodes[n];
+                v.Prev=n?reinterpret_cast<SurfaceAddress>(&bucket.Nodes[n-1]):0;
+                v.Next=n+1<bucket.Nodes.size()?reinterpret_cast<SurfaceAddress>(&bucket.Nodes[n+1]):0;
+            }
+            bucket.Replacement=bucket.Nodes.empty()?0:reinterpret_cast<SurfaceAddress>(bucket.Nodes.data());
+        }
+        return true;
+    };
+    if(!prepare()){++g_SurfaceDisplacementRejected;g_SurfaceDisplacementDraw(group,category);return;}
+    struct Restore {
+        std::vector<DisplacementBucket> &Buckets;
+        ~Restore(){for(auto &b:Buckets)std::memcpy(reinterpret_cast<void*>(b.HeadAddress),&b.Original,sizeof(b.Original));}
+    } restore{buckets};
+    for(const auto &b:buckets){
+        std::memcpy(reinterpret_cast<void*>(b.HeadAddress),&b.Replacement,sizeof(b.Replacement));
+        g_SurfaceDisplacementSkips+=b.Hidden;
+    }
+    g_SurfaceDisplacementDraw(group,category);
+}
+static bool SurfaceInstallDisplacementHook(SurfaceAddress base){
+    if(g_SurfaceDisplacementInstalled)return true;
+    auto hash=[&](SurfaceAddress r,std::size_t n,std::uint64_t expected){
+        std::vector<unsigned char> bytes(n);if(!SurfaceRead(base+r,bytes.data(),n))return false;
+        std::uint64_t h=14695981039346656037ULL;for(auto b:bytes)h=(h^b)*1099511628211ULL;return h==expected;
+    };
+    if(!hash(0xc6210,0xdf0,0x1b5dcbc7c38fbb14ULL)||!hash(0xc75cd,0x21,0x9a2b871c30ffdf85ULL))return false;
+    g_SurfaceDisplacementDraw=reinterpret_cast<DisplacementDrawFn>(base+0xc6210);
+    if(DetourTransactionBegin()!=NO_ERROR)return false;
+    LONG err=DetourUpdateThread(GetCurrentThread());
+    if(err==NO_ERROR)err=DetourAttach(reinterpret_cast<PVOID*>(&g_SurfaceDisplacementDraw),reinterpret_cast<PVOID>(SurfaceDisplacementDrawHook));
+    if(err!=NO_ERROR){DetourTransactionAbort();return false;}
+    if(DetourTransactionCommit()!=NO_ERROR)return false;
+    g_SurfaceDisplacementInstalled=true;return true;
 }
 static bool SurfaceQueuedReplacementIdentity(const LiveDecal &live){
     unsigned char alpha=0;
@@ -1456,6 +1564,7 @@ unsigned Mirv_Tf2_BeginSurfaceReplay(const advancedfx::SceneSurfaces::Frame &sam
        !SurfaceWorld(base,world)||!SurfaceSameWorld(world,g_SurfaceWorld)||sample.World!=g_SurfaceGeneration||g_SurfaceReplayActive)return 0;
     unsigned active=0;std::ostringstream report;
     g_SurfaceQueueRequested=false;g_SurfaceQueuedGroup=-1;g_SurfaceQueuedHidden.clear();g_SurfaceQueuedMaterials.clear();
+    g_SurfaceDisplacementHidden.clear();g_SurfaceDisplacementCalls=g_SurfaceDisplacementSkips=g_SurfaceDisplacementRejected=0;
     g_SurfaceQueuedRemoved=g_SurfaceQueuedRejected=g_SurfaceQueuedFades=g_SurfaceQueuedGroups=0;
     g_SurfaceSyncGroups=g_SurfaceDeferredGroups=g_SurfaceUnknownGroups=g_SurfaceQueuedSyncSkips=0;
     g_SurfaceGatherCalls=g_SurfaceGatherEntries=g_SurfaceGatherCandidates=g_SurfaceGatherIdentityFailures=0;
@@ -1510,6 +1619,7 @@ unsigned Mirv_Tf2_BeginSurfaceReplay(const advancedfx::SceneSurfaces::Frame &sam
         else {
             std::vector<LiveDecal> current;std::size_t unsupported=0;DecalRead status=DecalRead::NotRun;DecalCoverage coverage;
             const bool detached=(immediate?(requested&12):((requested&16)&&(requested&12)))&&SurfaceWorldDecalHooks(base);
+            SurfaceInstallDisplacementHook(base);
             std::set<std::uint16_t> excludedSlots;
             if(ReadWorldDecals(base,world,current,unsupported,status,coverage,detached?&excludedSlots:nullptr,!immediate)){
                 std::size_t matched=0,hidden=0,failed=0,fading=0,fadeUnknown=0,slotUnknown=0,displacementMetadata=0;
@@ -1530,6 +1640,7 @@ unsigned Mirv_Tf2_BeginSurfaceReplay(const advancedfx::SceneSurfaces::Frame &sam
                     // unmatched live fade may be that record; fail open.
                     if(!same&&v.Fading()&&sample.UnsupportedDecals.FadeInvalid){++fadeUnknown;continue;}
                     if(!same||!it->Visible()){
+                        if(v.Displacement&&!v.Fading())g_SurfaceDisplacementHidden.emplace(live.Object,live);
                         // Use the pointers from the validated record; the hook
                         // still checks surface/material/slot before suppression.
                         if(!immediate){
@@ -1577,7 +1688,7 @@ std::string Mirv_Tf2_EndSurfaceReplay(){
     const bool gated=g_SurfaceDecalGate,queued=g_SurfaceQueueRequested;
     const auto decalSkips=g_SurfaceDecalDrawSkips;
     g_SurfaceDecalGate=false;g_SurfaceQueueRequested=false;g_SurfaceQueuedGroup=-1;g_SurfaceQueuedHidden.clear();g_SurfaceQueuedMaterials.clear();
-    g_SurfaceHiddenDecals.clear();g_SurfaceDecalDrawSkips=0;
+    g_SurfaceHiddenDecals.clear();g_SurfaceDecalDrawSkips=0;g_SurfaceDisplacementHidden.clear();
     if(!g_SurfaceReplayActive)return {};
     std::size_t failed=0;const auto base=SurfaceEngineModule();NativeWorld world;
     if(base&&SurfaceWorld(base,world)&&SurfaceSameWorld(world,g_SurfaceWorld)){
@@ -1596,7 +1707,9 @@ std::string Mirv_Tf2_EndSurfaceReplay(){
     }else failed+=g_SurfaceOwned.size()+g_SurfaceSavedBias.size();
     g_SurfaceOwned.clear();g_SurfaceSavedBias.clear();g_SurfaceReplayActive=false;
     const auto pending=g_SurfacePendingDecals.size();g_SurfacePendingDecals.clear();
-    return g_SurfaceReport+(gated?" Native decal geometry skips "+std::to_string(decalSkips)+".":"")+
+    return g_SurfaceReport+(gated?" Native decal geometry skips "+std::to_string(decalSkips)+
+        "; displacement visibility "+(g_SurfaceDisplacementInstalled?"installed":"unavailable")+", calls "+std::to_string(g_SurfaceDisplacementCalls)+
+        ", filtered native list entries "+std::to_string(g_SurfaceDisplacementSkips)+", rejected scopes "+std::to_string(g_SurfaceDisplacementRejected)+".":"")+
         (queued?" Queued world groups "+std::to_string(g_SurfaceQueuedGroups)+", filtered pointer submissions "+std::to_string(g_SurfaceQueuedRemoved)+", rejected gathers "+std::to_string(g_SurfaceQueuedRejected)+", fading candidates left native "+std::to_string(g_SurfaceQueuedFades)+
             "; native batch groups sync/deferred/unknown "+std::to_string(g_SurfaceSyncGroups)+"/"+std::to_string(g_SurfaceDeferredGroups)+"/"+std::to_string(g_SurfaceUnknownGroups)+
             ", synchronous geometry skips "+std::to_string(g_SurfaceQueuedSyncSkips)+", gather calls/entries/candidates/identity failures "+

@@ -615,7 +615,7 @@ void Mirv_Tf2_InitializeSceneHooks(){
     if(SurfaceExactModule("client.dll",0x6ad26f17,0x133a000,base))
         SceneLegacyInstallManagerGetter(static_cast<std::uintptr_t>(base),true);
     if(const auto engine=SurfaceEngineModule())
-        if(SurfaceWorldDecalHooks(engine)){SurfaceQueuedGatherHooks(engine);SurfaceInstallCreationHooks(engine);}
+        if(SurfaceWorldDecalHooks(engine)){SurfaceQueuedGatherHooks(engine);SurfaceInstallCreationHooks(engine);SurfaceInstallDisplacementHook(engine);}
 #endif
 }
 // Synchronous legacy draw: construct only the scratch fields read by the
