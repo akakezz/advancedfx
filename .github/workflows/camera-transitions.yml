@@ -23,6 +23,9 @@ on:
       - 'AfxHookSource/Gui.cpp'
       - 'AfxHookSource/main.cpp'
       - 'AfxHookSource/MirvCommands.cpp'
+      - 'AfxHookSource/MirvTime.cpp'
+      - 'AfxHookSource/MirvTime.h'
+      - 'shared/CinematicTimescale.h'
       - 'AfxHookSource/MirvCalcs.cpp'
       - 'AfxHookSource/MirvCalcs.h'
       - 'AfxHookSource/MaterialSystemHooks.cpp'
@@ -48,6 +51,8 @@ jobs:
           submodules: recursive
       - name: Check custom mode planning and fitted preview geometry
         run: python3 tests/cinematic/test_recording_resolution.py
+      - name: Check independent fixed-rate cinematic movie audio clock
+        run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/cinematic_timescale_test.cpp -o /tmp/cinematic-time-tests && /tmp/cinematic-time-tests
       - name: Check native particle position snapshot and bounded history
         if: github.ref == 'refs/heads/feature/scene-cache-2'
         run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/native_particles_test.cpp -o /tmp/native-particle-tests && /tmp/native-particle-tests

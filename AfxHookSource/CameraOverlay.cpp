@@ -2272,7 +2272,11 @@ static bool StartWorkTransport(bool record)
 	g_WorkTransport = record ? WorkTransport::Armed : WorkTransport::Playback;
 	g_WorkPreviousTick = tick;
 	g_WorkStatus = record ? "Recording armed: waiting for In." : "Playing actual demo to Out.";
-	Afx_ExecClientCmd("demo_timescale 1; demo_resume");
+	auto *clock=g_VEngineClient->GetDemoInfoEx();
+	// The global cinematic clock is intentionally preserved for range takes.
+	// A frozen scene is not a progressing actual-demo range.
+	Afx_ExecClientCmd(MirvTime_Tf2CinematicEnabled()&&clock&&
+        clock->GetDemoPlaybackTimeScale()>0?"demo_resume":"demo_timescale 1; demo_resume");
 	return true;
 }
 // Engine FRAME_START, even with the overlay closed. Never seek implicitly;
@@ -7658,7 +7662,7 @@ static void DrawSceneCacheMenu(int playhead)
                 if(g_SceneScrubRate)SceneStartPlayback(g_ScenePlaybackSpeed);
             }
             if(ImGui::Button("Play cached"))SceneStartPlayback(g_ScenePlaybackSpeed==0?1:g_ScenePlaybackSpeed);
-            ImGui::SameLine();if(ImGui::Button("Reverse cached"))SceneStartPlayback(-std::max(.001f,std::abs(g_ScenePlaybackSpeed)));
+            ImGui::SameLine();if(ImGui::Button("Reverse cached"))SceneStartPlayback(-(std::max)(.001f,std::abs(g_ScenePlaybackSpeed)));
             ImGui::SameLine();if(ImGui::Button("Freeze scene"))SceneCacheStopScrub();
             if(ImGui::Checkbox("Link campath and scene clocks",&g_SceneLinkCampathClock)&&g_SceneLinkCampathClock)ScenePreviewTime(g_SceneCursor);
             ImGui::EndDisabled();
@@ -11452,6 +11456,29 @@ void Draw()
 			if (ImGui::InputText("Capture FPS (input)", g_RecordFps, sizeof(g_RecordFps),
 				ImGuiInputTextFlags_CharsDecimal))
 				ImGui::MarkIniSettingsDirty();
+
+#ifdef _WIN64
+            if(g_SourceSdkVer==SourceSdkVer_TF2){
+                static float demoSpeed=1.f;
+                ImGui::SeparatorText("Global demo time");
+                ImGui::BeginDisabled(Recording::IsActive()&&!MirvTime_Tf2CinematicEnabled());
+                ImGui::SetNextItemWidth(110);
+                ImGui::InputFloat("Actual demo speed",&demoSpeed,.1f,.5f,"%.3fx");
+                if(!std::isfinite(demoSpeed))demoSpeed=1.f;
+                demoSpeed=std::clamp(demoSpeed,.05f,8.f);
+                if(ImGui::Button("Apply demo speed")){
+                    char command[80];std::snprintf(command,sizeof(command),"mirv_timescale %.7g",double(demoSpeed));
+                    Afx_ExecClientCmd(command);
+                }
+                ImGui::SameLine();if(ImGui::Button("Normal speed")){demoSpeed=1.f;Afx_ExecClientCmd("mirv_timescale 1");}
+                ImGui::EndDisabled();
+                ImGui::BeginDisabled(Recording::IsActive()||!MirvTime_Tf2CinematicEnabled());
+                if(ImGui::SmallButton("Restore stock demo timing"))Afx_ExecClientCmd("mirv_timescale off");
+                ImGui::EndDisabled();
+                DrawOverlayHint("Changes actual demo time and pitch, independent of the Scene Cache. Enable before recording; change speed during a take. Capture FPS stays unchanged. Experimental TF2 x64 path.");
+                ImGui::TextDisabled("%s",MirvTime_Tf2CinematicStatus());
+            }
+#endif
 			const auto keyLabel = g_RecordCapturingHotkey
 				? std::string("Press a key... (Esc cancel, Backspace clear)")
 				: RecordHotkeyLabel();
