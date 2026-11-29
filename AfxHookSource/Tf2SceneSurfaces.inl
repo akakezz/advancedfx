@@ -1197,22 +1197,25 @@ static bool SurfaceNativeDrawContext(SurfaceAddress engine,void *context,void *&
 // A queued bind can run material proxies on the producer. Restrict this
 // experiment to an already-precached, proxy-free ordinary CMaterial, or
 // its exact queue-friendly wrapper. No new material is loaded or retained.
-static bool SurfaceQueuedMaterialReady(SurfaceAddress material){
+template<class Getter> static bool SurfaceQueuedMaterialReadyWithReader(SurfaceAddress material,const Getter &get){
     const auto base=reinterpret_cast<SurfaceAddress>(GetModuleHandleA("materialsystem.dll"));
     SurfaceAddress vt=0,real=material,error=0,fn=0;
-    if(!base||!SurfaceGet(material,vt))return false;
+    if(!base||!get(material,vt))return false;
     if(vt==base+0xb4ba0){
-        if(!SurfaceGet(vt+0xa8,fn)||fn!=base+0xae40||
+        if(!get(vt+0xa8,fn)||fn!=base+0xae40||
            !SurfaceMatch(base,0xae40,{0x48,0x8b,0x49,0x08,0x48,0x8b,0x01,0x48,0xff,0xa0,0xa8,0,0,0})||
-           !SurfaceGet(material+8,real)||!SurfaceGet(real,vt))return false;
+           !get(material+8,real)||!get(real,vt))return false;
     }
     unsigned char flags=0;int proxies=-1;
-    return vt==base+0xb4ec0&&SurfaceGet(vt+0xa8,fn)&&fn==base+0x79f0&&
+    return vt==base+0xb4ec0&&get(vt+0xa8,fn)&&fn==base+0x79f0&&
         SurfaceMatch(base,0x7a12,{0x83,0x7b,0x40,0,0x0f,0x9f,0xc0})&&
-        SurfaceGet(vt+0x1c0,fn)&&fn==base+0x82d0&&
+        get(vt+0x1c0,fn)&&fn==base+0x82d0&&
         SurfaceMatch(base,0x82d0,{0x0f,0xb6,0x41,0x28,0xd0,0xe8,0x24,0x01,0xc3})&&
-        SurfaceGet(real+0x28,flags)&&(flags&2)&&SurfaceGet(real+0x40,proxies)&&proxies==0&&
-        SurfaceGet(base+0xf2538,error)&&error&&real!=error&&material!=error;
+        get(real+0x28,flags)&&(flags&2)&&get(real+0x40,proxies)&&proxies==0&&
+        get(base+0xf2538,error)&&error&&real!=error&&material!=error;
+}
+static bool SurfaceQueuedMaterialReady(SurfaceAddress material){
+    return SurfaceQueuedMaterialReadyWithReader(material,[](SurfaceAddress address,auto &value){return SurfaceGet(address,value);});
 }
 // Same embedded reference wrapper used by native queued sprites. A dictionary
 // address alone is not a lifetime guarantee. Never load a missing material.
@@ -1253,13 +1256,16 @@ static std::shared_ptr<void> SurfaceQueuedPin(SurfaceAddress material){
 // legacy emitter path. The engine direct decal draw binds a page/material,
 // locks a dynamic mesh, fills vertices and indices, unlocks and draws it.
 // All historical bytes are consumed before returning to our caller.
-static bool SurfaceQueuedMeshIdle(SurfaceAddress base,void *context){
+template<class Getter> static bool SurfaceQueuedMeshIdleWithReader(SurfaceAddress base,void *context,const Getter &get){
     const auto ctx=reinterpret_cast<SurfaceAddress>(context);
     SurfaceAddress ctxVt=0,mesh=0,vt=0,owner=0,vertices=0,indices=0,vo=0,io=0;
-    return base&&SurfaceGet(ctx,ctxVt)&&ctxVt==base+0xb6c28&&
-        SurfaceGet(ctx+0x310,mesh)&&mesh&&SurfaceGet(mesh,vt)&&vt==base+0xbb7d0&&
-        SurfaceGet(mesh+0x28,owner)&&owner==ctx&&SurfaceGet(mesh+0x50,vertices)&&!vertices&&
-        SurfaceGet(mesh+0x58,indices)&&!indices&&SurfaceGet(mesh+0x70,vo)&&!vo&&SurfaceGet(mesh+0x78,io)&&!io;
+    return base&&get(ctx,ctxVt)&&ctxVt==base+0xb6c28&&
+        get(ctx+0x310,mesh)&&mesh&&get(mesh,vt)&&vt==base+0xbb7d0&&
+        get(mesh+0x28,owner)&&owner==ctx&&get(mesh+0x50,vertices)&&!vertices&&
+        get(mesh+0x58,indices)&&!indices&&get(mesh+0x70,vo)&&!vo&&get(mesh+0x78,io)&&!io;
+}
+static bool SurfaceQueuedMeshIdle(SurfaceAddress base,void *context){
+    return SurfaceQueuedMeshIdleWithReader(base,context,[](SurfaceAddress address,auto &value){return SurfaceGet(address,value);});
 }
 static bool SurfaceQueuedDebugMaterialOff(SurfaceAddress engine){
     SurfaceAddress debug1=0,debug2=0;int d1=-1,d2=-1;

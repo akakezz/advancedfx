@@ -1624,31 +1624,62 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     // queues an ordered native real-material decrement after our mesh draw.
     struct Material {Address Real=0,Wrapper=0;std::uint64_t Format=0;};
     const char *materialReason="unknown";
+    // Re-read live values for each operator, but avoid thousands of tiny
+    // process-memory syscalls on the already verified producer path.
+    // Permissions are scoped to one operator (including its final idle check);
+    // no pointer, material result or permission survives into the next one.
+    std::size_t operatorFastReads=0,operatorSystemReads=0,operatorReadFaults=0;
+#if defined(_MSC_VER)
+    std::array<SceneDetachedRegion,8> operatorRegions{};
+    std::size_t operatorRegionNext=0;
+#endif
+    auto resetOperatorRegions=[&](){
+#if defined(_MSC_VER)
+        operatorRegions={};operatorRegionNext=0;
+#endif
+    };
+    auto readOperator=[&](Address address,void *out,std::size_t size){
+        if(!nativeDetached)return SurfaceRead(address,out,size);
+#if defined(_MSC_VER)
+        if(fastReads&&size&&address>=0x10000&&size<=UINTPTR_MAX-address){
+            SceneDetachedRegion *region=nullptr;
+            for(auto &entry:operatorRegions)if(address>=entry.Begin&&address+size<=entry.End){region=&entry;break;}
+            if(!region)region=&operatorRegions[operatorRegionNext++%operatorRegions.size()];
+            if(region->Allows(static_cast<std::uintptr_t>(address),size,false)){
+                if(SceneCopyDetachedMemory(out,reinterpret_cast<const void*>(address),size)){++operatorFastReads;return true;}
+                ++operatorReadFaults;resetOperatorRegions();
+            }
+        }
+#endif
+        ++operatorSystemReads;
+        return SurfaceRead(address,out,size);
+    };
+    auto getOperator=[&](Address address,auto &value){return readOperator(address,&value,sizeof(value));};
     auto resolve=[&](Address ptr,Material &out,bool sprite){
         materialReason="ordinary precached proxy-free material";
         Address table=0,real=ptr,wrapper=0,back=0,func=0;
-        if(!SurfaceQueuedMaterialReady(ptr)||!SurfaceGet(ptr,table))return false;
+        if(!SurfaceQueuedMaterialReadyWithReader(ptr,getOperator)||!getOperator(ptr,table))return false;
         materialReason="real material identity";
-        if(table==ms+0xb4ba0){if(!SurfaceGet(ptr+8,real))return false;}
-        if(real<0x10000||!SurfaceGet(real,table)||table!=ms+0xb4ec0||
-           !SurfaceGet(table+0x2e8,func)||func!=ms+0x7720||
-           !SurfaceGet(table+0x2f0,func)||func!=ms+0x7710||
-           !SurfaceGet(table+0xa0,func)||func!=ms+0x78f0||
-           !SurfaceGet(table+0x60,func)||func!=ms+0x7a30||
-           !SurfaceGet(table+0x68,func)||func!=ms+0x6550)return false;
+        if(table==ms+0xb4ba0){if(!getOperator(ptr+8,real))return false;}
+        if(real<0x10000||!getOperator(real,table)||table!=ms+0xb4ec0||
+           !getOperator(table+0x2e8,func)||func!=ms+0x7720||
+           !getOperator(table+0x2f0,func)||func!=ms+0x7710||
+           !getOperator(table+0xa0,func)||func!=ms+0x78f0||
+           !getOperator(table+0x60,func)||func!=ms+0x7a30||
+           !getOperator(table+0x68,func)||func!=ms+0x6550)return false;
         materialReason="native reference wrapper or precache state";
         wrapper=real+0xd0;
         // Zero wrapper references is valid if the real material is already
         // positively referenced. Increment is native and the embedded
         // wrapper cannot disappear independently of the real object.
         int realRefs=0,wrapperRefs=0;unsigned char flags=0;
-        if(!SurfaceGet(wrapper,table)||table!=ms+0xb4ba0||!SurfaceGet(wrapper+8,back)||back!=real||
-           !SurfaceGet(table+0x60,func)||func!=ms+0xae60||!SurfaceGet(table+0x68,func)||func!=ms+0xaad0||
-           !SurfaceGet(real+0x24,realRefs)||realRefs<=0||realRefs>1000000||
-           !SurfaceGet(wrapper+0x20,wrapperRefs)||wrapperRefs<0||wrapperRefs>=1000000||
-           !SurfaceGet(real+0x28,flags)||!(flags&8))return false;
+        if(!getOperator(wrapper,table)||table!=ms+0xb4ba0||!getOperator(wrapper+8,back)||back!=real||
+           !getOperator(table+0x60,func)||func!=ms+0xae60||!getOperator(table+0x68,func)||func!=ms+0xaad0||
+           !getOperator(real+0x24,realRefs)||realRefs<=0||realRefs>1000000||
+           !getOperator(wrapper+0x20,wrapperRefs)||wrapperRefs<0||wrapperRefs>=1000000||
+           !getOperator(real+0x28,flags)||!(flags&8))return false;
         materialReason="vertex format";
-        std::uint64_t format=0;if(!SurfaceGet(real+0x68,format))return false;
+        std::uint64_t format=0;if(!getOperator(real+0x68,format))return false;
         if(sprite){
             // The native ordinary CPU branch tests shader flags2 bit 16.
             // Also exclude materials with orientation parameters entirely;
@@ -1656,15 +1687,15 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             if(!Billboard::PackedStride(Billboard::DynamicFormat(format))){materialReason="unsupported recorded vertex format";return false;}
             materialReason="shader flags / variable layout";
             Address vars=0,flagVar=0;unsigned char count=0;std::uint32_t flags2=0;
-            if(!SurfaceGet(real+0x2a,count)||count<3||!SurfaceGet(real+0x50,vars)||!vars||
-               !SurfaceGet(vars+0x10,flagVar)||!SurfaceGet(flagVar,table)||table!=ms+0xba4b8||
-               !SurfaceGet(flagVar+0x10,flags2)||(flags2&0x10000u))return false;
+            if(!getOperator(real+0x2a,count)||count<3||!getOperator(real+0x50,vars)||!vars||
+               !getOperator(vars+0x10,flagVar)||!getOperator(flagVar,table)||table!=ms+0xba4b8||
+               !getOperator(flagVar+0x10,flags2)||(flags2&0x10000u))return false;
             materialReason="orientation variable or unknown variable name";
             using Name=const char*(*)(void*);
             for(unsigned i=0;i<count;++i){
                 Address var=0;std::uint16_t symbol=0;
-                if(!SurfaceGet(vars+8*i,var)||!SurfaceGet(var,table)||table!=ms+0xba4b8||
-                   !SurfaceGet(table+8,func)||func!=ms+0x21020||!SurfaceGet(var+0x26,symbol)||symbol==0xffff)return false;
+                if(!getOperator(vars+8*i,var)||!getOperator(var,table)||table!=ms+0xba4b8||
+                   !getOperator(table+8,func)||func!=ms+0x21020||!getOperator(var+0x26,symbol)||symbol==0xffff)return false;
                 const auto name=reinterpret_cast<Name>(func)(reinterpret_cast<void*>(var));
                 if(!name)return false;
                 std::array<char,128> value{};
@@ -1672,7 +1703,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 if(address>UINT64_MAX-value.size())return false;
                 if(!SurfaceRead(address,value.data(),value.size())){
                     for(unsigned j=0;j<value.size();++j){
-                        if(!SurfaceGet(address+j,value[j]))return false;
+                        if(!getOperator(address+j,value[j]))return false;
                         if(!value[j])break;
                     }
                 }
@@ -1684,6 +1715,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     };
     Address previous=0;
     Material original;
+    resetOperatorRegions();
     if(!SurfaceGet(ctx+0x18,previous)||!resolve(previous,original,false))
         return fail((std::string("Queued billboard prior material is not safe to restore: ")+materialReason+".").c_str());
     auto inc=reinterpret_cast<NoArg>(ms+0xae60),dec=reinterpret_cast<NoArg>(ms+0xaad0);
@@ -1772,18 +1804,19 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         SceneQueuedNativeReplay experiment;
         experiment.Context=context;
         experiment.Draw=[&](const Collection &historical,const RestoreBinding &binding,std::string &why){
+            resetOperatorRegions();
             auto skip=[&](const char *s){why=s;return QueuedNativeOutcome::Skipped;};
             const auto node=binding.Native,def=binding.Definition;
-            if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdle(ms,context)){
+            if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdleWithReader(ms,context,getOperator)){
                 why="producer context or mesh changed";return QueuedNativeOutcome::Stop;
             }
             if(!historical.Active||historical.Active>Layout::MaxDetachedActive)return skip("active count");
             // One exact sprite renderer; no post callback or recursive call.
             int count=-1,orientation=-1;Address array=0,op=0,table=0,target=0,offsets=0,offset=0,scratch=0,scratchBytes=0,post=1,materialPtr=0,sheet=0;
             unsigned char aux=1,definitionFlags=0;
-            if(!SurfaceGet(def+0x278,count)||count!=1||!SurfaceGet(def+0x268,array)||!array||
-               !SurfaceGet(array,op)||!op||!SurfaceGet(op,table)||
-               !SurfaceGet(table+0x48,target)||!SurfaceGet(node+0x2788,post)||post)
+            if(!getOperator(def+0x278,count)||count!=1||!getOperator(def+0x268,array)||!array||
+               !getOperator(array,op)||!op||!getOperator(op,table)||
+               !getOperator(table+0x48,target)||!getOperator(node+0x2788,post)||post)
                 return skip("unsupported renderer or post callback");
             const bool sprite=table==client+0xe0a2b8&&target==client+0x8f5a00;
             const bool trail=trailVerified&&table==client+0xe0a408&&target==client+0x8f67f0;
@@ -1791,55 +1824,63 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             if(!sprite&&!trail&&!rope)return skip("unsupported renderer or post callback");
             int subdivisions=0;
             if(rope){
-                if(!SurfaceGet(table+0x58,target)||target!=client+0x8f8f00||
-                   !SurfaceGet(table+0x60,target)||target!=client+0x8f72c0||
-                   !SurfaceGet(op+0x38,subdivisions)||subdivisions<1||subdivisions>8)
+                if(!getOperator(table+0x58,target)||target!=client+0x8f8f00||
+                   !getOperator(table+0x60,target)||target!=client+0x8f72c0||
+                   !getOperator(op+0x38,subdivisions)||subdivisions<1||subdivisions>8)
                     return skip("rope tessellation contract");
                 for(unsigned field:{0x3cu,0x40u,0x44u}){
-                    float v=0;if(!SurfaceGet(op+field,v)||!std::isfinite(v)||std::abs(v)>1e6f)return skip("invalid rope parameters");
+                    float v=0;if(!getOperator(op+field,v)||!std::isfinite(v)||std::abs(v)>1e6f)return skip("invalid rope parameters");
                 }
             }
-            if(sprite&&!SurfaceGet(op+0x74,orientation))return skip("missing sprite orientation");
+            if(sprite&&!getOperator(op+0x74,orientation))return skip("missing sprite orientation");
             if(trail){
                 for(unsigned field:{0x68u,0x6cu,0x70u,0x74u}){
-                    float v=0;if(!SurfaceGet(op+field,v)||!std::isfinite(v)||std::abs(v)>1e6f)return skip("invalid trail parameters");
+                    float v=0;if(!getOperator(op+field,v)||!std::isfinite(v)||std::abs(v)>1e6f)return skip("invalid trail parameters");
                 }
-                float step=0;if(!historical.HasStep||!SurfaceGet(node+0x3c,step)||step!=historical.Step)return skip("missing or invalid historical trail timestep");
+                float step=0;if(!historical.HasStep||!getOperator(node+0x3c,step)||step!=historical.Step)return skip("missing or invalid historical trail timestep");
             }
-            if(!SurfaceGet(def+0x218,scratchBytes)||scratchBytes>0x100000||
-               !SurfaceGet(def+0x348,offsets)||!offsets||!SurfaceGet(offsets,offset)||
-               offset>scratchBytes||scratch>UINT64_MAX-offset-0x40||!SurfaceGet(node+0x2278,scratch)||!scratch||
+            if(!getOperator(def+0x218,scratchBytes)||scratchBytes>0x100000||
+               !getOperator(def+0x348,offsets)||!offsets||!getOperator(offsets,offset)||
+               offset>scratchBytes||scratch>UINT64_MAX-offset-0x40||!getOperator(node+0x2278,scratch)||!scratch||
                scratch>UINT64_MAX-offset-0x40)
                 return skip("native renderer scratch");
             scratch+=offset;
             if(rope){
                 if(scratchBytes-offset<std::size_t(subdivisions+1)*4)return skip("rope scratch size");
-                for(int i=0;i<=subdivisions;++i){float v=0;if(!SurfaceGet(scratch+4*i,v)||!std::isfinite(v)||v<0||v>1)return skip("rope scratch coefficients");}
-            }else if(scratchBytes-offset<(trail?0x20u:0x15u)||!SurfaceGet(scratch+(trail?0xc:0x14),aux)||aux)
+                for(int i=0;i<=subdivisions;++i){float v=0;if(!getOperator(scratch+4*i,v)||!std::isfinite(v)||v<0||v>1)return skip("rope scratch coefficients");}
+            }else if(scratchBytes-offset<(trail?0x20u:0x15u)||!getOperator(scratch+(trail?0xc:0x14),aux)||aux)
                 return skip("auxiliary control-point state");
-            if(!SurfaceGet(def+0x3fa,definitionFlags)||!(definitionFlags&1)||
-               !SurfaceGet(def+0x148,materialPtr)||!materialPtr||!SurfaceGet(node+0x10,sheet))
+            if(!getOperator(def+0x3fa,definitionFlags)||!(definitionFlags&1)||
+               !getOperator(def+0x148,materialPtr)||!materialPtr||!getOperator(node+0x10,sheet))
                 return skip("native material or sheet unavailable");
             Material material;
             if(!resolve(materialPtr,material,false)){why=materialReason;return QueuedNativeOutcome::Skipped;}
             // Use the native shader branch and format, not our PackedStride
             // allowlist. MaxVertices divides the audited native stride.
             Address vars=0,flagVar=0;unsigned char varsCount=0;std::uint32_t flags2=0;
-            if(!SurfaceGet(material.Real+0x2a,varsCount)||varsCount<3||
-               !SurfaceGet(material.Real+0x50,vars)||!vars||!SurfaceGet(vars+0x10,flagVar)||
-               !SurfaceGet(flagVar,table)||table!=ms+0xba4b8||!SurfaceGet(flagVar+0x10,flags2))
+            if(!getOperator(material.Real+0x2a,varsCount)||varsCount<3||
+               !getOperator(material.Real+0x50,vars)||!vars||!getOperator(vars+0x10,flagVar)||
+               !getOperator(flagVar,table)||table!=ms+0xba4b8||!getOperator(flagVar+0x10,flags2))
                 return skip("shader flags");
             const bool shaderSprite=(flags2&0x10000u)!=0;
             if(trail&&shaderSprite)return skip("shader trail branch");
             if(rope&&(shaderSprite||sheet))return skip("shader or sheet rope branch");
             if(sprite&&!QueuedNativeSpriteOrientation(shaderSprite,orientation))return skip("unsupported orientation");
-            if(!SurfaceGet(materialPtr,table)||
-               !SurfaceGet(table+0x178,target)||target!=ms+(table==ms+0xb4ec0?0x6ca0:0xac90)||
-               !SurfaceGet(table+0x198,target)||target!=ms+(table==ms+0xb4ec0?0x8340:0xae90))
+            if(!getOperator(materialPtr,table)||
+               !getOperator(table+0x178,target)||target!=ms+(table==ms+0xb4ec0?0x6ca0:0xac90)||
+               !getOperator(table+0x198,target)||target!=ms+(table==ms+0xb4ec0?0x8340:0xae90))
                 return skip("native material operator slots");
             const auto meshFormat=Billboard::DynamicFormat(material.Format);
             if(!meshFormat)return skip("empty native vertex format");
-            const auto stride=reinterpret_cast<VertexSize>(vertexStrideFn)(reinterpret_cast<void*>(api),meshFormat);
+            // Same verified format-dependent size query as the independent
+            // mesh path; cache scalar sizes within this view only.
+            int stride=0;
+            const auto cachedSize=nativeVertexSizes.find(meshFormat);
+            if(fastReads&&cachedSize!=nativeVertexSizes.end())stride=cachedSize->second;
+            else{
+                stride=reinterpret_cast<VertexSize>(vertexStrideFn)(reinterpret_cast<void*>(api),meshFormat);
+                if(fastReads&&stride>0&&stride<=4096)nativeVertexSizes.emplace(meshFormat,stride);
+            }
             if(stride<=0||stride>4096||vertexBufferBytes/stride<4)return skip("native mesh capacity");
             // PlanDetached has already validated all varying/constant buffers.
             // Check the subset the actual renderer reads, including finite
@@ -1866,11 +1907,11 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 }
                 for(auto sequence:sequences){
                     Address samples=0;int sampleCount=0;unsigned char clamp=0;
-                    if(!SurfaceGet(sheet+8+8*sequence,samples)||!samples||
-                       !SurfaceGet(sheet+0x288+4*sequence,sampleCount)||sampleCount<=0||sampleCount>1024||
-                       !SurfaceGet(sheet+0x208+sequence,clamp)||clamp>1)return skip("native sheet sample layout");
+                    if(!getOperator(sheet+8+8*sequence,samples)||!samples||
+                       !getOperator(sheet+0x288+4*sequence,sampleCount)||sampleCount<=0||sampleCount>1024||
+                       !getOperator(sheet+0x208+sequence,clamp)||clamp>1)return skip("native sheet sample layout");
                     std::array<unsigned char,0x44> last{};
-                    if(!SurfaceRead(samples+0x44*(sampleCount==1?0:1023),last.data(),last.size()))
+                    if(!readOperator(samples+0x44*(sampleCount==1?0:1023),last.data(),last.size()))
                         return skip("native sheet sample allocation");
                 }
             }
@@ -1890,13 +1931,13 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             if(rope){
                 reinterpret_cast<Operator>(client+0x8f7370)(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
                 ++ropeInvoked;ropeParticles+=historical.Active;
-                if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdle(ms,context)){why="native rope left queue mesh busy";return QueuedNativeOutcome::Stop;}
+                if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdleWithReader(ms,context,getOperator)){why="native rope left queue mesh busy";return QueuedNativeOutcome::Stop;}
                 return QueuedNativeOutcome::Invoked;
             }
             if(trail){
                 reinterpret_cast<Operator>(client+0x8f67f0)(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
                 ++trailInvoked;trailParticles+=historical.Active;
-                if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdle(ms,context)){why="native trail left queue mesh busy";return QueuedNativeOutcome::Stop;}
+                if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdleWithReader(ms,context,getOperator)){why="native trail left queue mesh busy";return QueuedNativeOutcome::Stop;}
                 return QueuedNativeOutcome::Invoked;
             }
             unsigned token=0;
@@ -1905,9 +1946,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             if(variable){
                 const Address addr=reinterpret_cast<Address>(variable);
                 unsigned char type=0;
-                if(!SurfaceGet(addr,table)||table!=ms+0xba4b8||!SurfaceGet(addr+0x24,type)||
-                   (type&0x8f)!=4||!SurfaceGet(table+0x20,target)||target!=ms+0x21ce0||
-                   !SurfaceGet(table+0xd0,target)||target!=ms+0x20c80)
+                if(!getOperator(addr,table)||table!=ms+0xba4b8||!getOperator(addr+0x24,type)||
+                   (type&0x8f)!=4||!getOperator(table+0x20,target)||target!=ms+0x21ce0||
+                   !getOperator(table+0xd0,target)||target!=ms+0x20c80)
                     return skip("orientation variable not restorable integer");
                 oldOrientation=getInt(variable);
             }
@@ -1922,12 +1963,16 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             renderSprite(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
             if(variable)++orientationRestores;
             if(shaderSprite)++shaderInvoked;else ++cpuInvoked;
-            if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdle(ms,context)){
+            if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdleWithReader(ms,context,getOperator)){
                 why="native sprite left queue mesh busy";return QueuedNativeOutcome::Stop;
             }
             return QueuedNativeOutcome::Invoked;
         };
         auto nativeResult=SceneNativeParticleOperation(frame,0,true,fastMemory,fastReads,false,prepared,&experiment);
+        nativeResult.FastReads+=operatorFastReads;nativeResult.SystemReads+=operatorSystemReads;
+        nativeResult.ReadFaults+=operatorReadFaults;
+        nativeResult.Status+="; queued operator validation reads direct/system/faults "+
+            std::to_string(operatorFastReads)+"/"+std::to_string(operatorSystemReads)+"/"+std::to_string(operatorReadFaults);
         // This marker is diagnostic, not a claim of GPU visibility. Native
         // material decrement and mesh commands were already enqueued in order.
         struct CompletionCounts {std::atomic<unsigned long long> Issued{0},Executed{0},Discarded{0};};
