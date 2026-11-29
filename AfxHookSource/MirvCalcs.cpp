@@ -13069,6 +13069,95 @@ void Mirv_Tf2_CollectSceneEntities(bool projectiles, bool weapons, bool cosmetic
 		}
 	}
 }
+// Decoder-backed coverage audit: independent of ShouldDraw, model pose and
+// renderer observations. Dormant entities are counted, not treated as current.
+std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &frame)
+{
+    if(g_SourceSdkVer!=SourceSdkVer_TF2||!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo())
+        return "Network audit unavailable: ordinary TF2 demo required.";
+    auto tools=CClientToolsTf2::Instance();
+    auto iface=tools?tools->GetClientTools():nullptr;
+    auto info=Mirv_Tf2_GetModelInfo();
+    if(!iface||!info)return "Network audit unavailable: client tools/model info.";
+    using Entity=advancedfx::SceneCache::Entity;
+    std::map<std::uint64_t,const Entity *> captured;
+    for(const auto &e:frame.Entities)captured.emplace(e.Identity,&e);
+    unsigned scanned=0,networked=0,dormant=0,identityRejected=0,modelFields=0,origins=0,angles=0,parents=0,resolved=0,matched=0,posed=0,missing=0,excluded=0,unknownModel=0;
+    unsigned transformCompared=0,modelCompared=0,modelMismatch=0,examples=0;
+    double maxOriginDelta=0;
+    std::ostringstream detail,summary;
+    struct Counts {unsigned resolved=0,posed=0,missing=0,excluded=0;};
+    std::map<std::string,Counts> classes;
+    for(auto object=iface->FirstEntity();object&&scanned<4096;object=iface->NextEntity(object)){
+        ++scanned;
+        const int index=iface->GetEntIndex(object);
+        if(index<=0||index>=2048)continue;
+        auto unknown=reinterpret_cast<CMirvTf2ClientUnknown *>(object);
+        auto net=unknown->GetClientNetworkable();
+        if(!net)continue;
+        ++networked;
+        if(SceneInterfaceCall<bool>(net,8)){++dormant;continue;}
+        std::uint32_t handle=0xffffffff;
+        if(const auto ref=unknown->GetRefEHandle())std::memcpy(&handle,ref,sizeof(handle));
+        if(handle==0xffffffff||(handle&SOURCESDK_TF2_ENT_ENTRY_MASK)!=static_cast<unsigned>(index)){++identityRejected;continue;}
+        auto cc=SceneInterfaceCall<const void *>(net,2);
+        int modelIndex=0;float origin[3]{},rotation[3]{};std::uint32_t parent=0xffffffff;
+        const unsigned fields=Mirv_Tf2_SceneNetworkFields(object,cc,modelIndex,origin,rotation,parent);
+        modelFields+=bool(fields&1);origins+=bool(fields&2);angles+=bool(fields&4);parents+=bool(fields&8);
+        if(!(fields&1)||modelIndex<=0)continue; // zero/negative model indices not resolved by this experiment
+        const auto model=info->GetModel(modelIndex);
+        if(!model){++unknownModel;continue;}
+        const char *modelName=info->GetModelName(model);
+        if(!modelName||!*modelName){++unknownModel;continue;}
+        const int type=info->GetModelType(model);
+        if(type!=1&&type!=3)continue;
+        ++resolved;
+        const char *name=nullptr;
+        if(cc)std::memcpy(&name,static_cast<const char *>(cc)+2*sizeof(void *),sizeof(name));
+        const std::string className=name?name:"(unknown)";
+        auto &count=classes[className];++count.resolved;
+        std::uint64_t identity=(std::uint64_t(1)<<63)|handle;
+        if(iface->IsPlayer(object)){int user=0;if(Mirv_Tf2_GetPlayerInfo(index,nullptr,0,&user)&&user>0)identity=static_cast<unsigned>(user);}
+        const auto found=captured.find(identity);
+        const Entity *e=found==captured.end()?nullptr:found->second;
+        if(e){
+            ++matched;
+            if(e->ModelPose){
+                ++posed;++count.posed;
+                if(type==3&&e->ModelPose->ModelInfo->WireEdges.empty()){
+                    ++modelCompared;
+                    if(_stricmp(e->ModelPose->ModelInfo->Name.c_str(),modelName))++modelMismatch;
+                }
+            }else {++missing;++count.missing;}
+            // Network origin is parent-local and not necessarily interpolated.
+            // Compare only explicitly unparented entities, for diagnostics.
+            if((fields&10)==10&&(parent==0xffffffff||!(parent&SOURCESDK_TF2_ENT_ENTRY_MASK))){
+                double d2=0;for(int i=0;i<3;++i){const double d=double(origin[i])-e->Origin[i];d2+=d*d;}
+                maxOriginDelta=(std::max)(maxOriginDelta,std::sqrt(d2));++transformCompared;
+            }
+        }else {++excluded;++count.excluded;}
+        if((!e||!e->ModelPose||type==1)&&examples<64){
+            ++examples;
+            detail<<"  index "<<index<<" handle "<<handle<<" "<<className<<" model "<<modelIndex<<" "<<modelName
+                  <<" type "<<type<<" "<<(!e?"not in render capture":e->ModelPose?"pose captured":"missing pose")
+                  <<" fields "<<fields;
+            if(fields&2)detail<<" net origin "<<origin[0]<<","<<origin[1]<<","<<origin[2];
+            if(fields&4)detail<<" net angles "<<rotation[0]<<","<<rotation[1]<<","<<rotation[2];
+            if(fields&8)detail<<" parent "<<parent;
+            detail<<"\n";
+        }
+    }
+    summary<<"Network audit (decoded client receive fields; not raw packet history): scanned "<<scanned
+           <<", networked "<<networked<<", dormant "<<dormant<<", identity rejected "<<identityRejected
+           <<"; model fields "<<modelFields<<", origin "<<origins<<", angles "<<angles<<", parent "<<parents
+           <<"; resolved brush/studio "<<resolved<<", unresolved positive model index "<<unknownModel<<"\n"
+           <<"  Render capture matched "<<matched<<", posed "<<posed<<", missing pose "<<missing<<", not in render capture "<<excluded<<" (may be intentionally hidden)\n"
+           <<"  Studio model names compared "<<modelCompared<<", mismatches "<<modelMismatch
+           <<"; unparented origin comparisons "<<transformCompared<<", maximum network/render delta "<<maxOriginDelta<<" units\n";
+    for(const auto &row:classes)summary<<"  Class "<<row.first<<": resolved "<<row.second.resolved<<", posed "<<row.second.posed<<", missing "<<row.second.missing<<", excluded "<<row.second.excluded<<"\n";
+    summary<<"  Example entities (up to 64; mask model=1 origin=2 angles=4 parent=8):\n"<<detail.str();
+    return summary.str();
+}
 // End scene entity enumeration.
 
 // Inspect a live label address without changing its pose or attachment.
