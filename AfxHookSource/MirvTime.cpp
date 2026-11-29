@@ -6,6 +6,7 @@
 #include "WrpVEngineClient.h"
 #include "../shared/CinematicTimescale.h"
 #ifdef _WIN64
+#include "addresses.h"
 #include <shared/AfxDetours.h>
 #include <intrin.h>
 #include <atomic>
