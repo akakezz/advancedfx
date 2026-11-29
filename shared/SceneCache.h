@@ -283,6 +283,9 @@ public:
 		                  // ragdoll=5, gib=6, building=7, prop=8.
 		float Origin[3]{}, Angles[3]{}, Mins[3]{}, Maxs[3]{};
 		std::shared_ptr<const Pose> ModelPose;
+        // Verified, map-local network model reference. No engine pointer or
+        // duplicate BSP mesh is stored. Zero means no native brush reference.
+        int BrushModelIndex=0, BrushSubmodel=0;
 		enum class SkinSource : unsigned char { Unknown, Network, TeamFallback, Native };
 		int Skin = -1;
 		SkinSource SkinFrom = SkinSource::Unknown;
@@ -770,6 +773,9 @@ public:
             entity.HasModulation=f<.5?a.HasModulation:b->HasModulation;
             entity.Modulation=f<.5?a.Modulation:b->Modulation;
 			entity.ModelPose = BlendPose(a.ModelPose, b->ModelPose, f, smoothAnimation);
+            if(a.BrushModelIndex!=b->BrushModelIndex||a.BrushSubmodel!=b->BrushSubmodel){
+                entity.BrushModelIndex=0;entity.BrushSubmodel=0;
+            }
             // Lighting is sampled nearest, not interpolated across different
             // light identities; never borrow it across a missing/incompatible pose.
             entity.ModelLighting=entity.ModelPose?(f<.5?a.ModelLighting:b->ModelLighting):nullptr;
@@ -950,7 +956,11 @@ private:
 	}
 	static bool SamePose(const Pose &a, const Pose &b)
 	{
-		if (a.ModelInfo != b.ModelInfo || a.Root != b.Root || a.Body != b.Body || a.Bones != b.Bones ||
+        // A single local bone without exceptions is reconstructed from the
+        // sampled entity transform, not the capture-time root. Share exact
+        // local poses across moving rigid entities of the same identity.
+        const bool rigidLocal=a.Local.size()==1&&b.Local.size()==1&&a.Fixed.empty()&&b.Fixed.empty()&&a.Bones.empty()&&b.Bones.empty();
+		if (a.ModelInfo != b.ModelInfo || (!rigidLocal&&a.Root != b.Root) || a.Body != b.Body || a.Bones != b.Bones ||
 		    a.Local.size() != b.Local.size() || a.Fixed.size() != b.Fixed.size())
 			return false;
 		for (size_t i = 0; i < a.Local.size(); ++i)
