@@ -31,6 +31,7 @@ inline bool ValidDecalGeometry(const std::vector<DecalVertex> &v){
 struct Decal {
     std::uint16_t Slot=0,Flags=0,NameIndex=0;
     std::uint32_t Surface=0;
+    bool Displacement=false; // metadata/visibility only; no ordinary polygon replay
     std::array<std::uint32_t,7> Placement{}; // raw position, optional axis, scale
     std::array<unsigned char,3> Color{};
     unsigned char Alpha=255;
@@ -51,7 +52,7 @@ struct Decal {
     }
     unsigned char ReplayAlpha()const{return !Alpha?0:(Fading()?(FadeExpired?0:FadeAlpha):Alpha);}
     bool Visible()const{return ReplayAlpha()!=0;}
-    bool HasGeometry()const{return GeometryGroup>=0&&GeometryGroup<3&&Geometry&&ValidDecalGeometry(*Geometry);}
+    bool HasGeometry()const{return !Displacement&&GeometryGroup>=0&&GeometryGroup<3&&Geometry&&ValidDecalGeometry(*Geometry);}
     // For surviving decals, replace only when a historical visible mark
     // differs in evaluated alpha and we have a validated polygon.
     bool NeedsOpacityReplay(const Decal &live)const{
@@ -59,7 +60,7 @@ struct Decal {
     }
     std::string Material;
     bool Same(const Decal &o) const {
-        return Slot==o.Slot&&Surface==o.Surface&&Flags==o.Flags&&NameIndex==o.NameIndex&&Placement==o.Placement&&Color==o.Color&&Material==o.Material&&FadeDuration==o.FadeDuration&&FadeStart==o.FadeStart&&LightmapOffset==o.LightmapOffset;
+        return Slot==o.Slot&&Surface==o.Surface&&Displacement==o.Displacement&&Flags==o.Flags&&NameIndex==o.NameIndex&&Placement==o.Placement&&Color==o.Color&&Material==o.Material&&FadeDuration==o.FadeDuration&&FadeStart==o.FadeStart&&LightmapOffset==o.LightmapOffset;
     }
     bool operator==(const Decal &o) const{
         return Same(o)&&Alpha==o.Alpha&&FadeExpired==o.FadeExpired&&FadeAlpha==o.FadeAlpha&&GeometryGroup==o.GeometryGroup&&
@@ -255,7 +256,7 @@ inline const char *DecalReadLabel(DecalRead value){
     case DecalRead::Slot:return "slot identity mismatch";
     case DecalRead::Surface:return "unreadable surface";
     case DecalRead::Changed:return "world or slot table changed";
-    case DecalRead::Ready:return "complete slot traversal (unsupported types excluded)";
+    case DecalRead::Ready:return "complete slot traversal (displacements metadata only; other unsupported types excluded)";
     default:return "not run";
     }
 }
