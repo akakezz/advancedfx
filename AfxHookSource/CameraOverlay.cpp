@@ -69,6 +69,8 @@ static advancedfx::SceneCache g_SceneCache;
 static bool g_SceneRecord = false, g_ScenePreview = false;
 // Session-local opt-in; diagnostic capture remains the default.
 static bool g_SceneRenderSnapshot = false, g_SceneSuppressLiveStudio = true;
+// Separate replay policy: keep legacy category-based frame representation.
+static bool g_SceneLegacyReplacement=false;
 // Separate bounded event journal; no simulation or live-effect suppression yet.
 static bool g_SceneEffectsEnabled = false;
 static advancedfx::SceneEffects::Journal g_SceneEffects;
@@ -772,7 +774,7 @@ bool SceneCachePreviewActive() { std::lock_guard<std::recursive_mutex> lock(g_Sc
 bool SceneCacheAuditActive()
 {
 	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
-	const bool active=g_SceneRenderSnapshot && g_SceneRecord && !g_ScenePreview;
+	const bool active=(g_SceneRenderSnapshot||g_SceneLegacyReplacement) && g_SceneRecord && !g_ScenePreview;
     g_SceneLightingObserverReady=Mirv_Tf2_BeginSceneLightingAudit(active&&g_SceneLightingCapture,active&&g_SceneSurfaceCapture);
     if(!g_SceneLightingObserverReady&&active&&g_SceneLightingCapture)
         g_SceneLightingStatus="Historical lighting observer unavailable (exact TF2 x64 ABI or studio hooks).";
@@ -873,18 +875,27 @@ void SceneCachePublishModelAudit(int frame, std::map<const void *, int> submissi
 	g_SceneAuditDraws = std::move(submissions);
     Mirv_Tf2_FinishSceneLightingAudit(frame);
 }
+// The opt-in legacy replacement must never suppress the actual forward
+// capture or an ordinary playing demo. Existing broad-mode policy is unchanged.
+static bool SceneLegacyReplacementReady(){
+    return !g_SceneRenderSnapshot&&g_SceneLegacyReplacement&&g_ScenePreview&&!g_SceneRecord&&
+        Mirv_Tf2_SceneStationaryReady()&&MaterialSystem_CanExecuteOnRenderThread();
+}
 bool SceneCacheReplayActive()
 {
 	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
-	if (!g_SceneRenderSnapshot || !g_ScenePreview || !g_SceneDrawModels.load() || !SceneCanDrawModels() ||
+	if ((!g_SceneRenderSnapshot&&!g_SceneLegacyReplacement) || !g_ScenePreview || !g_SceneDrawModels.load() || !SceneCanDrawModels() ||
 	    !MaterialSystem_CanExecuteOnRenderThread()) return false;
 	const auto view = SceneCacheView();
-	// A genuinely empty historical frame must not show actors from the future.
-	return view && view->RenderSnapshot;
+    if(!view)return false;
+    if(g_SceneRenderSnapshot)return view->RenderSnapshot;
+    // Intentionally global studio replacement, including an empty sample.
+    // The selected legacy categories are the desired historical scene.
+    return !view->RenderSnapshot&&SceneLegacyReplacementReady();
 }
 std::shared_ptr<const advancedfx::SceneCache::Frame> SceneCacheHybridBrushView(){
     std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
-    if(!g_SceneHybridBrush||!SceneCacheReplayActive()||!Mirv_Tf2_SceneStationaryReady())return {};
+    if(!g_SceneRenderSnapshot||!g_SceneHybridBrush||!SceneCacheReplayActive()||!Mirv_Tf2_SceneStationaryReady())return {};
     return SceneCacheView();
 }
 void SceneCacheHybridGameEvent(const char *name,int user,int attacker,int entity){
@@ -906,9 +917,9 @@ bool SceneCacheSuppressLiveStudio()
     // Explicit benchmark model-off mode keeps requested live studio
     // suppression, but only with the same broad-history/device/queue guards.
     if(!g_SceneBench.Active||g_SceneBench.Phase!=5||!g_SceneBench.Models||
-       !g_SceneRenderSnapshot||!g_ScenePreview||!SceneCanDrawModels()||
+       (!g_SceneRenderSnapshot&&!SceneLegacyReplacementReady())||!g_ScenePreview||!SceneCanDrawModels()||
        !MaterialSystem_CanExecuteOnRenderThread())return false;
-    const auto view=SceneCacheView();return view&&view->RenderSnapshot;
+    const auto view=SceneCacheView();return view&&view->RenderSnapshot==g_SceneRenderSnapshot;
 }
 void VisitCameraSceneFrames(
 	const std::function<void(const std::deque<advancedfx::SceneCache::Frame> &, std::uint64_t)> &visitor)
@@ -992,7 +1003,7 @@ void SceneCacheFrame(bool capture)
 	if (capture)
 	{
 		Mirv_Tf2_SceneRenderFrame();
-        Mirv_Tf2_SceneAssetResidency(g_SceneKeepAssets&&g_ScenePreview&&g_SceneDrawModels.load()&&g_SceneRenderSnapshot&&SceneCacheView()&&g_VEngineClient&&g_VEngineClient->IsPlayingDemo()&&!g_VEngineClient->IsSkippingDemo()&&!g_VEngineClient->IsDrawingLoadingImage()&&SceneCanDrawModels());
+        Mirv_Tf2_SceneAssetResidency(g_SceneKeepAssets&&g_ScenePreview&&g_SceneDrawModels.load()&&(g_SceneRenderSnapshot||SceneLegacyReplacementReady())&&SceneCacheView()&&g_VEngineClient&&g_VEngineClient->IsPlayingDemo()&&!g_VEngineClient->IsSkippingDemo()&&!g_VEngineClient->IsDrawingLoadingImage()&&SceneCanDrawModels());
         Mirv_Tf2_SetSurfaceObservation(g_SceneSurfaceCapture&&g_SceneRecord&&!g_ScenePreview&&g_VEngineClient&&g_VEngineClient->IsPlayingDemo()&&!g_VEngineClient->IsSkippingDemo()&&!g_VEngineClient->IsDrawingLoadingImage(),g_SceneAtlasCapture);
         if(std::exchange(g_SceneLegacyAuditPending,false)) {
             int liveTick=-1;
@@ -1084,7 +1095,8 @@ void SceneCacheFrame(bool capture)
 		std::vector<MirvTf2SceneEntity> entities;
 		const bool broad = frame.RenderSnapshot;
 		const auto globals = g_Hook_VClient_RenderView.GetGlobals();
-		const bool audit = broad && globals && g_SceneAuditFrame == globals->framecount_get();
+        const bool appearanceAudit=broad||g_SceneLegacyReplacement;
+		const bool audit = appearanceAudit && globals && g_SceneAuditFrame == globals->framecount_get();
 		size_t seen = 0, unseen = 0, matched = 0, nativeSkins = 0, networkSkins = 0, teamSkins = 0, unknownSkins = 0;
         size_t lightingCaptured=0,lightingModels=0,localLights=0;
 		Mirv_Tf2_CollectSceneEntities(broad || g_SceneProjectiles, broad || g_SceneWeapons, broad || g_SceneCosmetics,
@@ -1131,7 +1143,7 @@ void SceneCacheFrame(bool capture)
                         continue; // native rigid brush reference, not a studio pose
                     }
                     ++g_ScenePoseCaptured;
-					if (broad && entity.ModelPose && entity.ModelPose->ModelInfo->WireEdges.empty())
+					if (appearanceAudit && entity.ModelPose && entity.ModelPose->ModelInfo->WireEdges.empty())
 					{
 						if (audit) (observed != g_SceneAuditDraws.end() ? seen : unseen)++;
                         if(g_SceneLightingCapture)++lightingModels;
@@ -1197,7 +1209,7 @@ void SceneCacheFrame(bool capture)
 		if (!broad && g_ScenePlayerFilter && g_ScenePlayerModels && selectedSeen < g_ScenePlayers.size())
 			g_ScenePoseStatus += " " + std::to_string(selectedSeen) + "/" +
 			                     std::to_string(g_ScenePlayers.size()) + " selected players available.";
-		if (broad)
+		if (appearanceAudit)
 		{
 			g_SceneAuditStatus = audit ? "Native model audit: " + std::to_string(g_SceneAuditDraws.size()) +
 				" distinct observed submissions; " + std::to_string(matched) + " matched renderables; " +
@@ -1386,7 +1398,8 @@ bool SceneCacheSuppressLiveParticles()
        !SceneCanDrawModels()||!SceneCacheView())return deny("Off, no preview, or unsupported context.");
     const bool immediate=MaterialSystem_IsImmediate();
     if(g_SceneBench.Active&&!immediate&&!SceneBenchNativeIsolation(g_SceneBench))return deny("Queued benchmark overlay: live effects retained.");
-    const bool historicalOnly=(!g_SceneBench.Active||SceneBenchNativeIsolation(g_SceneBench))&&g_SceneRenderSnapshot&&
+    if(g_SceneLegacyReplacement&&!g_SceneRenderSnapshot&&!SceneLegacyReplacementReady())return deny("Legacy replacement requires stopped capture and paused/frozen demo.");
+    const bool historicalOnly=(!g_SceneBench.Active||SceneBenchNativeIsolation(g_SceneBench))&&(g_SceneRenderSnapshot||g_SceneLegacyReplacement)&&
         (immediate?Mirv_Tf2_ParticleIsolationReady():(g_SceneQueuedNative&&Mirv_Tf2_SceneStationaryReady()&&MaterialSystem_CanExecuteOnRenderThread()));
     if(!Mirv_Tf2_ParticleIsolationReady()&&!historicalOnly)return deny("Off, no preview, or unsupported context.");
     const int tick=int(std::floor(g_SceneCursor/SceneTickInterval()+1e-9));
@@ -1489,6 +1502,7 @@ void SceneCacheDrawParticles()
     // Both native paths already reject non-main views internally. Avoid the
     // snapshot acquisition and expensive ABI checks on verified other views.
     {std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+     if(g_SceneLegacyReplacement&&!g_SceneRenderSnapshot&&!SceneLegacyReplacementReady())return;
      if(g_ScenePreview&&(g_SceneNativeParticleReplay||(g_SceneBench.Active&&!g_SceneBench.ModelsOnly&&g_SceneBench.Phase==14&&g_SceneLegacyReplay)||(g_SceneLegacyReplay&&(g_SceneBench.Active?g_SceneBench.LegacyQueued:g_SceneLegacyQueued)))&&Mirv_Tf2_SceneRenderViewId()>0){++g_ScenePerf.NonMainParticleSkipped;return;}}
     SceneCacheDrawLegacyParticles();
     // Main-view guard inside the native path. No persistent native objects,
@@ -2624,9 +2638,43 @@ static void SceneSetReplayDecals(bool enabled){
     g_SceneQueuedDecals=enabled;
     if(enabled)g_SceneHideDecals=false;
 }
+// Only the flags necessary for native replacement are temporarily owned.
+ // No capture category, player filter, bounds/trails, lighting option,
+ // animation, clock, transport, memory budget or cvar is changed.
+static void SceneSetLegacyReplacement(bool enabled){
+    if(g_SceneLegacyReplacement==enabled)return;
+    static bool *const flags[]={
+        &g_SceneSuppressLiveStudio,&g_SceneNativeParticlesEnabled,&g_SceneNativeParticleAppearance,
+        &g_SceneNativeParticleReplay,&g_SceneNativeParticleMarkers,&g_SceneQueuedNative,&g_SceneQueuedBillboards,
+        &g_SceneLegacyCapture,&g_SceneLegacyReplay,&g_SceneLegacyAll,&g_SceneLegacyQueued,&g_SceneLegacyMarkers,
+        &g_SceneSuppressLiveParticles,&g_SceneSurfaceCapture,&g_SceneHistoricalShadows,&g_SceneHistoricalDecals,
+        &g_SceneRemovedDecals,&g_SceneDecalOpacity,&g_SceneQueuedDecals,&g_SceneHideShadows,&g_SceneHideDecals,
+        &g_SceneReplayModulation
+    };
+    static bool saved[sizeof(flags)/sizeof(*flags)]{};
+    if(enabled){
+        for(std::size_t i=0;i<sizeof(flags)/sizeof(*flags);++i)saved[i]=*flags[i];
+        for(auto flag:flags)*flag=true;
+        g_SceneNativeParticleMarkers=g_SceneQueuedBillboards=g_SceneLegacyMarkers=g_SceneHideDecals=false;
+    }else{
+        for(std::size_t i=0;i<sizeof(flags)/sizeof(*flags);++i)*flags[i]=saved[i];
+    }
+    g_SceneLegacyReplacement=enabled;
+    g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
+    g_SceneLegacyReplayResult={};g_SceneLegacyReplayTick=-1;
+    g_SceneParticleIsolationStatus=g_SceneIsolationEligibility=g_SceneHistoricalSurfaceStatus="Not evaluated.";
+    ++g_SceneDrawEpoch;
+}
+static const char *SceneLegacyReplacementBlocked(){
+    if(g_SceneRenderSnapshot)return "Select legacy scene cache first.";
+    if(g_SceneBench.Active||g_SceneBenchRestoreQueue||g_SceneRecord||Recording::IsActive())
+        return "Stop cache capture, video recording and benchmark before changing replacement.";
+    return nullptr;
+}
 static bool SceneSelectCacheMode(bool renderable){
     if(g_SceneRenderSnapshot==renderable)return true;
     if(SceneCacheModeChangeBlocked())return false;
+    SceneSetLegacyReplacement(false);
     g_SceneRenderSnapshot=renderable;
     if(renderable){
         SceneStandardReplayChannels();
@@ -2652,6 +2700,7 @@ static const char *SceneValidationSetup(){
         return "Existing history preserved. Use mirv_cache clear explicitly for a fresh take.";
     if(!Mirv_Tf2_SceneStationaryReady()||!MaterialSystem_CanExecuteOnRenderThread())
         return "Requires supported TF2 x64 demo paused/frozen with a verified material context.";
+    SceneSetLegacyReplacement(false);
     g_SceneRenderSnapshot=true;g_SceneDrawModels.store(true);g_SceneSuppressLiveStudio=true;
     SceneParticleCaptureEnabled(true);g_SceneNativeParticleAppearance=g_SceneNativeParticleReplay=true;
     g_SceneLegacyCapture=g_SceneLegacyReplay=g_SceneLegacyAll=g_SceneLegacyQueued=true;g_SceneLegacyMarkers=false;
@@ -2715,7 +2764,7 @@ static std::string SceneValidationReport(){
     const int tick=g_ScenePreview?int(std::floor(g_SceneCursor/SceneTickInterval()+1e-9)):
         g_SceneCache.Frames().empty()?-1:int(std::floor(g_SceneCache.Frames().back().DemoTime/SceneTickInterval()+1e-9));
     out<<"Requested cached tick "<<tick<<"; pending new take "<<g_SceneCaptureResetPending<<"\n";
-    out<<"Settings: broad "<<g_SceneRenderSnapshot<<", models "<<g_SceneDrawModels.load()<<", studio suppression "<<g_SceneSuppressLiveStudio
+    out<<"Settings: broad "<<g_SceneRenderSnapshot<<", legacy replacement "<<g_SceneLegacyReplacement<<", models "<<g_SceneDrawModels.load()<<", studio suppression "<<g_SceneSuppressLiveStudio
        <<", modulation "<<g_SceneReplayModulation<<", lighting capture/replay "<<g_SceneLightingCapture<<"/"<<g_SceneReplayLighting
        <<", modern capture/replay/isolate/queued "<<g_SceneNativeParticlesEnabled<<"/"<<g_SceneNativeParticleReplay<<"/"<<g_SceneSuppressLiveParticles<<"/"<<g_SceneQueuedBillboards<<" (native operator "<<g_SceneQueuedNative<<")"
        <<", legacy capture/replay/all/queued "<<g_SceneLegacyCapture<<"/"<<g_SceneLegacyReplay<<"/"<<g_SceneLegacyAll<<"/"<<g_SceneLegacyQueued
@@ -2831,6 +2880,16 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 	auto integer = [&](int &value) { return args->ArgC() == 3 && parseInteger(2, value); };
 	int value = 0;
 	bool ok = false;
+    if(!_stricmp(op,"replace")){
+        if(integer(value)&&(value==0||value==1)){
+            if(const auto *reason=SceneLegacyReplacementBlocked()){advancedfx::Warning("Legacy replacement rejected: %s\n",reason);return;}
+            SceneSetLegacyReplacement(value!=0);
+        }else if(args->ArgC()!=3||_stricmp(args->ArgV(2),"status")){
+            advancedfx::Message("mirv_cache replace <0|1|status> - legacy native model/effect replacement.\n");return;
+        }
+        advancedfx::Message("Legacy replacement %d; eligible model replay %d; category filters unchanged. Uncaptured studio models may be absent; record fresh effect history for complete available coverage.\n",int(g_SceneLegacyReplacement),int(g_SceneLegacyReplacement&&SceneCacheReplayActive()));
+        return;
+    }
     if(!_stricmp(op,"hybrid")){
         if(args->ArgC()==3&&!_stricmp(args->ArgV(2),"setup")){
             if(const auto *reason=SceneValidationSetup()){advancedfx::Warning("Hybrid setup rejected: %s\n",reason);return;}
@@ -2916,7 +2975,7 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
                !SceneBenchTransportReady(modelsOnly||automatic)||(automatic&&!queueKnown)||
                g_SceneScrubRate||g_WorkLoop||Recording::IsActive()||MirvCampathPreview_IsActive()||MirvCam_RigPreviewActive()||
                g_SceneCache.Frames().empty()){
-                advancedfx::Message("Benchmark requires stationary broad cached preview, paused/frozen demo, no active camera path/rig preview or video recording. Use perf bench [full|models|report|cancel].\n");return;
+                advancedfx::Message("Benchmark requires stationary native cached preview (broad or legacy replacement), paused/frozen demo, no active camera path/rig preview or video recording. Use perf bench [full|models|report|cancel].\n");return;
             }
             auto &b=g_SceneBench;b={};b.Active=true;b.ModelsOnly=modelsOnly;b.AutoQueue=automatic;b.OriginalQueue=b.OwnedQueue=int(queueMode);b.Immediate=MaterialSystem_IsImmediate();b.Record=g_SceneRecord;b.Preview=g_ScenePreview;b.Models=g_SceneDrawModels;
             b.MainOnly=g_SceneMainViewOnly;b.Cull=g_ScenePreviewCull;b.Native=g_SceneNativeParticleReplay;b.Legacy=g_SceneLegacyReplay;
@@ -3465,6 +3524,7 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
             "  mirv_cache validate <setup|report> - Fresh consolidated validation profile or combined report.\n"
             "  mirv_cache network <0|1|status> - Optional decoder-backed entity coverage audit during broad capture.\n"
             "  mirv_cache hybrid <setup|status|off> | brush <0|1> - Combined demo-assisted experiment.\n"
+            "  mirv_cache replace <0|1|status> - Legacy native model/effect replacement; does not change capture categories.\n"
             "  mirv_cache status - Detailed capture/render diagnostics.\n"
 		    "Cached navigation: Right Ctrl + arrows / Home / End.\n");
 		return;
@@ -3495,7 +3555,8 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 	                    int(g_SceneCosmetics), int(g_SceneRagdolls), int(g_SceneGibs), int(g_SceneBuildings),
 	                    int(g_SceneProps), g_SceneSmoothAnimation ? "smooth" : "nearest",
 	                    g_ScenePoseStatus.c_str());
-	if (g_SceneRenderSnapshot) advancedfx::Message("%s\n", g_SceneAuditStatus.c_str());
+	if (g_SceneRenderSnapshot||g_SceneLegacyReplacement) advancedfx::Message("%s\n", g_SceneAuditStatus.c_str());
+    advancedfx::Message("Legacy replacement: %d.\n",int(g_SceneLegacyReplacement));
 	if (g_SceneEffectsEnabled || g_SceneEffects.First >= 0)
 		SceneEffectsStatus(g_ScenePreview ? int(g_SequencerFrame) : g_SceneEffects.Last, false);
 	if(g_SceneNativeParticlesEnabled||!g_SceneNativeParticles.Frames.empty())
@@ -7672,6 +7733,13 @@ static void DrawSceneCacheMenu(int playhead)
     ImGui::EndDisabled();
     if(modeBlocked&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",modeBlocked);
     ImGui::TextDisabled(g_SceneRenderSnapshot?"Historical scene capture and replay; adapts to the active renderer.":"Original category-based capture, diagnostic meshes and overlays.");
+    if(!g_SceneRenderSnapshot){
+        bool replace=g_SceneLegacyReplacement;
+        ImGui::BeginDisabled(SceneLegacyReplacementBlocked()!=nullptr);
+        if(ImGui::Checkbox("Replace live scene (experimental)",&replace))SceneSetLegacyReplacement(replace);
+        ImGui::EndDisabled();
+        if(replace)DrawOverlayHint("Keeps legacy capture categories and playback. Enable before a fresh capture for particle/surface history. During paused preview, native studio models are globally replaced; uncaptured categories may disappear. Historical effects are partial; queued shadows are hidden, not reconstructed. Draw cached models must be enabled for studio/surface replacement.");
+    }
 	ImGui::Text("%s | %zu frames | %.2f MiB", g_SceneRecord ? "Recording / armed" : "Stopped",
 	            g_SceneCache.Count(), g_SceneCache.Bytes() / 1048576.0);
 	if (g_SceneCache.Count() > 1)
@@ -7684,10 +7752,12 @@ static void DrawSceneCacheMenu(int playhead)
             DrawOverlayHint("Records models, lighting, particles and available surface history by default. Capture pauses during preview.");
         }else{
             bool particles=g_SceneNativeParticlesEnabled;
+            ImGui::BeginDisabled(g_SceneLegacyReplacement);
             if(ImGui::Checkbox("Capture particles (TF2 x64 experiment)",&particles)){
                 SceneParticleCaptureEnabled(particles);
                 SceneParticlePreviewMode(particles?2:0);
             }
+            ImGui::EndDisabled();
             ImGui::TextDisabled("Choose capture categories; checked colors match the preview.");
 		if (ImGui::BeginTable("Scene capture categories", 2, ImGuiTableFlags_SizingStretchSame))
 		{
@@ -7869,7 +7939,9 @@ static void DrawSceneCacheMenu(int playhead)
         }else{
             int markerMode=g_SceneNativeParticleMarkers?(g_SceneNativeParticleStyled?1:2):0;
             const char *markerModes[]={"Off","Styled markers","Uniform markers"};
+            ImGui::BeginDisabled(g_SceneLegacyReplacement);
             if(ImGui::Combo("Particle markers",&markerMode,markerModes,3))SceneParticlePreviewMode(markerMode?markerMode+1:0);
+            ImGui::EndDisabled();
         }
         const bool showDiagnosticDrawing=!g_SceneRenderSnapshot||ImGui::TreeNode("Diagnostic overlays");
         if(showDiagnosticDrawing){
@@ -7963,7 +8035,7 @@ static void DrawSceneCacheMenu(int playhead)
 		}
         if(g_SceneRenderSnapshot)ImGui::TreePop();
         }
-		if(!g_SceneRenderSnapshot)ImGui::TextDisabled("Visual preview only; live models remain visible.");
+		if(!g_SceneRenderSnapshot)ImGui::TextDisabled(g_SceneLegacyReplacement?"Legacy replacement requested; active only during eligible paused preview.":"Visual preview only; live models remain visible.");
 
 
 		if (g_ScenePreview && !SceneCacheView())
