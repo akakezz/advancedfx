@@ -1393,7 +1393,7 @@ std::string Mirv_Tf2_ProbeDetachedParticles(const advancedfx::NativeParticles::F
 // Shared exact queue/material ABI preflight. The old independent billboard
 // renderer remains a separate comparison path; nativeDetached uses the
 // original factory and the actual client sprite operator instead.
-advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const std::shared_ptr<const advancedfx::NativeParticles::Frame> &sample,bool nativeDetached)
+advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const std::shared_ptr<const advancedfx::NativeParticles::Frame> &sample,bool nativeDetached,bool fastMemory,bool fastReads,const advancedfx::NativeParticles::ReplayPreparation *prepared)
 {
     using namespace advancedfx::NativeParticles;
     ReplayResult result;
@@ -1927,7 +1927,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             }
             return QueuedNativeOutcome::Invoked;
         };
-        auto nativeResult=SceneNativeParticleOperation(frame,0,true,false,false,false,nullptr,&experiment);
+        auto nativeResult=SceneNativeParticleOperation(frame,0,true,fastMemory,fastReads,false,prepared,&experiment);
         // This marker is diagnostic, not a claim of GPU visibility. Native
         // material decrement and mesh commands were already enqueued in order.
         struct CompletionCounts {std::atomic<unsigned long long> Issued{0},Executed{0},Discarded{0};};
