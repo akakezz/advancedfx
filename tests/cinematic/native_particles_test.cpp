@@ -481,6 +481,7 @@ int main(){
         QueuedNativeSpriteOrientation(true,3)&&!QueuedNativeSpriteOrientation(true,2),"native sprite branch eligibility");
     {auto nativeInputs=bill;auto &nc=nativeInputs.Collections[0];nc.HasTime=true;nc.Time=1.f;
      check(QueuedNativeSpriteInputs(nativeInputs,nc,false,false),"native no-sheet CPU attributes");
+     check(!QueuedNativeTrailInputs(nativeInputs,nc,false),"trail requires previous position and length, not just sprite inputs");
      check(!QueuedNativeSpriteInputs(nativeInputs,nc,true,false)&&!QueuedNativeSpriteInputs(nativeInputs,nc,false,true),"native shader/sheet needs additional recorded attributes");
      nc.Time=std::numeric_limits<float>::quiet_NaN();check(!QueuedNativeSpriteInputs(nativeInputs,nc,false,false),"native invalid clock rejected");}
     // Exact queued staging descriptor and world-space packed vertex payload.

@@ -7,6 +7,8 @@ extern bool GetCurrentDemoTick(int &);
 namespace {
 using namespace advancedfx::SceneSurfaces;
 using SurfaceAddress=std::uint64_t;
+// Shared exact, read-only material dictionary resolver (defined in MirvCommands.cpp).
+bool SceneParticleLoadedMaterials(SurfaceAddress ms,SurfaceAddress system,const std::set<std::string> &wanted,std::map<std::string,SurfaceAddress> &out);
 using ShadowHandle=std::uint16_t;
 constexpr ShadowHandle ShadowInvalid=0xffff;
 static bool SurfaceRead(SurfaceAddress a,void *out,std::size_t n){
@@ -300,6 +302,7 @@ struct PreparedDecal {
     SurfaceAddress Surface=0;
     void *Material=nullptr;
     bool Suppressed=false,ProducerSuppressed=false;
+    std::shared_ptr<void> MaterialPin; // native queued release, ordered after submission
 };
 static std::vector<PendingDecal> g_SurfacePendingDecals;
 // A pointer to the current dispatch's stack-local map, never retained.
@@ -1063,6 +1066,41 @@ static bool SurfaceQueuedMaterialReady(SurfaceAddress material){
         SurfaceGet(real+0x28,flags)&&(flags&2)&&SurfaceGet(real+0x40,proxies)&&proxies==0&&
         SurfaceGet(base+0xf2538,error)&&error&&real!=error&&material!=error;
 }
+// Same embedded reference wrapper used by native queued sprites. A dictionary
+// address alone is not a lifetime guarantee. Never load a missing material.
+static bool SurfaceQueuedMaterialWrapper(SurfaceAddress material,SurfaceAddress &wrapper){
+    wrapper=0;
+    SurfaceAddress ms=0,vt=0,real=material,fn=0,back=0;
+    if(!SurfaceExactModule("materialsystem.dll",0x6ac56a08,0x141000,ms)||
+       !SurfaceQueuedMaterialReady(material)||!SurfaceGet(material,vt))return false;
+    if(vt==ms+0xb4ba0&&(!SurfaceGet(material+8,real)||!SurfaceGet(real,vt)))return false;
+    int refs=0,wrapperRefs=-1;unsigned char flags=0;
+    if(vt!=ms+0xb4ec0||!SurfaceGet(vt+0x60,fn)||fn!=ms+0x7a30||
+       !SurfaceGet(vt+0x68,fn)||fn!=ms+0x6550||
+       !SurfaceGet(real+0x24,refs)||refs<=0||refs>1000000||
+       !SurfaceGet(real+0x28,flags)||!(flags&8)||
+       !SurfaceGet(real+0xd0,vt)||vt!=ms+0xb4ba0||
+       !SurfaceGet(real+0xd8,back)||back!=real||
+       !SurfaceGet(real+0xf0,wrapperRefs)||wrapperRefs<0||wrapperRefs>=1000000||
+       !SurfaceGet(vt+0x60,fn)||fn!=ms+0xae60||!SurfaceGet(vt+0x68,fn)||fn!=ms+0xaad0||
+       !SurfaceMatch(ms,0x7a30,{0xf0,0xff,0x41,0x24,0xc3})||
+       !SurfaceMatch(ms,0x6550,{0xf0,0xff,0x49,0x24,0xc3})||
+       !SurfaceMatch(ms,0xae60,{0xff,0x41,0x20,0x48,0x8b,0x49,0x08,0x48,0x8b,0x01,0x48,0xff,0x60,0x60})||
+       !SurfaceMatch(ms,0xaada,{0xff,0x49,0x20})||
+       !SurfaceMatch(ms,0xaaf6,{0xff,0x92,0x98,0x04,0x00,0x00})||
+       !SurfaceMatch(ms,0xab3f,{0x48,0x89,0x5a,0x28})||
+       !SurfaceMatch(ms,0xab69,{0x48,0xff,0x20}))return false;
+    wrapper=real+0xd0;return true;
+}
+static std::shared_ptr<void> SurfaceQueuedPin(SurfaceAddress material){
+    SurfaceAddress wrapper=0,vt=0,inc=0,dec=0;
+    if(MaterialSystem_IsImmediate()||!SurfaceQueuedMaterialWrapper(material,wrapper)||
+       !SurfaceGet(wrapper,vt)||!SurfaceGet(vt+0x60,inc)||!SurfaceGet(vt+0x68,dec))return {};
+    using Ref=void(*)(void*);
+    auto *ptr=reinterpret_cast<void*>(wrapper);
+    reinterpret_cast<Ref>(inc)(ptr);
+    return std::shared_ptr<void>(ptr,[dec](void *p){reinterpret_cast<Ref>(dec)(p);});
+}
 // Exact producer-side mesh staging contract, also used by the verified
 // legacy emitter path. The engine direct decal draw binds a page/material,
 // locks a dynamic mesh, fills vertices and indices, unlocks and draws it.
@@ -1124,6 +1162,15 @@ static void SurfacePreparePendingDecals(SurfaceAddress base,void *context,int gr
     }
     using Find=void*(*)(void*,const char*,const char*,bool,const char*);
     std::map<std::string,void*> materials;
+    std::map<std::string,SurfaceAddress> loaded;
+    if(queued){
+        std::set<std::string> names;
+        for(const auto &pending:g_SurfacePendingDecals)
+            if(!pending.LiveObject&&pending.Value.InWorldGroup(group)&&visibleReceivers.count(pending.Value.Surface)&&
+               !g_SurfaceQueuedMaterials.count(pending.Value.Material))names.insert(pending.Value.Material);
+        if(!names.empty()&&!SceneParticleLoadedMaterials(reinterpret_cast<SurfaceAddress>(GetModuleHandleA("materialsystem.dll")),
+            reinterpret_cast<SurfaceAddress>(system),names,loaded))loaded.clear();
+    }
     for(const auto &pending:g_SurfacePendingDecals){
         const auto &d=pending.Value;
         if(!d.InWorldGroup(group)||g_SurfaceSubmittedDecalSlots.count(d.Slot))continue;
@@ -1142,6 +1189,7 @@ static void SurfacePreparePendingDecals(SurfaceAddress base,void *context,int gr
                 auto witness=g_SurfaceQueuedMaterials.find(d.Material);
                 if(witness!=g_SurfaceQueuedMaterials.end()&&SurfaceQueuedLiveIdentity(witness->second)&&SurfaceQueuedMaterialReady(witness->second.Material))
                     entry.first->second=reinterpret_cast<void*>(witness->second.Material);
+                else if(auto found=loaded.find(d.Material);found!=loaded.end())entry.first->second=reinterpret_cast<void*>(found->second);
             }else{
                 auto mat=reinterpret_cast<Find>(find)(system,d.Material.c_str(),"Decal textures",false,nullptr);
                 std::string name;
@@ -1150,7 +1198,9 @@ static void SurfacePreparePendingDecals(SurfaceAddress base,void *context,int gr
         }
         if(!entry.first->second||(queued&&pending.LiveObject&&
            reinterpret_cast<SurfaceAddress>(entry.first->second)!=pending.LiveWitness.Material)){++g_SurfaceDecalsRejected;continue;}
-        prepared.push_back({&pending,surface,entry.first->second,false});
+        auto pin=queued?SurfaceQueuedPin(reinterpret_cast<SurfaceAddress>(entry.first->second)):std::shared_ptr<void>{};
+        if(queued&&!pin){++g_SurfaceDecalsRejected;continue;}
+        prepared.push_back({&pending,surface,entry.first->second,false,false,std::move(pin)});
     }
 }
 static void SurfaceDrawPreparedDecals(SurfaceAddress base,void *context,float blend,const std::vector<PreparedDecal> &prepared,bool queued=false){
@@ -1169,10 +1219,9 @@ static void SurfaceDrawPreparedDecals(SurfaceAddress base,void *context,float bl
         const auto &pending=*item.Pending;const auto &d=pending.Value;
         if(queued){
             if(pending.LiveObject&&!item.Suppressed){++g_SurfaceOpacityNotObserved;continue;}
-            auto witness=g_SurfaceQueuedMaterials.find(d.Material);
-            if((pending.LiveObject&&!SurfaceQueuedReplacementIdentity(pending.LiveWitness))||witness==g_SurfaceQueuedMaterials.end()||
-               witness->second.Material!=reinterpret_cast<SurfaceAddress>(item.Material)||
-               !SurfaceQueuedLiveIdentity(witness->second)||!SurfaceQueuedMaterialReady(witness->second.Material)||
+            const auto material=reinterpret_cast<SurfaceAddress>(item.Material);
+            if(!item.MaterialPin||(pending.LiveObject&&(!SurfaceQueuedReplacementIdentity(pending.LiveWitness)||
+               pending.LiveWitness.Material!=material))||!SurfaceQueuedMaterialReady(material)||
                !SurfaceQueuedDebugMaterialOff(base)||!SurfaceQueuedMeshIdle(materialBase,context)){++g_SurfaceDecalsRejected;continue;}
         }
         if(!ShouldSubmitDetached(pending.LiveObject!=0,pending.LiveVisible,item.Suppressed)){
@@ -1349,7 +1398,7 @@ advancedfx::SceneSurfaces::Frame Mirv_Tf2_CaptureSurfaces(int tick){
                 if(it==g_SurfaceObserved.end()||shadows->size()>=128){++sample.ShadowsUnobserved;continue;}
                 auto projection=it->second;projection.Bias=s.Bias;
                 if(s.ClipReady)projection.SetClipPlanes(s.ClipCount,s.ClipNormals,s.ClipDistances);
-                if(immediate&&s.Appearance){
+                if(s.Appearance){
                     const auto &worldName=name(s.Material),&modelName=name(s.ModelMaterial);
                     if(!worldName.empty()&&!modelName.empty()){
                         if(worldName=="decals/simpleshadow"&&modelName=="decals/simpleshadow"){

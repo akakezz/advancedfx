@@ -615,7 +615,7 @@ void Mirv_Tf2_InitializeSceneHooks(){
     if(SurfaceExactModule("client.dll",0x6ad26f17,0x133a000,base))
         SceneLegacyInstallManagerGetter(static_cast<std::uintptr_t>(base),true);
     if(const auto engine=SurfaceEngineModule())
-        if(SurfaceWorldDecalHooks(engine))SurfaceQueuedGatherHooks(engine);
+        if(SurfaceWorldDecalHooks(engine)){SurfaceQueuedGatherHooks(engine);SurfaceInstallCreationHooks(engine);}
 #endif
 }
 // Synchronous legacy draw: construct only the scratch fields read by the
@@ -700,26 +700,15 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderLegacyParticles(const a
            !queuedMatch(0x32b40,{0x4c,0x63,0xca,0x49,0xc1,0xe1,0x05,0x4c,0x03,0xc9,0x41,0x8b,0x81,0xb8,0,0,0}))
             return fail("Queued legacy material-system ownership guard failed.");
     }
-    struct Batch { Address Sub=0,Group=0;float Near=16,Far=64;std::vector<const Particle*> Items; };
+    struct Batch { Address Sub=0,Group=0,Page=0;float Near=16,Far=64;std::vector<const Particle*> Items; };
     std::vector<Batch> batches;
     std::map<Address,std::string> names;
     if(!frame.Materials.empty())SceneLegacyMaterialNames(base,read,names);
     const auto uniqueNames=UniqueMaterialNames(names);
-    Address sparkPage=0,muzzlePage=0;
-    // Named queued subtextures are accepted only on a page already held
-    // by one of the verified global legacy material handles. No new page
-    // lifetime is inferred from a dictionary name.
-    auto anchorPage=[&](Address field,Address &page){
-        Address sub=0,group=0;
-        if(!get(base+field,sub)||!sub||!get(sub+0x10,group)||!group||!get(group,page))page=0;
-    };
-    if(queued&&!frame.Materials.empty()){
-        anchorPage(0x11220b0,sparkPage);anchorPage(0x1071988,muzzlePage);
-    }
     std::size_t namedEligible=0,namedRejected=0;
     // Resolve and validate each material once per synchronous callback.
     // Keep the historical UV and clip checks per particle; no pointer survives.
-    struct Resolved {Address Sub=0,Group=0;std::array<float,4> UV{};bool Valid=false;};
+    struct Resolved {Address Sub=0,Group=0,Page=0;std::array<float,4> UV{};bool Valid=false;};
     std::map<std::pair<unsigned,unsigned>,Resolved> resolved;
     for(const auto &p:frame.Particles){
         if(p.Texture!=Material::Spark&&p.Texture!=Material::CombineMuzzle&&p.Texture!=Material::Named){++result.Rejected;continue;}
@@ -734,20 +723,20 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderLegacyParticles(const a
                     if(found!=uniqueNames.end())r.Sub=found->second;
                 }
             } else {const Address field=base+(p.Texture==Material::Spark?0x11220b0:0x1071988);get(field,r.Sub);}
-            Address page=0,pageVt=0;
-            r.Valid=r.Sub&&get(r.Sub,r.UV)&&get(r.Sub+0x10,r.Group)&&get(r.Group,page)&&get(page,pageVt)&&pageVt&&
-                (!queued||(QueuedMaterialPageAllowed(p.Texture,page,sparkPage,muzzlePage)&&SurfaceQueuedMaterialReady(page)));
+            Address pageVt=0,wrapper=0;
+            r.Valid=r.Sub&&get(r.Sub,r.UV)&&get(r.Sub+0x10,r.Group)&&get(r.Group,r.Page)&&get(r.Page,pageVt)&&pageVt&&
+                (!queued||SurfaceQueuedMaterialWrapper(r.Page,wrapper));
         }
         const auto sub=r.Sub,group=r.Group;
         if(!r.Valid||r.UV!=p.UV||
            !std::isfinite(p.NearClip)||!std::isfinite(p.FarClip)||p.NearClip<0||p.FarClip<=p.NearClip){rejectParticle();continue;}
         auto it=std::find_if(batches.begin(),batches.end(),[&](const Batch &b){return b.Sub==sub&&b.Near==p.NearClip&&b.Far==p.FarClip;});
-        if(it==batches.end()){if(batches.size()>=64){rejectParticle();continue;}batches.push_back({sub,group,p.NearClip,p.FarClip,{}});it=std::prev(batches.end());}
+        if(it==batches.end()){if(batches.size()>=64){rejectParticle();continue;}batches.push_back({sub,group,r.Page,p.NearClip,p.FarClip,{}});it=std::prev(batches.end());}
         it->Items.push_back(&p);
         if(p.Texture==Material::Named)++namedEligible;
     }
     if(batches.empty()){
-        result.Status=queued?"No supported anchored legacy material batches for queued replay.":"No known valid legacy material batches at this tick.";
+        result.Status=queued?"No supported native-pinnable legacy material batches for queued replay.":"No known valid legacy material batches at this tick.";
         result.Status+=" Named eligible "+std::to_string(namedEligible)+", rejected "+std::to_string(namedRejected)+".";
         return result;
     }
@@ -819,6 +808,10 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderLegacyParticles(const a
     struct alignas(16) ScratchParticle {unsigned char Data[0x60]{};};
     for(const auto &batch:batches){
         if(!meshIdle()){++result.Rejected;result.Status="Queued legacy mesh ownership changed; stopped further submissions.";break;}
+        Address page=0;
+        if(!get(batch.Group,page)||page!=batch.Page){result.Rejected+=batch.Items.size();continue;}
+        auto pin=queued?SurfaceQueuedPin(page):std::shared_ptr<void>{};
+        if(queued&&!pin){result.Rejected+=batch.Items.size();continue;}
         ++result.Attempts;
         alignas(16) unsigned char emitter[0x158]{},material[0x38]{};
         auto *binding=emitter+0x10;
@@ -851,7 +844,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderLegacyParticles(const a
         else ++result.Rejected;
     }
     if(result.Status.empty())result.Status=queued?
-        "Experimental queued legacy anchored-page mesh submissions with private view matrix (live effects retained, not pixel coverage).":
+        "Experimental queued legacy registered-page mesh submissions with native ordered material release (not pixel coverage).":
         "Experimental legacy native material submissions (not pixel coverage).";
     result.Status+=" Named eligible "+std::to_string(namedEligible)+", rejected "+std::to_string(namedRejected)+" (material selection, not draw coverage).";
 #else
@@ -1757,7 +1750,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         const auto matrixMode=reinterpret_cast<Mode>(ms+0x2cf00);
         const auto getInt=reinterpret_cast<GetInt>(ms+0x20c80);
         const auto setInt=reinterpret_cast<SetInt>(ms+0x21ce0);
-        std::size_t cpuInvoked=0,shaderInvoked=0,orientationRestores=0;
+        const bool trailVerified=hashMatches(client,0x8f67f0,0x700,0x79de169a69cc118fULL)&&
+            hashMatches(client,0x8fdb70,0x742,0x35b374644954f6eeULL);
+        std::size_t cpuInvoked=0,shaderInvoked=0,orientationRestores=0,trailInvoked=0,trailParticles=0;
         SceneQueuedNativeReplay experiment;
         experiment.Context=context;
         experiment.Draw=[&](const Collection &historical,const RestoreBinding &binding,std::string &why){
@@ -1771,14 +1766,23 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             int count=-1,orientation=-1;Address array=0,op=0,table=0,target=0,offsets=0,offset=0,scratch=0,scratchBytes=0,post=1,materialPtr=0,sheet=0;
             unsigned char aux=1,definitionFlags=0;
             if(!SurfaceGet(def+0x278,count)||count!=1||!SurfaceGet(def+0x268,array)||!array||
-               !SurfaceGet(array,op)||!op||!SurfaceGet(op,table)||table!=client+0xe0a2b8||
-               !SurfaceGet(table+0x48,target)||target!=client+0x8f5a00||
-               !SurfaceGet(op+0x74,orientation)||!SurfaceGet(node+0x2788,post)||post)
+               !SurfaceGet(array,op)||!op||!SurfaceGet(op,table)||
+               !SurfaceGet(table+0x48,target)||!SurfaceGet(node+0x2788,post)||post)
                 return skip("unsupported renderer or post callback");
+            const bool sprite=table==client+0xe0a2b8&&target==client+0x8f5a00;
+            const bool trail=trailVerified&&table==client+0xe0a408&&target==client+0x8f67f0;
+            if(!sprite&&!trail)return skip("unsupported renderer or post callback");
+            if(sprite&&!SurfaceGet(op+0x74,orientation))return skip("missing sprite orientation");
+            if(trail){
+                for(unsigned field:{0x68u,0x6cu,0x70u,0x74u}){
+                    float v=0;if(!SurfaceGet(op+field,v)||!std::isfinite(v)||std::abs(v)>1e6f)return skip("invalid trail parameters");
+                }
+                float step=0;if(!SurfaceGet(node+0x3c,step)||!std::isfinite(step)||step<0)return skip("invalid detached trail timestep");
+            }
             if(!SurfaceGet(def+0x218,scratchBytes)||scratchBytes>0x100000||
                !SurfaceGet(def+0x348,offsets)||!offsets||!SurfaceGet(offsets,offset)||
                offset>scratchBytes||scratchBytes-offset<0x15||!SurfaceGet(node+0x2278,scratch)||!scratch||
-               scratch>UINT64_MAX-offset-0x15||!SurfaceGet(scratch+offset+0x14,aux)||aux)
+               scratch>UINT64_MAX-offset-0x20||(trail&&scratchBytes-offset<0x20)||!SurfaceGet(scratch+offset+(trail?0xc:0x14),aux)||aux)
                 return skip("auxiliary control-point state");
             scratch+=offset;
             if(!SurfaceGet(def+0x3fa,definitionFlags)||!(definitionFlags&1)||
@@ -1794,7 +1798,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                !SurfaceGet(flagVar,table)||table!=ms+0xba4b8||!SurfaceGet(flagVar+0x10,flags2))
                 return skip("shader flags");
             const bool shaderSprite=(flags2&0x10000u)!=0;
-            if(!QueuedNativeSpriteOrientation(shaderSprite,orientation))return skip("unsupported orientation");
+            if(trail&&shaderSprite)return skip("shader trail branch");
+            if(sprite&&!QueuedNativeSpriteOrientation(shaderSprite,orientation))return skip("unsupported orientation");
             if(!SurfaceGet(materialPtr,table)||
                !SurfaceGet(table+0x178,target)||target!=ms+(table==ms+0xb4ec0?0x6ca0:0xac90)||
                !SurfaceGet(table+0x198,target)||target!=ms+(table==ms+0xb4ec0?0x8340:0xae90))
@@ -1806,8 +1811,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             // PlanDetached has already validated all varying/constant buffers.
             // Check the subset the actual renderer reads, including finite
             // sequence and clock values before it indexes a native sheet.
-            if(!QueuedNativeSpriteInputs(frame,historical,shaderSprite,sheet!=0))
-                return skip("missing or invalid historical sprite inputs");
+            if(trail?!QueuedNativeTrailInputs(frame,historical,sheet!=0):!QueuedNativeSpriteInputs(frame,historical,shaderSprite,sheet!=0))
+                return skip(trail?"missing or invalid historical trail inputs":"missing or invalid historical sprite inputs");
             if(sheet){
                 // Native sheets have at most 64 sequences. Validate the
                 // selected sequence arrays against the actual detached sheet.
@@ -1841,6 +1846,12 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 void *Context;Address Original;Bind Restore;Mode MatrixMode;int PriorMode;
                 ~RestoreBinding(){Restore(Context,reinterpret_cast<void*>(Original),nullptr);MatrixMode(Context,PriorMode);}
             } restore{context,original.Real,bind,matrixMode,previousMode};
+            if(trail){
+                reinterpret_cast<Operator>(client+0x8f67f0)(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
+                ++trailInvoked;trailParticles+=historical.Active;
+                if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdle(ms,context)){why="native trail left queue mesh busy";return QueuedNativeOutcome::Stop;}
+                return QueuedNativeOutcome::Invoked;
+            }
             unsigned token=0;
             auto *variable=reinterpret_cast<FindVar>(ms+0x6ca0)(reinterpret_cast<void*>(material.Real),"$orientation",&token);
             int oldOrientation=0;
@@ -1886,7 +1897,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         nativeResult.Status+="; queue markers issued/executed/discarded "+std::to_string(completion.Issued.load())+"/"+
             std::to_string(completion.Executed.load())+"/"+std::to_string(completion.Discarded.load());
         nativeResult.Status+="; native CPU/shader operator calls "+std::to_string(cpuInvoked)+"/"+std::to_string(shaderInvoked)+
-            "; orientation restores "+std::to_string(orientationRestores)+"; native queued material releases ordered after draws; no independent billboard fallback";
+            "; native CPU trail calls/particles "+std::to_string(trailInvoked)+"/"+std::to_string(trailParticles)+
+            "; trail ABI "+(trailVerified?"verified":"unavailable")+"; orientation restores "+std::to_string(orientationRestores)+"; native queued material releases ordered after draws; no independent billboard fallback";
         return nativeResult;
     }
     auto writable=[](Address address,std::size_t size){

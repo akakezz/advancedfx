@@ -1099,6 +1099,22 @@ inline bool QueuedNativeSpriteInputs(const Frame &frame,const Collection &c,bool
     if(sheet&&(!valid(Sequence)||!valid(Created)||!valid(Life)||(shader&&!valid(Sequence2))))return false;
     return true;
 }
+// CPU trails use previous positions and recorded length, not sprite rotation.
+inline bool QueuedNativeTrailInputs(const Frame &frame,const Collection &c,bool sheet){
+    if(!c.Active||c.Active>Layout::MaxDetachedActive||!c.HasTime||!std::isfinite(c.Time))return false;
+    const unsigned required[]={Position,Previous,Radius,Tint,Alpha,Alpha2,Created,TrailLength};
+    auto valid=[&](unsigned a){
+        for(unsigned i=0;i<c.Active;++i)for(unsigned k=0;k<Components(a);++k){
+            float v=0;if(!Float(frame,c,a,i,k,v)||std::abs(v)>1e8f)return false;
+            if((a==Radius||a==TrailLength||a==Alpha||a==Alpha2||a==Tint)&&v<0)return false;
+            if((a==Alpha||a==Alpha2||a==Tint)&&v>1)return false;
+            if(a==Sequence&&(v<0||v>=64))return false;
+        }
+        return true;
+    };
+    for(auto a:required)if(!valid(a))return false;
+    return !sheet||valid(Sequence);
+}
 struct ReplayResult {
     bool MainView=false;
     std::size_t Attempts=0,Trees=0,Nodes=0,Particles=0,Rejected=0,PreflightRejected=0;
