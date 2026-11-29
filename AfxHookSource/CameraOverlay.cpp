@@ -542,6 +542,7 @@ static void SceneBenchApply(int phase,std::chrono::steady_clock::time_point now)
         g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
         g_SceneLegacyReplayResult={};g_SceneLegacyReplayTick=-1;
         g_SceneParticleIsolationStatus=g_SceneIsolationEligibility=g_SceneHistoricalSurfaceStatus="Not evaluated for this phase.";
+        g_SceneSurfaceStatus[0]=g_SceneSurfaceStatus[1]="Not evaluated for this phase.";
         g_SceneCursor=b.Cursor;g_SequencerFrame=int(std::floor(g_SceneCursor/SceneTickInterval()+1e-9));
         g_SceneSampleReady=false;++g_SceneDrawEpoch;return;
     }
@@ -685,7 +686,26 @@ static void SceneBenchFrame(std::chrono::steady_clock::time_point now){
         ms(g_ScenePerf.SurfaceBegin,b.Before.SurfaceBegin)+ms(g_ScenePerf.SurfaceEnd,b.Before.SurfaceEnd),
         double(g_SceneReplaySubmitted-b.Submissions)/b.Frames,double(g_ScenePerf.ModelsCulled-b.Before.ModelsCulled)/b.Frames);
     g_SceneBenchReport+=line;
-    advancedfx::Message("[Scene bench %d/%d] %s",b.Phase+1,SceneBenchPhaseCount(),line);
+    if(b.LegacyLadder){
+        std::snprintf(line,sizeof(line),"  Legacy phase: texture %d, studio hide %d, particle hide %d, shadow hide %d, decal hide %d; replay modern/legacy/decals/shadows %d/%d/%d/%d; modulation/lighting %d/%d\n",
+            int(g_SceneLegacyTextured),int(g_SceneSuppressLiveStudio),int(g_SceneSuppressLiveParticles),int(g_SceneHideShadows),int(g_SceneHideDecals),
+            int(g_SceneNativeParticleReplay),int(g_SceneLegacyReplay),int(g_SceneHistoricalDecals),int(g_SceneHistoricalShadows),
+            int(g_SceneReplayModulation),int(g_SceneReplayLighting));
+        g_SceneBenchReport+=line;
+        if(b.Phase>=2){
+            g_SceneBenchReport+="  Live particles: "+g_SceneParticleIsolationStatus+"; shadows: "+g_SceneSurfaceStatus[0]+"; decals: "+g_SceneSurfaceStatus[1]+"\n";
+            if(g_SceneNativeParticleReplay)
+                g_SceneBenchReport+="  Modern sample evaluated tick "+std::to_string(g_SceneParticleReplayTick)+", submitted particles "+std::to_string(g_SceneParticleReplayResult.Particles)+", rejected "+std::to_string(g_SceneParticleReplayResult.Rejected)+" (not pixel coverage)\n";
+            if(g_SceneLegacyReplay)
+                g_SceneBenchReport+="  Legacy sample evaluated tick "+std::to_string(g_SceneLegacyReplayTick)+", submitted particles "+std::to_string(g_SceneLegacyReplayResult.Particles)+", rejected "+std::to_string(g_SceneLegacyReplayResult.Rejected)+" (not pixel coverage)\n";
+            if(auto view=SceneCacheView()){
+                std::size_t poses=0;for(const auto &e:view->Entities)poses+=bool(e.ModelPose)&&e.ModelPose->ModelInfo->WireEdges.empty();
+                g_SceneBenchReport+="  Retained studio poses at fixed cursor "+std::to_string(poses)+"; live suppression global, not a complete scene guarantee.\n";
+            }
+        }
+        // Keep the console phase summary, not the last auxiliary line.
+        advancedfx::Message("[Scene bench %d/%d] %s\n",b.Phase+1,SceneBenchPhaseCount(),SceneBenchLabel(b.Phase));
+    }else advancedfx::Message("[Scene bench %d/%d] %s",b.Phase+1,SceneBenchPhaseCount(),line);
     if(!b.FrameMs.empty()){
         std::sort(b.FrameMs.begin(),b.FrameMs.end());
         const auto percentile=[&](double p){return b.FrameMs[static_cast<std::size_t>(p*(b.FrameMs.size()-1))];};
@@ -1451,8 +1471,7 @@ bool SceneCacheSuppressLiveParticles()
        !SceneCanDrawModels()||!SceneCacheView())return deny("Off, no preview, or unsupported context.");
     const bool immediate=MaterialSystem_IsImmediate();
     if(g_SceneBench.Active&&!immediate&&!SceneBenchNativeIsolation(g_SceneBench))return deny("Queued benchmark overlay: live effects retained.");
-    if(g_SceneLegacyReplacement&&!g_SceneRenderSnapshot&&!SceneLegacyReplacementReady())return deny("Legacy replacement requires stopped capture and paused/frozen demo.");
-    const bool historicalOnly=(!g_SceneBench.Active||SceneBenchNativeIsolation(g_SceneBench))&&(g_SceneRenderSnapshot||g_SceneLegacyReplacement)&&
+    const bool historicalOnly=(!g_SceneBench.Active||SceneBenchNativeIsolation(g_SceneBench))&&g_SceneRenderSnapshot&&
         (immediate?Mirv_Tf2_ParticleIsolationReady():(g_SceneQueuedNative&&Mirv_Tf2_SceneStationaryReady()&&MaterialSystem_CanExecuteOnRenderThread()));
     if(!Mirv_Tf2_ParticleIsolationReady()&&!historicalOnly)return deny("Off, no preview, or unsupported context.");
     const int tick=int(std::floor(g_SceneCursor/SceneTickInterval()+1e-9));
@@ -1556,7 +1575,7 @@ void SceneCacheDrawParticles()
     // snapshot acquisition and expensive ABI checks on verified other views.
     {std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
      if(g_SceneLegacyReplacement&&!g_SceneRenderSnapshot&&!SceneLegacyReplacementReady())return;
-     if(g_ScenePreview&&(g_SceneNativeParticleReplay||(g_SceneBench.Active&&!g_SceneBench.LegacyLadder&&!g_SceneBench.ModelsOnly&&g_SceneBench.Phase==14&&g_SceneLegacyReplay)||(g_SceneLegacyReplay&&(g_SceneBench.Active?g_SceneBench.LegacyQueued:g_SceneLegacyQueued)))&&Mirv_Tf2_SceneRenderViewId()>0){++g_ScenePerf.NonMainParticleSkipped;return;}}
+     if(g_ScenePreview&&(g_SceneNativeParticleReplay||(g_SceneBench.Active&&!g_SceneBench.LegacyLadder&&!g_SceneBench.ModelsOnly&&g_SceneBench.Phase==14&&g_SceneLegacyReplay)||(g_SceneLegacyReplay&&(g_SceneLegacyReplacement||(g_SceneBench.Active?g_SceneBench.LegacyQueued:g_SceneLegacyQueued))))&&Mirv_Tf2_SceneRenderViewId()>0){++g_ScenePerf.NonMainParticleSkipped;return;}}
     SceneCacheDrawLegacyParticles();
     // Main-view guard inside the native path. No persistent native objects,
     // and no native drawing in ordinary live demo playback.
@@ -2838,6 +2857,7 @@ static std::string SceneValidationReport(){
        <<", legacy capture/replay/all/queued "<<g_SceneLegacyCapture<<"/"<<g_SceneLegacyReplay<<"/"<<g_SceneLegacyAll<<"/"<<g_SceneLegacyQueued
        <<", surface capture/shadows/decals/removed/opacity/queued "<<g_SceneSurfaceCapture<<"/"<<g_SceneHistoricalShadows<<"/"<<g_SceneHistoricalDecals<<"/"<<g_SceneRemovedDecals<<"/"<<g_SceneDecalOpacity<<"/"<<g_SceneQueuedDecals
        <<", blanket hide shadows/decals "<<g_SceneHideShadows<<"/"<<g_SceneHideDecals<<"\n";
+    out<<"Live surface isolation: shadows "<<g_SceneSurfaceStatus[0]<<"; decals "<<g_SceneSurfaceStatus[1]<<"\n";
     auto history=[&](const char *name,const auto &frames,std::size_t bytes,std::size_t evicted,std::size_t rejected){
         out<<name<<": "<<frames.size()<<" frames, "<<bytes<<" bytes, evicted "<<evicted<<", rejected "<<rejected;
         if(!frames.empty())out<<", ticks "<<frames.front().Tick<<".."<<frames.back().Tick;
