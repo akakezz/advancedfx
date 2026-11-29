@@ -107,11 +107,10 @@ bool MaterialSystem_IsImmediate() {
         !g_Old_CMaterialSystem_GetRenderCallQueue(g_pMaterialSystem,0);
 }
 
-static bool MaterialSystem_ExecuteOnRenderThreadImpl(CMaterialSystemFunctor * pFunctor,const void * expectedQueue) {
+bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor * pFunctor) {
     if(g_pMaterialSystem && AFXADDR_GET(materialsystem_GetRenderCallQueue)) {
         if(3 == AFXADDR_GET(materialsystem_CFunctor_vtable_size)) {
             if(void * pCallQueue =  g_Old_CMaterialSystem_GetRenderCallQueue(g_pMaterialSystem, 0)) {
-                if(expectedQueue && pCallQueue != expectedQueue) {delete pFunctor;return false;}
                 CMaterialSystemFunctor3 * pFunctor2 = new CMaterialSystemFunctor3(pFunctor);
                 pFunctor2->AddRef();
                 CMatCallQueue_QueueFunctor_t pQueueFunctorInternal = (CMatCallQueue_QueueFunctor_t)AFXADDR_GET(materialsystem_CMatCallQueue_QueueFunctor);
@@ -122,14 +121,12 @@ static bool MaterialSystem_ExecuteOnRenderThreadImpl(CMaterialSystemFunctor * pF
 #endif //#ifndef _WIN64                 
                 pFunctor2->Release();
             } else {
-                if(expectedQueue) {delete pFunctor;return false;}
                 pFunctor->operator()();
                 delete pFunctor;
             }
             return true;
         } else if(4 == AFXADDR_GET(materialsystem_CFunctor_vtable_size)) {
             if(void * pCallQueue =  g_Old_CMaterialSystem_GetRenderCallQueue(g_pMaterialSystem, 0)) {
-                if(expectedQueue && pCallQueue != expectedQueue) {delete pFunctor;return false;}
                 CMaterialSystemFunctor4 * pFunctor2 = new CMaterialSystemFunctor4(pFunctor);
                 pFunctor2->AddRef();
                 switch(g_SourceSdkVer) {
@@ -163,14 +160,13 @@ static bool MaterialSystem_ExecuteOnRenderThreadImpl(CMaterialSystemFunctor * pF
 #endif //#ifndef _WIN64                
                 pFunctor2->Release();
             } else {
-                if(expectedQueue) {delete pFunctor;return false;}
                 pFunctor->operator()();
                 delete pFunctor;
             }
             return true;
         }
     }
-    else if(!expectedQueue && g_SourceSdkVer == SourceSdkVer_CSSV34) {
+    else if(g_SourceSdkVer == SourceSdkVer_CSSV34) {
         // This game is non-queued (luckily)
         pFunctor->operator()();
         delete pFunctor;
@@ -180,13 +176,24 @@ static bool MaterialSystem_ExecuteOnRenderThreadImpl(CMaterialSystemFunctor * pF
     return false;
 }
 
-bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor * pFunctor) {
-    return MaterialSystem_ExecuteOnRenderThreadImpl(pFunctor,nullptr);
-}
-
-bool MaterialSystem_ExecuteOnRenderThreadForQueue(CMaterialSystemFunctor * pFunctor,const void * expectedQueue) {
-    if(!expectedQueue || !MaterialSystem_CanExecuteOnRenderThread()) {delete pFunctor;return false;}
-    return MaterialSystem_ExecuteOnRenderThreadImpl(pFunctor,expectedQueue);
+// Narrow TF2 x64 path. The caller has verified the context's external
+// wrapper and its forwarding to the same internal queue returned by the
+// material system. Use that native wrapper, not the general HLAE offset.
+bool MaterialSystem_ExecuteOnRenderThreadForQueue(CMaterialSystemFunctor * pFunctor,const void * expectedQueue,const void * expectedGetter,void * externalQueue,const void * submit) {
+#ifdef _WIN64
+    if(g_SourceSdkVer==SourceSdkVer_TF2&&expectedQueue&&expectedGetter&&externalQueue&&submit&&
+        MaterialSystem_CanExecuteOnRenderThread()&&AFXADDR_GET(materialsystem_CFunctor_vtable_size)==4&&
+        reinterpret_cast<const void*>(AFXADDR_GET(materialsystem_GetRenderCallQueue))==expectedGetter&&
+        g_Old_CMaterialSystem_GetRenderCallQueue(g_pMaterialSystem,0)==expectedQueue){
+        auto *wrapper=new CMaterialSystemFunctor4(pFunctor);
+        // Native caller transfers one reference. The external wrapper's
+        // temporary AddRef/Release balance; the queue owns the remaining one.
+        wrapper->AddRef();
+        reinterpret_cast<CMatCallQueue_QueueFunctor_t>(const_cast<void*>(submit))(externalQueue,wrapper);
+        return true;
+    }
+#endif
+    delete pFunctor;return false;
 }
 
 bool Hook_MaterialSystem_GetRenderCallQueue(void)
