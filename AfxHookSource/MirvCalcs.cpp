@@ -11267,7 +11267,10 @@ public:
 // owners additionally retain one completion token per submitted draw.
 struct SceneStudioBatch {
     void *Studio=nullptr,*Cache=nullptr;
-    bool Immediate=true;
+    bool Immediate=true,FastAppearance=false;
+    // Structural ABI proof lives only for this engine-thread view batch.
+    // Producer values are never cached: native draws may modify them.
+    std::uintptr_t AppearanceBase=0,AppearanceTable=0;
     struct Asset {std::shared_ptr<SceneModelResources> Owner;void *Header=nullptr;};
     std::map<std::pair<std::string,unsigned int>,Asset> Assets;
 };
@@ -11796,13 +11799,13 @@ bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity
 	status = "Capturing " + metadata->Name + ": " + std::to_string(count) + " bones per observed tick.";
 	return true;
 }
-bool Mirv_Tf2_BeginSceneStudioBatch(bool allowQueued)
+bool Mirv_Tf2_BeginSceneStudioBatch(bool allowQueued,bool fastAppearance)
 {
     if(g_SceneStudioBatch||!g_AppSystemFactory||!MaterialSystem_CanExecuteOnRenderThread())return false;
     const bool immediate=MaterialSystem_IsImmediate();
     if(!immediate&&!allowQueued)return false;
     auto batch=std::make_unique<SceneStudioBatch>();
-    batch->Immediate=immediate;
+    batch->Immediate=immediate;batch->FastAppearance=fastAppearance;
     batch->Studio=g_AppSystemFactory("VStudioRender025",nullptr);
     batch->Cache=g_AppSystemFactory("MDLCache004",nullptr);
     if(!batch->Studio||!batch->Cache)return false;
@@ -12699,6 +12702,38 @@ static bool SceneRefreshNativeStudioState(void *studio,const char *&diagnostic){
     const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleA("studiorender.dll"));
     const auto address=reinterpret_cast<std::uintptr_t>(studio);
     std::uintptr_t vt=0;
+    auto *batch=g_SceneStudioBatch.get();
+    if(batch&&batch->FastAppearance&&batch->Studio==studio&&batch->AppearanceBase==base&&base&&batch->AppearanceTable){
+        // Caller has just checked all five live setter slots. Recheck the
+        // table pointer and copied-table producer slots; read every live
+        // appearance byte again, including state changed outside our hooks.
+        bool valid=SceneLightingRead(address,vt)&&vt==batch->AppearanceTable;
+        if(valid&&vt!=base+0x81120){
+            std::array<std::uintptr_t,12> producerSlots{};
+            valid=SceneLightingRead(vt+22*sizeof(void*),producerSlots)&&
+                producerSlots[0]==base+0x58420&&producerSlots[1]==base+0x1d080&&producerSlots[11]==base+0x56f70;
+        }
+        std::array<unsigned char,0x1d4> raw{};
+        advancedfx::SceneLighting::NativeStudioValues values;
+        if(valid&&SceneLightingRead(address+0x88,raw)&&
+           advancedfx::SceneLighting::NativeStudioValues::DecodeModulation(raw,values)&&
+           advancedfx::SceneLighting::NativeStudioValues::DecodeAmbient(raw,values)&&
+           advancedfx::SceneLighting::NativeStudioValues::DecodeLights(raw,values)){
+            auto &s=g_SceneStudioState;
+            std::memcpy(s.Color,values.Color.data(),sizeof(s.Color));s.Alpha=values.Alpha;
+            const bool alphaOne=values.Ambient[3]==1.f&&values.Ambient[7]==1.f&&values.Ambient[11]==1.f&&
+                values.Ambient[15]==1.f&&values.Ambient[19]==1.f&&values.Ambient[23]==1.f;
+            s.AmbientSlot=alphaOne?advancedfx::SceneLighting::AmbientRgbSlot:advancedfx::SceneLighting::AmbientRgbaSlot;
+            std::memcpy(s.Ambient4,values.Ambient.data(),sizeof(s.Ambient4));
+            for(unsigned face=0;face<6;++face)std::memcpy(s.Ambient3+face*3,values.Ambient.data()+face*4,3*sizeof(float));
+            std::memcpy(s.Lights,values.Lights.data(),sizeof(s.Lights));s.LightCount=values.Count;
+            s.AmbientOwner=s.LightOwner=studio;s.Known=15;
+            diagnostic="batch-verified fresh modulation/ambient/local lights";return true;
+        }
+        // Never reuse a failed proof or partial snapshot. Re-enter full
+        // verification for this and all subsequent draws in this batch.
+        batch->FastAppearance=false;batch->AppearanceBase=batch->AppearanceTable=0;
+    }
     IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};
     if(!base||!SceneLightingRead(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||
        dos.e_lfanew<=0||dos.e_lfanew>0x1000||!SceneLightingRead(base+dos.e_lfanew,nt)||
@@ -12776,6 +12811,7 @@ static bool SceneRefreshNativeStudioState(void *studio,const char *&diagnostic){
     }
     std::memcpy(s.Lights,values.Lights.data(),sizeof(s.Lights));s.LightCount=values.Count;
     s.LightOwner=studio;s.Known|=8;
+    if(batch&&batch->FastAppearance&&batch->Studio==studio){batch->AppearanceBase=base;batch->AppearanceTable=vt;}
     diagnostic="modulation/ambient/local lights validated";return true;
 }
 #endif
