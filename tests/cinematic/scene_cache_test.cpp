@@ -35,6 +35,19 @@ int main()
  b.DemoTime=2;b.Entities[0].Origin[0]=std::numeric_limits<float>::quiet_NaN();assert(!cache.Append(b));
  cache.SetLimit(0);assert(cache.Count()==0&&cache.Bytes()==0);
 
+ // Native brush references survive interpolation only for the same asset
+ // and serial-bearing entity, without a studio pose or copied BSP geometry.
+ {
+  Cache brushes;Cache::Frame x;x.DemoTime=1;x.ClientTime=1;
+  Cache::Entity door;door.Identity=(1ull<<63)|48;door.Category=4;door.BrushModelIndex=7;door.BrushSubmodel=6;
+  x.Entities={door};assert(brushes.Append(x));
+  x.DemoTime=1.05;x.ClientTime=1.05;x.Entities[0].Origin[0]=20;assert(brushes.Append(x));
+  assert(brushes.Sample(1.025,out)&&out.Entities.size()==1&&out.Entities[0].BrushModelIndex==7&&out.Entities[0].BrushSubmodel==6&&std::abs(out.Entities[0].Origin[0]-10)<.001&&!out.Entities[0].ModelPose);
+  x.DemoTime=1.1;x.ClientTime=1.1;x.Entities[0].BrushModelIndex=8;x.Entities[0].BrushSubmodel=7;assert(brushes.Append(x));
+  assert(brushes.Sample(1.075,out)&&out.Entities.size()==1&&!out.Entities[0].BrushModelIndex&&!out.Entities[0].BrushSubmodel);
+  x.DemoTime=1.15;x.ClientTime=1.15;x.Entities[0].BrushSubmodel=-1;assert(brushes.Append(x));
+  assert(brushes.Sample(1.15,out)&&!out.Entities[0].BrushModelIndex&&!out.Entities[0].BrushSubmodel);
+ }
  // Poses own all matrices and share only immutable model metadata.
  Cache::Matrix identity{};identity[0]=identity[5]=identity[10]=1;
  auto model=std::make_shared<Cache::Model>();model->Name="models/player/scout.mdl";model->Checksum=123;
@@ -121,6 +134,21 @@ int main()
  copy=std::make_shared<Cache::Pose>(*copy);p.DemoTime=.15;p.ClientTime=.15;p.Entities[0].OwnerIdentity=2;p.Entities[0].ModelPose=copy;assert(reuse.Append(p)&&reuse.PoseCount()==3);assert(reuse.ReusedPoses()==1);
  copy=std::make_shared<Cache::Pose>(*copy);copy->Root[3]+=1;p.DemoTime=.2;p.ClientTime=.2;p.Entities[0].ModelPose=copy;assert(reuse.Append(p)&&reuse.PoseCount()==4);
  auto allocated=reuse.AllocatedBytes();assert(allocated==reuse.Bytes());auto revision=reuse.Revision();reuse.SetLimit(firstBytes);assert(reuse.Bytes()<=firstBytes&&reuse.PoseCount()==1&&reuse.AllocatedBytes()==allocated&&reuse.Revision()>revision);reuse.Clear();assert(!reuse.PoseCount()&&!reuse.Bytes()&&!reuse.AllocatedBytes()&&!reuse.ReusedPoses());
+ // Moving rigid one-bone entities retain exact local pose sharing despite
+ // differing capture roots; changed local animation or world exceptions do not.
+ {
+  Cache rigid;auto rm=std::make_shared<Cache::Model>();rm->Name="models/props/rigid.mdl";rm->Parents={-1};rm->Flags={0x400};
+  auto rp=std::make_shared<Cache::Pose>();rp->ModelInfo=rm;rp->Root=identity;rp->Local.resize(1);
+  Cache::Frame rf;rf.DemoTime=1;rf.ClientTime=1;Cache::Entity re;re.Identity=7;re.Category=8;re.ModelPose=rp;rf.Entities={re};
+  assert(rigid.Append(rf));auto moved=std::make_shared<Cache::Pose>(*rp);moved->Root[3]=12;rf.Entities[0].Origin[0]=12;rf.Entities[0].ModelPose=moved;rf.DemoTime=1.05;rf.ClientTime=1.05;
+  assert(rigid.Append(rf)&&rigid.PoseCount()==1&&rigid.ReusedPoses()==1);
+  moved=std::make_shared<Cache::Pose>(*moved);moved->Local[0].Position[0]=1;rf.Entities[0].ModelPose=moved;rf.DemoTime=1.1;rf.ClientTime=1.1;
+  assert(rigid.Append(rf)&&rigid.PoseCount()==2);
+  auto fixed=std::make_shared<Cache::Pose>(*moved);Cache::FixedBone fb;fb.Index=0;fb.World=true;fb.Value=identity;fixed->Fixed.push_back(fb);rf.Entities[0].ModelPose=fixed;rf.DemoTime=1.15;rf.ClientTime=1.15;
+  assert(rigid.Append(rf)&&rigid.PoseCount()==3);
+  fixed=std::make_shared<Cache::Pose>(*fixed);fixed->Root[3]=20;rf.Entities[0].ModelPose=fixed;rf.DemoTime=1.2;rf.ClientTime=1.2;
+  assert(rigid.Append(rf)&&rigid.PoseCount()==4);
+ }
  // Per-bone exception values and local tangents are part of equality, too.
  Cache localReuse;auto l=std::make_shared<Cache::Pose>();l->ModelInfo=model;l->Root=identity;l->Local.resize(2);p.DemoTime=0;p.ClientTime=0;p.Entities[0].ModelPose=l;assert(localReuse.Append(p));auto lc=std::make_shared<Cache::Pose>(*l);lc->Local[1].Position[0]=.01f;p.DemoTime=.05;p.ClientTime=.05;p.Entities[0].ModelPose=lc;assert(localReuse.Append(p)&&localReuse.PoseCount()==2);
  auto fixedPose=std::make_shared<Cache::Pose>(*lc);Cache::FixedBone reuseFixed;reuseFixed.Index=1;reuseFixed.Value=identity;fixedPose->Fixed.push_back(reuseFixed);p.DemoTime=.1;p.ClientTime=.1;p.Entities[0].ModelPose=fixedPose;assert(localReuse.Append(p)&&localReuse.PoseCount()==3);auto fixedCopy=std::make_shared<Cache::Pose>(*fixedPose);fixedCopy->Fixed[0].Value[3]=.01f;p.DemoTime=.15;p.ClientTime=.15;p.Entities[0].ModelPose=fixedCopy;assert(localReuse.Append(p)&&localReuse.PoseCount()==4);
