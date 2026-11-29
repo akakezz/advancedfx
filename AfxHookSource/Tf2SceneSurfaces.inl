@@ -119,7 +119,6 @@ static bool ReadWorldDecals(SurfaceAddress base,const NativeWorld &world,std::ve
         // Retain exact identity for displacement marks. Ordinary convex
         // polygon reconstruction remains unsupported on these receivers.
         v.Displacement=(sf.first->second&0x800)!=0;
-        if(v.Displacement){++unsupported;++coverage.Displacement;}
         live.NativeFlags=v.Flags;
         v.Surface=static_cast<std::uint32_t>((surface-world.Surfaces)/64);
         std::memcpy(v.Placement.data(),raw.data()+0x24,12);
@@ -137,6 +136,7 @@ static bool ReadWorldDecals(SurfaceAddress base,const NativeWorld &world,std::ve
             std::string name;if(!SurfaceMaterialName(material,name)){++unsupported;++coverage.Material;continue;}
             found=materials.emplace(material,std::move(name)).first;
         }
+        if(v.Displacement){++unsupported;++coverage.Displacement;}
         v.Material=found->second;
         live.Surface=surface;live.Material=material;
         if(excludedSlots)excludedSlots->erase(v.Slot);
@@ -574,9 +574,9 @@ static std::shared_ptr<QueuedDecalCapture> SurfaceBeginQueuedCapture(void *conte
        !SurfaceMatch(base,0x116ecb,{0xe8,0x10,0x59,0,0})){++g_SurfaceCaptureDropped;return {};}
     // At very high paused/slow demo render rates, repeated groups for
     // one tick can otherwise displace all unfinished work. Coalesce
-    // only outstanding brackets (completed results remain available).
+    // pending brackets, including completed results not yet consumed.
     for(const auto &pending:g_SurfaceQueuedCaptures)if(pending->Generation==g_SurfaceGeneration&&
-        pending->Tick==tick&&pending->Group==group&&pending->State.load()<2){
+        pending->Tick==tick&&pending->Group==group&&pending->State.load()<3){
         ++g_SurfaceCaptureCoalesced;return {};
     }
     if(g_SurfaceQueuedCaptures.size()>=12){
@@ -1133,7 +1133,7 @@ static void SurfaceDecalDispatchHook(void *context,int group,float blend){
     g_SurfaceQueuedReplacementScope=previousQueuedGates;
     g_SurfaceGeometryGroup=old;g_SurfaceQueuedGroup=oldQueued;
     if(queuedWorld)for(auto &item:prepared)if(item.Pending->LiveObject)
-        item.Suppressed=item.ProducerSuppressed||queuedReplacements.Coverage.CanSubmit(item.Suppressed);
+        item.Suppressed=queuedReplacements.Coverage.CanSubmit(item.Suppressed,item.ProducerSuppressed);
     if(!prepared.empty())SurfaceDrawPreparedDecals(base,context,blend,prepared,queuedWorld);
 }
 static void SurfaceWorldDrawHook(void *list,int flags,float waterZ){

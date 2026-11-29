@@ -1168,6 +1168,16 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
   SceneParticlePreviewMode(2);check(!SceneCacheSuppressLiveParticles(),"Diagnostic markers do not isolate live effects");SceneParticlePreviewMode(1);
   g_SceneCursor=100*SceneTickInterval();check(!SceneCacheSuppressLiveParticles(),"Missing history never isolates live effects");
   g_SceneCursor=20*SceneTickInterval()+1e-8;p.AppearanceComplete=false;g_SceneNativeParticles.Append(p);check(!SceneCacheSuppressLiveParticles(),"Partial appearance never isolates live effects");
+  p.AppearanceComplete=true;g_SceneNativeParticles.Append(p);
+  {const bool savedRender=g_SceneRenderSnapshot,savedNative=g_SceneQueuedNative,savedDeferred=sceneQueueDeferred,savedReady=sceneParticleIsolationReady,savedQueue=sceneQueueAvailable;
+   g_SceneRenderSnapshot=true;g_SceneQueuedNative=true;sceneQueueDeferred=true;sceneParticleIsolationReady=false;sceneQueueAvailable=true;g_SceneLegacyReplay=true;
+   check(SceneCacheSuppressLiveParticles(),"Queued historical-only permits unsupported renderer families with complete retained appearance");
+   check(g_SceneIsolationEligibility.find("Queued historical-only")!=std::string::npos,"Queued isolation reports partial visual coverage");
+   sceneQueueAvailable=false;check(!SceneCacheSuppressLiveParticles(),"Unavailable queue prevents isolation");sceneQueueAvailable=true;
+   g_SceneSuppressLiveParticles=false;check(!SceneCacheSuppressLiveParticles(),"Live overlay remains selectable");g_SceneSuppressLiveParticles=true;
+   p.AppearanceComplete=false;g_SceneNativeParticles.Append(p);check(!SceneCacheSuppressLiveParticles(),"Incomplete queued appearance prevents isolation");
+   p.AppearanceComplete=true;g_SceneNativeParticles.Append(p);g_SceneQueuedNative=false;check(!SceneCacheSuppressLiveParticles(),"Queued isolation requires native rendering");
+   g_SceneRenderSnapshot=savedRender;g_SceneQueuedNative=savedNative;sceneQueueDeferred=savedDeferred;sceneParticleIsolationReady=savedReady;sceneQueueAvailable=savedQueue;}
   g_SceneLegacyReplay=savedLegacy;g_ScenePreview=false;g_SceneNativeParticles.Clear();std::atomic_store(&g_SceneView,std::shared_ptr<const advancedfx::SceneCache::Frame>{});}
  sceneCommand({"mirv_cache","particles","isolate","0"});
  sceneCommand({"mirv_cache","particles","0"});check(!g_SceneNativeParticlesEnabled&&!g_SceneNativeParticleReplay&&!g_SceneNativeParticleMarkers,"One particle command disables capture and preview");

@@ -91,7 +91,7 @@ struct QueuedReplacementCoverage {
         ++Next;
     }
     bool Complete()const{return !Failed&&Next==3;}
-    bool CanSubmit(bool suppressed)const{return suppressed&&Complete();}
+    bool CanSubmit(bool suppressed,bool producerSuppressed=false)const{return producerSuppressed||(suppressed&&Complete());}
 };
 // Native queued gathering has two formats: a plain list of decal pointers
 // or a sorted list with zero (outer group) and 0xffffffff (material run)

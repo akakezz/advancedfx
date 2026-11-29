@@ -1310,7 +1310,7 @@ bool SceneCacheSuppressLiveParticles()
     // particles from a different tick. Keep the established strict
     // complete-only policy for immediate/legacy and benchmark modes.
     if(queuedHistoricalOnly){
-        if(!sample->Complete||!sample->Appearance)return deny("Queued historical-only: no complete retained particle sample; live effects retained.");
+        if(!sample->Complete||!sample->Appearance||!sample->AppearanceComplete)return deny("Queued historical-only: no complete retained particle sample; live effects retained.");
         g_SceneIsolationEligibility="Queued historical-only requested: unsupported historical modern/legacy effects may be absent. Not pixel coverage. Use particles isolate 0 to retain live effects.";
         return true;
     }
@@ -7652,6 +7652,7 @@ static void DrawSceneCacheMenu(int playhead)
                 DrawOverlayHint("Captured appearance uses recorded lighting, color and opacity when available; uncaptured lighting uses neutral fallback.");
             bool particles=g_SceneNativeParticleReplay||g_SceneLegacyReplay;
             if(ImGui::Checkbox("Replay particles",&particles))SceneSetReplayParticles(particles);
+            if(particles)ImGui::Checkbox("Hide live particles",&g_SceneSuppressLiveParticles);
             bool decals=g_SceneHistoricalDecals;
             if(ImGui::Checkbox("Replay historical decals",&decals))SceneSetReplayDecals(decals);
             int shadowMode=g_SceneHistoricalShadows?2:g_SceneHideShadows?1:0;
@@ -7662,7 +7663,7 @@ static void DrawSceneCacheMenu(int playhead)
             if(shadowMode==2&&!MaterialSystem_IsImmediate())
                 ImGui::TextDisabled(g_SceneHideShadows?"Historical shadows unavailable in queued mode; live shadows hidden.":"Historical shadows unavailable in queued mode; live shadows retained.");
             if(!MaterialSystem_IsImmediate()&&particles)
-                ImGui::TextDisabled("Queued replay supports a subset of effects; live particles may remain.");
+                ImGui::TextDisabled(g_SceneSuppressLiveParticles?"Historical-only requested; unsupported effects may be absent.":"Partial historical overlay; live effects retained.");
             if(decals)
                 ImGui::TextDisabled("Historical decals: partial coverage; removed marks may be missing.");
         }else{
@@ -7842,7 +7843,7 @@ static void DrawSceneCacheMenu(int playhead)
                     if(g_SceneQueuedBillboards)g_SceneQueuedNative=false;
                     g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
                 }
-                DrawOverlayHint(immediate?"Immediate uses native replay. Queued native uses the actual sprite operator; billboards use independent geometry.":"Queued modes are partial overlays; live particles remain visible.");
+                DrawOverlayHint(immediate?"Immediate uses native replay. Queued native uses the actual sprite operator; billboards use independent geometry.":"Queued native can request historical-only isolation in renderable preview. Unsupported effects may disappear; disable live suppression for an overlay.");
                 if(!immediate&&!g_SceneQueuedBillboards&&!g_SceneQueuedNative)DrawOverlayHint("Modern queued replay is OFF. Enable queued native above to test cached particles.");
                 if(!g_SceneParticleReplayResult.Status.empty())DrawOverlayHint(g_SceneParticleReplayResult.Status.c_str());
                 ImGui::Text("Historical tick %d | submitted %zu particles | rejected %zu collections",
@@ -7854,7 +7855,7 @@ static void DrawSceneCacheMenu(int playhead)
                     ImGui::Checkbox("Queued legacy anchored-page overlay",&g_SceneLegacyQueued);
                     DrawOverlayHint(g_SceneLegacyReplayResult.Status.c_str());
                 }
-                ImGui::Checkbox("Suppress live particles (immediate only)",&g_SceneSuppressLiveParticles);
+                ImGui::Checkbox("Suppress live particles",&g_SceneSuppressLiveParticles);
                 if(g_SceneSuppressLiveParticles)DrawOverlayHint(g_SceneParticleIsolationStatus.c_str());
                 ImGui::Checkbox("Legacy particle diagnostic markers",&g_SceneLegacyMarkers);
                 ImGui::TreePop();

@@ -2,6 +2,10 @@
 #include <cassert>
 using namespace advancedfx::SceneSurfaces;
 int main(){
+    { Decal ordinary;ordinary.GeometryGroup=0;ordinary.Geometry=std::make_shared<const std::vector<DecalVertex>>(3);assert(ordinary.HasGeometry());
+      Decal displacement=ordinary;displacement.Displacement=true;assert(!displacement.HasGeometry()&&!displacement.Same(ordinary));
+      QueuedReplacementCoverage gates;assert(!gates.CanSubmit(true)&&gates.CanSubmit(false,true));gates.Observe(0,true);gates.Observe(1,true);assert(!gates.CanSubmit(true));gates.Observe(2,true);assert(gates.CanSubmit(true)&&!gates.CanSubmit(false)); }
+
     DecalCoverage coverage;coverage.Attached=2;coverage.OutsideWorld=3;coverage.Displacement=4;assert(coverage.Total()==9&&coverage.Describe().find("attached 2")!=std::string::npos);
     Frame f;f.Tick=1;f.World=1;f.DecalsReady=true;
     Decal d;d.Material="decals/test";d.Alpha=123;
