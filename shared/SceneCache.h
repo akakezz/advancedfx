@@ -613,6 +613,9 @@ public:
 				return false;
 		for (auto &entity : frame.Entities)
 		{
+            // A malformed optional native brush reference cannot authorize a draw.
+            if(entity.BrushModelIndex<=0||entity.BrushModelIndex>32767||entity.BrushSubmodel<=0||entity.BrushSubmodel>4096||
+               !(entity.Identity>>63)||entity.ModelPose){entity.BrushModelIndex=0;entity.BrushSubmodel=0;}
             // Missing/invalid lighting is not a reason to lose a valid pose.
             if(entity.ModelLighting&&(!entity.ModelPose||!entity.ModelLighting->Valid()))entity.ModelLighting.reset();
             if(!entity.ModelPose)entity.ModelDecals={};
