@@ -477,7 +477,11 @@ bool Mirv_Tf2_SceneMoveParent(const void *object, const void *clientClass, std::
 // Opt-in scene-pose capture, including observed client-only debris. Does not change AGR recording mode.
 // The cache owns immutable value data only; engine pointers are resolved for each draw.
 bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity, std::string &status,
- void *observedObject = nullptr);
+ void *observedObject = nullptr, bool preferNativeBrush = false);
+bool Mirv_Tf2_InstallHybridBrush();
+std::string Mirv_Tf2_HybridBrushReport();
+void Mirv_Tf2_ResetHybridBrushCounters();
+unsigned Mirv_Tf2_RegisterHybridGameEvents();
 std::string Mirv_Tf2_CameraTargetModel(int address);
 int Mirv_Tf2_FindCameraTarget(std::uint64_t identity, const std::string &model);
 // Clone attachment framing onto a fresh target; calc must come from NewTf2EntityIndexCalc.
