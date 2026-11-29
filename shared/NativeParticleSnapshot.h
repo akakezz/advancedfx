@@ -1074,6 +1074,31 @@ struct QueuedSpriteAudit {
             ", total "+std::to_string(BillboardMs)+" ms (geometry only, no submission).";
     }
 };
+// Eligibility for the verified native sprite operator, independent of
+// our approximation's two packed vertex formats. Shader orientation 2
+// uses uncaptured control-point matrix state; CPU alternate branches are
+// not part of this first producer-side experiment.
+enum class QueuedNativeOutcome {Skipped,Invoked,Stop};
+inline bool QueuedNativeSpriteOrientation(bool shader,int orientation){
+    return shader?(orientation==0||orientation==1||orientation==3):orientation==0;
+}
+inline bool QueuedNativeSpriteInputs(const Frame &frame,const Collection &c,bool shader,bool sheet){
+    if(!c.Active||c.Active>Layout::MaxDetachedActive||!c.HasTime||!std::isfinite(c.Time))return false;
+    const unsigned common[]={Position,Radius,Rotation,Tint,Alpha,Alpha2};
+    auto valid=[&](unsigned a){
+        for(unsigned i=0;i<c.Active;++i)for(unsigned k=0;k<((a==Position||a==Tint)?3u:1u);++k){
+            float v=0;if(!Float(frame,c,a,i,k,v)||std::abs(v)>1e8f)return false;
+            if((a==Radius||a==Alpha||a==Alpha2)&&v<0)return false;
+            if((a==Alpha||a==Alpha2||a==Tint)&&v>1)return false;
+            if((a==Sequence||a==Sequence2)&&(v<0||v>=64))return false;
+        }
+        return true;
+    };
+    for(auto a:common)if(!valid(a))return false;
+    if(shader&&!valid(Yaw))return false;
+    if(sheet&&(!valid(Sequence)||!valid(Created)||!valid(Life)||(shader&&!valid(Sequence2))))return false;
+    return true;
+}
 struct ReplayResult {
     bool MainView=false;
     std::size_t Attempts=0,Trees=0,Nodes=0,Particles=0,Rejected=0,PreflightRejected=0;

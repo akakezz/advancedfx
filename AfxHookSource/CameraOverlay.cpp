@@ -75,6 +75,7 @@ static bool g_SceneNativeParticlesEnabled=false, g_SceneNativeParticleMarkers=fa
 static bool g_SceneNativeParticleAppearance=false, g_SceneNativeParticleStyled=false;
 static bool g_SceneNativeParticleReplay=false;
 static bool g_SceneQueuedBillboards=false; // session-only, explicit experiment
+static bool g_SceneQueuedNative=false; // actual native sprite operator, explicit opt-in
 static bool g_SceneSuppressLiveParticles=false; // opt-in, not persisted
 static std::string g_SceneParticleIsolationStatus="Not evaluated yet.";
 static advancedfx::NativeParticles::ReplayResult g_SceneParticleReplayResult;
@@ -1394,7 +1395,7 @@ void SceneCacheDrawParticles()
     std::shared_ptr<const advancedfx::NativeParticles::ReplayPreparation> prepared;
     unsigned long long epoch=0;
     std::uint64_t revision=0;
-    bool fastMemory=false,fastReads=false,auditRenderers=false,queuedBillboards=false;
+    bool fastMemory=false,fastReads=false,auditRenderers=false,queuedBillboards=false,queuedNative=false;
     {
         std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
         if(!g_ScenePreview||!g_SceneNativeParticleReplay||!SceneCanDrawModels()||!SceneCacheView())return;
@@ -1402,15 +1403,16 @@ void SceneCacheDrawParticles()
         // Do not decode/copy appearance data every frame merely to fail the
         // modern native renderer's immediate-context gate.
         const bool queued=!MaterialSystem_IsImmediate();
-        queuedBillboards=queued&&(g_SceneBench.Active?g_SceneBench.QueuedBillboards:g_SceneQueuedBillboards);
-        if(queued&&!queuedBillboards){
+        queuedNative=queued&&!g_SceneBench.Active&&g_SceneQueuedNative;
+        queuedBillboards=queued&&!queuedNative&&(g_SceneBench.Active?g_SceneBench.QueuedBillboards:g_SceneQueuedBillboards);
+        if(queued&&!queuedBillboards&&!queuedNative){
             g_SceneParticleReplayTick=tick;g_SceneParticleReplayResult={};
-            g_SceneParticleReplayResult.Status="Modern native particles require immediate rendering; queued billboard overlay is off; live effects retained.";
+            g_SceneParticleReplayResult.Status="Modern queued replay is off; enable queued native sprite replay or the independent billboard experiment; live effects retained.";
             return;
         }
         const auto begin=std::chrono::steady_clock::now();
         sample=g_SceneNativeParticles.ShareForPreview(tick);
-        if(sample&&sample->Appearance&&!queuedBillboards)prepared=ScenePrepareParticles(sample);
+        if(sample&&sample->Appearance&&!queuedBillboards&&!queuedNative)prepared=ScenePrepareParticles(sample);
         g_ScenePerf.ParticleAcquire.Add(begin,tick);
         if(!sample||!sample->Appearance) {
             g_SceneParticleReplayTick=tick;g_SceneParticleReplayResult={};
@@ -1422,7 +1424,7 @@ void SceneCacheDrawParticles()
         if(auditRenderers)g_SceneBench.Audited=true;
     }
     const auto begin=std::chrono::steady_clock::now();
-    auto result=queuedBillboards?Mirv_Tf2_RenderQueuedBillboards(sample):
+    auto result=(queuedBillboards||queuedNative)?Mirv_Tf2_RenderQueuedBillboards(sample,queuedNative):
         Mirv_Tf2_RenderNativeParticles(*sample,fastMemory,fastReads,auditRenderers,prepared.get());
     std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
     if(auditRenderers&&g_SceneBench.Active){
@@ -1446,7 +1448,7 @@ void SceneCacheDrawParticles()
     // Non-main callbacks must not overwrite the last main-view diagnostic.
     if(!result.MainView&&result.Status.empty())return;
     if(epoch==g_SceneDrawEpoch.load()&&revision==g_SceneNativeParticles.Revision&&g_SceneNativeParticleReplay) {
-        if(!queuedBillboards&&!g_SceneBench.Active&&(!result.MainView||result.Rejected||result.CleanupFailures||result.Particles!=sample->Active))
+        if(!queuedBillboards&&!queuedNative&&!g_SceneBench.Active&&(!result.MainView||result.Rejected||result.CleanupFailures||result.Particles!=sample->Active))
             g_SceneIsolationFailed.Mark(revision,sample->Tick);
         g_SceneParticleReplayTick=sample->Tick;g_SceneParticleReplayResult=std::move(result);
     }
@@ -2357,7 +2359,7 @@ static void SceneNativeParticleStatus(int tick)
 {
     const auto &history=g_SceneNativeParticles;
     advancedfx::Message("Native particle appearance capture %d, styled markers %d, native replay %d.\n",int(g_SceneNativeParticleAppearance),int(g_SceneNativeParticleStyled),int(g_SceneNativeParticleReplay));
-    advancedfx::Message("Queued independent billboard overlay %d (experimental; live effects retained).\n",int(g_SceneQueuedBillboards));
+    advancedfx::Message("Queued native sprite operator %d; independent billboard overlay %d (experimental, live effects retained).\n",int(g_SceneQueuedNative),int(g_SceneQueuedBillboards));
     advancedfx::Message("Live particle isolation requested %d; last ordinary render: %s\n",int(g_SceneSuppressLiveParticles),g_SceneParticleIsolationStatus.c_str());
     const auto &replay=g_SceneParticleReplayResult;
     advancedfx::Message("Native particle replay tick %d: %zu attempts, %zu trees, %zu nonempty drawable collections, %zu submitted particles, %zu rejected attempts. %s\n",g_SceneParticleReplayTick,replay.Attempts,replay.Trees,replay.Nodes,replay.Particles,replay.Rejected,replay.Status.c_str());
@@ -2496,6 +2498,7 @@ static bool SceneSelectCacheMode(bool renderable){
         SceneParticlePreviewMode(g_SceneNativeParticlesEnabled?2:0);
         g_SceneQueuedBillboards=false;
     }
+    g_SceneQueuedNative=false; // explicit experiment never enabled by a preset
     // Keep the default new-mode surface area small. Additional channels
     // and historical appearance are explicit opt-ins, never hidden.
     g_SceneLegacyReplay=g_SceneLegacyCapture=g_SceneLegacyAll=g_SceneLegacyQueued=g_SceneLegacyMarkers=false;
@@ -2521,7 +2524,7 @@ static const char *SceneValidationSetup(){
     // Retain lighting capture for comparisons, but start with neutral
     // appearance. Explicit validation must include modern queued sprites.
     g_SceneLightingCapture=true;SceneNeutralModelAppearance();
-    g_SceneQueuedBillboards=true;
+    g_SceneQueuedBillboards=true;g_SceneQueuedNative=false;
     g_SceneSurfaceCapture=g_SceneHistoricalShadows=g_SceneHistoricalDecals=g_SceneRemovedDecals=g_SceneDecalOpacity=g_SceneQueuedDecals=true;
     g_SceneHideShadows=g_SceneHideDecals=false;g_SceneSuppressLiveParticles=true;
     g_SceneMainViewOnly=g_ScenePreviewCull=g_SceneActorCull=false;
@@ -2543,7 +2546,7 @@ static std::string SceneValidationReport(){
     out<<"Requested cached tick "<<tick<<"; pending new take "<<g_SceneCaptureResetPending<<"\n";
     out<<"Settings: broad "<<g_SceneRenderSnapshot<<", models "<<g_SceneDrawModels.load()<<", studio suppression "<<g_SceneSuppressLiveStudio
        <<", modulation "<<g_SceneReplayModulation<<", lighting capture/replay "<<g_SceneLightingCapture<<"/"<<g_SceneReplayLighting
-       <<", modern capture/replay/isolate/queued "<<g_SceneNativeParticlesEnabled<<"/"<<g_SceneNativeParticleReplay<<"/"<<g_SceneSuppressLiveParticles<<"/"<<g_SceneQueuedBillboards
+       <<", modern capture/replay/isolate/queued "<<g_SceneNativeParticlesEnabled<<"/"<<g_SceneNativeParticleReplay<<"/"<<g_SceneSuppressLiveParticles<<"/"<<g_SceneQueuedBillboards<<" (native operator "<<g_SceneQueuedNative<<")"
        <<", legacy capture/replay/all/queued "<<g_SceneLegacyCapture<<"/"<<g_SceneLegacyReplay<<"/"<<g_SceneLegacyAll<<"/"<<g_SceneLegacyQueued
        <<", surface capture/shadows/decals/removed/opacity/queued "<<g_SceneSurfaceCapture<<"/"<<g_SceneHistoricalShadows<<"/"<<g_SceneHistoricalDecals<<"/"<<g_SceneRemovedDecals<<"/"<<g_SceneDecalOpacity<<"/"<<g_SceneQueuedDecals
        <<", blanket hide shadows/decals "<<g_SceneHideShadows<<"/"<<g_SceneHideDecals<<"\n";
@@ -2850,8 +2853,12 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
             g_SceneLegacyReplay=value!=0;g_SceneLegacyReplayResult={};g_SceneLegacyReplayTick=-1;SceneLegacyParticleStatus(-1);
         } else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"queuedBillboards")&&parseInteger(3,value)&&(value==0||value==1)) {
             if(g_SceneBench.Active){advancedfx::Message("Stop the benchmark before changing queued billboard settings.\n");return;}
-            g_SceneQueuedBillboards=value!=0;g_SceneParticleReplayTick=-1;g_SceneParticleReplayResult={};
+            g_SceneQueuedBillboards=value!=0;if(value)g_SceneQueuedNative=false;g_SceneParticleReplayTick=-1;g_SceneParticleReplayResult={};
             SceneNativeParticleStatus(-1);
+        } else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"queuedNative")&&parseInteger(3,value)&&(value==0||value==1)) {
+            if(g_SceneBench.Active){advancedfx::Message("Stop the benchmark before changing queued native settings.\n");return;}
+            g_SceneQueuedNative=value!=0;if(value)g_SceneQueuedBillboards=false;
+            g_SceneParticleReplayTick=-1;g_SceneParticleReplayResult={};SceneNativeParticleStatus(-1);
         } else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"legacyQueued")&&parseInteger(3,value)&&(value==0||value==1)) {
             g_SceneLegacyQueued=value!=0;g_SceneLegacyReplayResult={};g_SceneLegacyReplayTick=-1;SceneLegacyParticleStatus(-1);
         } else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"legacyMarkers")&&parseInteger(3,value)&&(value==0||value==1)) {
@@ -7627,11 +7634,16 @@ static void DrawSceneCacheMenu(int playhead)
             if(particleMode==1){
                 const bool immediate=MaterialSystem_IsImmediate();
                 ImGui::Text("Actual material context: %s",immediate?"Immediate":"Queued");
-                if(ImGui::Checkbox("Queued modern billboards (experimental)",&g_SceneQueuedBillboards)){
+                if(ImGui::Checkbox("Queued native sprite replay (experimental)",&g_SceneQueuedNative)){
+                    if(g_SceneQueuedNative)g_SceneQueuedBillboards=false;
                     g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
                 }
-                DrawOverlayHint(immediate?"Immediate uses native replay. Queued mode uses the independent billboard subset when enabled.":"Queued billboards are partial overlays; live particles remain visible.");
-                if(!immediate&&!g_SceneQueuedBillboards)DrawOverlayHint("Modern queued replay is OFF. Enable it above to test cached particles.");
+                if(ImGui::Checkbox("Queued modern billboards (experimental)",&g_SceneQueuedBillboards)){
+                    if(g_SceneQueuedBillboards)g_SceneQueuedNative=false;
+                    g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
+                }
+                DrawOverlayHint(immediate?"Immediate uses native replay. Queued native uses the actual sprite operator; billboards use independent geometry.":"Queued modes are partial overlays; live particles remain visible.");
+                if(!immediate&&!g_SceneQueuedBillboards&&!g_SceneQueuedNative)DrawOverlayHint("Modern queued replay is OFF. Enable queued native above to test cached particles.");
                 if(immediate){
                     if(ImGui::Button("Use queued rendering (mat_queue_mode 2)"))Afx_ExecClientCmd("mat_queue_mode 2");
                 }else if(ImGui::Button("Use immediate rendering (mat_queue_mode 0)"))Afx_ExecClientCmd("mat_queue_mode 0");

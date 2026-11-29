@@ -474,6 +474,15 @@ int main(){
         result=mathCache.Get(mathLease,0,cam,0x40205,nullptr,&rotation);
         check(!result.Packed,"invalid native rotation output rejected");
     }
+    // Native operator eligibility is distinct from the independent mesh
+    // format restriction. CPU alternate and shader CP orientation stay off.
+    check(QueuedNativeSpriteOrientation(false,0)&&!QueuedNativeSpriteOrientation(false,1)&&
+        QueuedNativeSpriteOrientation(true,0)&&QueuedNativeSpriteOrientation(true,1)&&
+        QueuedNativeSpriteOrientation(true,3)&&!QueuedNativeSpriteOrientation(true,2),"native sprite branch eligibility");
+    {auto nativeInputs=bill;auto &nc=nativeInputs.Collections[0];nc.HasTime=true;nc.Time=1.f;
+     check(QueuedNativeSpriteInputs(nativeInputs,nc,false,false),"native no-sheet CPU attributes");
+     check(!QueuedNativeSpriteInputs(nativeInputs,nc,true,false)&&!QueuedNativeSpriteInputs(nativeInputs,nc,false,true),"native shader/sheet needs additional recorded attributes");
+     nc.Time=std::numeric_limits<float>::quiet_NaN();check(!QueuedNativeSpriteInputs(nativeInputs,nc,false,false),"native invalid clock rejected");}
     // Exact queued staging descriptor and world-space packed vertex payload.
     Billboard::PackedMesh packedMesh;
     check(Billboard::Build(particles,cam,true,mesh)&&Billboard::PackWorld(mesh,cam,0x40205,packedMesh)&&

@@ -122,7 +122,22 @@ def main():
             rotation_failures += 1
             print(f"client.dll+{rva}: native rotation hash mismatch")
     print(f"{len(rotation_regions)-rotation_failures}/{len(rotation_regions)} native rotation regions match.")
-    return int(bool(failures or slot_failures or native_failures or rotation_failures))
+    # The opt-in native sprite producer also verifies the original CPU and
+    # shader-expanded operator bodies, draw-list wrapper, native enable
+    # check and material-variable/clip-matrix queue functions.
+    detached_regions = re.findall(r"hashMatches\((client|ms),(0x[0-9a-fA-F]+),(0x[0-9a-fA-F]+),(0x[0-9a-fA-F]+)ULL\)", body)
+    if len(detached_regions) != 12:
+        raise SystemExit("Native detached sprite audit expects twelve code regions")
+    detached_failures = 0
+    for module, rva, size, expected in detached_regions:
+        actual = 14695981039346656037
+        for byte in images[module].read(int(rva,16), int(size,16)):
+            actual = ((actual ^ byte) * 1099511628211) & ((1 << 64) - 1)
+        if actual != int(expected,16):
+            detached_failures += 1
+            print(f"{MODULES[module][0]}+{rva}: detached sprite operator hash mismatch")
+    print(f"{len(detached_regions)-detached_failures}/{len(detached_regions)} native detached sprite regions match.")
+    return int(bool(failures or slot_failures or native_failures or rotation_failures or detached_failures))
 
 if __name__ == "__main__":
     raise SystemExit(main())

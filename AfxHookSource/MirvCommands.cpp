@@ -884,8 +884,16 @@ struct SceneDetachedRegion {
 // no draw calls or pointers are queued.
 // Native particle replay uses the same verified factory and allocations as
 // the successful dry run. No engine pointers are retained between callbacks.
+// The queued experiment reuses the existing factory/restore/activation path.
+// Only the audited producer-side operator is dispatched; its queued material
+// resources are pinned by the native wrapper, never by the detached tree.
+struct SceneQueuedNativeReplay {
+    void *Context=nullptr;
+    std::function<advancedfx::NativeParticles::QueuedNativeOutcome(const advancedfx::NativeParticles::Collection &,
+        const advancedfx::NativeParticles::RestoreBinding &,std::string &)> Draw;
+};
 static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
-    const advancedfx::NativeParticles::Frame &frame,std::size_t probeIndex,bool draw,bool fastMemory=false,bool fastReads=false,bool auditRenderers=false,const advancedfx::NativeParticles::ReplayPreparation *prepared=nullptr)
+    const advancedfx::NativeParticles::Frame &frame,std::size_t probeIndex,bool draw,bool fastMemory=false,bool fastReads=false,bool auditRenderers=false,const advancedfx::NativeParticles::ReplayPreparation *prepared=nullptr,const SceneQueuedNativeReplay *queued=nullptr)
 {
     using namespace advancedfx::NativeParticles;
     ReplayResult result;
@@ -1013,6 +1021,10 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
         int view=-1;
         if(!read(base+0xfe77c0,&view,sizeof(view))||view!=0)return result; // not the main view
         result.MainView=true;
+        if(queued){
+            if(MaterialSystem_IsImmediate()||!queued->Context||!queued->Draw)return fail("Native queued producer context changed.");
+            context=queued->Context; // borrowed; outer verified queue scope owns it
+        }else{
         if(!MaterialSystem_IsImmediate())return fail("Native particles need immediate rendering (mat_queue_mode 0)");
         Address materials=0;
         if(!read(base+0x1199678,&materials,sizeof(materials))||!materials)return fail("Native material system unavailable");
@@ -1032,6 +1044,7 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
             return fail("Native render context methods unavailable");
         begin(context);ctx.Begun=true;
         ctx.Mode(context,10);push(context);ctx.Pushed=true;identity(context);
+        }
     }
     ChildIndex localChildren;
     std::vector<ReplayPrerequisite> localPrerequisites;
@@ -1105,12 +1118,15 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
         }
     }
     bool listChanged=false;
+    std::size_t queuedSkipped=0,queuedBudget=0;
+    std::map<std::string,std::size_t> queuedReasons;
     // Only allocation capacity is reused between attempts in this callback.
     // Every native address and validation result is recomputed for the
     // freshly created object, never used after its owner is destroyed.
     RestorePlan scratchPlan;
     auto attempt=[&](std::size_t index,std::size_t)->bool {
         if(listChanged)return false;
+        if(queued&&(result.Attempts>=256||result.Nodes>=128||result.Particles>=8192)){++queuedBudget;return false;}
         ++result.Attempts;
         const auto &old=frame.Collections[index];
         const auto nameEnd=std::find(old.Name.begin(),old.Name.end(),'\0');
@@ -1230,7 +1246,8 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                     }
                     result.GateMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-gateStart).count();
                     // Always return active counters to their factory state before destruction.
-                    // No queued consumers are permitted in this experimental path.
+                    // The restricted queued sprite operator consumes collection data on the
+                    // producer; queue-owned mesh storage and pinned materials survive it.
                     struct ResetActive {
                         const RestorePlan &Plan;decltype(write) &Write;std::size_t &Failures;double &Ms;
                         std::size_t Touched=0;
@@ -1259,7 +1276,28 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                     }
                     result.ActivationMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-activationStart).count();
                     if(!valid)reject("native activation validation/write failed");
-                    else {
+                    else if(queued){
+                        // Do not invoke recursive Render: an unsupported child or
+                        // post-render callback must not escape the audited path.
+                        // Each active binding is considered exactly once. If the
+                        // tree was restored, don't retry children after a partial draw.
+                        const auto oldNodes=result.Nodes;
+                        for(const auto &binding:plan.Bindings){
+                            const auto &c=frame.Collections[binding.Recorded];
+                            if(!c.Active)continue;
+                            if(result.Nodes>=128||result.Particles+c.Active>8192){++queuedBudget;++result.Rejected;continue;}
+                            if(!gate[binding.Recorded]){++queuedSkipped;++result.Rejected;++queuedReasons["no native material"];continue;}
+                            std::string reason;
+                            const auto drawStart=std::chrono::steady_clock::now();
+                            const auto outcome=queued->Draw(c,binding,reason);
+                            result.RenderMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count();
+                            if(outcome==QueuedNativeOutcome::Invoked){++result.Nodes;result.Particles+=c.Active;}
+                            else{++queuedSkipped;++result.Rejected;++queuedReasons[reason.empty()?"unknown operator rejection":reason];}
+                            if(outcome==QueuedNativeOutcome::Stop){++result.CleanupFailures;listChanged=true;break;}
+                        }
+                        if(result.Nodes!=oldNodes)++result.Trees;
+                        ok=true;
+                    }else {
                         std::size_t nodes=0,particles=0;
                         for(const auto &binding:plan.Bindings) {
                             const auto i=binding.Recorded;
@@ -1297,7 +1335,7 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
         if(prepared)prepared->Walk(frame,attempt);else ReplayForest(frame,attempt,&children);
         Address currentManager=0;
         const bool accountingReadable=read(base+0x10067e0,&currentManager,sizeof(currentManager))&&currentManager==manager&&
-            MaterialSystem_IsImmediate()&&read(manager+0x1e0,after.data(),after.size());
+            (MaterialSystem_IsImmediate()!=bool(queued))&&read(manager+0x1e0,after.data(),after.size());
         const auto action=accountingReadable?CompareGeometryAccounting(before,after):GeometryAccountingAction::Uncertain;
         if(action==GeometryAccountingAction::Restore){
             SIZE_T wrote=0;
@@ -1308,7 +1346,12 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                 result.GeometryAccountingRestored=true;
             else ++result.CleanupFailures;
         }else if(action==GeometryAccountingAction::Uncertain)++result.CleanupFailures;
-        result.Status="Native particle submissions (not pixel coverage); factories avoided by recorded preflight "+std::to_string(result.PreflightRejected);
+        result.Status=queued?"Queued native sprite operator replay: "+std::to_string(result.Nodes)+" collections / "+
+            std::to_string(result.Particles)+" historical particles passed to native renderer (not pixel coverage); "+
+            std::to_string(queuedSkipped)+" operator rejections, "+std::to_string(queuedBudget)+" budget exclusions; live effects retained":
+            "Native particle submissions (not pixel coverage)";
+        result.Status+="; factories avoided by recorded preflight "+std::to_string(result.PreflightRejected);
+        if(queued)for(const auto &reason:queuedReasons)result.Status+="; "+reason.first+" "+std::to_string(reason.second);
         if(action==GeometryAccountingAction::Uncertain)result.Status+="; WARNING: live geometry accounting changed unexpectedly; not overwritten";
         else if(action==GeometryAccountingAction::Restore)result.Status+=result.GeometryAccountingRestored?"; live geometry accounting restored":"; WARNING: live geometry accounting restoration failed";
         if(listChanged)result.Status+="; WARNING: native lifecycle guard stopped replay";
@@ -1330,9 +1373,10 @@ std::string Mirv_Tf2_ProbeDetachedParticles(const advancedfx::NativeParticles::F
 {
     return SceneNativeParticleOperation(frame,index,false).Status;
 }
-// Independent, opt-in queued overlay. No detached factory, native particle
-// renderer or particle isolation; only native queue-owned mesh allocations.
-advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const std::shared_ptr<const advancedfx::NativeParticles::Frame> &sample)
+// Shared exact queue/material ABI preflight. The old independent billboard
+// renderer remains a separate comparison path; nativeDetached uses the
+// original factory and the actual client sprite operator instead.
+advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const std::shared_ptr<const advancedfx::NativeParticles::Frame> &sample,bool nativeDetached)
 {
     using namespace advancedfx::NativeParticles;
     ReplayResult result;
@@ -1484,19 +1528,21 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         return guardFail("Queued billboard module/material lifetime ABI guard failed.");
     const auto start=std::chrono::steady_clock::now();
     Billboard::NativeListFunctions nativeList;
-    const bool nativeListVerified=SceneNativeListFunctions(client,nativeList);
+    const bool nativeListVerified=!nativeDetached&&SceneNativeListFunctions(client,nativeList);
     Billboard::NativeRotationFunctions nativeRotation;
-    const bool nativeRotationVerified=SceneNativeRotationFunctions(client,nativeRotation);
+    const bool nativeRotationVerified=!nativeDetached&&SceneNativeRotationFunctions(client,nativeRotation);
     std::set<std::string> wanted;
     std::size_t recordedCandidates=0,recordedParticles=0;
-    for(const auto &c:frame.Collections)if(c.Active&&c.Sprite.Ready()){
-        wanted.insert(c.Sprite.Material);++recordedCandidates;recordedParticles+=c.Active;
-    }
-    if(wanted.empty())return fail("No historical ordinary CPU sprite render contracts; live effects retained.");
     std::map<std::string,Address> loadedMaterials;
-    if(!SceneParticleLoadedMaterials(ms,materials,wanted,loadedMaterials))
-        return fail("Queued historical material dictionary unavailable.");
-    if(loadedMaterials.empty())return fail("No captured sprite materials are currently loaded; live effects retained.");
+    if(!nativeDetached){
+        for(const auto &c:frame.Collections)if(c.Active&&c.Sprite.Ready()){
+            wanted.insert(c.Sprite.Material);++recordedCandidates;recordedParticles+=c.Active;
+        }
+        if(wanted.empty())return fail("No historical ordinary CPU sprite render contracts; live effects retained.");
+        if(!SceneParticleLoadedMaterials(ms,materials,wanted,loadedMaterials))
+            return fail("Queued historical material dictionary unavailable.");
+        if(loadedMaterials.empty())return fail("No captured sprite materials are currently loaded; live effects retained.");
+    }
     result.GateMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
 
     using NoArg=void(*)(void*);using Getter=void*(*)(void*);
@@ -1645,7 +1691,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     // The producer callback is engine-thread confined; use thread-local
     // owned memory rather than retaining any native resource between frames.
     static thread_local Billboard::MeshCache geometryCache;
-    geometryCache.Begin(sample);
+    if(!nativeDetached)geometryCache.Begin(sample);
     std::size_t decodeHits=0,meshHits=0,nativeLists=0,independentLists=0,nativeRotations=0;
     const auto begin=reinterpret_cast<NoArg>(ms+0x2a940);
     owner.End=reinterpret_cast<NoArg>(ms+0x2ba90);
@@ -1655,6 +1701,183 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         Address Wrapper;NoArg Release;
         ~MaterialPin(){Release(reinterpret_cast<void*>(Wrapper));}
     } originalPin{original.Wrapper,dec};
+    if(nativeDetached){
+        // Native CPU and shader-expanded sprite branches both consume
+        // collection arrays in their producer-side mesh builder. The verified
+        // queued Lock/Unlock/Draw owns the staged bytes, not the collection.
+        // Check the complete operator/CPU body and the native draw-list
+        // wrapper, as well as the queued material-variable/matrix copy sites.
+        auto hashMatches=[&](Address module,Address rva,std::size_t bytes,std::uint64_t expected){
+            std::vector<unsigned char> data(bytes);
+            if(!SurfaceRead(module+rva,data.data(),bytes))return false;
+            std::uint64_t hash=14695981039346656037ULL;
+            for(auto b:data)hash=(hash^b)*1099511628211ULL;
+            return hash==expected;
+        };
+        const std::pair<unsigned,Address> extraSlots[]={{0xa0,0x2cf00},{0xa8,0x2de80},{0xb0,0x2de50},
+            {0xf8,0x2cb70},{0x2b8,0x14af0},{0x2c0,0x2eeb0}};
+        for(const auto &s:extraSlots)if(!SurfaceGet(ms+0xb6c28+s.first,fn)||fn!=ms+s.second)
+            return fail("Queued native sprite context/matrix slot changed.");
+        if(!hashMatches(client,0x8f5a00,0x822,0xf2f95bbf9cfb6ae0ULL)||
+           !hashMatches(client,0x8faac0,0xc35,0x903e4be86bae55c7ULL)||
+           !hashMatches(client,0x914ca0,0x3a0,0x89f234d83f24cac1ULL)||
+           !hashMatches(client,0x8f5950,0x19,0x5c9dd72b6a6796dfULL)||
+           !hashMatches(client,0x8fd510,0x65c,0x30425baa6e7e1bbbULL)||
+           !hashMatches(client,0x8fe2c0,0xa39,0x1e26ca122c5866f7ULL)||
+           !hashMatches(client,0x8faa30,0x90,0x6a49d2c7d712a9d1ULL)||
+           !hashMatches(client,0x8dfef0,0xe4,0xcf8074ed3cd57942ULL)||
+           !hashMatches(ms,0x21ce0,0x128,0xd0a87f2e79a8baa5ULL)||
+           !hashMatches(ms,0x20c80,0x7a,0xfe364ba8f706b335ULL)||
+           !hashMatches(ms,0x14af0,0x93,0xb3ead6497b314117ULL)||
+           !hashMatches(ms,0x2eeb0,0xee,0x40500d09a311b60ULL))
+            return fail("Queued native sprite producer ABI changed.");
+        Billboard::NativeListFunctions verifiedList;
+        if(!SceneNativeListFunctions(client,verifiedList))return fail("Queued native sprite draw-list ABI changed.");
+        int previousMode=-1;
+        if(!SurfaceGet(ctx+0x98,previousMode)||previousMode<0||previousMode>10)
+            return fail("Queued native sprite prior matrix mode unavailable.");
+        using Operator=void(*)(void*,void*,void*,void*);
+        using FindVar=void*(*)(void*,const char*,unsigned*);
+        using GetInt=int(*)(void*);
+        using SetInt=void(*)(void*,int);
+        using Gate=bool(*)(void*,void*,float*);
+        const auto shouldRender=reinterpret_cast<Gate>(client+0x8dfef0);
+        const auto renderSprite=reinterpret_cast<Operator>(client+0x8f5a00);
+        const auto matrixMode=reinterpret_cast<Mode>(ms+0x2cf00);
+        const auto getInt=reinterpret_cast<GetInt>(ms+0x20c80);
+        const auto setInt=reinterpret_cast<SetInt>(ms+0x21ce0);
+        std::size_t cpuInvoked=0,shaderInvoked=0,orientationRestores=0;
+        SceneQueuedNativeReplay experiment;
+        experiment.Context=context;
+        experiment.Draw=[&](const Collection &historical,const RestoreBinding &binding,std::string &why){
+            auto skip=[&](const char *s){why=s;return QueuedNativeOutcome::Skipped;};
+            const auto node=binding.Native,def=binding.Definition;
+            if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdle(ms,context)){
+                why="producer context or mesh changed";return QueuedNativeOutcome::Stop;
+            }
+            if(!historical.Active||historical.Active>Layout::MaxDetachedActive)return skip("active count");
+            // One exact sprite renderer; no post callback or recursive call.
+            int count=-1,orientation=-1;Address array=0,op=0,table=0,target=0,offsets=0,offset=0,scratch=0,scratchBytes=0,post=1,materialPtr=0,sheet=0;
+            unsigned char aux=1,definitionFlags=0;
+            if(!SurfaceGet(def+0x278,count)||count!=1||!SurfaceGet(def+0x268,array)||!array||
+               !SurfaceGet(array,op)||!op||!SurfaceGet(op,table)||table!=client+0xe0a2b8||
+               !SurfaceGet(table+0x48,target)||target!=client+0x8f5a00||
+               !SurfaceGet(op+0x74,orientation)||!SurfaceGet(node+0x2788,post)||post)
+                return skip("unsupported renderer or post callback");
+            if(!SurfaceGet(def+0x218,scratchBytes)||scratchBytes>0x100000||
+               !SurfaceGet(def+0x348,offsets)||!offsets||!SurfaceGet(offsets,offset)||
+               offset>scratchBytes||scratchBytes-offset<0x15||!SurfaceGet(node+0x2278,scratch)||!scratch||
+               scratch>UINT64_MAX-offset-0x15||!SurfaceGet(scratch+offset+0x14,aux)||aux)
+                return skip("auxiliary control-point state");
+            scratch+=offset;
+            if(!SurfaceGet(def+0x3fa,definitionFlags)||!(definitionFlags&1)||
+               !SurfaceGet(def+0x148,materialPtr)||!materialPtr||!SurfaceGet(node+0x10,sheet))
+                return skip("native material or sheet unavailable");
+            Material material;
+            if(!resolve(materialPtr,material,false)){why=materialReason;return QueuedNativeOutcome::Skipped;}
+            // Use the native shader branch and format, not our PackedStride
+            // allowlist. MaxVertices divides the audited native stride.
+            Address vars=0,flagVar=0;unsigned char varsCount=0;std::uint32_t flags2=0;
+            if(!SurfaceGet(material.Real+0x2a,varsCount)||varsCount<3||
+               !SurfaceGet(material.Real+0x50,vars)||!vars||!SurfaceGet(vars+0x10,flagVar)||
+               !SurfaceGet(flagVar,table)||table!=ms+0xba4b8||!SurfaceGet(flagVar+0x10,flags2))
+                return skip("shader flags");
+            const bool shaderSprite=(flags2&0x10000u)!=0;
+            if(!QueuedNativeSpriteOrientation(shaderSprite,orientation))return skip("unsupported orientation");
+            if(!SurfaceGet(materialPtr,table)||
+               !SurfaceGet(table+0x178,target)||target!=ms+(table==ms+0xb4ec0?0x6ca0:0xac90)||
+               !SurfaceGet(table+0x198,target)||target!=ms+(table==ms+0xb4ec0?0x8340:0xae90))
+                return skip("native material operator slots");
+            const auto meshFormat=Billboard::DynamicFormat(material.Format);
+            if(!meshFormat)return skip("empty native vertex format");
+            const auto stride=reinterpret_cast<VertexSize>(vertexStrideFn)(reinterpret_cast<void*>(api),meshFormat);
+            if(stride<=0||stride>4096||vertexBufferBytes/stride<4)return skip("native mesh capacity");
+            // PlanDetached has already validated all varying/constant buffers.
+            // Check the subset the actual renderer reads, including finite
+            // sequence and clock values before it indexes a native sheet.
+            if(!QueuedNativeSpriteInputs(frame,historical,shaderSprite,sheet!=0))
+                return skip("missing or invalid historical sprite inputs");
+            if(sheet){
+                // Native sheets have at most 64 sequences. Validate the
+                // selected sequence arrays against the actual detached sheet.
+                // Their allocation is owned by the native particle manager.
+                std::set<unsigned> sequences;
+                for(unsigned i=0;i<historical.Active;++i)for(unsigned attr:{unsigned(Sequence),unsigned(Sequence2)}){
+                    if(attr==Sequence2&&!shaderSprite)continue;
+                    float value=0;if(!Float(frame,historical,attr,i,0,value)||value<0||value>=64)return skip("sheet sequence");
+                    sequences.insert(static_cast<unsigned>(value));
+                }
+                for(auto sequence:sequences){
+                    Address samples=0;int sampleCount=0;unsigned char clamp=0;
+                    if(!SurfaceGet(sheet+8+8*sequence,samples)||!samples||
+                       !SurfaceGet(sheet+0x288+4*sequence,sampleCount)||sampleCount<=0||sampleCount>1024||
+                       !SurfaceGet(sheet+0x208+sequence,clamp)||clamp>1)return skip("native sheet sample layout");
+                    std::array<unsigned char,0x44> last{};
+                    if(!SurfaceRead(samples+0x44*(sampleCount==1?0:1023),last.data(),last.size()))
+                        return skip("native sheet sample allocation");
+                }
+            }
+            // Match the ordinary collection Render operator-enable check.
+            if(!shouldRender(reinterpret_cast<void*>(node),reinterpret_cast<void*>(op),nullptr))
+                return skip("native operator disabled at historical time");
+            // Pin real material through its queue-friendly native wrapper.
+            // The queued decrement is ordered after all draws and variable
+            // restores, including early exits below. Detached collections
+            // themselves remain producer-owned and never enter the queue.
+            inc(reinterpret_cast<void*>(material.Wrapper));
+            MaterialPin pin{material.Wrapper,dec};
+            struct RestoreBinding {
+                void *Context;Address Original;Bind Restore;Mode MatrixMode;int PriorMode;
+                ~RestoreBinding(){Restore(Context,reinterpret_cast<void*>(Original),nullptr);MatrixMode(Context,PriorMode);}
+            } restore{context,original.Real,bind,matrixMode,previousMode};
+            unsigned token=0;
+            auto *variable=reinterpret_cast<FindVar>(ms+0x6ca0)(reinterpret_cast<void*>(material.Real),"$orientation",&token);
+            int oldOrientation=0;
+            if(variable){
+                const Address addr=reinterpret_cast<Address>(variable);
+                unsigned char type=0;
+                if(!SurfaceGet(addr,table)||table!=ms+0xba4b8||!SurfaceGet(addr+0x24,type)||
+                   (type&0x8f)!=4||!SurfaceGet(table+0x20,target)||target!=ms+0x21ce0||
+                   !SurfaceGet(table+0xd0,target)||target!=ms+0x20c80)
+                    return skip("orientation variable not restorable integer");
+                oldOrientation=getInt(variable);
+            }
+            struct RestoreOrientation {
+                void *Variable;int Previous;SetInt Restore;bool Changed=false;
+                ~RestoreOrientation(){if(Changed&&Variable)Restore(Variable,Previous);}
+            } orientationScope{variable,oldOrientation,setInt};
+            // Native RenderSprites performs the normal bind, orientation,
+            // sorting, sheet evaluation and mesh construction. It may use
+            // GPU-expanded vertex streams: we never synthesize those bytes.
+            orientationScope.Changed=true;
+            renderSprite(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
+            if(variable)++orientationRestores;
+            if(shaderSprite)++shaderInvoked;else ++cpuInvoked;
+            if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdle(ms,context)){
+                why="native sprite left queue mesh busy";return QueuedNativeOutcome::Stop;
+            }
+            return QueuedNativeOutcome::Invoked;
+        };
+        auto nativeResult=SceneNativeParticleOperation(frame,0,true,false,false,false,nullptr,&experiment);
+        // This marker is diagnostic, not a claim of GPU visibility. Native
+        // material decrement and mesh commands were already enqueued in order.
+        struct CompletionCounts {std::atomic<unsigned long long> Issued{0},Executed{0},Discarded{0};};
+        static CompletionCounts completion;
+        struct Marker final:CMaterialSystemFunctor {
+            CompletionCounts &Counts;bool Ran=false;
+            explicit Marker(CompletionCounts &c):Counts(c){++Counts.Issued;}
+            ~Marker() override {if(!Ran)++Counts.Discarded;}
+            void operator()() override {if(!Ran){Ran=true;++Counts.Executed;}}
+        };
+        if(nativeResult.Nodes&&!MaterialSystem_IsImmediate()){
+            if(!MaterialSystem_ExecuteOnRenderThread(new Marker(completion)))++nativeResult.CleanupFailures;
+        }
+        nativeResult.Status+="; queue markers issued/executed/discarded "+std::to_string(completion.Issued.load())+"/"+
+            std::to_string(completion.Executed.load())+"/"+std::to_string(completion.Discarded.load());
+        nativeResult.Status+="; native CPU/shader operator calls "+std::to_string(cpuInvoked)+"/"+std::to_string(shaderInvoked)+
+            "; orientation restores "+std::to_string(orientationRestores)+"; native queued material releases ordered after draws; no independent billboard fallback";
+        return nativeResult;
+    }
     auto writable=[](Address address,std::size_t size){
         if(!size||address>UINT64_MAX-size)return false;
         const Address end=address+size;

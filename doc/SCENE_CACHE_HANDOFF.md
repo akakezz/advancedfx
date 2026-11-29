@@ -841,3 +841,42 @@ how many prepared particles used it. Still independent corner writer and
 native mesh submission, not general native renderer or live isolation.
 No studio, legacy, or immediate replay changes. See optional offline
 probe_native_sprite_math.py for repeatable binary comparison.
+
+### Queued native sprite producer experiment (last-ditch native path)
+
+Opt-in `mirv_cache particles queuedNative 1`, separate from the previous
+independent billboard mode (mutually exclusive). Uses the established
+immediate detached factory, PlanDetached, copied attributes and activation.
+The existing verified queued material/shader/context preflight is reused;
+no historical material dictionary or independent PackedStride gate. Instead
+of recursive collection Render, dispatch a single exact C_OP_RenderSprites
+(0x8f5a00) per eligible detached binding, so unknown children/post callbacks
+cannot be called accidentally. CPU orientation zero and shader-expanded
+orientations 0/1/3; no orientation 2 control-point matrix, auxiliary CP or
+post-render callback. Native CPU 0x8faac0 and shader sprite helpers
+0x8fe2c0/0x8fd510 construct mesh vertices and indices synchronously on
+producer, lock/unlock/draw native staging; material system queues its own
+vertex/index storage, not collection or stack descriptor. Use native wrapper
+reference increment/ordered queued decrement through the material variable
+restore and original material binding. Restore original matrix mode; native
+CPU renderer itself balances view push/pop and clip override. Shared
+orientation integer uses native queue-aware getter/setter for restoration.
+No arbitrary deferred collection lifetime or material worker destruction.
+Native particle accounting restored as in immediate path; caps 256 factory
+attempts, 128 invoked collections, 8192 active particles. Partial restored
+subtrees processed once, no duplicate fallback draws. Native branch calls
+reported separately from actual pixel visibility. No live isolation, no
+native trail/rope/unknown operators. No geometry approximation fallback.
+Tested instruction/body hashes from exact supplied DLL; Windows build and
+in-game verification still required. Original immediate/model/legacy paths
+and benchmark independent overlay preserved.
+
+The native renderer now also calls the original operator-enable test
+0x8dfef0 before dispatch; both shader expansion helpers and their index
+writer are included in the full-body binary checks. Per-view queue marker
+reports issued/executed/discarded counters using existing HLAE render-thread
+functors, without any native resource pointer in the callback. Completion
+is not pixel validation; native material ownership is handled by the native
+ordered reference release. Presets reset queuedNative off. The producer
+orientation getter reflects native queue-aware observation, not guaranteed
+GPU readback or exact restoration if engine shadowing is disabled.
