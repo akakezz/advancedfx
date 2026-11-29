@@ -2374,7 +2374,7 @@ static void SceneNativeParticleStatus(int tick)
 {
     const auto &history=g_SceneNativeParticles;
     advancedfx::Message("Native particle appearance capture %d, styled markers %d, native replay %d.\n",int(g_SceneNativeParticleAppearance),int(g_SceneNativeParticleStyled),int(g_SceneNativeParticleReplay));
-    advancedfx::Message("Queued native sprite operator %d; independent billboard overlay %d (experimental, live effects retained).\n",int(g_SceneQueuedNative),int(g_SceneQueuedBillboards));
+    advancedfx::Message("Queued native sprite/CPU trail operators %d; independent billboard overlay %d (experimental).\n",int(g_SceneQueuedNative),int(g_SceneQueuedBillboards));
     advancedfx::Message("Live particle isolation requested %d; last ordinary render: %s\n",int(g_SceneSuppressLiveParticles),g_SceneParticleIsolationStatus.c_str());
     const auto &replay=g_SceneParticleReplayResult;
     advancedfx::Message("Native particle replay tick %d: %zu attempts, %zu trees, %zu nonempty drawable collections, %zu submitted particles, %zu rejected attempts. %s\n",g_SceneParticleReplayTick,replay.Attempts,replay.Trees,replay.Nodes,replay.Particles,replay.Rejected,replay.Status.c_str());
@@ -2432,7 +2432,7 @@ static void SceneNativeParticleStatus(int tick)
 // empty parents, so a reported index can also be used by the detached probe.
 static void SceneLegacyParticleStatus(int tick,bool previewSample=false)
 {
-    advancedfx::Message("Queued anchored-page legacy overlay %d (live effects remain; other named pages immediate-only).\n",int(g_SceneLegacyQueued));
+    advancedfx::Message("Queued native-pinned legacy overlay %d (registered proxy-free pages; isolation reported separately).\n",int(g_SceneLegacyQueued));
     advancedfx::Message("Legacy textured replay %d; tick %d: %zu submitted, %zu rejected (particles or batches); %s\n",int(g_SceneLegacyReplay),g_SceneLegacyReplayTick,g_SceneLegacyReplayResult.Particles,g_SceneLegacyReplayResult.Rejected,g_SceneLegacyReplayResult.Status.c_str());
     using namespace advancedfx::LegacyParticles;
     const auto &history=g_SceneLegacyHistory;
@@ -7853,7 +7853,7 @@ static void DrawSceneCacheMenu(int playhead)
             if(ImGui::TreeNode("Particle options")){
                 ImGui::Checkbox("Replay legacy particles",&g_SceneLegacyReplay);
                 if(g_SceneLegacyReplay){
-                    ImGui::Checkbox("Queued legacy anchored-page overlay",&g_SceneLegacyQueued);
+                    ImGui::Checkbox("Queued legacy native-pinned overlay",&g_SceneLegacyQueued);
                     DrawOverlayHint(g_SceneLegacyReplayResult.Status.c_str());
                 }
                 ImGui::Checkbox("Suppress live particles",&g_SceneSuppressLiveParticles);

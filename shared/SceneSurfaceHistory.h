@@ -22,6 +22,31 @@ using DecalVertex=std::array<std::uint32_t,8>;
 // current receiver list rather than assigning it a historical camera group.
 constexpr int DecalAnyWorldGroup=4;
 static_assert(sizeof(DecalVertex)==32,"native decal vertex stride");
+// Private producer-only displacement list; no native allocator link is
+// edited. Validate and preserve the original order before publishing heads.
+struct DisplacementNode {std::uint64_t Decal=0,Prev=0,Next=0;};
+static_assert(sizeof(DisplacementNode)==24,"native displacement node stride");
+template<class Read,class MaterialOf,class Hide>
+bool FilterDisplacementBucket(std::uint64_t head,Read read,MaterialOf materialOf,Hide hide,
+    std::size_t &visits,std::size_t limit,std::vector<DisplacementNode> &out,std::size_t &removed){
+    out.clear();removed=0;
+    if(!head)return true;
+    DisplacementNode first;
+    if(!read(head,first))return false;
+    if(first.Prev==head&&first.Next==head)return true;
+    std::vector<DisplacementNode> keep;std::size_t hidden=0;
+    std::uint64_t prev=first.Prev,material=0;bool homogeneous=true;
+    for(auto node=head;node;){
+        DisplacementNode v;std::uint64_t mat=0;
+        if(visits>=limit||!read(node,v)||!v.Decal||v.Prev!=prev||v.Next==node||!materialOf(v.Decal,mat)||!mat)return false;
+        ++visits;
+        if(!material)material=mat;else if(material!=mat)homogeneous=false;
+        if(hide(v.Decal))++hidden;else keep.push_back({v.Decal,0,0});
+        prev=node;node=v.Next;
+    }
+    if(hidden&&homogeneous){out=std::move(keep);removed=hidden;}
+    return true;
+}
 inline bool ValidDecalGeometry(const std::vector<DecalVertex> &v){
     if(v.size()<3||v.size()>64)return false;
     for(const auto &vertex:v)for(unsigned i=0;i<8;++i){

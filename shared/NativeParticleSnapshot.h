@@ -97,8 +97,8 @@ inline bool SpriteSheetIndex(float time,float created,float life,float rate,floa
 struct Collection {
     int Parent=-1; // frame-local collection index, never a live pointer
     std::uint32_t Active=0, PointStart=0, PointCount=0, Mask=0;
-    float Time=0;
-    bool HasTime=false;
+    float Time=0,Step=0;
+    bool HasTime=false,HasStep=false;
     std::uint32_t RenderFamilies=RenderUnknown|RenderSheetUnknown|RenderPostUnknown;
     std::array<char,128> Name{};
     RecordedSprite Sprite;
@@ -177,6 +177,8 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false,
             } else appearanceBad();
         } else appearanceBad();
         if(get(c+Clock,item.Time)&&std::isfinite(item.Time)) item.HasTime=true;
+        if(get(c+0x3c,item.Step)&&std::isfinite(item.Step)&&item.Step>=0&&item.Step<=10000.f)item.HasStep=true;
+        else item.Step=0;
         else appearanceBad();
         if(!item.Active) return; // empty nodes still preserve hierarchy/name/clock
         // The exact client Render at 0x8e4840 dispatches definition +0x268
@@ -736,7 +738,7 @@ inline Bytes Pack(const Frame &f) {
     w.U(static_cast<std::uint32_t>(f.Collections.size()));
     for(const auto &c:f.Collections) {
         w.U(static_cast<std::uint32_t>(c.Parent+1));w.U(c.Active);w.U(c.PointStart);w.U(c.PointCount);w.U(c.Mask);
-        w.F(c.Time);w.U(c.HasTime?1:0);w.U(c.RenderFamilies);
+        w.F(c.Time);w.U(c.HasTime?1:0);w.F(c.Step);w.U(c.HasStep?1:0);w.U(c.RenderFamilies);
         w.U(c.Sprite.Ordinary?1:0);w.U(static_cast<std::uint32_t>(c.Sprite.Format));w.U(static_cast<std::uint32_t>(c.Sprite.Format>>32));
         w.Text(c.Sprite.Material.data(),c.Sprite.Material.size());
         w.U((c.Sprite.SortKnown?1u:0u)|(c.Sprite.Sort?2u:0u)|(c.Sprite.BoundsKnown?4u:0u));w.F(c.Sprite.ZOffset);
@@ -770,7 +772,8 @@ inline bool Unpack(const Bytes &bytes,int tick,Frame &out) {
         auto &c=f.Collections[i];const auto parent=r.U();
         if(parent>i)return false;
         c.Parent=static_cast<int>(parent)-1;c.Active=r.U();c.PointStart=r.U();c.PointCount=r.U();c.Mask=r.U();
-        c.Time=r.F();c.HasTime=r.U()!=0;c.RenderFamilies=r.U();
+        c.Time=r.F();c.HasTime=r.U()!=0;c.Step=r.F();const auto hasStep=r.U();c.HasStep=hasStep==1;c.RenderFamilies=r.U();
+        if(hasStep>1||!std::isfinite(c.Step)||c.Step<0||c.Step>10000.f||(!c.HasStep&&c.Step!=0))return false;
         if(c.RenderFamilies&~RenderFamilyMask)return false;
         const auto ordinary=r.U(),formatLo=r.U(),formatHi=r.U();
         c.Sprite.Ordinary=ordinary==1;c.Sprite.Format=std::uint64_t(formatLo)|(std::uint64_t(formatHi)<<32);
@@ -1102,6 +1105,7 @@ inline bool QueuedNativeSpriteInputs(const Frame &frame,const Collection &c,bool
 // CPU trails use previous positions and recorded length, not sprite rotation.
 inline bool QueuedNativeTrailInputs(const Frame &frame,const Collection &c,bool sheet){
     if(!c.Active||c.Active>Layout::MaxDetachedActive||!c.HasTime||!std::isfinite(c.Time))return false;
+    if(!c.HasStep||!std::isfinite(c.Step)||c.Step<0||c.Step>10000.f)return false;
     const unsigned required[]={Position,Previous,Radius,Tint,Alpha,Alpha2,Created,TrailLength};
     auto valid=[&](unsigned a){
         for(unsigned i=0;i<c.Active;++i)for(unsigned k=0;k<Components(a);++k){

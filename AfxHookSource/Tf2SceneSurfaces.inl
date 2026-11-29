@@ -568,8 +568,6 @@ static bool SurfaceQueuedLiveIdentity(const LiveDecal &live,bool visibilityOnly)
 // of the exact synchronous producer draw (the mesh queue owns its bytes).
 using DisplacementDrawFn=void(*)(int,int);
 static DisplacementDrawFn g_SurfaceDisplacementDraw=nullptr;
-struct DisplacementNode {SurfaceAddress Decal=0,Prev=0,Next=0;};
-static_assert(sizeof(DisplacementNode)==24,"native displacement list ABI");
 struct DisplacementBucket {
     SurfaceAddress HeadAddress=0,Original=0,Replacement=0;
     std::vector<DisplacementNode> Nodes;
@@ -604,24 +602,13 @@ static void SurfaceDisplacementDrawHook(int group,int category){
                 std::uint32_t stamp=0;SurfaceAddress head=0;
                 if(!SurfaceGet(address+8,stamp)||!SurfaceGet(address,head))return false;
                 if(stamp!=epoch||!head)continue;
-                DisplacementNode first;
-                if(!SurfaceGet(head,first))return false;
-                if(first.Prev==head&&first.Next==head)continue;
                 DisplacementBucket bucket;bucket.HeadAddress=address;bucket.Original=head;
-                SurfaceAddress prev=first.Prev,material=0;bool homogeneous=true;
-                for(auto node=head;node;){
-                    DisplacementNode record;SurfaceAddress mat=0;
-                    if(++visits>65536||!SurfaceGet(node,record)||!record.Decal||
-                       record.Prev!=prev||record.Next==node||!SurfaceGet(record.Decal+0x18,mat)||!mat)return false;
-                    if(!material)material=mat;else if(material!=mat)homogeneous=false;
-                    auto hidden=g_SurfaceDisplacementHidden.find(record.Decal);
-                    if(hidden!=g_SurfaceDisplacementHidden.end()&&SurfaceQueuedLiveIdentity(hidden->second,true))++bucket.Hidden;
-                    else bucket.Nodes.push_back({record.Decal,0,0});
-                    prev=node;node=record.Next;
-                }
-                // Keep the original first material contract and all visible
-                // decal order. An unusual mixed bucket is left native.
-                if(bucket.Hidden&&homogeneous)buckets.push_back(std::move(bucket));
+                if(!FilterDisplacementBucket(head,[](SurfaceAddress node,DisplacementNode &record){return SurfaceGet(node,record);},
+                    [](SurfaceAddress decal,SurfaceAddress &material){return SurfaceGet(decal+0x18,material);},
+                    [](SurfaceAddress decal){auto hidden=g_SurfaceDisplacementHidden.find(decal);
+                        return hidden!=g_SurfaceDisplacementHidden.end()&&SurfaceQueuedLiveIdentity(hidden->second,true);},
+                    visits,65536,bucket.Nodes,bucket.Hidden))return false;
+                if(bucket.Hidden)buckets.push_back(std::move(bucket));
             }
         }
         SurfaceAddress checkRows=0;int checkCount=0;std::uint32_t checkEpoch=0;
@@ -1275,7 +1262,8 @@ static void SurfacePreparePendingDecals(SurfaceAddress base,void *context,int gr
         std::set<std::string> names;
         for(const auto &pending:g_SurfacePendingDecals)
             if(!pending.LiveObject&&pending.Value.InWorldGroup(group)&&visibleReceivers.count(pending.Value.Surface)&&
-               !g_SurfaceQueuedMaterials.count(pending.Value.Material))names.insert(pending.Value.Material);
+               (!g_SurfaceQueuedMaterials.count(pending.Value.Material)||
+                !SurfaceQueuedLiveIdentity(g_SurfaceQueuedMaterials.at(pending.Value.Material))))names.insert(pending.Value.Material);
         if(!names.empty()&&!SceneParticleLoadedMaterials(reinterpret_cast<SurfaceAddress>(GetModuleHandleA("materialsystem.dll")),
             reinterpret_cast<SurfaceAddress>(system),names,loaded))loaded.clear();
     }

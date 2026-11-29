@@ -2,6 +2,20 @@
 #include <cassert>
 using namespace advancedfx::SceneSurfaces;
 int main(){
+    // The exact producer list filter preserves order and refuses invalid
+    // or mixed-material buckets without publishing any partial output.
+    {
+        std::map<std::uint64_t,DisplacementNode> nodes{{10,{100,0,20}},{20,{200,10,30}},{30,{300,20,0}}};
+        auto read=[&](std::uint64_t a,DisplacementNode &v){auto it=nodes.find(a);if(it==nodes.end())return false;v=it->second;return true;};
+        bool mixed=false;auto material=[&](std::uint64_t a,std::uint64_t &m){m=mixed&&a==200?2:1;return true;};
+        auto hide=[](std::uint64_t a){return a==200;};
+        std::size_t visits=0,removed=0;std::vector<DisplacementNode> kept;
+        assert(FilterDisplacementBucket(10,read,material,hide,visits,10,kept,removed)&&removed==1&&kept.size()==2&&kept[0].Decal==100&&kept[1].Decal==300);
+        visits=0;assert(FilterDisplacementBucket(10,read,material,[](auto){return true;},visits,10,kept,removed)&&removed==3&&kept.empty());
+        visits=0;mixed=true;assert(FilterDisplacementBucket(10,read,material,hide,visits,10,kept,removed)&&!removed&&kept.empty());
+        visits=0;mixed=false;nodes[20].Next=10;assert(!FilterDisplacementBucket(10,read,material,hide,visits,10,kept,removed)&&!removed&&kept.empty());
+        nodes[20].Next=30;visits=0;assert(!FilterDisplacementBucket(10,read,material,hide,visits,2,kept,removed)&&!removed&&kept.empty());
+    }
     { Decal ordinary;ordinary.GeometryGroup=0;ordinary.Geometry=std::make_shared<const std::vector<DecalVertex>>(3);assert(ordinary.HasGeometry());
       Decal displacement=ordinary;displacement.Displacement=true;assert(!displacement.HasGeometry()&&!displacement.Same(ordinary));
       QueuedReplacementCoverage gates;assert(!gates.CanSubmit(true)&&gates.CanSubmit(false,true));gates.Observe(0,true);gates.Observe(1,true);assert(!gates.CanSubmit(true));gates.Observe(2,true);assert(gates.CanSubmit(true)&&!gates.CanSubmit(false)); }

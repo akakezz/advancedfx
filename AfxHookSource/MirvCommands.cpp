@@ -1276,7 +1276,8 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                                 write(binding.Native+Layout::Clock,&c.Time,sizeof(c.Time))&&
                                 write(binding.Native+0x30,&padded,sizeof(padded));
                         }
-                        if(!prefixOk||!write(binding.Native+Layout::Active,&active,sizeof(active))) {valid=false;break;}
+                        if(!prefixOk||(c.HasStep&&(!std::isfinite(c.Step)||c.Step<0||c.Step>10000.f||
+                            !write(binding.Native+0x3c,&c.Step,sizeof(c.Step))))||!write(binding.Native+Layout::Active,&active,sizeof(active))) {valid=false;break;}
                     }
                     result.ActivationMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-activationStart).count();
                     if(!valid)reject("native activation validation/write failed");
@@ -1350,9 +1351,9 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                 result.GeometryAccountingRestored=true;
             else ++result.CleanupFailures;
         }else if(action==GeometryAccountingAction::Uncertain)++result.CleanupFailures;
-        result.Status=queued?"Queued native sprite operator replay: "+std::to_string(result.Nodes)+" collections / "+
+        result.Status=queued?"Queued native particle operator replay: "+std::to_string(result.Nodes)+" collections / "+
             std::to_string(result.Particles)+" historical particles passed to native renderer (not pixel coverage); "+
-            std::to_string(queuedSkipped)+" operator rejections, "+std::to_string(queuedBudget)+" budget exclusions; live effects retained":
+            std::to_string(queuedSkipped)+" operator rejections, "+std::to_string(queuedBudget)+" budget exclusions; live isolation reported separately":
             "Native particle submissions (not pixel coverage)";
         result.Status+="; factories avoided by recorded preflight "+std::to_string(result.PreflightRejected);
         if(queued)for(const auto &reason:queuedReasons)result.Status+="; "+reason.first+" "+std::to_string(reason.second);
@@ -1777,7 +1778,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 for(unsigned field:{0x68u,0x6cu,0x70u,0x74u}){
                     float v=0;if(!SurfaceGet(op+field,v)||!std::isfinite(v)||std::abs(v)>1e6f)return skip("invalid trail parameters");
                 }
-                float step=0;if(!SurfaceGet(node+0x3c,step)||!std::isfinite(step)||step<0)return skip("invalid detached trail timestep");
+                float step=0;if(!historical.HasStep||!SurfaceGet(node+0x3c,step)||step!=historical.Step)return skip("missing or invalid historical trail timestep");
             }
             if(!SurfaceGet(def+0x218,scratchBytes)||scratchBytes>0x100000||
                !SurfaceGet(def+0x348,offsets)||!offsets||!SurfaceGet(offsets,offset)||

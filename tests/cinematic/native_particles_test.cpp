@@ -214,6 +214,9 @@ int main(){
     // names, hierarchy, signed zero, constant sharing and incomplete positions.
     auto stored=HistoryStorage::Store(app);Frame restored;
     check(HistoryStorage::Load(stored,restored),"decode appearance snapshot");
+    {auto stepped=app;stepped.Collections[0].Step=.015f;stepped.Collections[0].HasStep=true;
+     Frame decodedStep;check(HistoryStorage::Load(HistoryStorage::Store(stepped),decodedStep)&&decodedStep.Collections[0].HasStep&&decodedStep.Collections[0].Step==.015f,"recorded timestep roundtrip");
+     stepped.Collections[0].Step=-1.f;check(!HistoryStorage::Load(HistoryStorage::Store(stepped),decodedStep),"invalid timestep rejected");}
     check(HistoryStorage::Pack(restored)==HistoryStorage::Pack(app)&&restored.Words==app.Words&&restored.Points==app.Points,"lossless appearance roundtrip");
     check(Float(restored,restored.Collections[1],Tint,1,1,v)&&v==.6f,"restored shared attributes");
     auto broken=partial;broken.Points[0][0]=-0.0f;

@@ -1271,7 +1271,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  menuFrame();menuFrame();
  for(const char *label:{"Scene cache mode","Appearance","Replay particles","Replay historical decals","Shadows","Diagnostic overlays"})
   check(widgets.count(label),(std::string("New scene cache control exists: ")+label).c_str());
- check(!widgets.count("Player models")&&!widgets.count("Draw cached bounds")&&!widgets.count("Queued legacy anchored-page overlay")&&!widgets.count("Native replay in queued mode")&&!widgets.count("Use immediate rendering (mat_queue_mode 0)")&&!widgets.count("Use queued rendering (mat_queue_mode 2)"),"Normal menu hides developer controls and queue switches");
+ check(!widgets.count("Player models")&&!widgets.count("Draw cached bounds")&&!widgets.count("Queued legacy native-pinned overlay")&&!widgets.count("Native replay in queued mode")&&!widgets.count("Use immediate rendering (mat_queue_mode 0)")&&!widgets.count("Use queued rendering (mat_queue_mode 2)"),"Normal menu hides developer controls and queue switches");
  {const bool deferred=sceneQueueDeferred;sceneQueueDeferred=true;
   SceneSetReplayParticles(false);check(!g_SceneNativeParticleReplay&&!g_SceneLegacyReplay&&!g_SceneSuppressLiveParticles&&g_SceneNativeParticlesEnabled&&g_SceneLegacyCapture,"Unified particle toggle leaves capture enabled");
   SceneSetReplayParticles(true);check(g_SceneNativeParticleReplay&&g_SceneLegacyReplay&&g_SceneQueuedNative&&g_SceneLegacyQueued,"Unified replay restores both native paths");
