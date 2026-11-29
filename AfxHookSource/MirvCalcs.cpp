@@ -11646,7 +11646,7 @@ static bool Mirv_Tf2_ReadGibVertexFile(const char *name, std::vector<unsigned ch
 	return true;
 }
 bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity, std::string &status,
-                               void *observedObject, bool preferNativeBrush)
+                               void *observedObject)
 {
 	using Cache = advancedfx::SceneCache;
 	entity.ModelPose.reset();
@@ -11674,18 +11674,6 @@ bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity
 	const char *name = info && model ? info->GetModelName(model) : nullptr;
 	if (info && model && info->GetModelType(model) == 1) // mod_brush (doors / moving BSP entities).
 	{
-        if(preferNativeBrush&&observedObject&&index>0&&index<2048&&name&&name[0]=='*'&&(entity.Identity>>63)){
-            char *end=nullptr;const long sub=std::strtol(name+1,&end,10);
-            auto unknown=reinterpret_cast<CMirvTf2ClientUnknown *>(observedObject);
-            auto net=unknown->GetClientNetworkable();
-            int modelIndex=0;float origin[3]{},angles[3]{};std::uint32_t parent=0xffffffff;
-            const auto fields=net?Mirv_Tf2_SceneNetworkFields(observedObject,SceneInterfaceCall<const void *>(net,2),modelIndex,origin,angles,parent):0;
-            if(end!=name+1&&!*end&&sub>0&&sub<=4096&&(fields&1)&&modelIndex>0&&modelIndex<=32767&&info->GetModel(modelIndex)==model){
-                entity.BrushModelIndex=modelIndex;entity.BrushSubmodel=int(sub);
-                status="Captured native brush reference (historical render transform, no BSP mesh copy).";
-                return true;
-            }
-        }
 		auto metadata = SceneBrushModel(name);
 		if (!metadata)
 		{
@@ -12160,6 +12148,29 @@ static bool SceneCachedBoneFrame(const advancedfx::SceneCache::Entity &entity,
 }
 // End selected-player scene-pose prototype.
 
+// Separate fast rigid-brush capture from the existing tested studio adapter.
+bool Mirv_Tf2_CaptureHybridBrushReference(int index,advancedfx::SceneCache::Entity &entity,std::string &status,void *observedObject){
+    if(!observedObject||index<=0||index>=2048||!(entity.Identity>>63)||
+       Mirv_Tf2_EntityHandle(observedObject)!=std::uint32_t(entity.Identity))return false;
+    CMirvTf2ClientRenderable *renderable=nullptr;
+    if(!SceneRenderable(index,renderable,observedObject))return false;
+    auto info=Mirv_Tf2_GetModelInfo();
+    const auto model=renderable->GetModel();
+    if(!info||!model||info->GetModelType(model)!=1)return false;
+    const char *name=info->GetModelName(model);
+    if(!name||name[0]!='*')return false;
+    char *end=nullptr;const long sub=std::strtol(name+1,&end,10);
+    if(end==name+1||*end||sub<=0||sub>4096)return false;
+    auto unknown=reinterpret_cast<CMirvTf2ClientUnknown *>(observedObject);
+    auto net=unknown->GetClientNetworkable();
+    int modelIndex=0;float origin[3]{},angles[3]{};std::uint32_t parent=0xffffffff;
+    const auto fields=net?Mirv_Tf2_SceneNetworkFields(observedObject,SceneInterfaceCall<const void *>(net,2),modelIndex,origin,angles,parent):0;
+    if(!(fields&1)||modelIndex<=0||modelIndex>32767||info->GetModel(modelIndex)!=model)return false;
+    entity.ModelPose.reset();entity.BrushModelIndex=modelIndex;entity.BrushSubmodel=int(sub);
+    status="Captured native brush reference (historical render transform, no BSP mesh copy).";
+    return true;
+}
+
 namespace
 {
 #ifdef _WIN64
@@ -12277,12 +12288,12 @@ static bool HybridBrushTransform(void *baseEntity,void *model,const SOURCESDK::V
     return true;
 }
 static void __fastcall HybridBrushHook(void *self,void *entity,void *model,const SOURCESDK::Vector &origin,const SOURCESDK::QAngle &angles,bool unused){
-    SOURCESDK::Vector o;SOURCESDK::QAngle a;
+    SOURCESDK::Vector o(0,0,0);SOURCESDK::QAngle a(0,0,0);
     if(HybridBrushTransform(entity,model,origin,angles,o,a))g_HybridBrushOriginal(self,entity,model,o,a,unused);
     else g_HybridBrushOriginal(self,entity,model,origin,angles,unused);
 }
 static void __fastcall HybridBrushExHook(void *self,void *entity,void *model,const SOURCESDK::Vector &origin,const SOURCESDK::QAngle &angles,int mode){
-    SOURCESDK::Vector o;SOURCESDK::QAngle a;
+    SOURCESDK::Vector o(0,0,0);SOURCESDK::QAngle a(0,0,0);
     if(HybridBrushTransform(entity,model,origin,angles,o,a))g_HybridBrushExOriginal(self,entity,model,o,a,mode);
     else g_HybridBrushExOriginal(self,entity,model,origin,angles,mode);
 }
@@ -12337,7 +12348,17 @@ static HybridEventListener g_HybridEventListener;
 static unsigned HybridRegisterGameEvents(){
     if(g_SourceSdkVer!=SourceSdkVer_TF2)return 0;
     auto manager=HybridEngineInterface("GAMEEVENTSMANAGER002");
-    if(!manager)return 0;
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleA("engine.dll"));
+    IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};std::uintptr_t table=0,add=0,find=0;
+    if(!manager||!base||!SceneLightingRead(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||
+       dos.e_lfanew<=0||dos.e_lfanew>0x1000||!SceneLightingRead(base+dos.e_lfanew,nt)||
+       nt.Signature!=IMAGE_NT_SIGNATURE||nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||
+       nt.FileHeader.TimeDateStamp!=0x6ac41507||nt.OptionalHeader.SizeOfImage!=0x822000||
+       !SceneLightingRead(reinterpret_cast<std::uintptr_t>(manager),table)||table!=base+0x3a81a8||
+       !SceneLightingRead(table+3*sizeof(void*),add)||add!=base+0x194650||
+       !SceneLightingRead(table+4*sizeof(void*),find)||find!=base+0x194ad0||
+       !SceneLightingMatch(base,0x194650,{0x48,0x89,0x6c,0x24,0x18,0x48,0x89,0x7c,0x24,0x20})||
+       !SceneLightingMatch(base,0x194ad0,{0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10}))return 0;
     static const char *names[]={"player_death","player_hurt","player_spawn","object_destroyed","object_deflected","teamplay_point_captured","teamplay_capture_blocked","teamplay_round_start","teamplay_round_win","teamplay_flag_event","weapon_fire","bullet_impact"};
     unsigned registered=0;
     for(const auto *name:names){
@@ -13221,6 +13242,8 @@ void Mirv_Tf2_CollectSceneEntities(bool projectiles, bool weapons, bool cosmetic
 		}
 	}
 }
+// End scene entity enumeration.
+
 // Decoder-backed coverage audit: independent of ShouldDraw, model pose and
 // renderer observations. Dormant entities are counted, not treated as current.
 std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &frame)
@@ -13238,7 +13261,7 @@ std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &fram
     unsigned transformCompared=0,modelCompared=0,modelMismatch=0,examples=0,brushRefs=0;
     double maxOriginDelta=0;
     std::ostringstream detail,summary;
-    struct Counts {unsigned resolved=0,posed=0,missing=0,excluded=0;};
+    struct Counts {unsigned resolved=0,posed=0,missing=0,excluded=0,brush=0;};
     std::map<std::string,Counts> classes;
     for(auto object=iface->FirstEntity();object&&scanned<4096;object=iface->NextEntity(object)){
         ++scanned;
@@ -13280,7 +13303,7 @@ std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &fram
                     ++modelCompared;
                     if(_stricmp(e->ModelPose->ModelInfo->Name.c_str(),modelName))++modelMismatch;
                 }
-            }else if(e->BrushModelIndex==modelIndex&&type==1){++brushRefs;}
+            }else if(e->BrushModelIndex==modelIndex&&type==1){++brushRefs;++count.brush;}
             else {++missing;++count.missing;}
             // Network origin is parent-local and not necessarily interpolated.
             // Compare only explicitly unparented entities, for diagnostics.
@@ -13307,11 +13330,10 @@ std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &fram
            <<"  Render capture matched "<<matched<<", posed "<<posed<<", native brush refs "<<brushRefs<<", missing pose "<<missing<<", not in render capture "<<excluded<<" (may be intentionally hidden)\n"
            <<"  Studio model names compared "<<modelCompared<<", mismatches "<<modelMismatch
            <<"; unparented origin comparisons "<<transformCompared<<", maximum network/render delta "<<maxOriginDelta<<" units\n";
-    for(const auto &row:classes)summary<<"  Class "<<row.first<<": resolved "<<row.second.resolved<<", posed "<<row.second.posed<<", missing "<<row.second.missing<<", excluded "<<row.second.excluded<<"\n";
+    for(const auto &row:classes)summary<<"  Class "<<row.first<<": resolved "<<row.second.resolved<<", posed "<<row.second.posed<<", native brush refs "<<row.second.brush<<", missing "<<row.second.missing<<", excluded "<<row.second.excluded<<"\n";
     summary<<"  Example entities (up to 64; mask model=1 origin=2 angles=4 parent=8):\n"<<detail.str();
     return summary.str();
 }
-// End scene entity enumeration.
 
 // Inspect a live label address without changing its pose or attachment.
 void Mirv_Tf2_DebugEntityLabel(int address)
