@@ -13,7 +13,7 @@ bool MaterialSystem_IsImmediate();
 
 bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor * functor);
 // Queue a marker only on this exact non-null native queue. Owns functor even on failure.
-bool MaterialSystem_ExecuteOnRenderThreadForQueue(CMaterialSystemFunctor * functor,const void * expectedQueue);
+bool MaterialSystem_ExecuteOnRenderThreadForQueue(CMaterialSystemFunctor * functor,const void * expectedQueue,const void * expectedGetter,void * externalQueue,const void * submit);
 
 bool Hook_MaterialSystem_GetRenderCallQueue(void);
 bool Hook_MaterialSystem_SwapBuffers(void);
