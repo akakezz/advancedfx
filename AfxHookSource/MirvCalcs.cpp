@@ -3,6 +3,7 @@
 #include "stdafx.h"
 
 #include "MirvCalcs.h"
+#include "CameraOverlay.h"
 #include "MaterialSystemHooks.h"
 #include <cstdio>
 #include <map>
@@ -11645,10 +11646,11 @@ static bool Mirv_Tf2_ReadGibVertexFile(const char *name, std::vector<unsigned ch
 	return true;
 }
 bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity, std::string &status,
-                               void *observedObject)
+                               void *observedObject, bool preferNativeBrush)
 {
 	using Cache = advancedfx::SceneCache;
 	entity.ModelPose.reset();
+    entity.BrushModelIndex=entity.BrushSubmodel=0;
 	CMirvTf2ClientRenderable *renderable = nullptr;
 	if (observedObject && (entity.Identity >> 63))
 	{
@@ -11672,6 +11674,18 @@ bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity
 	const char *name = info && model ? info->GetModelName(model) : nullptr;
 	if (info && model && info->GetModelType(model) == 1) // mod_brush (doors / moving BSP entities).
 	{
+        if(preferNativeBrush&&observedObject&&index>0&&index<2048&&name&&name[0]=='*'&&(entity.Identity>>63)){
+            char *end=nullptr;const long sub=std::strtol(name+1,&end,10);
+            auto unknown=reinterpret_cast<CMirvTf2ClientUnknown *>(observedObject);
+            auto net=unknown->GetClientNetworkable();
+            int modelIndex=0;float origin[3]{},angles[3]{};std::uint32_t parent=0xffffffff;
+            const auto fields=net?Mirv_Tf2_SceneNetworkFields(observedObject,SceneInterfaceCall<const void *>(net,2),modelIndex,origin,angles,parent):0;
+            if(end!=name+1&&!*end&&sub>0&&sub<=4096&&(fields&1)&&modelIndex>0&&modelIndex<=32767&&info->GetModel(modelIndex)==model){
+                entity.BrushModelIndex=modelIndex;entity.BrushSubmodel=int(sub);
+                status="Captured native brush reference (historical render transform, no BSP mesh copy).";
+                return true;
+            }
+        }
 		auto metadata = SceneBrushModel(name);
 		if (!metadata)
 		{
@@ -12223,6 +12237,115 @@ static bool SceneLightingMatch(std::uintptr_t base,std::uintptr_t rva,std::initi
     return pattern.size()<=sizeof(actual)&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<const void*>(base+rva),actual,pattern.size(),&got)&&
         got==pattern.size()&&std::equal(pattern.begin(),pattern.end(),actual);
 }
+// The two public VEngineRenderView014 brush submission methods. Verify the
+// supplied engine's interface and entry instructions before touching its vtable.
+// Keep the original entity/material proxy and native pass/order. No standalone
+// draw with a fabricated entity and no worker-thread calls.
+using HybridBrushFn=void(__fastcall *)(void*,void*,void*,const SOURCESDK::Vector&,const SOURCESDK::QAngle&,bool);
+using HybridBrushExFn=void(__fastcall *)(void*,void*,void*,const SOURCESDK::Vector&,const SOURCESDK::QAngle&,int);
+static HybridBrushFn g_HybridBrushOriginal=nullptr;
+static HybridBrushExFn g_HybridBrushExOriginal=nullptr;
+static DWORD g_HybridBrushThread=0;
+static std::atomic<const char*> g_HybridBrushInstall{"Not installed"};
+static std::atomic_ullong g_HybridBrushCalls{0},g_HybridBrushMatched{0},g_HybridBrushChanged{0},g_HybridBrushUnmatched{0},g_HybridBrushGuarded{0};
+static bool HybridBrushTransform(void *baseEntity,void *model,const SOURCESDK::Vector &origin,const SOURCESDK::QAngle &angles,
+    SOURCESDK::Vector &historicalOrigin,SOURCESDK::QAngle &historicalAngles){
+    if(GetCurrentThreadId()!=g_HybridBrushThread)return false;
+    auto frame=AfxHookSource::CameraOverlay::SceneCacheHybridBrushView();
+    if(!frame)return false;
+    ++g_HybridBrushCalls;
+    if(!baseEntity||!model||Mirv_Tf2_SceneRenderViewId()!=0){++g_HybridBrushGuarded;return false;}
+    auto info=Mirv_Tf2_GetModelInfo();
+    if(!info||info->GetModelType(model)!=1){++g_HybridBrushGuarded;return false;}
+    // SDK IClientEntity derives from IClientUnknown at its first base.
+    // Reuse the serial-bearing handle accessor, not a guessed entity offset.
+    const auto handle=Mirv_Tf2_EntityHandle(baseEntity);
+    if(handle==0xffffffff||!(handle&SOURCESDK_TF2_ENT_ENTRY_MASK)){++g_HybridBrushGuarded;return false;}
+    const auto id=(std::uint64_t(1)<<63)|handle;
+    const auto it=std::lower_bound(frame->Entities.begin(),frame->Entities.end(),id,
+        [](const auto &e,std::uint64_t key){return e.Identity<key;});
+    if(it==frame->Entities.end()||it->Identity!=id||it->BrushModelIndex<=0||
+       it->BrushSubmodel<=0||info->GetModel(it->BrushModelIndex)!=model){++g_HybridBrushUnmatched;return false;}
+    const auto name=info->GetModelName(model);
+    char expected[32]{};std::snprintf(expected,sizeof(expected),"*%d",it->BrushSubmodel);
+    if(!name||std::strcmp(name,expected)){++g_HybridBrushGuarded;return false;}
+    historicalOrigin=SOURCESDK::Vector(it->Origin[0],it->Origin[1],it->Origin[2]);
+    historicalAngles=SOURCESDK::QAngle(it->Angles[0],it->Angles[1],it->Angles[2]);
+    ++g_HybridBrushMatched;
+    if(origin.x!=historicalOrigin.x||origin.y!=historicalOrigin.y||origin.z!=historicalOrigin.z||
+       angles.x!=historicalAngles.x||angles.y!=historicalAngles.y||angles.z!=historicalAngles.z)++g_HybridBrushChanged;
+    return true;
+}
+static void __fastcall HybridBrushHook(void *self,void *entity,void *model,const SOURCESDK::Vector &origin,const SOURCESDK::QAngle &angles,bool unused){
+    SOURCESDK::Vector o;SOURCESDK::QAngle a;
+    if(HybridBrushTransform(entity,model,origin,angles,o,a))g_HybridBrushOriginal(self,entity,model,o,a,unused);
+    else g_HybridBrushOriginal(self,entity,model,origin,angles,unused);
+}
+static void __fastcall HybridBrushExHook(void *self,void *entity,void *model,const SOURCESDK::Vector &origin,const SOURCESDK::QAngle &angles,int mode){
+    SOURCESDK::Vector o;SOURCESDK::QAngle a;
+    if(HybridBrushTransform(entity,model,origin,angles,o,a))g_HybridBrushExOriginal(self,entity,model,o,a,mode);
+    else g_HybridBrushExOriginal(self,entity,model,origin,angles,mode);
+}
+static void *HybridEngineInterface(const char *name){
+    auto module=GetModuleHandleA("engine.dll");
+    using Factory=void *(__cdecl *)(const char *,int *);
+    auto factory=module?reinterpret_cast<Factory>(GetProcAddress(module,"CreateInterface")):nullptr;
+    return factory?factory(name,nullptr):nullptr;
+}
+static bool HybridBrushInstall(){
+    if(g_HybridBrushOriginal&&g_HybridBrushExOriginal)return GetCurrentThreadId()==g_HybridBrushThread;
+    if(g_HybridBrushOriginal||g_HybridBrushExOriginal)return false;
+    const auto base=reinterpret_cast<std::uintptr_t>(GetModuleHandleA("engine.dll"));
+    IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS64 nt{};std::uintptr_t table=0,first=0,last=0;
+    auto view=HybridEngineInterface("VEngineRenderView014");
+    if(g_SourceSdkVer!=SourceSdkVer_TF2||!base||!view||
+       !SceneLightingRead(base,dos)||dos.e_magic!=IMAGE_DOS_SIGNATURE||dos.e_lfanew<=0||dos.e_lfanew>0x1000||
+       !SceneLightingRead(base+dos.e_lfanew,nt)||nt.Signature!=IMAGE_NT_SIGNATURE||
+       nt.FileHeader.Machine!=IMAGE_FILE_MACHINE_AMD64||nt.FileHeader.TimeDateStamp!=0x6ac41507||nt.OptionalHeader.SizeOfImage!=0x822000||
+       !SceneLightingRead(reinterpret_cast<std::uintptr_t>(view),table)||table!=base+0x3963b8||
+       !SceneLightingRead(table,first)||first!=base+0x12f640||
+       !SceneLightingRead(table+51*sizeof(void*),last)||last!=base+0x12f680||
+       !SceneLightingMatch(base,0x12f640,{0x48,0x83,0xec,0x48,0x49,0x8b,0xc1,0xc6,0x44,0x24,0x30,0x01})||
+       !SceneLightingMatch(base,0x12f680,{0x40,0x53,0x48,0x83,0xec,0x40,0x83,0x7c,0x24,0x78,0x01})){
+        g_HybridBrushInstall="Rejected: engine build/interface/slot identity";return false;
+    }
+    const AfxPtrHook hooks[]={
+        {0,reinterpret_cast<PVOID>(first),reinterpret_cast<PVOID>(HybridBrushHook),reinterpret_cast<PVOID*>(&g_HybridBrushOriginal)},
+        {51,reinterpret_cast<PVOID>(last),reinterpret_cast<PVOID>(HybridBrushExHook),reinterpret_cast<PVOID*>(&g_HybridBrushExOriginal)}
+    };
+    g_HybridBrushThread=GetCurrentThreadId();
+    const auto result=AfxDetourPtrBatch(reinterpret_cast<void**>(table),52,hooks,2);
+    if(result!=AfxPtrBatchResult::Installed){g_HybridBrushInstall="Rejected: brush hook transaction";return false;}
+    g_HybridBrushInstall="Installed: public DrawBrushModel / DrawBrushModelEx";return true;
+}
+// Public game event listener ABI (Source SDK 2013, GAMEEVENTSMANAGER002).
+// The engine owns all event data; only bounded scalar/name copies leave the callback.
+class HybridEventListener {
+public:
+    virtual ~HybridEventListener()=default;
+    virtual void FireGameEvent(void *event){
+        if(!event||SceneInterfaceCall<bool>(event,3))return; // IsLocal
+        const char *name=SceneInterfaceCall<const char*>(event,1);
+        if(!name)return;
+        const auto user=SceneInterfaceCall<int,const char*,int>(event,6,"userid",-1);
+        const auto attacker=SceneInterfaceCall<int,const char*,int>(event,6,"attacker",-1);
+        const auto entity=SceneInterfaceCall<int,const char*,int>(event,6,"entindex",-1);
+        AfxHookSource::CameraOverlay::SceneCacheHybridGameEvent(name,user,attacker,entity);
+    }
+};
+static HybridEventListener g_HybridEventListener;
+static unsigned HybridRegisterGameEvents(){
+    if(g_SourceSdkVer!=SourceSdkVer_TF2)return 0;
+    auto manager=HybridEngineInterface("GAMEEVENTSMANAGER002");
+    if(!manager)return 0;
+    static const char *names[]={"player_death","player_hurt","player_spawn","object_destroyed","object_deflected","teamplay_point_captured","teamplay_capture_blocked","teamplay_round_start","teamplay_round_win","teamplay_flag_event","weapon_fire","bullet_impact"};
+    unsigned registered=0;
+    for(const auto *name:names){
+        if(SceneInterfaceCall<bool,HybridEventListener*,const char*>(manager,4,&g_HybridEventListener,name)||
+           SceneInterfaceCall<bool,HybridEventListener*,const char*,bool>(manager,3,&g_HybridEventListener,name,false))++registered;
+    }
+    return registered;
+}
 struct SceneDecalObservation {
     std::uint32_t Checksum=0;
     int Skin=-1,Body=-1;
@@ -12692,6 +12815,35 @@ static bool SceneInstallLightingObservation(){
 }
 #endif
 }
+bool Mirv_Tf2_InstallHybridBrush(){
+#ifdef _WIN64
+    return HybridBrushInstall();
+#else
+    return false;
+#endif
+}
+void Mirv_Tf2_ResetHybridBrushCounters(){
+#ifdef _WIN64
+    g_HybridBrushCalls=0;g_HybridBrushMatched=0;g_HybridBrushChanged=0;g_HybridBrushUnmatched=0;g_HybridBrushGuarded=0;
+#endif
+}
+std::string Mirv_Tf2_HybridBrushReport(){
+#ifdef _WIN64
+    std::ostringstream out;out<<g_HybridBrushInstall.load()<<"; ordinary main-view calls considered "<<g_HybridBrushCalls.load()
+        <<", matched historical submissions "<<g_HybridBrushMatched.load()<<", changed transform "<<g_HybridBrushChanged.load()
+        <<", unmatched (left live) "<<g_HybridBrushUnmatched.load()<<", guarded (left live) "<<g_HybridBrushGuarded.load();
+    return out.str();
+#else
+    return "Native brush experiment requires TF2 x64.";
+#endif
+}
+unsigned Mirv_Tf2_RegisterHybridGameEvents(){
+#ifdef _WIN64
+    return HybridRegisterGameEvents();
+#else
+    return 0;
+#endif
+}
 bool Mirv_Tf2_BeginSceneLightingAudit(bool enabled,bool decals){
 #ifdef _WIN64
     g_SceneLightingArmed=false;g_SceneLightingFrame=-1;g_SceneLightingObservations.clear();
@@ -13083,7 +13235,7 @@ std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &fram
     std::map<std::uint64_t,const Entity *> captured;
     for(const auto &e:frame.Entities)captured.emplace(e.Identity,&e);
     unsigned scanned=0,networked=0,dormant=0,identityRejected=0,modelFields=0,origins=0,angles=0,parents=0,resolved=0,matched=0,posed=0,missing=0,excluded=0,unknownModel=0;
-    unsigned transformCompared=0,modelCompared=0,modelMismatch=0,examples=0;
+    unsigned transformCompared=0,modelCompared=0,modelMismatch=0,examples=0,brushRefs=0;
     double maxOriginDelta=0;
     std::ostringstream detail,summary;
     struct Counts {unsigned resolved=0,posed=0,missing=0,excluded=0;};
@@ -13128,7 +13280,8 @@ std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &fram
                     ++modelCompared;
                     if(_stricmp(e->ModelPose->ModelInfo->Name.c_str(),modelName))++modelMismatch;
                 }
-            }else {++missing;++count.missing;}
+            }else if(e->BrushModelIndex==modelIndex&&type==1){++brushRefs;}
+            else {++missing;++count.missing;}
             // Network origin is parent-local and not necessarily interpolated.
             // Compare only explicitly unparented entities, for diagnostics.
             if((fields&10)==10&&(parent==0xffffffff||!(parent&SOURCESDK_TF2_ENT_ENTRY_MASK))){
@@ -13139,7 +13292,7 @@ std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &fram
         if((!e||!e->ModelPose||type==1)&&examples<64){
             ++examples;
             detail<<"  index "<<index<<" handle "<<handle<<" "<<className<<" model "<<modelIndex<<" "<<modelName
-                  <<" type "<<type<<" "<<(!e?"not in render capture":e->ModelPose?"pose captured":"missing pose")
+                  <<" type "<<type<<" "<<(!e?"not in render capture":e->ModelPose?"pose captured":e->BrushModelIndex>0?"native brush ref":"missing pose")
                   <<" fields "<<fields;
             if(fields&2)detail<<" net origin "<<origin[0]<<","<<origin[1]<<","<<origin[2];
             if(fields&4)detail<<" net angles "<<rotation[0]<<","<<rotation[1]<<","<<rotation[2];
@@ -13151,7 +13304,7 @@ std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &fram
            <<", networked "<<networked<<", dormant "<<dormant<<", identity rejected "<<identityRejected
            <<"; model fields "<<modelFields<<", origin "<<origins<<", angles "<<angles<<", parent "<<parents
            <<"; resolved brush/studio "<<resolved<<", unresolved positive model index "<<unknownModel<<"\n"
-           <<"  Render capture matched "<<matched<<", posed "<<posed<<", missing pose "<<missing<<", not in render capture "<<excluded<<" (may be intentionally hidden)\n"
+           <<"  Render capture matched "<<matched<<", posed "<<posed<<", native brush refs "<<brushRefs<<", missing pose "<<missing<<", not in render capture "<<excluded<<" (may be intentionally hidden)\n"
            <<"  Studio model names compared "<<modelCompared<<", mismatches "<<modelMismatch
            <<"; unparented origin comparisons "<<transformCompared<<", maximum network/render delta "<<maxOriginDelta<<" units\n";
     for(const auto &row:classes)summary<<"  Class "<<row.first<<": resolved "<<row.second.resolved<<", posed "<<row.second.posed<<", missing "<<row.second.missing<<", excluded "<<row.second.excluded<<"\n";
