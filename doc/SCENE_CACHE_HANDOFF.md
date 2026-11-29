@@ -880,3 +880,24 @@ is not pixel validation; native material ownership is handled by the native
 ordered reference release. Presets reset queuedNative off. The producer
 orientation getter reflects native queue-aware observation, not guaranteed
 GPU readback or exact restoration if engine shadowing is disabled.
+
+### Queue-mode parity baseline (user-confirmed 1bc0259)
+
+User confirms actual modern native sprite replay works under mat_queue_mode 2.
+Keep its native operator implementation unchanged. New broad scene cache and
+fresh validation profile choose native queued sprites instead of independent
+billboards. Immediate native replay remains automatic; comparison renderer
+remains explicitly selectable. Legacy matrix getter and decal observer hooks
+install at client Init before normal rendering; immediate late fallback remains.
+Queued legacy and decal replay default to permitted when enabled. Queued
+surface capture previously rejected every frame; now ordinary world decal
+metadata uses bounded repeated table/record reads, rejecting unstable results.
+Only observe geometry when generated synchronously in the producer scope;
+no worker borrow. Repeated reads are not a queue fence or proof of lifetime.
+Explicit hide-shadows/hide-decals cvar scopes eligible in either mode,
+independent of immediate-only particle isolation. Engine cvar checks found
+at engine+0x116ad7 (decal dispatcher), +0x121f7b/+0x122106/+0x127be1/
++0x127efd/+0x12bcf6 (shadow paths). This does not prove all deferred reads see
+the temporary cvar; visual suppression requires testing. Full historical
+shadow replacement, atlas and deferred decal geometry ownership remain open.
+No automatic queue mode switches; no modern renderer changes.

@@ -11,6 +11,8 @@
 #include <vector>
 #include <shared/RecordingProfileInfo.h>
 namespace advancedfx { class ICommandArgs; }
+// Install legacy matrix and decal observers before normal client rendering.
+void Mirv_Tf2_InitializeSceneHooks();
 // Native engine-thread position snapshot, exact TF2 x64 build only.
 advancedfx::NativeParticles::Frame Mirv_Tf2_CaptureNativeParticles(int tick, bool appearance=false);
 std::string Mirv_Tf2_InspectLegacyParticles(advancedfx::LegacyParticles::Frame *snapshot=nullptr,bool allSimple=false);

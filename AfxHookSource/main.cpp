@@ -465,6 +465,7 @@ void MySetup(SOURCESDK::CreateInterfaceFn appSystemFactory, WrpGlobals *pGlobals
   {
    Tf2RenderPassInstallModel(appSystemFactory("VEngineModel016", nullptr));
    Mirv_Tf2_InstallSceneStudioState(appSystemFactory("VStudioRender025", nullptr));
+   Mirv_Tf2_InitializeSceneHooks();
    Tf2RenderPassInstallRenderView(appSystemFactory("VEngineRenderView014", nullptr));
   }
 

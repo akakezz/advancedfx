@@ -578,11 +578,11 @@ static void *SceneLegacyManagerHook(){
     }
     return g_SceneLegacyOriginalManager();
 }
-static bool SceneLegacyInstallManagerGetter(std::uintptr_t base){
+static bool SceneLegacyInstallManagerGetter(std::uintptr_t base,bool startup=false){
     if(g_SceneLegacyOriginalManager)return base==g_SceneLegacyManagerBase&&GetCurrentThreadId()==g_SceneLegacyManagerThread;
-    // Install only in the verified immediate context, not while the
-    // material worker could be consuming a queued frame.
-    if(!MaterialSystem_IsImmediate()||
+    // Install at client Init, before normal rendering begins. Retain the
+    // immediate-only late fallback; do not patch during a queued view.
+    if((!startup&&!MaterialSystem_IsImmediate())||
        !SurfaceMatch(base,0x2d6df0,{0x40,0x53,0x48,0x83,0xec,0x20,0x8b,0x05,0xa4,0xe3,0xe1,0,0xa8,0x01,0x75,0x2d})||
        !SurfaceMatch(base,0x2d6e2d,{0x48,0x8d,0x05,0xec,0xe1,0xe1,0,0x48,0x83,0xc4,0x20,0x5b,0xc3})||
        !SurfaceMatch(base,0x2dc750,{0xe8,0x9b,0xa6,0xff,0xff,0xf3,0x0f,0x10,0x76,0x18,0x48,0x05,0x90,0,0,0})||
@@ -607,6 +607,17 @@ struct SceneLegacyPrivateMatrixScope {
 }
 #endif
 
+// Early client Init hook, before original Init. No live manager required.
+void Mirv_Tf2_InitializeSceneHooks(){
+#ifdef _WIN64
+    if(g_SourceSdkVer!=SourceSdkVer_TF2)return;
+    SurfaceAddress base=0;
+    if(SurfaceExactModule("client.dll",0x6ad26f17,0x133a000,base))
+        SceneLegacyInstallManagerGetter(static_cast<std::uintptr_t>(base),true);
+    if(const auto engine=SurfaceEngineModule())
+        if(SurfaceWorldDecalHooks(engine))SurfaceQueuedGatherHooks(engine);
+#endif
+}
 // Synchronous legacy draw: construct only the scratch fields read by the
 // verified DrawMaterialParticles path. No manager registration, factory,
 // allocator, simulation, live list substitution or native destructor.
@@ -662,7 +673,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderLegacyParticles(const a
        !get(base+0xb61040+0x30,renderSlot)||renderSlot!=base+0x2dc6c0)
         return fail("Legacy manager or renderer unavailable.");
     const bool privateMatrix=allowQueued&&SceneLegacyInstallManagerGetter(static_cast<std::uintptr_t>(base));
-    if(queued&&!privateMatrix)return fail("Queued legacy private matrix observer unavailable; first enable replay in immediate mode.");
+    if(queued&&!privateMatrix)return fail("Queued legacy initialization hook unavailable; immediate-mode late installation is the fallback.");
     Address materialBase=0,queuedMesh=0;
     auto queuedMatch=[&](Address r,std::initializer_list<unsigned char> bytes){
         unsigned char actual[32]{};

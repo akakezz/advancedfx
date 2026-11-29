@@ -76,7 +76,7 @@ static bool SurfaceDecalClock(SurfaceAddress base,float &now){
     now=float(tick)*interval+delta;return std::isfinite(now);
 }
 struct LiveDecal {Decal Value;SurfaceAddress Object=0,Surface=0,Material=0;bool GeometryEligible=false;};
-static bool ReadWorldDecals(SurfaceAddress base,const NativeWorld &world,std::vector<LiveDecal> &out,std::size_t &unsupported,DecalRead &status,DecalCoverage &coverage,std::set<std::uint16_t> *excludedSlots=nullptr){
+static bool ReadWorldDecals(SurfaceAddress base,const NativeWorld &world,std::vector<LiveDecal> &out,std::size_t &unsupported,DecalRead &status,DecalCoverage &coverage,std::set<std::uint16_t> *excludedSlots=nullptr,bool verifyStableRecords=false){
     coverage={};unsupported=0;
     status=DecalRead::Guard;
     if(!SurfaceMatch(base,0x117c42,{0x48,0x89,0x04,0xd1,0x66,0x89,0x58,0x66})||
@@ -89,6 +89,10 @@ static bool ReadWorldDecals(SurfaceAddress base,const NativeWorld &world,std::ve
        count<0||count>8192||capacity<count||(count&&!table))return false;
     std::vector<SurfaceAddress> slots(count);
     if(count&&!SurfaceRead(table,slots.data(),slots.size()*sizeof(SurfaceAddress)))return false;
+    // Queued metadata reads reject unstable records rather than publishing
+    // an incomplete snapshot as an authoritative empty history.
+    std::vector<std::pair<SurfaceAddress,std::array<unsigned char,0x6c>>> observations;
+    if(verifyStableRecords)observations.reserve(slots.size());
     std::map<SurfaceAddress,std::string> materials;
     std::map<SurfaceAddress,std::uint32_t> surfaceFlagsCache;
     bool clockChecked=false,clockReady=false;float clock=0;
@@ -97,6 +101,7 @@ static bool ReadWorldDecals(SurfaceAddress base,const NativeWorld &world,std::ve
         std::array<unsigned char,0x6c> raw{};
         status=DecalRead::Record;
         if(!SurfaceGet(a,raw))return false;
+        if(verifyStableRecords)observations.emplace_back(a,raw);
         auto get=[&](std::size_t off,auto &v){std::memcpy(&v,raw.data()+off,sizeof(v));};
         LiveDecal live;auto &v=live.Value;live.Object=a;
         SurfaceAddress surface=0,material=0,attachment=0;
@@ -133,7 +138,17 @@ static bool ReadWorldDecals(SurfaceAddress base,const NativeWorld &world,std::ve
         out.push_back(std::move(live));
     }
     SurfaceAddress after=0;int n=0;NativeWorld now;
-    const bool stable=SurfaceGet(base+0x6a4e60,after)&&after==table&&SurfaceGet(base+0x6a4e70,n)&&n==count&&SurfaceWorld(base,now)&&SurfaceSameWorld(now,world);
+    bool stable=SurfaceGet(base+0x6a4e60,after)&&after==table&&SurfaceGet(base+0x6a4e70,n)&&n==count&&SurfaceWorld(base,now)&&SurfaceSameWorld(now,world);
+    if(stable&&verifyStableRecords){
+        std::vector<SurfaceAddress> again(count);int cap=0;
+        stable=SurfaceGet(base+0x6a4e68,cap)&&cap==capacity&&(!count||SurfaceRead(table,again.data(),again.size()*sizeof(SurfaceAddress)))&&again==slots;
+        for(const auto &entry:observations){
+            if(!stable)break;
+            std::array<unsigned char,0x6c> raw{};
+            stable=SurfaceGet(entry.first,raw)&&raw==entry.second;
+        }
+        stable=stable&&SurfaceGet(base+0x6a4e60,after)&&after==table&&SurfaceGet(base+0x6a4e70,n)&&n==count&&SurfaceWorld(base,now)&&SurfaceSameWorld(now,world);
+    }
     status=stable?DecalRead::Ready:DecalRead::Changed;return stable;
 }
 // Native engine shadow manager, SDK VEngineShadowMgr002; exact vtable and
@@ -904,8 +919,10 @@ static void SurfaceDecalDispatchHook(void *context,int group,float blend){
     const auto caller=reinterpret_cast<SurfaceAddress>(_ReturnAddress())-base;
     // This return address is the ordinary world pass, not brush/flashlight
     // calls. Group 3 uses an optional translated water model matrix.
-    const bool world=caller==0xe729d&&group>=0&&group<3&&GetCurrentThreadId()==g_SurfaceDecalThread&&
-        (g_SurfaceCaptureArmed||g_SurfaceReplayActive)&&MaterialSystem_IsImmediate()&&Mirv_Tf2_SceneRenderViewId()==0;
+    const bool ordinaryProducer=caller==0xe729d&&group>=0&&group<3&&GetCurrentThreadId()==g_SurfaceDecalThread&&Mirv_Tf2_SceneRenderViewId()==0;
+    const bool world=ordinaryProducer&&(g_SurfaceCaptureArmed||g_SurfaceReplayActive)&&MaterialSystem_IsImmediate();
+    const bool captureProducer=ordinaryProducer&&g_SurfaceCaptureArmed&&!g_SurfaceReplayActive&&
+        (MaterialSystem_IsImmediate()||SurfaceQueuedContext(context));
     const int old=g_SurfaceGeometryGroup,oldQueued=g_SurfaceQueuedGroup;
     g_SurfaceQueuedGroup=-1;
     if(caller==0xe729d&&group>=0&&group<3&&GetCurrentThreadId()==g_SurfaceDecalThread&&
@@ -915,7 +932,8 @@ static void SurfaceDecalDispatchHook(void *context,int group,float blend){
     }
     const bool queuedWorld=g_SurfaceQueuedGroup==group&&group>=0&&group<3;
     NativeWorld captureWorld;
-    if(world&&g_SurfaceCaptureArmed&&!g_SurfaceReplayActive&&SurfaceWorld(base,captureWorld)&&SurfaceSameWorld(captureWorld,g_SurfaceWorld))g_SurfaceGeometryGroup=group;
+    // Only synchronous producer observations: never borrow this scope on a worker.
+    if(captureProducer&&SurfaceWorld(base,captureWorld)&&SurfaceSameWorld(captureWorld,g_SurfaceWorld))g_SurfaceGeometryGroup=group;
     else g_SurfaceGeometryGroup=-1;
     std::vector<PreparedDecal> prepared;
     std::map<SurfaceAddress,PreparedDecal*> replacements;
@@ -988,13 +1006,14 @@ advancedfx::SceneSurfaces::Frame Mirv_Tf2_CaptureSurfaces(int tick){
     advancedfx::SceneSurfaces::Frame sample;sample.Tick=tick;
 #ifdef _WIN64
     auto base=SurfaceEngine();NativeWorld world;
-    if(!base||!MaterialSystem_IsImmediate()||!SurfaceWorld(base,world)){SurfaceClearGeometryObservations();return sample;}
+    const bool immediate=MaterialSystem_IsImmediate();
+    if(!base||(!immediate&&!MaterialSystem_CanExecuteOnRenderThread())||!SurfaceWorld(base,world)){SurfaceClearGeometryObservations();return sample;}
     if(!SurfaceSameWorld(world,g_SurfaceWorld)){g_SurfaceWorld=world;++g_SurfaceGeneration;g_SurfaceObserved.clear();SurfaceResetGeometry();}
     SurfaceWorldDecalHooks(base); // observe subsequent ordinary main-world draws
     sample.World=g_SurfaceGeneration;
     if(g_SurfaceAtlasRequested)sample.AtlasStatus=g_SurfaceAtlasArmed?AtlasRead::Missing:AtlasRead::Guard;
     std::vector<LiveDecal> decals;std::set<std::uint16_t> excludedSlots;
-    sample.DecalsReady=ReadWorldDecals(base,world,decals,sample.DecalsUnsupported,sample.DecalStatus,sample.UnsupportedDecals,&excludedSlots);
+    sample.DecalsReady=ReadWorldDecals(base,world,decals,sample.DecalsUnsupported,sample.DecalStatus,sample.UnsupportedDecals,&excludedSlots,!immediate);
     if(sample.DecalsReady){
         if(!excludedSlots.empty())sample.UncertainDecalSlots=std::make_shared<const std::vector<std::uint16_t>>(excludedSlots.begin(),excludedSlots.end());
         auto values=std::make_shared<std::vector<Decal>>();values->reserve(decals.size());
@@ -1017,7 +1036,8 @@ advancedfx::SceneSurfaces::Frame Mirv_Tf2_CaptureSurfaces(int tick){
         sample.Decals=values;g_SurfaceLastDecals=values;
     }
     SurfaceClearGeometryObservations();
-    if(SurfaceShadowHooks(base)){
+    // Historical shadow objects/atlas are still immediate-only.
+    if(immediate&&SurfaceShadowHooks(base)){
         std::vector<ShadowSlot> slots;
         if(ShadowSlots(g_SurfaceShadowManager,slots,true)){
             auto shadows=std::make_shared<std::vector<Shadow>>();
@@ -1137,7 +1157,7 @@ unsigned Mirv_Tf2_BeginSurfaceReplay(const advancedfx::SceneSurfaces::Frame &sam
             std::vector<LiveDecal> current;std::size_t unsupported=0;DecalRead status=DecalRead::NotRun;DecalCoverage coverage;
             const bool detached=(immediate?(requested&12):((requested&16)&&(requested&12)))&&SurfaceWorldDecalHooks(base);
             std::set<std::uint16_t> excludedSlots;
-            if(ReadWorldDecals(base,world,current,unsupported,status,coverage,detached?&excludedSlots:nullptr)){
+            if(ReadWorldDecals(base,world,current,unsupported,status,coverage,detached?&excludedSlots:nullptr,!immediate)){
                 std::size_t matched=0,hidden=0,failed=0,fading=0,fadeUnknown=0,slotUnknown=0;
                 g_SurfaceHiddenDecals.clear();g_SurfaceDecalDrawSkips=0;
                 for(const auto &live:current){
