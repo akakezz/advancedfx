@@ -254,10 +254,11 @@ public:
         }else Capture->Cancel();
     }
 };
-static void SurfaceResetQueuedCaptures(){
+static void SurfaceResetQueuedCaptures(bool resetCounters){
     for(auto &capture:g_SurfaceQueuedCaptures)capture->Cancel();
+    if(resetCounters)g_SurfaceCaptureIssued=g_SurfaceCaptureCompleted=g_SurfaceCaptureMatched=g_SurfaceCaptureDropped=0;
+    else g_SurfaceCaptureDropped+=g_SurfaceQueuedCaptures.size();
     g_SurfaceQueuedCaptures.clear();
-    g_SurfaceCaptureIssued=g_SurfaceCaptureCompleted=g_SurfaceCaptureMatched=g_SurfaceCaptureDropped=0;
 }
 static std::vector<std::shared_ptr<QueuedDecalCapture>> SurfaceTakeCompletedCaptures(int tick){
     std::vector<std::shared_ptr<QueuedDecalCapture>> completed;
@@ -300,8 +301,8 @@ static std::size_t g_SurfaceReceiverCulled=0,g_SurfaceReceiverUnknown=0;
 static void SurfaceClearGeometryObservations(){
     g_SurfaceDecalObservations.clear();g_SurfaceObservedVertices=0;
 }
-static void SurfaceResetGeometry(){
-    SurfaceClearGeometryObservations();SurfaceResetQueuedCaptures();g_SurfaceLastDecals.reset();SurfaceClearAtlasObservation();
+static void SurfaceResetGeometry(bool resetCounters=true){
+    SurfaceClearGeometryObservations();SurfaceResetQueuedCaptures(resetCounters);g_SurfaceLastDecals.reset();SurfaceClearAtlasObservation();
 }
 static bool SurfaceObservationMatches(const DecalObservation &o,const LiveDecal &live){
     if(o.Object!=live.Object||o.Surface!=live.Surface||o.Material!=live.Material)return false;
@@ -486,26 +487,42 @@ static bool SurfaceQueuedContext(void *context){
         SurfaceGet(reinterpret_cast<SurfaceAddress>(context),vt)&&vt==base+0xb6c28&&SurfaceGet(vt+0x498,slot)&&slot==base+0x2c4a0&&
         SurfaceMatch(base,0x2c4a0,{0x48,0x8d,0x81,0xa8,0x03,0,0,0xc3});
 }
-// Queue the scope only on the exact queue returned by the audited
-// CMatQueuedRenderContext slot 0x498 (this+0x3a8). A different global queue
-// or a switch to immediate execution must not establish a worker scope.
+// The engine uses the external wrapper (context+0x3a8); the HLAE
+// material-system getter returns the internal queue (context+0x2c0).
+// The exact wrapper forwards this-0xe8 to the native append routine.
+// Never compare the two interface addresses or use the general HLAE offset.
+static bool SurfaceSubmitCaptureMarker(void *context,const std::shared_ptr<QueuedDecalCapture> &capture,bool begin){
+    if(!SurfaceQueuedContext(context))return false;
+    const auto base=reinterpret_cast<SurfaceAddress>(GetModuleHandleA("materialsystem.dll"));
+    const auto c=reinterpret_cast<SurfaceAddress>(context);
+    SurfaceAddress vt=0,internal=0,externalVt=0,submit=0;
+    if(!SurfaceGet(c,vt)||!SurfaceGet(vt+0x718,internal)||internal!=base+0x16540||
+       !SurfaceMatch(base,0x16540,{0x48,0x8d,0x81,0xc0,0x02,0,0,0xc3})||
+       !SurfaceGet(c+0x3a8,externalVt)||externalVt!=base+0xb6c18||
+       !SurfaceGet(externalVt,submit)||submit!=base+0x1a570||
+       !SurfaceMatch(base,0x1a588,{0x48,0x8d,0x8b,0x18,0xff,0xff,0xff,0x48,0x8b,0xd7,0xe8,0x29,0xf4,0xfe,0xff})||
+       !SurfaceMatch(base,0x16c06,{0x48,0x8b,0x10,0x48,0x8b,0xc8,0x48,0x83,0xc4,0x28,0x48,0xff,0xa2,0x18,0x07,0,0})||
+       !SurfaceMatch(base,0x99da,{0x8b,0x41,0x34,0x4c,0x8b,0xf2,0x48,0x8b,0x59,0x10,0x48,0x8b,0xf9}))return false;
+    return MaterialSystem_ExecuteOnRenderThreadForQueue(new SurfaceCaptureMarker(capture,begin),
+        reinterpret_cast<const void*>(c+0x2c0),reinterpret_cast<const void*>(base+0x16bf0),
+        reinterpret_cast<void*>(c+0x3a8),reinterpret_cast<const void*>(submit));
+}
 static std::shared_ptr<QueuedDecalCapture> SurfaceBeginQueuedCapture(void *context,const NativeWorld &world,int group){
     int tick=0;
-    if(!SurfaceQueuedContext(context)||!MaterialSystem_CanExecuteOnRenderThread()||!GetCurrentDemoTick(tick)||tick<0)return {};
+    if(!SurfaceQueuedContext(context)||!MaterialSystem_CanExecuteOnRenderThread()||!GetCurrentDemoTick(tick)||tick<0){++g_SurfaceCaptureDropped;return {};}
     // Verify the native producer-to-worker dispatch and both geometry call
     // sites (the latter are also checked at geometry hook installation).
     const auto base=g_SurfaceDecalBase;
     if(!SurfaceMatch(base,0x116caf,{0x48,0x8d,0x05,0x5a,0x01,0,0,0x48,0x89,0x42,0x20})||
        !SurfaceMatch(base,0x116cfa,{0x49,0x8b,0x06,0x49,0x8b,0xce,0xff,0x10})||
        !SurfaceMatch(base,0x116e8b,{0xe8,0xe0,0x65,0,0})||
-       !SurfaceMatch(base,0x116ecb,{0xe8,0x10,0x59,0,0}))return {};
+       !SurfaceMatch(base,0x116ecb,{0xe8,0x10,0x59,0,0})){++g_SurfaceCaptureDropped;return {};}
     if(g_SurfaceQueuedCaptures.size()>=12){
         g_SurfaceQueuedCaptures.front()->Cancel();g_SurfaceQueuedCaptures.erase(g_SurfaceQueuedCaptures.begin());++g_SurfaceCaptureDropped;
     }
     auto capture=std::make_shared<QueuedDecalCapture>();
     capture->World=world;capture->Generation=g_SurfaceGeneration;capture->Tick=tick;capture->Group=group;
-    const auto queue=reinterpret_cast<const void*>(reinterpret_cast<SurfaceAddress>(context)+0x3a8);
-    if(!MaterialSystem_ExecuteOnRenderThreadForQueue(new SurfaceCaptureMarker(capture,true),queue)){
+    if(!SurfaceSubmitCaptureMarker(context,capture,true)){
         ++g_SurfaceCaptureDropped;return {};
     }
     g_SurfaceQueuedCaptures.push_back(capture);++g_SurfaceCaptureIssued;
@@ -513,8 +530,7 @@ static std::shared_ptr<QueuedDecalCapture> SurfaceBeginQueuedCapture(void *conte
 }
 static void SurfaceEndQueuedCapture(void *context,const std::shared_ptr<QueuedDecalCapture> &capture){
     if(!capture)return;
-    const auto queue=reinterpret_cast<const void*>(reinterpret_cast<SurfaceAddress>(context)+0x3a8);
-    if(!SurfaceQueuedContext(context)||!MaterialSystem_ExecuteOnRenderThreadForQueue(new SurfaceCaptureMarker(capture,false),queue))capture->Cancel();
+    if(!SurfaceSubmitCaptureMarker(context,capture,false))capture->Cancel();
 }
 static bool SurfaceQueuedGatherHooks(SurfaceAddress base){
     if(g_SurfaceGatherInstalled)return base==g_SurfaceDecalBase&&GetCurrentThreadId()==g_SurfaceDecalThread;
@@ -1192,7 +1208,7 @@ advancedfx::SceneSurfaces::Frame Mirv_Tf2_CaptureSurfaces(int tick){
 }
 void Mirv_Tf2_SetSurfaceObservation(bool armed,bool atlas){
 #ifdef _WIN64
-    if(!armed&&g_SurfaceCaptureArmed){g_SurfaceObserved.clear();SurfaceResetGeometry();}
+    if(!armed&&g_SurfaceCaptureArmed){g_SurfaceObserved.clear();SurfaceResetGeometry(false);}
     g_SurfaceCaptureArmed=armed;
     const bool wantAtlas=armed&&atlas;
     g_SurfaceAtlasRequested=wantAtlas;
