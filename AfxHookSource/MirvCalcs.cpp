@@ -10961,6 +10961,7 @@ struct SceneStudioState
 };
 static thread_local SceneStudioState g_SceneStudioState;
 static bool g_SceneStudioStateInstalled = false;
+static void *g_SceneStudioInstalledObject=nullptr; // verified at startup; never historical data
 // Startup publishes immutable diagnostic strings. Reading this does not
 // call the native studio or touch render state.
 static std::atomic<const char *> g_SceneStudioInstallStatus{"Not attempted"};
@@ -12539,8 +12540,23 @@ static bool SceneRefreshNativeStudioState(void *studio,const char *&diagnostic){
        nt.FileHeader.TimeDateStamp!=0x6ac412f0||nt.OptionalHeader.SizeOfImage!=0x43d000){
         diagnostic="studio module identity failed";return false;
     }
-    if(!SceneLightingRead(address,vt)||vt!=base+0x81120){
-        diagnostic="studio producer vtable mismatch";return false;
+    if(!SceneLightingRead(address,vt)||!vt){
+        diagnostic="studio producer vtable unreadable";return false;
+    }
+    if(vt!=base+0x81120){
+        // HLAE or another hook may relocate the table after our startup
+        // verification. Only the same verified native producer object and
+        // exact installed setters can authorize the original field layout.
+        if(studio!=g_SceneStudioInstalledObject||!SceneStudioVerifiedSetterSlots(studio,diagnostic)){
+            diagnostic="studio producer object/table identity mismatch";return false;
+        }
+        const std::pair<unsigned,std::uintptr_t> unchanged[]={{22,0x58420},{23,0x1d080},{33,0x56f70}};
+        for(const auto &slot:unchanged){
+            std::uintptr_t target=0;
+            if(!SceneLightingRead(vt+slot.first*sizeof(void*),target)||target!=base+slot.second){
+                diagnostic="studio copied table producer methods mismatch";return false;
+            }
+        }
     }
     // The two modulation setters are pure stores. Authorize their state
     // independently from ambient/local-light instruction anchors and reads.
@@ -12751,6 +12767,7 @@ void Mirv_Tf2_InstallSceneStudioState(void *studio)
     using Result=AfxPtrBatchResult;
     const auto result=AfxDetourPtrBatch(table,29,hooks,sizeof(hooks)/sizeof(hooks[0]));
     g_SceneStudioStateInstalled=result==Result::Installed;
+    if(g_SceneStudioStateInstalled)g_SceneStudioInstalledObject=studio;
     switch(result){
         case Result::Installed:g_SceneStudioInstallStatus="Installed all five studio setters";break;
         case Result::InvalidTable:g_SceneStudioInstallStatus="Studio table memory validation failed";break;

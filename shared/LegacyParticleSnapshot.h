@@ -73,6 +73,43 @@ inline bool QueuedMaterialPageAllowed(Material material,Address page,Address spa
     if(material==Material::Spark||material==Material::CombineMuzzle)return true;
     return material==Material::Named&&(page==sparkPage||page==muzzlePage);
 }
+// A build-local renderer contract ID, never a native object address.
+// All accepted classes use CSimpleEmitter::RenderParticles, the same size
+// callback and particle layout. Only alpha/color callbacks with no derived
+// emitter-state reads are included. State-dependent variants stay native.
+struct SimpleEmitterContract {Address Table,Alpha,Color;};
+inline constexpr SimpleEmitterContract SimpleEmitterContracts[]={
+    {0xb61040,0x2dc9d0,0x2dca80},
+    {0xb3ff08,0x2dc9d0,0x2dca80},
+    {0xb40340,0x271910,0x2dca80},
+    {0xb41058,0x276e60,0x2dca80},
+    {0xb610d8,0x2dc9d0,0x2dca10},
+    {0xb61170,0x276e60,0x2dca80},
+    {0xb61208,0x2dc9d0,0x2dca80},
+    {0xbdeba0,0x276e60,0x2dca80},
+    {0xbdfc88,0x2dc9d0,0x2dca10},
+    {0xbe0510,0x2dc9d0,0x2dca80},
+    {0xbe0f20,0x271910,0x2dca80},
+    {0xbe49c8,0x276e60,0x461300},
+    {0xbe61b8,0x276e60,0x2dca80},
+    {0xbe6250,0x276e60,0x2dca10},
+    {0xbe6f60,0x276e60,0x2dca80},
+    {0xbedae0,0x2dc9d0,0x2dca80}
+};
+inline constexpr unsigned SimpleEmitterContractCount=sizeof(SimpleEmitterContracts)/sizeof(SimpleEmitterContracts[0]);
+template<class Get>
+bool ResolveSimpleEmitterContract(Address base,Address table,Get get,unsigned &kind){
+    for(unsigned i=0;i<SimpleEmitterContractCount;++i){
+        const auto &c=SimpleEmitterContracts[i];if(table!=base+c.Table)continue;
+        Address render=0,alpha=0,size=0,color=0;
+        if(!get(table+0x30,render)||render!=base+0x2dc6c0||
+           !get(table+0x68,alpha)||alpha!=base+c.Alpha||
+           !get(table+0x70,size)||size!=base+0x2dcb10||
+           !get(table+0x88,color)||color!=base+c.Color)return false;
+        kind=i;return true;
+    }
+    return false;
+}
 struct Particle {
     std::array<float,3> Position{},Velocity{};
     float Roll=0,DieTime=0,Lifetime=0,RollDelta=0,NearClip=16,FarClip=64;
@@ -80,6 +117,7 @@ struct Particle {
     unsigned char StartAlpha=0,EndAlpha=0,StartSize=0,EndSize=0,Flags=0;
     Material Texture=Material::Unknown;
     std::uint16_t MaterialIndex=0xffff;
+    unsigned char EmitterKind=0;
     std::array<float,4> UV{};
 };
 struct Frame {
@@ -103,9 +141,9 @@ struct Frame {
 // Capture only the exact named CSimpleEmitter dissolve type, with the binding
 // layout checked by the caller. No addresses are returned or kept in history.
 template<class Reader>
-bool CaptureBinding(Address binding,unsigned expected,Address spark,Address glow,Reader read,Frame &frame,const std::map<Address,std::string> *names=nullptr) {
+bool CaptureBinding(Address binding,unsigned expected,Address spark,Address glow,Reader read,Frame &frame,const std::map<Address,std::string> *names=nullptr,unsigned emitterKind=0) {
     auto get=[&](Address a,auto &v){return a>=0x10000&&read(a,&v,sizeof(v));};
-    if(expected>2048||frame.Particles.size()+expected>2048)return false;
+    if(emitterKind>=SimpleEmitterContractCount||expected>2048||frame.Particles.size()+expected>2048)return false;
     float nearClip=16,farClip=64;
     if(!get(binding+0x140,nearClip)||!get(binding+0x144,farClip)||!std::isfinite(nearClip)||!std::isfinite(farClip)||nearClip<0||farClip<=nearClip)return false;
     std::vector<Particle> local;local.reserve(expected);
@@ -133,7 +171,7 @@ bool CaptureBinding(Address binding,unsigned expected,Address spark,Address glow
                 copy(raw,0,back);copy(raw,8,forward);copy(raw,0x10,subtexture);
                 if(back!=prior||!get(subtexture,tex))return false;
                 copy(tex,0x10,subGroup);if(subGroup!=materialGroup)return false;
-                Particle p;p.NearClip=nearClip;p.FarClip=farClip;
+                Particle p;p.NearClip=nearClip;p.FarClip=farClip;p.EmitterKind=static_cast<unsigned char>(emitterKind);
                 copy(raw,0x18,p.Position);copy(raw,0x28,p.Velocity);
                 copy(raw,0x34,p.Roll);copy(raw,0x38,p.DieTime);copy(raw,0x3c,p.Lifetime);
                 copy(raw,0x40,p.Color);copy(raw,0x43,p.StartAlpha);copy(raw,0x44,p.EndAlpha);

@@ -485,6 +485,8 @@ int main(){
     {auto nativeInputs=bill;auto &nc=nativeInputs.Collections[0];nc.HasTime=true;nc.Time=1.f;
      check(QueuedNativeSpriteInputs(nativeInputs,nc,false,false),"native no-sheet CPU attributes");
      check(!QueuedNativeTrailInputs(nativeInputs,nc,false),"trail requires previous position and length, not just sprite inputs");
+     check(QueuedNativeRopeInputs(nativeInputs,nc),"CPU rope recorded position/radius/tint/alpha");
+     auto fewer=nc;fewer.Active=1;check(!QueuedNativeRopeInputs(nativeInputs,fewer),"rope rejects fewer than two points");
      check(!QueuedNativeSpriteInputs(nativeInputs,nc,true,false)&&!QueuedNativeSpriteInputs(nativeInputs,nc,false,true),"native shader/sheet needs additional recorded attributes");
      nc.Time=std::numeric_limits<float>::quiet_NaN();check(!QueuedNativeSpriteInputs(nativeInputs,nc,false,false),"native invalid clock rejected");}
     // Exact queued staging descriptor and world-space packed vertex payload.

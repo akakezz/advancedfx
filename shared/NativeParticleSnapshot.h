@@ -177,9 +177,9 @@ Frame Capture(Address module,int tick,Reader read,bool appearance=false,
             } else appearanceBad();
         } else appearanceBad();
         if(get(c+Clock,item.Time)&&std::isfinite(item.Time)) item.HasTime=true;
+        else appearanceBad();
         if(get(c+0x3c,item.Step)&&std::isfinite(item.Step)&&item.Step>=0&&item.Step<=10000.f)item.HasStep=true;
         else item.Step=0;
-        else appearanceBad();
         if(!item.Active) return; // empty nodes still preserve hierarchy/name/clock
         // The exact client Render at 0x8e4840 dispatches definition +0x268
         // array / +0x278 count through each operator's virtual +0x48.
@@ -1118,6 +1118,18 @@ inline bool QueuedNativeTrailInputs(const Frame &frame,const Collection &c,bool 
     };
     for(auto a:required)if(!valid(a))return false;
     return !sheet||valid(Sequence);
+}
+// Exact CPU rope helper reads these four historical attributes. It
+// requires at least two points; sheet/shader paths are separate.
+inline bool QueuedNativeRopeInputs(const Frame &frame,const Collection &c){
+    if(c.Active<2||c.Active>Layout::MaxDetachedActive||!c.HasTime||!std::isfinite(c.Time))return false;
+    for(unsigned a:{unsigned(Position),unsigned(Radius),unsigned(Tint),unsigned(Alpha)})
+        for(unsigned i=0;i<c.Active;++i)for(unsigned k=0;k<Components(a);++k){
+            float v=0;if(!Float(frame,c,a,i,k,v)||std::abs(v)>1e8f)return false;
+            if(a!=Position&&v<0)return false;
+            if((a==Tint||a==Alpha)&&v>1)return false;
+        }
+    return true;
 }
 struct ReplayResult {
     bool MainView=false;

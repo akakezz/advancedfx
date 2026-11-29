@@ -13,6 +13,19 @@ int main(){
     assert(!QueuedMaterialPageAllowed(Material::Named,0x30000,0x10000,0x20000));
     assert(!QueuedMaterialPageAllowed(Material::Named,0,0,0));
     assert(!QueuedMaterialPageAllowed(Material::Unknown,0x10000,0x10000,0x20000));
+    {
+        constexpr Address base=0x180000000ULL;
+        const auto &contract=SimpleEmitterContracts[3];
+        std::map<Address,Address> slots{{base+contract.Table+0x30,base+0x2dc6c0},
+            {base+contract.Table+0x68,base+contract.Alpha},{base+contract.Table+0x70,base+0x2dcb10},
+            {base+contract.Table+0x88,base+contract.Color}};
+        auto get=[&](Address a,Address &v){auto it=slots.find(a);if(it==slots.end())return false;v=it->second;return true;};
+        unsigned kind=99;
+        assert(ResolveSimpleEmitterContract(base,base+contract.Table,get,kind)&&kind==3);
+        assert(!ResolveSimpleEmitterContract(base,base+0xb40150,get,kind)); // derived state required
+        slots[base+contract.Table+0x68]=base+0x2dc9d0;
+        assert(!ResolveSimpleEmitterContract(base,base+contract.Table,get,kind));
+    }
     std::map<Address,unsigned char> memory;
     auto put=[&](Address a,const auto &v){const auto *p=reinterpret_cast<const unsigned char*>(&v);for(std::size_t i=0;i<sizeof(v);++i)memory[a+i]=p[i];};
     auto read=[&](Address a,void *out,std::size_t n){auto *p=static_cast<unsigned char*>(out);for(std::size_t i=0;i<n;++i){auto it=memory.find(a+i);if(it==memory.end())return false;p[i]=it->second;}return true;};
