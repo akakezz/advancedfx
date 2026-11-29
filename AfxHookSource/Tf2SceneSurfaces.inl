@@ -246,7 +246,9 @@ struct DecalObservation {
 static std::map<std::uint16_t,DecalObservation> g_SurfaceDecalObservations;
 static std::size_t g_SurfaceObservedVertices=0;
 static std::map<std::uint16_t,DecalObservation> g_SurfaceCreationObservations;
-static std::size_t g_SurfaceCreationVertices=0,g_SurfaceCreationCopied=0,g_SurfaceCreationMatched=0;
+static std::size_t g_SurfaceCreationVertices=0,g_SurfaceCreationCopied=0,g_SurfaceCreationMatched=0,g_SurfaceCreationPreRoll=0;
+static NativeWorld g_SurfaceCreationWorld;
+static int g_SurfaceCreationTick=-1;
 static thread_local DecalObservation g_SurfaceCreationCandidate;
 static bool g_SurfaceCreationHooksInstalled=false;
 static std::shared_ptr<const std::vector<Decal>> g_SurfaceLastDecals;
@@ -332,9 +334,29 @@ static unsigned g_SurfaceDrawnGroups=0;
 static std::set<std::uint16_t> g_SurfaceSubmittedDecalSlots;
 static std::size_t g_SurfaceDecalsSubmitted=0,g_SurfaceDecalsRejected=0,g_SurfaceOpacitySubmitted=0,g_SurfaceOpacityNotObserved=0;
 static std::size_t g_SurfaceReceiverCulled=0,g_SurfaceReceiverUnknown=0;
+static void SurfaceClearCreationObservations(){
+    g_SurfaceCreationObservations.clear();g_SurfaceCreationVertices=0;g_SurfaceCreationCandidate={};
+    g_SurfaceCreationPreRoll=0;
+}
+static bool SurfaceTrackCreationWorld(SurfaceAddress base,int tick,const NativeWorld &world){
+    if(!base||tick<0||!world.World){
+        if(g_SurfaceCreationTick>=0)SurfaceClearCreationObservations();
+        g_SurfaceCreationWorld={};g_SurfaceCreationTick=-1;return false;
+    }
+    if(g_SurfaceCreationTick<0||tick<g_SurfaceCreationTick||!SurfaceSameWorld(world,g_SurfaceCreationWorld))
+        SurfaceClearCreationObservations();
+    g_SurfaceCreationWorld=world;g_SurfaceCreationTick=tick;return true;
+}
+static void SurfaceEraseCreationObservation(std::uint16_t slot){
+    auto it=g_SurfaceCreationObservations.find(slot);
+    if(it!=g_SurfaceCreationObservations.end()){
+        if(it->second.Geometry)g_SurfaceCreationVertices-=it->second.Geometry->size();
+        g_SurfaceCreationObservations.erase(it);
+    }
+}
 static void SurfaceClearGeometryObservations(){
     g_SurfaceDecalObservations.clear();g_SurfaceObservedVertices=0;
-    g_SurfaceCreationObservations.clear();g_SurfaceCreationVertices=0;g_SurfaceCreationCandidate={};
+    g_SurfaceCreationCandidate={};
 }
 static void SurfaceResetGeometry(bool resetCounters=true){
     SurfaceClearGeometryObservations();SurfaceResetQueuedCaptures(resetCounters);g_SurfaceLastDecals.reset();SurfaceClearAtlasObservation();
@@ -384,11 +406,19 @@ static void *SurfaceCreationClipHook(void *out,void *decal,void *surface,void *m
         reinterpret_cast<SurfaceAddress>(_ReturnAddress())==g_SurfaceDecalBase+0x117d46;
     if(creation)g_SurfaceCreationCandidate={};
     auto *result=g_SurfaceCreationClip(out,decal,surface,material);
-    if(!creation||!g_SurfaceCaptureArmed||g_SurfaceReplayActive||out||!result)return result;
+    if(!creation||g_SurfaceReplayActive||out)return result;
     const auto a=reinterpret_cast<SurfaceAddress>(decal),s=reinterpret_cast<SurfaceAddress>(surface);
-    NativeWorld world;std::uint32_t sf=0;
-    if(!SurfaceWorld(g_SurfaceDecalBase,world)||!SurfaceSameWorld(world,g_SurfaceWorld)||
-       s<world.Surfaces||(s-world.Surfaces)%64||(s-world.Surfaces)/64>=static_cast<unsigned>(world.Count)||
+    NativeWorld world;std::uint32_t sf=0;int tick=-1;
+    const auto base=SurfaceEngine();
+    if(base!=g_SurfaceDecalBase||!base||!SurfaceWorld(base,world)||!GetCurrentDemoTick(tick)||!SurfaceTrackCreationWorld(base,tick,world)){
+        SurfaceTrackCreationWorld(0,-1,{});return result;
+    }
+    // A new placement invalidates the prior observation for its pool slot,
+    // even if clipping, material validation or later linking fails.
+    std::uint16_t slot=0;
+    if(!SurfaceGet(a+0x66,slot)||slot>=8192)return result;
+    SurfaceEraseCreationObservation(slot);
+    if(!result||s<world.Surfaces||(s-world.Surfaces)%64||(s-world.Surfaces)/64>=static_cast<unsigned>(world.Count)||
        !SurfaceGet(s,sf)||(sf&0x800)||g_SurfaceCreationVertices>=65536)return result;
     DecalObservation candidate;candidate.Object=a;candidate.Surface=s;candidate.Material=reinterpret_cast<SurfaceAddress>(material);
     candidate.Group=DecalAnyWorldGroup;
@@ -412,11 +442,11 @@ static void SurfaceCreationLinkHook(void *decal,void *surface,void *placement){
     DecalObservation candidate;
     if(creation){candidate=std::move(g_SurfaceCreationCandidate);g_SurfaceCreationCandidate={};}
     g_SurfaceCreationLink(decal,surface,placement);
-    if(!creation||!g_SurfaceCaptureArmed||g_SurfaceReplayActive||!candidate.Geometry||
+    if(!creation||g_SurfaceReplayActive||!candidate.Geometry||
        candidate.Object!=reinterpret_cast<SurfaceAddress>(decal)||candidate.Surface!=reinterpret_cast<SurfaceAddress>(surface))return;
     const auto base=g_SurfaceDecalBase;
     NativeWorld world;std::array<unsigned char,0x6c> raw{};
-    if(!SurfaceWorld(base,world)||!SurfaceSameWorld(world,g_SurfaceWorld)||!SurfaceGet(candidate.Object,raw))return;
+    if(!SurfaceWorld(base,world)||!SurfaceSameWorld(world,g_SurfaceCreationWorld)||!SurfaceGet(candidate.Object,raw))return;
     std::uint16_t slot=0,count=0,flags=0;SurfaceAddress receiver=0,material=0,attachment=0,table=0,actual=0;int slots=0;
     std::memcpy(&slot,raw.data()+0x66,2);std::memcpy(&count,raw.data()+0x62,2);std::memcpy(&flags,raw.data()+0x68,2);
     std::memcpy(&receiver,raw.data()+0x10,8);std::memcpy(&material,raw.data()+0x18,8);std::memcpy(&attachment,raw.data()+0x58,8);
@@ -439,7 +469,9 @@ static void SurfaceCreationLinkHook(void *decal,void *surface,void *placement){
     reinterpret_cast<MapUv>(base+0x11a6e0)(vertices->data(),scratch,surface,count);
     if(!ValidDecalGeometry(*vertices)||g_SurfaceCreationVertices+count>65536)return;
     candidate.Raw=raw;candidate.Geometry=std::move(vertices);
+    SurfaceEraseCreationObservation(slot);
     g_SurfaceCreationVertices+=count;++g_SurfaceCreationCopied;
+    if(!g_SurfaceCaptureArmed)++g_SurfaceCreationPreRoll;
     g_SurfaceCreationObservations.insert_or_assign(slot,std::move(candidate));
 }
 static bool SurfaceInstallCreationHooks(SurfaceAddress base){
@@ -1457,12 +1489,21 @@ advancedfx::SceneSurfaces::Frame Mirv_Tf2_CaptureSurfaces(int tick){
     if(!base||(!immediate&&!MaterialSystem_CanExecuteOnRenderThread())||!SurfaceWorld(base,world)){SurfaceClearGeometryObservations();return sample;}
     if(!SurfaceSameWorld(world,g_SurfaceWorld)){g_SurfaceWorld=world;++g_SurfaceGeneration;SurfaceResetGeometry();}
     SurfaceTrackShadowWorld(base,tick,world);
+    SurfaceTrackCreationWorld(base,tick,world);
     if(SurfaceWorldDecalHooks(base))SurfaceInstallCreationHooks(base); // observe native placement as well as ordinary draws
     sample.World=g_SurfaceGeneration;
     if(g_SurfaceAtlasRequested)sample.AtlasStatus=g_SurfaceAtlasArmed?AtlasRead::Missing:AtlasRead::Guard;
     std::vector<LiveDecal> decals;std::set<std::uint16_t> excludedSlots;
     sample.DecalsReady=ReadWorldDecals(base,world,decals,sample.DecalsUnsupported,sample.DecalStatus,sample.UnsupportedDecals,&excludedSlots,!immediate);
     if(sample.DecalsReady){
+        // Keep only verified still-live creation polygons. An unsupported
+        // slot is not a reason to reuse an unverified prior observation.
+        for(auto it=g_SurfaceCreationObservations.begin();it!=g_SurfaceCreationObservations.end();){
+            const auto live=std::lower_bound(decals.begin(),decals.end(),it->first,[](const LiveDecal &v,std::uint16_t slot){return v.Value.Slot<slot;});
+            if(live!=decals.end()&&live->Value.Slot==it->first&&live->GeometryEligible&&SurfaceObservationMatches(it->second,*live)){++it;continue;}
+            if(it->second.Geometry)g_SurfaceCreationVertices-=it->second.Geometry->size();
+            it=g_SurfaceCreationObservations.erase(it);
+        }
         const auto completed=SurfaceTakeCompletedCaptures(tick);
         if(!excludedSlots.empty())sample.UncertainDecalSlots=std::make_shared<const std::vector<std::uint16_t>>(excludedSlots.begin(),excludedSlots.end());
         auto values=std::make_shared<std::vector<Decal>>();values->reserve(decals.size());
@@ -1563,9 +1604,15 @@ void Mirv_Tf2_SetSurfaceObservation(bool armed,bool atlas){
     // Do not append historical samples until the user arms capture.
     if(!g_SurfaceReplayActive){
         NativeWorld world;int tick=-1;const auto base=SurfaceEngine();
-        if(base&&SurfaceWorld(base,world)&&GetCurrentDemoTick(tick)&&SurfaceShadowHooks(base))
-            SurfaceTrackShadowWorld(base,tick,world);
-        else SurfaceTrackShadowWorld(0,-1,{});
+        if(base&&SurfaceWorld(base,world)&&GetCurrentDemoTick(tick)){
+            SurfaceTrackCreationWorld(base,tick,world);
+            if(SurfaceWorldDecalHooks(base))SurfaceInstallCreationHooks(base);
+            if(SurfaceShadowHooks(base))SurfaceTrackShadowWorld(base,tick,world);
+            else SurfaceTrackShadowWorld(0,-1,{});
+        }else{
+            SurfaceTrackCreationWorld(0,-1,{});
+            SurfaceTrackShadowWorld(0,-1,{});
+        }
     }
     const bool wantAtlas=armed&&atlas;
     g_SurfaceAtlasRequested=wantAtlas;
@@ -1578,8 +1625,11 @@ void Mirv_Tf2_ResetSurfaces(){
     if(!g_SurfaceReplayActive){
         // Reset history/generation, not still-valid live projection witnesses.
         NativeWorld world;int tick=-1;const auto base=SurfaceEngine();
-        if(!base||!SurfaceWorld(base,world)||!GetCurrentDemoTick(tick)||!SurfaceSameWorld(world,g_SurfaceShadowWorld)||
-           tick!=g_SurfaceShadowTick)SurfaceTrackShadowWorld(0,-1,{});
+        const bool valid=base&&SurfaceWorld(base,world)&&GetCurrentDemoTick(tick);
+        if(!valid||!SurfaceSameWorld(world,g_SurfaceShadowWorld)||tick!=g_SurfaceShadowTick)
+            SurfaceTrackShadowWorld(0,-1,{});
+        if(!valid||!SurfaceSameWorld(world,g_SurfaceCreationWorld)||tick!=g_SurfaceCreationTick)
+            SurfaceTrackCreationWorld(0,-1,{});
         SurfaceResetGeometry();g_SurfaceWorld={};++g_SurfaceGeneration;g_SurfaceShadowMismatch=0;
     }
 #endif
@@ -1600,7 +1650,7 @@ unsigned Mirv_Tf2_BeginSurfaceReplay(const advancedfx::SceneSurfaces::Frame &sam
     g_SurfaceGatherCalls=g_SurfaceGatherEntries=g_SurfaceGatherCandidates=g_SurfaceGatherIdentityFailures=0;
     if(!immediate)report<<"Queued experiment: surviving nonfading visibility/opacity and limited removed geometry (existing proxy-free materials only); surviving fading opacity and historical shadows remain immediate-only. "
         <<"Queued decal geometry brackets issued "<<g_SurfaceCaptureIssued<<", completed "<<g_SurfaceCaptureCompleted<<", matching polygons "<<g_SurfaceCaptureMatched<<", dropped/guarded "<<g_SurfaceCaptureDropped<<", pending "<<g_SurfaceQueuedCaptures.size()<<"; producer polygons "<<g_SurfaceCaptureProducerPolygons<<", worker polygons "<<g_SurfaceCaptureWorkerPolygons<<", coalesced "<<g_SurfaceCaptureCoalesced<<". ";
-    report<<"Creation-time ordinary decal capture "<<(g_SurfaceCreationHooksInstalled?"installed":"unavailable")<<", copied "<<g_SurfaceCreationCopied<<", matched "<<g_SurfaceCreationMatched<<". ";
+    report<<"Creation-time ordinary decal capture "<<(g_SurfaceCreationHooksInstalled?"installed":"unavailable")<<", copied "<<g_SurfaceCreationCopied<<", matched "<<g_SurfaceCreationMatched<<", pre-record placements "<<g_SurfaceCreationPreRoll<<", retained live polygons "<<g_SurfaceCreationObservations.size()<<". ";
     report<<"Shadow projection witnesses "<<g_SurfaceObserved.size()<<", pre-record projection events "<<g_SurfaceShadowPreRoll<<", rejected stale projection witnesses "<<g_SurfaceShadowMismatch<<". ";
     if(!immediate&&(requested&1))report<<"Queued shadows captured "<<(sample.ShadowsReady&&sample.Shadows?sample.Shadows->size():0)<<", unobserved "<<sample.ShadowsUnobserved<<"; projection history only, no queued shadow handle replay. ";
     g_SurfacePendingDecals.clear();g_SurfaceDrawnGroups=0;g_SurfaceSubmittedDecalSlots.clear();
