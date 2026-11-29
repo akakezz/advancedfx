@@ -267,6 +267,10 @@ static unsigned long long g_ScenePoseCaptured = 0, g_ScenePoseFailures = 0;
 // not extra strings in every retained scene frame.
 static int g_ScenePoseFailureTick=-1;
 static std::vector<std::string> g_ScenePoseFailureExamples;
+// Optional, bounded diagnostic; no extra scene-history payload or rendering.
+static bool g_SceneNetworkAudit=false;
+static int g_SceneNetworkAuditTick=-1;
+static std::string g_SceneNetworkAuditReport;
 static bool SceneResolvePlayer(int index, int &user, ScenePlayerSelection &selection)
 {
 	char name[128];
@@ -736,6 +740,7 @@ static void SceneClearHistory()
     g_SceneReplayFrame=-1;g_SceneReplayFrameCallbacks=g_SceneReplayMaxCallbacks=0;g_SceneReplayLastFailure.clear();
 	g_ScenePoseCaptured = g_ScenePoseFailures = 0;
     g_ScenePoseFailureTick=-1;g_ScenePoseFailureExamples.clear();
+    g_SceneNetworkAuditTick=-1;g_SceneNetworkAuditReport.clear();
 	SceneResetProfile();
 	g_SceneLastTick = -1;g_SceneCaptureResetPending=false;
 	g_ScenePerf={};
@@ -1172,8 +1177,13 @@ void SceneCacheFrame(bool capture)
 			g_SceneAuditDraws.clear(); g_SceneAuditFrame = -1;
             Mirv_Tf2_BeginSceneLightingAudit(false);
 		}
+        const bool auditNetwork=g_SceneNetworkAudit&&broad&&(g_SceneNetworkAuditTick<0||tick<g_SceneNetworkAuditTick||tick-g_SceneNetworkAuditTick>=16);
+        const auto networkReport=auditNetwork?Mirv_Tf2_SceneNetworkAudit(frame):std::string{};
 		const bool modelAccepted=SceneCommitCaptureFrame(std::move(frame),tick);
-        if(modelAccepted){g_ScenePoseFailureTick=tick;g_ScenePoseFailureExamples=std::move(poseFailures);}
+        if(modelAccepted){
+            g_ScenePoseFailureTick=tick;g_ScenePoseFailureExamples=std::move(poseFailures);
+            if(auditNetwork){g_SceneNetworkAuditTick=tick;g_SceneNetworkAuditReport=networkReport;}
+        }
         if(!modelAccepted)g_ScenePoseStatus=g_SceneCaptureResetPending?
             "New take rejected; previous model/effect histories preserved. Waiting for a valid new take.":
             "Scene frame rejected (invalid data or payload budget too small).";
@@ -2660,6 +2670,8 @@ static std::string SceneValidationReport(){
         out<<"Published model sample: tick "<<view->DemoTime/SceneTickInterval()<<"; studio "<<studio<<", brush wire "<<brush<<", missing pose "<<missing<<", lit "<<lit<<", local lights "<<local<<", known modulation "<<modulated<<"\n";
         out<<"Studio decal inventory (capture only): known models "<<decalKnown<<"/"<<studio<<", affected "<<decalModels<<", batches "<<decalBatches<<", vertices "<<decalVertices<<", indices "<<decalIndices<<", geometry models "<<decalGeometry<<", geometry bytes "<<decalGeometryBytes<<", directly skinnable batches "<<decalSkinBatches<<"\n";
     }else out<<"Published model sample: unavailable\n";
+    out<<"Network audit "<<g_SceneNetworkAudit<<"; last audited capture tick "<<g_SceneNetworkAuditTick<<" (not preview tick)\n";
+    if(!g_SceneNetworkAuditReport.empty())out<<g_SceneNetworkAuditReport<<"\n";
     out<<"Last accepted model capture tick "<<g_ScenePoseFailureTick<<"; up to 64 capture failure examples (not necessarily the requested preview tick): "<<g_ScenePoseFailureExamples.size()<<"\n";
     for(const auto &failure:g_ScenePoseFailureExamples)out<<"  "<<failure<<"\n";
     out<<"Studio decal replay (rigid/direct-skinned immediate only): submitted "<<g_ScenePerf.StudioStages.DecalBatchesSubmitted<<"/"<<g_ScenePerf.StudioStages.DecalBatchesRequested<<" material batches\n";
@@ -2742,6 +2754,16 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 	auto integer = [&](int &value) { return args->ArgC() == 3 && parseInteger(2, value); };
 	int value = 0;
 	bool ok = false;
+    if(!_stricmp(op,"network")){
+        if(args->ArgC()==3&&(!_stricmp(args->ArgV(2),"0")||!_stricmp(args->ArgV(2),"1"))){
+            if(g_SceneBench.Active){advancedfx::Message("Stop the benchmark before changing the network audit.\n");return;}
+            g_SceneNetworkAudit=!_stricmp(args->ArgV(2),"1");
+            if(g_SceneNetworkAudit){g_SceneNetworkAuditTick=-1;g_SceneNetworkAuditReport.clear();}
+        }
+        advancedfx::Message("mirv_cache network <0|1|status>: decoded-state audit %d; latest audited broad capture tick %d (sampled every 16 ticks).\n",int(g_SceneNetworkAudit),g_SceneNetworkAuditTick);
+        if(!g_SceneNetworkAuditReport.empty())advancedfx::Message("%s\n",g_SceneNetworkAuditReport.c_str());
+        return;
+    }
     if(!_stricmp(op,"validate")){
         if(args->ArgC()==3&&!_stricmp(args->ArgV(2),"setup")){
             if(const auto *reason=SceneValidationSetup())advancedfx::Warning("Validation setup rejected: %s\n",reason);
