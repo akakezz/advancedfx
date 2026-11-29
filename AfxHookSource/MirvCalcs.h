@@ -470,6 +470,9 @@ bool Mirv_Tf2_SceneDebris(const void *object, const void *clientClass);
 bool Mirv_Tf2_ScenePlayerVisible(const void *object, const void *clientClass);
 bool Mirv_Tf2_SceneEntityVisible(const void *object, const void *clientClass);
 void Mirv_Tf2_SceneSkinTeam(const void *object, const void *clientClass, int &skin, int &team);
+unsigned Mirv_Tf2_SceneNetworkFields(const void *object,const void *clientClass,int &model,float origin[3],float angles[3],std::uint32_t &parent);
+// Value-only diagnostic against the just-captured frame, before history commit.
+std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame &frame);
 bool Mirv_Tf2_SceneMoveParent(const void *object, const void *clientClass, std::uint32_t &parent);
 // Opt-in scene-pose capture, including observed client-only debris. Does not change AGR recording mode.
 // The cache owns immutable value data only; engine pointers are resolved for each draw.
