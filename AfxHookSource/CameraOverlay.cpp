@@ -411,6 +411,7 @@ static bool SceneCommitCaptureFrame(advancedfx::SceneCache::Frame frame,int tick
     }
     if(reset){
         SceneClearEffects();SceneClearNativeParticles();
+        g_SceneNetworkAuditTick=-1;g_SceneNetworkAuditReport.clear();
         ++g_SceneDrawEpoch;g_SceneSampleReady=false;SceneResetProfile();
     }
     g_SceneCaptureResetPending=false;
@@ -1177,7 +1178,8 @@ void SceneCacheFrame(bool capture)
 			g_SceneAuditDraws.clear(); g_SceneAuditFrame = -1;
             Mirv_Tf2_BeginSceneLightingAudit(false);
 		}
-        const bool auditNetwork=g_SceneNetworkAudit&&broad&&(g_SceneNetworkAuditTick<0||tick<g_SceneNetworkAuditTick||tick-g_SceneNetworkAuditTick>=16);
+        const bool auditNetwork=g_SceneNetworkAudit&&broad&&(g_SceneCaptureResetPending||g_SceneNetworkAuditTick<0||tick<g_SceneNetworkAuditTick||tick-g_SceneNetworkAuditTick>=16||
+            (!g_SceneCache.Frames().empty()&&frame.DemoTime<g_SceneCache.Frames().back().DemoTime));
         const auto networkReport=auditNetwork?Mirv_Tf2_SceneNetworkAudit(frame):std::string{};
 		const bool modelAccepted=SceneCommitCaptureFrame(std::move(frame),tick);
         if(modelAccepted){
@@ -3362,6 +3364,7 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 		    "  mirv_cache effects <0|1|status|clear> | at <tick> - Particle event probe (no visual replay).\n"
 		    "  mirv_cache perf [reset|mainOnly <0|1>|cull <0|1>|actorCull <0|1>|residency <0|1>|fastWrites <0|1>|fastReads <0|1>|batchStudio <0|1>|batchQueued <0|1>|bench [full|models|report|cancel]] - CPU replay timings and failure diagnostics.\n"
             "  mirv_cache validate <setup|report> - Fresh consolidated validation profile or combined report.\n"
+            "  mirv_cache network <0|1|status> - Optional decoder-backed entity coverage audit during broad capture.\n"
             "  mirv_cache status - Detailed capture/render diagnostics.\n"
 		    "Cached navigation: Right Ctrl + arrows / Home / End.\n");
 		return;
