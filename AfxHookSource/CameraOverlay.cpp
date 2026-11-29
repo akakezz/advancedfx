@@ -1091,7 +1091,7 @@ void SceneCacheFrame(bool capture)
 		                              broad || g_SceneRagdolls, broad || g_SceneGibs, broad || g_SceneBuildings,
 		                              broad || g_SceneProps, entities, broad);
 		unsigned int playerPoses = 0, projectilePoses = 0, weaponPoses = 0, cosmeticPoses = 0, failures = 0;
-		unsigned int ragdollPoses = 0, gibPoses = 0, buildingPoses = 0, propPoses = 0, otherPoses = 0;
+		unsigned int ragdollPoses = 0, gibPoses = 0, buildingPoses = 0, propPoses = 0, otherPoses = 0, brushRefs=0;
 		std::string lastIssue;
         std::vector<std::string> poseFailures;
 		for (auto &row : entities)
@@ -1122,9 +1122,11 @@ void SceneCacheFrame(bool capture)
 			    (entity.Category == MIRV_TF2_ENTITY_PROP && g_SceneProps))
 			{
 				std::string status;
-				if (Mirv_Tf2_CaptureScenePose(row.Index, entity, status, row.ObservedObject,g_SceneHybridBrush&&broad))
+				if ((g_SceneHybridBrush&&broad&&Mirv_Tf2_CaptureHybridBrushReference(row.Index,entity,status,row.ObservedObject))||
+                    Mirv_Tf2_CaptureScenePose(row.Index, entity, status, row.ObservedObject))
 				{
 					if(entity.BrushModelIndex>0&&!entity.ModelPose){
+                        ++brushRefs;
                         frame.Entities.push_back(std::move(entity));
                         continue; // native rigid brush reference, not a studio pose
                     }
@@ -1187,7 +1189,7 @@ void SceneCacheFrame(bool capture)
 			    " weapon poses, " + std::to_string(cosmeticPoses) + " cosmetic poses, " +
 			    std::to_string(ragdollPoses) + " ragdoll poses, " + std::to_string(gibPoses) +
 			    " gib poses, " + std::to_string(buildingPoses) + " building poses, " +
-			    std::to_string(propPoses) + " prop poses, " + std::to_string(otherPoses) + " other poses; " + std::to_string(failures) + " unavailable.";
+			    std::to_string(propPoses) + " prop poses, " + std::to_string(otherPoses) + " other poses; "+std::to_string(brushRefs)+" native brush refs; " + std::to_string(failures) + " unavailable.";
 			if (broad) g_ScenePoseStatus += " Broad snapshot: " + std::to_string(entities.size()) + " registered renderables.";
 			if (!lastIssue.empty())
 				g_ScenePoseStatus += " " + lastIssue;
@@ -1666,8 +1668,10 @@ void SceneCacheDrawModels()
 // Diagnostics report the actual sampled representation, not just the toggle.
 static std::string SceneAnimationSummary(const advancedfx::SceneCache::Entity &entity)
 {
-	if (!entity.ModelPose)
+	if (!entity.ModelPose){
+        if(entity.BrushModelIndex>0)return "Native brush *"+std::to_string(entity.BrushSubmodel)+" (recorded transform; native submission required).";
 		return "Player/entity " + std::to_string(entity.Identity) + ": no cached model pose (bounds only)";
+    }
 	const auto &pose = *entity.ModelPose;
 	if (!pose.ModelInfo->WireEdges.empty())
 		return "Brush mesh " + pose.ModelInfo->Name + ": " +
@@ -2730,16 +2734,16 @@ static std::string SceneValidationReport(){
     history("Surfaces",g_SceneSurfaces.Frames,g_SceneSurfaces.Bytes,g_SceneSurfaces.Evicted,g_SceneSurfaces.Rejected);
     out<<"Shadow atlas capture "<<g_SceneAtlasCapture<<", retained pixel payload "<<g_SceneSurfaces.AtlasBytes<<" bytes / 16 MiB (capture only)\n";
     if(auto view=SceneCacheView()){
-        std::size_t studio=0,brush=0,missing=0,lit=0,local=0,modulated=0,decalKnown=0,decalModels=0,decalBatches=0,decalVertices=0,decalIndices=0,decalGeometry=0,decalGeometryBytes=0,decalSkinBatches=0;
+        std::size_t studio=0,brush=0,nativeBrush=0,missing=0,lit=0,local=0,modulated=0,decalKnown=0,decalModels=0,decalBatches=0,decalVertices=0,decalIndices=0,decalGeometry=0,decalGeometryBytes=0,decalSkinBatches=0;
         for(const auto &e:view->Entities){
-            if(!e.ModelPose){++missing;continue;}
+            if(!e.ModelPose){if(e.BrushModelIndex>0)++nativeBrush;else ++missing;continue;}
             if(!e.ModelPose->ModelInfo->WireEdges.empty()){++brush;continue;}
             ++studio;if(e.ModelLighting){++lit;local+=e.ModelLighting->Count;}modulated+=e.HasModulation;
             if(e.ModelDecals.Known()){++decalKnown;decalModels+=e.ModelDecals.Batches!=0;decalBatches+=e.ModelDecals.Batches;decalVertices+=e.ModelDecals.Vertices;decalIndices+=e.ModelDecals.Indices;}
             if(e.ModelDecalData){++decalGeometry;decalGeometryBytes+=e.ModelDecalData->Bytes();
                 for(const auto &batch:e.ModelDecalData->Batches)decalSkinBatches+=!batch.Skin.empty();}
         }
-        out<<"Published model sample: tick "<<view->DemoTime/SceneTickInterval()<<"; studio "<<studio<<", brush wire "<<brush<<", missing pose "<<missing<<", lit "<<lit<<", local lights "<<local<<", known modulation "<<modulated<<"\n";
+        out<<"Published model sample: tick "<<view->DemoTime/SceneTickInterval()<<"; studio "<<studio<<", brush wire "<<brush<<", native brush refs "<<nativeBrush<<", missing pose "<<missing<<", lit "<<lit<<", local lights "<<local<<", known modulation "<<modulated<<"\n";
         out<<"Studio decal inventory (capture only): known models "<<decalKnown<<"/"<<studio<<", affected "<<decalModels<<", batches "<<decalBatches<<", vertices "<<decalVertices<<", indices "<<decalIndices<<", geometry models "<<decalGeometry<<", geometry bytes "<<decalGeometryBytes<<", directly skinnable batches "<<decalSkinBatches<<"\n";
     }else out<<"Published model sample: unavailable\n";
     out<<SceneHybridReport();
