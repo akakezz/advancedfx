@@ -59,7 +59,7 @@ public:
     static constexpr std::size_t MaxCachedParticles=8192,MaxCachedCollections=128;
     struct Result {
         const PackedMesh *Packed=nullptr;
-        std::size_t Visible=0,Culled=0;
+        std::size_t Visible=0,Culled=0,NativeRotations=0;
         bool DecodeHit=false,MeshHit=false,NativeList=false;
     };
     void Begin(const std::shared_ptr<const Frame> &sample){
@@ -68,7 +68,8 @@ public:
         if(!old||old!=sample){Entries.clear();CachedParticles=0;Source=sample;}
     }
     Result Get(const std::shared_ptr<const Frame> &sample,std::size_t index,
-               const Camera &camera,std::uint64_t format,const NativeListFunctions *native=nullptr){
+               const Camera &camera,std::uint64_t format,const NativeListFunctions *native=nullptr,
+               const NativeRotationFunctions *rotation=nullptr){
         Begin(sample);
         if(!sample||index>=sample->Collections.size()||!CameraValid(camera)||!PackedStride(format))return {};
         const auto active=sample->Collections[index].Active;
@@ -78,12 +79,12 @@ public:
                 // Do not evict other collections while walking the same frame.
                 // One transient workspace retains its capacity only.
                 Transient.DecodeValid=false;Transient.Decoded=false;Transient.MeshValid=false;
-                return Fill(*sample,index,camera,format,Transient,native);
+                return Fill(*sample,index,camera,format,Transient,native,rotation);
             }
             found=Entries.try_emplace(index).first;
             CachedParticles+=active;
         }
-        return Fill(*sample,index,camera,format,found->second,native);
+        return Fill(*sample,index,camera,format,found->second,native,rotation);
     }
     std::size_t Count()const{return Entries.size();}
     std::size_t Particles()const{return CachedParticles;}
@@ -94,12 +95,14 @@ private:
         Camera LastCamera{};
         std::uint64_t Format=0;
         PackedMesh Packed;
-        std::size_t Visible=0,Culled=0;
+        std::size_t Visible=0,Culled=0,NativeRotations=0;
+        bool NativeRotation=false;
     };
     static bool SameCamera(const Camera &a,const Camera &b){
         return a.View==b.View&&a.Origin==b.Origin&&a.Forward==b.Forward;
     }
-    Result Fill(const Frame &sample,std::size_t index,const Camera &camera,std::uint64_t format,Entry &e,const NativeListFunctions *native){
+    Result Fill(const Frame &sample,std::size_t index,const Camera &camera,std::uint64_t format,Entry &e,const NativeListFunctions *native,
+        const NativeRotationFunctions *rotation){
         Result r;r.DecodeHit=e.Decoded;
         if(!e.Decoded){
             e.DecodeValid=Prepare(sample,index,e.Values);e.Decoded=true;e.MeshValid=false;
@@ -108,7 +111,8 @@ private:
         const auto &collection=sample.Collections[index];
         const auto &sprite=collection.Sprite;
         const bool useNative=native&&native->Ready()&&NativeListEligible(collection);
-        r.MeshHit=e.MeshValid&&e.Format==format&&e.NativeList==useNative&&SameCamera(e.LastCamera,camera);
+        const bool useRotation=rotation&&rotation->Ready();
+        r.MeshHit=e.MeshValid&&e.Format==format&&e.NativeList==useNative&&e.NativeRotation==useRotation&&SameCamera(e.LastCamera,camera);
         if(!r.MeshHit){
             e.MeshValid=false;
             const std::vector<Particle> *values=&e.Values;
@@ -118,10 +122,11 @@ private:
                 if(!PrepareNativeList(sample,index,camera,*native,e.Values,NativeOrdered))return r;
                 values=&NativeOrdered;
             }
-            if(!Build(*values,camera,!sprite.SortKnown||sprite.Sort,Workspace,useNative)||!PackWorld(Workspace,camera,format,e.Packed))return r;
-            e.LastCamera=camera;e.Format=format;e.NativeList=useNative;e.Visible=Workspace.Visible;e.Culled=Workspace.Culled;e.MeshValid=true;
+            if(!Build(*values,camera,!sprite.SortKnown||sprite.Sort,Workspace,useNative,rotation)||!PackWorld(Workspace,camera,format,e.Packed))return r;
+            e.LastCamera=camera;e.Format=format;e.NativeList=useNative;e.NativeRotation=useRotation;
+            e.Visible=Workspace.Visible;e.Culled=Workspace.Culled;e.NativeRotations=Workspace.NativeRotations;e.MeshValid=true;
         }
-        r.Packed=&e.Packed;r.Visible=e.Visible;r.Culled=e.Culled;r.NativeList=e.NativeList;return r;
+        r.Packed=&e.Packed;r.Visible=e.Visible;r.Culled=e.Culled;r.NativeList=e.NativeList;r.NativeRotations=e.NativeRotations;return r;
     }
     std::weak_ptr<const Frame> Source;
     std::map<std::size_t,Entry> Entries;

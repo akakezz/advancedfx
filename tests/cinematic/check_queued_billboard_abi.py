@@ -96,7 +96,7 @@ def main():
                 print(f"{MODULES[module][0]}: vtable slot +0x{slot:x} mismatch")
     print(f"{6-slot_failures}/6 shader interface slots match exact DLLs.")
     # Full-body native particle draw-list verification, not just prologues.
-    native_body = source.split("static bool SceneNativeListFunctions(",1)[1].split("bool SceneParticleLoadedMaterials(",1)[0]
+    native_body = source.split("static bool SceneNativeListFunctions(",1)[1].split("static bool SceneNativeRotationEvaluate(",1)[0]
     regions = re.findall(r"\{(0x[0-9a-fA-F]+),(0x[0-9a-fA-F]+),(0x[0-9a-fA-F]+)ULL\}", native_body)
     if len(regions) != 13:
         raise SystemExit("Native draw-list audit expects six code regions and seven constants")
@@ -109,7 +109,20 @@ def main():
             native_failures += 1
             print(f"client.dll+{rva}: native draw-list hash mismatch")
     print(f"{len(regions)-native_failures}/{len(regions)} full native draw-list regions match.")
-    return int(bool(failures or slot_failures or native_failures))
+    rotation_body = source.split("static bool SceneNativeRotationFunctions(",1)[1].split("bool SceneParticleLoadedMaterials(",1)[0]
+    rotation_regions = re.findall(r"\{(0x[0-9a-fA-F]+),(0x[0-9a-fA-F]+),(0x[0-9a-fA-F]+)ULL\}", rotation_body)
+    if len(rotation_regions) != 4:
+        raise SystemExit("Native rotation audit expects four code/data regions")
+    rotation_failures = 0
+    for rva, size, expected in rotation_regions:
+        actual = 14695981039346656037
+        for byte in images["client"].read(int(rva,16), int(size,16)):
+            actual = ((actual ^ byte) * 1099511628211) & ((1 << 64) - 1)
+        if actual != int(expected,16):
+            rotation_failures += 1
+            print(f"client.dll+{rva}: native rotation hash mismatch")
+    print(f"{len(rotation_regions)-rotation_failures}/{len(rotation_regions)} native rotation regions match.")
+    return int(bool(failures or slot_failures or native_failures or rotation_failures))
 
 if __name__ == "__main__":
     raise SystemExit(main())

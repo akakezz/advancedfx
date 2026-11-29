@@ -814,3 +814,30 @@ eight, confirming indices/radius/alpha and behind-camera behavior.
 No full TF2 execution or queued GPU validation. Native preparation now used
 in queued sprite replay; final quad generation/packing still independent.
 Do not claim trails, ropes, general native renderer or live isolation.
+
+### Native sprite rotation and color conversion
+
+The CPU quad loop at 0x8faf70..0x8fb42a is inline in 0x8faac0, which
+also acquires context, binds materials, mutates matrix/clip state and
+submits native meshes. No safe isolated quad entrypoint identified.
+Do not invoke that whole function on a fabricated collection.
+
+At 0x8fb191 the CPU sprite uses packed sine/cosine wrapper 0x9dfa80.
+It returns angle/1-angle^2/2 for abs(angle)<0.0001220703125, otherwise
+packs angle and abs(angle)+pi/2 and dispatches to 0x9e12b0 (baseline SSE2)
+or 0x9e1bf0 (SSE4.1). The bounded baseline fast path reads only constants,
+branches out of fast path above 10000 radians. Explicit XMM0 lanes through
+vectorcall, input bound 1000 radians and zero remaining lanes avoid the
+slow path, CPU-dispatch global and external callbacks. Hash fast path,
+constant range, wrapper and wrapper constants before using. Offline probe
+of actual client.dll compared both native variants across 20,001 angles
+(-1000 to 1000 radians); max absolute error vs std::sin/cos 2.59504e-5,
+variant delta zero on the host. Use portable trig for angles outside the
+bounded native contract. Invalid native output rejects the collection.
+CPU tint at 0x8fafc3..0x8fb024 multiplies by 255 and adds 8388608 before
+taking the low byte; now preserve that nearest-even conversion.
+Packed cache differentiates native rotation availability and reports
+how many prepared particles used it. Still independent corner writer and
+native mesh submission, not general native renderer or live isolation.
+No studio, legacy, or immediate replay changes. See optional offline
+probe_native_sprite_math.py for repeatable binary comparison.

@@ -423,6 +423,9 @@ bool Mirv_Tf2_SceneDrawVisibility(const char *name,float &value,bool write)
 #include "Tf2SceneSurfaces.inl"
 #include "../shared/NativeParticleBillboard.h"
 #include "../shared/NativeParticleMesh.h"
+#ifdef _WIN64
+#include <xmmintrin.h>
+#endif
 
 // The material dictionary stores ordinary 24-byte RB-tree nodes. Use the
 // verified name and format of an already loaded material, never a factory
@@ -468,6 +471,44 @@ static bool SceneNativeListFunctions(SurfaceAddress client,advancedfx::NativePar
     for(unsigned i=0;i<4;++i)out.Kernels[i]=reinterpret_cast<F::Kernel>(client+regions[i].Rva);
     out.SortRows=reinterpret_cast<F::Sort>(client+regions[4].Rva);
     out.Less=reinterpret_cast<F::Compare>(client+regions[5].Rva);
+    return out.Ready();
+}
+// Native sprite rotation: the scalar wrapper dispatches by CRT CPU mode.
+ // Invoke the verified baseline SSE2 polynomial directly instead, with
+ // explicitly initialized lanes and a hard angle bound far below its
+ // 10000-radian slow-path threshold. No global CPU mode or math callback.
+static bool SceneNativeRotationEvaluate(SurfaceAddress routine,float angle,float &s,float &c){
+    if(!std::isfinite(angle)||std::abs(angle)>advancedfx::NativeParticles::Billboard::NativeRotationLimit)return false;
+    if(std::abs(angle)<0.0001220703125f){
+        // Exact small-angle branch of 0x9dfa80.
+        s=angle;c=1.f-(angle*angle)*.5f;return true;
+    }
+    using Kernel=__m128 (__vectorcall *)(__m128);
+    const auto lanes=_mm_setr_ps(angle,std::abs(angle)+1.5707963705062866f,0.f,0.f);
+    alignas(16) float values[4]{};
+    _mm_store_ps(values,reinterpret_cast<Kernel>(routine)(lanes));
+    s=values[0];c=values[1];
+    return std::isfinite(s)&&std::isfinite(c);
+}
+static bool SceneNativeRotationFunctions(SurfaceAddress client,advancedfx::NativeParticles::Billboard::NativeRotationFunctions &out){
+    // Verify the reachable fast path, its polynomial constants, and the
+    // native wrapper whose packing and small-angle branch we reproduce.
+    struct Region{std::uint32_t Rva,Bytes;std::uint64_t Hash;};
+    constexpr Region regions[]={
+        {0x9e12b0,0x3bd,0xd9bf8f720aebddf2ULL},
+        {0x1272000,0x4d0,0x47d92d6f2be086e5ULL},
+        {0x9dfa80,0x43,0x425d562a7a67d1cfULL},
+        {0xe40740,0x50,0x115e97ef6aed3d04ULL}
+    };
+    out={};
+    std::array<unsigned char,0x500> bytes{};
+    for(const auto &r:regions){
+        if(r.Bytes>bytes.size()||!SurfaceRead(client+r.Rva,bytes.data(),r.Bytes))return false;
+        std::uint64_t hash=14695981039346656037ULL;
+        for(unsigned i=0;i<r.Bytes;++i)hash=(hash^bytes[i])*1099511628211ULL;
+        if(hash!=r.Hash)return false;
+    }
+    out.Routine=client+regions[0].Rva;out.SinCos=SceneNativeRotationEvaluate;
     return out.Ready();
 }
 bool SceneParticleLoadedMaterials(SurfaceAddress ms,SurfaceAddress system,const std::set<std::string> &wanted,
@@ -1444,6 +1485,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     const auto start=std::chrono::steady_clock::now();
     Billboard::NativeListFunctions nativeList;
     const bool nativeListVerified=SceneNativeListFunctions(client,nativeList);
+    Billboard::NativeRotationFunctions nativeRotation;
+    const bool nativeRotationVerified=SceneNativeRotationFunctions(client,nativeRotation);
     std::set<std::string> wanted;
     std::size_t recordedCandidates=0,recordedParticles=0;
     for(const auto &c:frame.Collections)if(c.Active&&c.Sprite.Ready()){
@@ -1603,7 +1646,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     // owned memory rather than retaining any native resource between frames.
     static thread_local Billboard::MeshCache geometryCache;
     geometryCache.Begin(sample);
-    std::size_t decodeHits=0,meshHits=0,nativeLists=0,independentLists=0;
+    std::size_t decodeHits=0,meshHits=0,nativeLists=0,independentLists=0,nativeRotations=0;
     const auto begin=reinterpret_cast<NoArg>(ms+0x2a940);
     owner.End=reinterpret_cast<NoArg>(ms+0x2ba90);
     begin(context);owner.Begun=true;
@@ -1655,12 +1698,14 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         if(material.Format!=c.Sprite.Format){++materialReasons["captured/live vertex format differs"];++materialRejected;++result.Rejected;continue;}
         const auto meshFormat=Billboard::DynamicFormat(material.Format);
         const auto geometryStart=std::chrono::steady_clock::now();
-        const auto geometry=geometryCache.Get(sample,i,camera,meshFormat,nativeListVerified?&nativeList:nullptr);
+        const auto geometry=geometryCache.Get(sample,i,camera,meshFormat,nativeListVerified?&nativeList:nullptr,
+            nativeRotationVerified?&nativeRotation:nullptr);
         result.PlanMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-geometryStart).count();
         decodeHits+=geometry.DecodeHit;meshHits+=geometry.MeshHit;
         if(!geometry.Packed){++geometryRejected;++result.Rejected;continue;}
         const auto &packed=*geometry.Packed;
         if(geometry.NativeList)++nativeLists;else ++independentLists;
+        nativeRotations+=geometry.NativeRotations;
         culled+=geometry.Culled;
         if(!geometry.Visible)continue;
         const int nv=static_cast<int>(packed.Vertices.size()/packed.Stride),ni=static_cast<int>(packed.Indices.size());
@@ -1746,6 +1791,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         std::to_string(meshRejected)+". Live effects retained; native queue submission is not pixel validation.";
     result.Status+=" Recorded contracts "+std::to_string(recordedCandidates)+" collections / "+std::to_string(recordedParticles)+" particles; loaded materials "+std::to_string(loadedMaterials.size())+"/"+std::to_string(wanted.size())+". No live emitter witness. Budget-excluded "+std::to_string(limited)+", skipped after mesh failure "+std::to_string(afterFailure)+".";
     result.Status+=" Native draw-list ABI "+std::string(nativeListVerified?"verified":"unavailable")+"; prepared collections native/independent "+std::to_string(nativeLists)+"/"+std::to_string(independentLists)+".";
+    result.Status+=" Native sprite rotation ABI "+std::string(nativeRotationVerified?"verified":"unavailable")+"; native rotations in prepared geometry "+std::to_string(nativeRotations)+".";
     if(firstMeshFailure)result.Status+=" First mesh failure: "+std::string(firstMeshFailure)+".";
     result.Status+=" Owned geometry cache: decode hits "+std::to_string(decodeHits)+
         ", packed mesh hits "+std::to_string(meshHits)+", cached collections "+std::to_string(geometryCache.Count())+

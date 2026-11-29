@@ -34,8 +34,8 @@ struct Vertex {
 struct Mesh {
     std::vector<Vertex> Vertices;
     std::vector<std::uint16_t> Indices;
-    std::size_t Visible=0,Culled=0;
-    void Clear(){Vertices.clear();Indices.clear();Visible=Culled=0;}
+    std::size_t Visible=0,Culled=0,NativeRotations=0;
+    void Clear(){Vertices.clear();Indices.clear();Visible=Culled=NativeRotations=0;}
 };
 inline bool Finite(const Point &p){return std::all_of(p.begin(),p.end(),[](float v){return std::isfinite(v);});}
 inline double Dot(const Point &a,const Point &b){return double(a[0])*b[0]+double(a[1])*b[1]+double(a[2])*b[2];}
@@ -63,7 +63,13 @@ inline bool BlockValid(const Frame &f,const Collection &c,unsigned a){
         b.Start<=f.Words.size()&&words<=f.Words.size()-b.Start;
 }
 inline std::uint8_t ColorByte(float v){
-    return static_cast<std::uint8_t>(std::floor(std::clamp(v,0.f,1.f)*255.f+0.5f));
+    // Match the CPU sprite's MULSS 255, ADDSS 8388608, low byte.
+    // Force separate binary32 steps, not a fused operation. The ordinary
+    // engine round-to-nearest mode rounds halfway values to even.
+    volatile float scaled=std::clamp(v,0.f,1.f)*255.f;
+    const float rounded=scaled+8388608.f;
+    std::uint32_t bits=0;std::memcpy(&bits,&rounded,4);
+    return static_cast<std::uint8_t>(bits&0xffu);
 }
 // Decode once per immutable sample/collection if desired. Reject the entire
 // collection on missing or malformed data; do not invent radius or alpha.
@@ -196,12 +202,33 @@ inline bool PrepareNativeList(const Frame &f,std::size_t index,const Camera &cam
     if(c.Sprite.Sort)native.SortRows(rows,active,native.Less);
     return intact()&&ApplyNativeDrawRows(values,rows,c.Active,c.Sprite.Sort,ordered);
 }
+// The native scalar wrapper at 0x9dfa80 packs sine and cosine inputs
+// into two SIMD lanes. The audited bounded SSE2 polynomial accepts four
+// lanes in XMM0, returns four in XMM0, and takes no collection/renderer state.
+// Keep the platform-specific vector ABI outside the portable geometry layer.
+struct NativeRotationFunctions {
+    using Evaluate=bool(*)(Address,float,float&,float&);
+    Address Routine=0;
+    Evaluate SinCos=nullptr;
+    bool Ready()const{return Routine&&SinCos;}
+};
+inline constexpr float NativeRotationLimit=1000.f;
+inline bool SpriteRotation(float angle,const NativeRotationFunctions *native,
+    float &s,float &c,bool &usedNative){
+    usedNative=false;
+    if(!std::isfinite(angle))return false;
+    if(native&&native->Ready()&&std::abs(angle)<=NativeRotationLimit){
+        if(!native->SinCos(native->Routine,angle,s,c))return false;
+        usedNative=true;
+    }else{s=std::sin(angle);c=std::cos(angle);}
+    return std::isfinite(s)&&std::isfinite(c)&&std::abs(s)<=1.0001f&&std::abs(c)<=1.0001f;
+}
 // Native ordinary CPU geometry has the same four-corner structure. This
-// independent implementation uses standard sin/cos and explicit rounding,
-// center-based culling and a deterministic distance sort. Native visibility,
-// approximate trig and overdraw policy may differ. Recorded sheet rectangles
-// and camera-facing z offset are supported; other renderer types are not.
-inline bool Build(const std::vector<Particle> &particles,const Camera &camera,bool sort,Mesh &out,bool nativeOrder=false){
+// independent corner writer consumes the native draw-list and bounded native
+// rotation result when available. Native context operations, z-offset
+// reciprocal-square-root and exact rasterization can still differ.
+inline bool Build(const std::vector<Particle> &particles,const Camera &camera,bool sort,Mesh &out,bool nativeOrder=false,
+    const NativeRotationFunctions *rotation=nullptr){
     out.Clear();
     if(particles.size()>Layout::MaxDetachedActive||!CameraValid(camera))return false;
     struct Item{const Particle *P;double Distance;};
@@ -229,7 +256,9 @@ inline bool Build(const std::vector<Particle> &particles,const Camera &camera,bo
         for(unsigned k=0;k<3;++k)
             center[k]=static_cast<float>(double(camera.View[4*k])*position[0]+double(camera.View[4*k+1])*position[1]+
                 double(camera.View[4*k+2])*position[2]+camera.View[4*k+3]);
-        const float s=std::sin(p.Rotation),c=std::cos(p.Rotation);
+        float s=0,c=0;bool nativeRotation=false;
+        if(!SpriteRotation(p.Rotation,rotation,s,c,nativeRotation)){out.Clear();return false;}
+        out.NativeRotations+=nativeRotation;
         const float a=(s-c)*p.Radius,b=(s+c)*p.Radius;
         const std::array<Point,4> corners{{{center[0]+a,center[1]-b,center[2]},
             {center[0]-b,center[1]-a,center[2]},{center[0]-a,center[1]+b,center[2]},

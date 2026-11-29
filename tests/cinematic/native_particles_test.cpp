@@ -451,6 +451,29 @@ int main(){
         // clipping to the engine rather than silently applying another policy.
         prepared[2].Color[3]=64;check(Billboard::Build(prepared,cam,false,mesh,true)&&mesh.Visible==3,"native no-cull policy retained");
     }
+    // Native rotation integration and independent fallback. Use a fake
+    // bounded kernel here; the separate binary probe exercises the actual PE.
+    {
+        check(Billboard::ColorByte(2.5f/255.f)==2&&Billboard::ColorByte(3.5f/255.f)==4,"native tint nearest-even halfway rounding");
+        Billboard::NativeRotationFunctions rotation;
+        rotation.Routine=1;rotation.SinCos=+[](Address routine,float angle,float &s,float &c){
+            check(routine==1&&std::abs(angle)<=Billboard::NativeRotationLimit,"bounded native rotation input");
+            s=std::sin(angle);c=std::cos(angle);return true;};
+        float s=0,c=0;bool used=false;
+        check(Billboard::SpriteRotation(.5f,&rotation,s,c,used)&&used,"native bounded rotation");
+        check(Billboard::SpriteRotation(2000.f,&rotation,s,c,used)&&!used,"large angles retain portable fallback");
+        check(!Billboard::SpriteRotation(std::numeric_limits<float>::infinity(),&rotation,s,c,used),"nonfinite rotation rejected");
+        Billboard::MeshCache mathCache;auto mathLease=std::make_shared<const Frame>(bill);
+        auto result=mathCache.Get(mathLease,0,cam,0x40205,nullptr,&rotation);
+        check(result.Packed&&result.NativeRotations==2&&!result.MeshHit,"native rotation geometry built");
+        result=mathCache.Get(mathLease,0,cam,0x40205,nullptr,&rotation);
+        check(result.Packed&&result.NativeRotations==2&&result.MeshHit,"native rotation geometry reused");
+        result=mathCache.Get(mathLease,0,cam,0x40205);
+        check(result.Packed&&!result.NativeRotations&&!result.MeshHit,"math availability invalidates packed geometry");
+        rotation.SinCos=+[](Address,float,float &s,float &c){s=2;c=0;return true;};
+        result=mathCache.Get(mathLease,0,cam,0x40205,nullptr,&rotation);
+        check(!result.Packed,"invalid native rotation output rejected");
+    }
     // Exact queued staging descriptor and world-space packed vertex payload.
     Billboard::PackedMesh packedMesh;
     check(Billboard::Build(particles,cam,true,mesh)&&Billboard::PackWorld(mesh,cam,0x40205,packedMesh)&&
