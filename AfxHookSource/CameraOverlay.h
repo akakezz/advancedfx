@@ -68,6 +68,9 @@ void SceneCacheParticleCallsites(int kind, std::vector<std::uintptr_t> rvas);
 // Experimental replacement of registered live studio-model submissions only.
 bool SceneCacheReplayActive();
 bool SceneCacheSuppressLiveStudio();
+// Read-only lease for the public native brush producer; no live pointer retained.
+std::shared_ptr<const advancedfx::SceneCache::Frame> SceneCacheHybridBrushView();
+void SceneCacheHybridGameEvent(const char *name,int user,int attacker,int entity);
 // Same-engine-frame observation only; no live pointer is kept in history.
 bool SceneCacheAuditActive();
 void SceneCachePublishModelAudit(int frame, std::map<const void *, int> submissions);
