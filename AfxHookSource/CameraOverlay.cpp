@@ -1299,19 +1299,20 @@ bool SceneCacheSuppressLiveParticles()
     if(!g_SceneSuppressLiveParticles||!g_ScenePreview||(!g_SceneNativeParticleReplay&&!benchOff)||
        !SceneCanDrawModels()||!SceneCacheView())return deny("Off, no preview, or unsupported context.");
     const bool immediate=MaterialSystem_IsImmediate();
-    const bool queuedHistoricalOnly=!immediate&&!g_SceneBench.Active&&g_SceneRenderSnapshot&&g_SceneQueuedNative&&
-        Mirv_Tf2_SceneStationaryReady()&&MaterialSystem_CanExecuteOnRenderThread();
-    if(!Mirv_Tf2_ParticleIsolationReady()&&!queuedHistoricalOnly)return deny("Off, no preview, or unsupported context.");
+    const bool historicalOnly=!g_SceneBench.Active&&g_SceneRenderSnapshot&&
+        (immediate?Mirv_Tf2_ParticleIsolationReady():(g_SceneQueuedNative&&Mirv_Tf2_SceneStationaryReady()&&MaterialSystem_CanExecuteOnRenderThread()));
+    if(!Mirv_Tf2_ParticleIsolationReady()&&!historicalOnly)return deny("Off, no preview, or unsupported context.");
     const int tick=int(std::floor(g_SceneCursor/SceneTickInterval()+1e-9));
     const auto sample=g_SceneNativeParticles.ShareForPreview(tick);
     if(!sample)return deny("No retained modern particle sample.");
     // Renderable queued preview is historical-only when isolation is
     // requested. Missing renderer families must not be replaced by
     // particles from a different tick. Keep the established strict
-    // complete-only policy for immediate/legacy and benchmark modes.
-    if(queuedHistoricalOnly){
-        if(!sample->Complete||!sample->Appearance||!sample->AppearanceComplete)return deny("Queued historical-only: no complete retained particle sample; live effects retained.");
-        g_SceneIsolationEligibility="Queued historical-only requested: unsupported historical modern/legacy effects may be absent. Not pixel coverage. Use particles isolate 0 to retain live effects.";
+    // complete-only policy for diagnostic/legacy and benchmark modes.
+    if(historicalOnly){
+        if(!sample->Complete||!sample->Appearance||!sample->AppearanceComplete)return deny("Historical-only: no complete retained particle sample; live effects retained.");
+        g_SceneIsolationEligibility=immediate?"Immediate historical-only requested: unsupported historical modern/legacy effects may be absent.":"Queued historical-only requested: unsupported historical modern/legacy effects may be absent.";
+        g_SceneIsolationEligibility+=" Not pixel coverage. Use particles isolate 0 to retain live effects.";
         return true;
     }
     if(!ScenePrepareParticles(sample)->IsolationReady())return deny("Recorded modern prerequisites incomplete; live effects retained.");

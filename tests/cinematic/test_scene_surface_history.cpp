@@ -64,7 +64,7 @@ int main(){
     std::vector<DecalVertex> polygon(3);
     assert(ValidDecalGeometry(polygon));polygon[0][0]=0x7f800000;assert(!ValidDecalGeometry(polygon));polygon[0][0]=0;
     Decal a;a.GeometryGroup=0;a.Geometry=std::make_shared<const std::vector<DecalVertex>>(polygon);
-    assert(a.HasGeometry());a.GeometryGroup=3;assert(!a.HasGeometry());a.GeometryGroup=0;
+    assert(a.HasGeometry());a.GeometryGroup=3;assert(!a.HasGeometry());a.GeometryGroup=DecalAnyWorldGroup;assert(a.HasGeometry()&&a.InWorldGroup(0)&&a.InWorldGroup(1)&&a.InWorldGroup(2)&&!a.InWorldGroup(3));a.GeometryGroup=0;assert(a.InWorldGroup(0)&&!a.InWorldGroup(1));
     Decal live=a;assert(!a.NeedsOpacityReplay(live));
     live.Alpha=20;assert(a.NeedsOpacityReplay(live));
     live.Surface=1;assert(!a.NeedsOpacityReplay(live));

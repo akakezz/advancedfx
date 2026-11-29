@@ -227,6 +227,10 @@ struct DecalObservation {
 };
 static std::map<std::uint16_t,DecalObservation> g_SurfaceDecalObservations;
 static std::size_t g_SurfaceObservedVertices=0;
+static std::map<std::uint16_t,DecalObservation> g_SurfaceCreationObservations;
+static std::size_t g_SurfaceCreationVertices=0,g_SurfaceCreationCopied=0,g_SurfaceCreationMatched=0;
+static thread_local DecalObservation g_SurfaceCreationCandidate;
+static bool g_SurfaceCreationHooksInstalled=false;
 static std::shared_ptr<const std::vector<Decal>> g_SurfaceLastDecals;
 // Each ordered queue bracket owns its result. The render worker never
 // touches the producer's history, global observation map or live state.
@@ -306,13 +310,16 @@ struct QueuedReplacementScope {
 };
 static thread_local QueuedReplacementScope *g_SurfaceQueuedReplacementScope=nullptr;
 static unsigned g_SurfaceDrawnGroups=0;
+static std::set<std::uint16_t> g_SurfaceSubmittedDecalSlots;
 static std::size_t g_SurfaceDecalsSubmitted=0,g_SurfaceDecalsRejected=0,g_SurfaceOpacitySubmitted=0,g_SurfaceOpacityNotObserved=0;
 static std::size_t g_SurfaceReceiverCulled=0,g_SurfaceReceiverUnknown=0;
 static void SurfaceClearGeometryObservations(){
     g_SurfaceDecalObservations.clear();g_SurfaceObservedVertices=0;
+    g_SurfaceCreationObservations.clear();g_SurfaceCreationVertices=0;g_SurfaceCreationCandidate={};
 }
 static void SurfaceResetGeometry(bool resetCounters=true){
     SurfaceClearGeometryObservations();SurfaceResetQueuedCaptures(resetCounters);g_SurfaceLastDecals.reset();SurfaceClearAtlasObservation();
+    if(resetCounters)g_SurfaceCreationCopied=g_SurfaceCreationMatched=0;
 }
 static bool SurfaceObservationMatches(const DecalObservation &o,const LiveDecal &live){
     if(o.Object!=live.Object||o.Surface!=live.Surface||o.Material!=live.Material)return false;
@@ -345,6 +352,101 @@ static void SurfaceCollectDecal(const NativeWorld &world,int group,void *geometr
     if(!ValidDecalGeometry(*vertices))return;
     o.Geometry=vertices;verticesUsed+=count;observations.emplace(slot,std::move(o));
 }
+// Observe the actual engine placement clip, before it needs to be seen by
+// any camera. The creation caller clips before linking the receiver; copy
+// immediately, then accept only the matching successfully linked record.
+// No extra native clipping, temporary native decal or pool mutation.
+using SurfaceCreationClipFn=void*(*)(void*,void*,void*,void*);
+using SurfaceCreationLinkFn=void(*)(void*,void*,void*);
+static SurfaceCreationClipFn g_SurfaceCreationClip=nullptr;
+static SurfaceCreationLinkFn g_SurfaceCreationLink=nullptr;
+static void *SurfaceCreationClipHook(void *out,void *decal,void *surface,void *material){
+    const bool creation=GetCurrentThreadId()==g_SurfaceDecalThread&&
+        reinterpret_cast<SurfaceAddress>(_ReturnAddress())==g_SurfaceDecalBase+0x117d46;
+    if(creation)g_SurfaceCreationCandidate={};
+    auto *result=g_SurfaceCreationClip(out,decal,surface,material);
+    if(!creation||!g_SurfaceCaptureArmed||g_SurfaceReplayActive||out||!result)return result;
+    const auto a=reinterpret_cast<SurfaceAddress>(decal),s=reinterpret_cast<SurfaceAddress>(surface);
+    NativeWorld world;std::uint32_t sf=0;
+    if(!SurfaceWorld(g_SurfaceDecalBase,world)||!SurfaceSameWorld(world,g_SurfaceWorld)||
+       s<world.Surfaces||(s-world.Surfaces)%64||(s-world.Surfaces)/64>=static_cast<unsigned>(world.Count)||
+       !SurfaceGet(s,sf)||(sf&0x800)||g_SurfaceCreationVertices>=65536)return result;
+    DecalObservation candidate;candidate.Object=a;candidate.Surface=s;candidate.Material=reinterpret_cast<SurfaceAddress>(material);
+    candidate.Group=DecalAnyWorldGroup;
+    if(!SurfaceGet(a,candidate.Raw))return result;
+    std::uint16_t flags=0,count=0;SurfaceAddress attachment=0,mat=0;
+    std::memcpy(&flags,candidate.Raw.data()+0x68,2);std::memcpy(&count,candidate.Raw.data()+0x62,2);
+    std::memcpy(&attachment,candidate.Raw.data()+0x58,8);std::memcpy(&mat,candidate.Raw.data()+0x18,8);
+    if(attachment||mat!=candidate.Material||(flags&0x3000)||count<3||count>64||count>65536-g_SurfaceCreationVertices)return result;
+    auto vertices=std::make_shared<std::vector<DecalVertex>>(count);
+    if(!SurfaceRead(reinterpret_cast<SurfaceAddress>(result),vertices->data(),vertices->size()*sizeof(DecalVertex)))return result;
+    // Lightmap UVs are filled later in ordinary drawing; don't trust
+    // uninitialized words in the native creation scratch.
+    for(auto &v:*vertices)v[3]=v[6]=v[7]=0;
+    if(!ValidDecalGeometry(*vertices))return result;
+    candidate.Geometry=std::move(vertices);g_SurfaceCreationCandidate=std::move(candidate);
+    return result;
+}
+static void SurfaceCreationLinkHook(void *decal,void *surface,void *placement){
+    const bool creation=GetCurrentThreadId()==g_SurfaceDecalThread&&
+        reinterpret_cast<SurfaceAddress>(_ReturnAddress())==g_SurfaceDecalBase+0x117d6c;
+    DecalObservation candidate;
+    if(creation){candidate=std::move(g_SurfaceCreationCandidate);g_SurfaceCreationCandidate={};}
+    g_SurfaceCreationLink(decal,surface,placement);
+    if(!creation||!g_SurfaceCaptureArmed||g_SurfaceReplayActive||!candidate.Geometry||
+       candidate.Object!=reinterpret_cast<SurfaceAddress>(decal)||candidate.Surface!=reinterpret_cast<SurfaceAddress>(surface))return;
+    const auto base=g_SurfaceDecalBase;
+    NativeWorld world;std::array<unsigned char,0x6c> raw{};
+    if(!SurfaceWorld(base,world)||!SurfaceSameWorld(world,g_SurfaceWorld)||!SurfaceGet(candidate.Object,raw))return;
+    std::uint16_t slot=0,count=0,flags=0;SurfaceAddress receiver=0,material=0,attachment=0,table=0,actual=0;int slots=0;
+    std::memcpy(&slot,raw.data()+0x66,2);std::memcpy(&count,raw.data()+0x62,2);std::memcpy(&flags,raw.data()+0x68,2);
+    std::memcpy(&receiver,raw.data()+0x10,8);std::memcpy(&material,raw.data()+0x18,8);std::memcpy(&attachment,raw.data()+0x58,8);
+    // Link changes the receiver and lightmap offset. All creation identity
+    // fields and polygon count must still agree, and the slot must be live.
+    if(receiver!=candidate.Surface||material!=candidate.Material||attachment||(flags&0x3000)||
+       count!=candidate.Geometry->size()||std::memcmp(raw.data()+0x24,candidate.Raw.data()+0x24,0x24)||
+       std::memcmp(raw.data()+0x4c,candidate.Raw.data()+0x4c,0x0c)||
+       std::memcmp(raw.data()+0x66,candidate.Raw.data()+0x66,6)||
+       !SurfaceGet(base+0x6a4e60,table)||!table||!SurfaceGet(base+0x6a4e70,slots)||slots<0||slots>8192||
+       slot>=slots||!SurfaceGet(table+SurfaceAddress(slot)*8,actual)||actual!=candidate.Object)return;
+    // The native draw uses the exact same two routines to map clipped
+    // vertices to lightmap coordinates. Both outputs here are private
+    // scratch; the linked record itself is not modified.
+    alignas(16) unsigned char scratch[0x48]{};
+    using Setup=void(*)(void*,void*);
+    using MapUv=void(*)(void*,void*,void*,int);
+    reinterpret_cast<Setup>(base+0x117290)(scratch,surface);
+    auto vertices=std::make_shared<std::vector<DecalVertex>>(*candidate.Geometry);
+    reinterpret_cast<MapUv>(base+0x11a6e0)(vertices->data(),scratch,surface,count);
+    if(!ValidDecalGeometry(*vertices)||g_SurfaceCreationVertices+count>65536)return;
+    candidate.Raw=raw;candidate.Geometry=std::move(vertices);
+    g_SurfaceCreationVertices+=count;++g_SurfaceCreationCopied;
+    g_SurfaceCreationObservations.insert_or_assign(slot,std::move(candidate));
+}
+static bool SurfaceInstallCreationHooks(SurfaceAddress base){
+    if(g_SurfaceCreationHooksInstalled)return true;
+    if(!SurfaceMatch(base,0xbdd00,{0x4c,0x8b,0xdc,0x49,0x89,0x5b,0x10,0x49,0x89,0x73,0x20,0x57})||
+       !SurfaceMatch(base,0x117d35,{0x4c,0x8b,0x4e,0x28,0x4c,0x8b,0xc5,0x48,0x8b,0xd7,0x33,0xc9,0xe8,0xba,0x5f,0xfa,0xff})||
+       !SurfaceMatch(base,0x117d46,{0x66,0x83,0x7f,0x62,0,0x75,0x11})||
+       !SurfaceMatch(base,0x117d5e,{0x4c,0x8b,0xc6,0x48,0x8b,0xd5,0x48,0x8b,0xcf,0xe8,0x34,0xfb,0xff,0xff})||
+       !SurfaceMatch(base,0x1178a0,{0x48,0x89,0x5c,0x24,0x18,0x56,0x57,0x41,0x56})||
+       !SurfaceMatch(base,0x11790b,{0x4c,0x89,0x76,0x10})||
+       !SurfaceMatch(base,0x117992,{0xf3,0x0f,0x11,0x4e,0x20})||
+       !SurfaceMatch(base,0x117290,{0x40,0x55,0x56,0x48,0x83,0xec,0x28,0x48,0x8b,0xea,0x48,0x8b,0xf1})||
+       !SurfaceMatch(base,0x1172f4,{0xff,0x93,0xf8,0x02,0,0})||
+       !SurfaceMatch(base,0x119841,{0xe8,0x4a,0xda,0xff,0xff})||
+       !SurfaceMatch(base,0x11986e,{0xe8,0x6d,0x0e,0,0})||
+       !SurfaceMatch(base,0x11a6e0,{0x48,0x83,0xec,0x08,0x45,0x33,0xdb,0x4c,0x8b,0xd1}))return false;
+    g_SurfaceCreationClip=reinterpret_cast<SurfaceCreationClipFn>(base+0xbdd00);
+    g_SurfaceCreationLink=reinterpret_cast<SurfaceCreationLinkFn>(base+0x1178a0);
+    if(DetourTransactionBegin()!=NO_ERROR)return false;
+    LONG err=DetourUpdateThread(GetCurrentThread());
+    if(err==NO_ERROR)err=DetourAttach(reinterpret_cast<PVOID*>(&g_SurfaceCreationClip),reinterpret_cast<PVOID>(SurfaceCreationClipHook));
+    if(err==NO_ERROR)err=DetourAttach(reinterpret_cast<PVOID*>(&g_SurfaceCreationLink),reinterpret_cast<PVOID>(SurfaceCreationLinkHook));
+    if(err!=NO_ERROR){DetourTransactionAbort();return false;}
+    if(DetourTransactionCommit()!=NO_ERROR)return false;
+    g_SurfaceCreationHooksInstalled=true;return true;
+}
 static void *SurfaceDecalGeometryHook(void *scratch,void *decal,void *surface,void *material){
     if(g_SurfaceDecalGate&&GetCurrentThreadId()==g_SurfaceDecalThread){
         const auto caller=reinterpret_cast<SurfaceAddress>(_ReturnAddress())-g_SurfaceDecalBase;
@@ -357,7 +459,7 @@ static void *SurfaceDecalGeometryHook(void *scratch,void *decal,void *surface,vo
             // actual geometry call, on the scoped producer, proves this
             // is not the deferred worker path.
             const bool queuedSync=g_SurfaceQueuedGroup>=0&&
-                (caller==0x11ae61||caller==0x11bd83);
+                (caller==0x116fe9||caller==0x11ae61||caller==0x11bd83);
             if(queuedSync){
                 auto hidden=g_SurfaceQueuedHidden.find(a);
                 if(hidden!=g_SurfaceQueuedHidden.end()&&hidden->second.Surface==reinterpret_cast<SurfaceAddress>(surface)&&
@@ -1015,7 +1117,7 @@ static void SurfacePreparePendingDecals(SurfaceAddress base,void *context,int gr
        !Mirv_Tf2_SceneDrawVisibility("r_drawdecals",visible,false)||!visible||
        !SurfaceNativeDrawContext(base,context,system,find,queued)||(queued&&!SurfaceQueuedDirectReady(base,context)))return;
     std::set<std::uint32_t> wanted,visibleReceivers;
-    for(const auto &pending:g_SurfacePendingDecals)if(pending.Value.GeometryGroup==group)wanted.insert(pending.Value.Surface);
+    for(const auto &pending:g_SurfacePendingDecals)if(pending.Value.InWorldGroup(group)&&!g_SurfaceSubmittedDecalSlots.count(pending.Value.Slot))wanted.insert(pending.Value.Surface);
     if(wanted.empty())return;
     if(!g_SurfaceCurrentWorldList||!ResolveWorldReceivers(g_SurfaceCurrentWorldList,group,world.Surfaces,world.Count,wanted,visibleReceivers,SurfaceRead)){
         g_SurfaceReceiverUnknown+=wanted.size();return; // no replacement gates on unknown visibility
@@ -1024,7 +1126,7 @@ static void SurfacePreparePendingDecals(SurfaceAddress base,void *context,int gr
     std::map<std::string,void*> materials;
     for(const auto &pending:g_SurfacePendingDecals){
         const auto &d=pending.Value;
-        if(d.GeometryGroup!=group)continue;
+        if(!d.InWorldGroup(group)||g_SurfaceSubmittedDecalSlots.count(d.Slot))continue;
         if(queued&&pending.LiveObject&&!SurfaceQueuedReplacementIdentity(pending.LiveWitness)){++g_SurfaceDecalsRejected;continue;}
         if(!visibleReceivers.count(d.Surface)){++g_SurfaceReceiverCulled;continue;}
         if(!d.Visible()||!d.HasGeometry()||d.Surface>=static_cast<unsigned>(world.Count)){++g_SurfaceDecalsRejected;continue;}
@@ -1082,7 +1184,7 @@ static void SurfaceDrawPreparedDecals(SurfaceAddress base,void *context,float bl
         std::memcpy(record+0x20,&d.LightmapOffset,sizeof(d.LightmapOffset));
         std::memcpy(record+0x54,d.Color.data(),d.Color.size());record[0x57]=d.ReplayAlpha();
         draw(d.Geometry->data(),item.Material,reinterpret_cast<void*>(item.Surface),static_cast<int>(d.Geometry->size()),record,blend);
-        ++g_SurfaceDecalsSubmitted;if(pending.LiveObject)++g_SurfaceOpacitySubmitted;
+        g_SurfaceSubmittedDecalSlots.insert(d.Slot);++g_SurfaceDecalsSubmitted;if(pending.LiveObject)++g_SurfaceOpacitySubmitted;
     }
 }
 static void SurfaceDecalDispatchHook(void *context,int group,float blend){
@@ -1188,7 +1290,7 @@ advancedfx::SceneSurfaces::Frame Mirv_Tf2_CaptureSurfaces(int tick){
     const bool immediate=MaterialSystem_IsImmediate();
     if(!base||(!immediate&&!MaterialSystem_CanExecuteOnRenderThread())||!SurfaceWorld(base,world)){SurfaceClearGeometryObservations();return sample;}
     if(!SurfaceSameWorld(world,g_SurfaceWorld)){g_SurfaceWorld=world;++g_SurfaceGeneration;g_SurfaceObserved.clear();SurfaceResetGeometry();}
-    SurfaceWorldDecalHooks(base); // observe subsequent ordinary main-world draws
+    if(SurfaceWorldDecalHooks(base))SurfaceInstallCreationHooks(base); // observe native placement as well as ordinary draws
     sample.World=g_SurfaceGeneration;
     if(g_SurfaceAtlasRequested)sample.AtlasStatus=g_SurfaceAtlasArmed?AtlasRead::Missing:AtlasRead::Guard;
     std::vector<LiveDecal> decals;std::set<std::uint16_t> excludedSlots;
@@ -1208,6 +1310,8 @@ advancedfx::SceneSurfaces::Frame Mirv_Tf2_CaptureSurfaces(int tick){
                 const DecalObservation *observed=nullptr;
                 auto obs=g_SurfaceDecalObservations.find(v.Slot);
                 if(obs!=g_SurfaceDecalObservations.end()&&SurfaceObservationMatches(obs->second,d))observed=&obs->second;
+                if(!observed){auto created=g_SurfaceCreationObservations.find(v.Slot);
+                    if(created!=g_SurfaceCreationObservations.end()&&SurfaceObservationMatches(created->second,d)){observed=&created->second;++g_SurfaceCreationMatched;}}
                 // Queued polygons may complete a frame later. Ordinary
                 // static world geometry is reused only when the complete
                 // recorded/live identity matches; never backfill old ticks.
@@ -1308,8 +1412,9 @@ unsigned Mirv_Tf2_BeginSurfaceReplay(const advancedfx::SceneSurfaces::Frame &sam
     g_SurfaceGatherCalls=g_SurfaceGatherEntries=g_SurfaceGatherCandidates=g_SurfaceGatherIdentityFailures=0;
     if(!immediate)report<<"Queued experiment: surviving nonfading visibility/opacity and limited removed geometry (existing proxy-free materials only); surviving fading opacity and historical shadows remain immediate-only. "
         <<"Queued decal geometry brackets issued "<<g_SurfaceCaptureIssued<<", completed "<<g_SurfaceCaptureCompleted<<", matching polygons "<<g_SurfaceCaptureMatched<<", dropped/guarded "<<g_SurfaceCaptureDropped<<", pending "<<g_SurfaceQueuedCaptures.size()<<"; producer polygons "<<g_SurfaceCaptureProducerPolygons<<", worker polygons "<<g_SurfaceCaptureWorkerPolygons<<", coalesced "<<g_SurfaceCaptureCoalesced<<". ";
+    report<<"Creation-time ordinary decal capture "<<(g_SurfaceCreationHooksInstalled?"installed":"unavailable")<<", copied "<<g_SurfaceCreationCopied<<", matched "<<g_SurfaceCreationMatched<<". ";
     if(!immediate&&(requested&1))report<<"Queued shadows captured "<<(sample.ShadowsReady&&sample.Shadows?sample.Shadows->size():0)<<", unobserved "<<sample.ShadowsUnobserved<<"; projection history only, no queued shadow handle replay. ";
-    g_SurfacePendingDecals.clear();g_SurfaceDrawnGroups=0;
+    g_SurfacePendingDecals.clear();g_SurfaceDrawnGroups=0;g_SurfaceSubmittedDecalSlots.clear();
     g_SurfaceDecalsSubmitted=g_SurfaceDecalsRejected=g_SurfaceOpacitySubmitted=g_SurfaceOpacityNotObserved=0;
     g_SurfaceReceiverCulled=g_SurfaceReceiverUnknown=0;g_SurfaceCurrentWorldList=0;
     if(immediate&&(requested&1)&&sample.ShadowsReady&&sample.Shadows&&g_SurfaceHooks&&GetCurrentThreadId()==g_SurfaceThread){

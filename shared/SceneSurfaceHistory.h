@@ -18,6 +18,9 @@ namespace advancedfx { namespace SceneSurfaces {
 // Exact engine's ordinary clipped decal vertex: xyz, unused word, UV,
 // lightmap UV. Preserve the seven consumed float bit patterns losslessly.
 using DecalVertex=std::array<std::uint32_t,8>;
+// A creation-time polygon has no captured view group. Resolve it from the
+// current receiver list rather than assigning it a historical camera group.
+constexpr int DecalAnyWorldGroup=4;
 static_assert(sizeof(DecalVertex)==32,"native decal vertex stride");
 inline bool ValidDecalGeometry(const std::vector<DecalVertex> &v){
     if(v.size()<3||v.size()>64)return false;
@@ -52,7 +55,8 @@ struct Decal {
     }
     unsigned char ReplayAlpha()const{return !Alpha?0:(Fading()?(FadeExpired?0:FadeAlpha):Alpha);}
     bool Visible()const{return ReplayAlpha()!=0;}
-    bool HasGeometry()const{return !Displacement&&GeometryGroup>=0&&GeometryGroup<3&&Geometry&&ValidDecalGeometry(*Geometry);}
+    bool HasGeometry()const{return !Displacement&&((GeometryGroup>=0&&GeometryGroup<3)||GeometryGroup==DecalAnyWorldGroup)&&Geometry&&ValidDecalGeometry(*Geometry);}
+    bool InWorldGroup(int group)const{return group>=0&&group<3&&(GeometryGroup==group||GeometryGroup==DecalAnyWorldGroup);}
     // For surviving decals, replace only when a historical visible mark
     // differs in evaluated alpha and we have a validated polygon.
     bool NeedsOpacityReplay(const Decal &live)const{
