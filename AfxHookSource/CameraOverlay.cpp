@@ -209,6 +209,7 @@ static std::map<const void *, int> g_SceneAuditDraws;
 static std::string g_SceneAuditStatus = "No same-frame native model observation yet.";
 static double g_SceneCursor = 0;
 static bool g_SceneDrivingCamera = false;
+static bool g_SceneLinkCampathClock = true;
 static bool g_ScenePlayerModels = false, g_ScenePlayerFilter = false;
 struct ScenePlayerSelection
 {
@@ -345,11 +346,19 @@ static bool SceneCaptureTick(int tick)
 	}
 	return tick != g_SceneLastTick;
 }
-static int g_SceneScrubRate = 0;
+static double g_SceneScrubRate = 0; // cached ticks per real second, fractional rates permitted
+static float g_ScenePlaybackSpeed=1.f; // signed scene seconds per real second
 static auto g_SceneScrubLast = std::chrono::steady_clock::now();
 static double SceneTickInterval();
 static void ScenePreviewTick(int tick);
 static void ScenePreviewTime(double time);
+static bool SceneStartPlayback(double speed){
+    if(!std::isfinite(speed)||std::abs(speed)>8)return false;
+    if(speed!=0&&(!g_ScenePreview||g_SceneCache.Frames().empty()))return false;
+    g_WorkLoop=false;g_SceneScrubRate=speed/SceneTickInterval();
+    if(speed!=0)g_ScenePlaybackSpeed=static_cast<float>(speed);
+    g_SceneScrubLast=std::chrono::steady_clock::now();return true;
+}
 
 // Check the actual recorded clock, including internal gaps. A first sample
 // within the In tick is acceptable; Out needs coverage for interpolation.
@@ -723,7 +732,7 @@ bool SceneCacheAuditActive()
 {
 	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
 	const bool active=g_SceneRenderSnapshot && g_SceneRecord && !g_ScenePreview;
-    g_SceneLightingObserverReady=Mirv_Tf2_BeginSceneLightingAudit(active&&g_SceneLightingCapture);
+    g_SceneLightingObserverReady=Mirv_Tf2_BeginSceneLightingAudit(active&&g_SceneLightingCapture,active&&g_SceneSurfaceCapture);
     if(!g_SceneLightingObserverReady&&active&&g_SceneLightingCapture)
         g_SceneLightingStatus="Historical lighting observer unavailable (exact TF2 x64 ABI or studio hooks).";
     return active;
@@ -974,7 +983,7 @@ void SceneCacheFrame(bool capture)
 				g_WorkLoopRevision = g_SceneCache.Revision();
 			}
 			if (g_WorkLoop)
-				ScenePreviewTime(WorkWrapTime(g_SceneCursor + std::clamp(elapsed, 0.0, .1),
+				ScenePreviewTime(WorkWrapTime(g_SceneCursor + double(g_ScenePlaybackSpeed)*std::clamp(elapsed, 0.0, .1),
 					g_WorkLoopFirst, g_WorkLoopLast));
 			else
 				g_WorkStatus = "Cached loop stopped: preview or coverage changed.";
@@ -984,9 +993,10 @@ void SceneCacheFrame(bool capture)
 		{
 			const double first = g_SceneCache.Frames().front().DemoTime;
 			const double last = g_SceneCache.Frames().back().DemoTime;
-			ScenePreviewTime(std::clamp(g_SceneCursor + g_SceneScrubRate * std::clamp(elapsed, 0.0, .1) *
-			                                                SceneTickInterval(),
-			                            first, last));
+			const double next=std::clamp(g_SceneCursor+g_SceneScrubRate*std::clamp(elapsed,0.0,.1)*SceneTickInterval(),first,last);
+			const bool finished=(g_SceneScrubRate<0&&next<=first)||(g_SceneScrubRate>0&&next>=last);
+			ScenePreviewTime(next);
+			if(finished)g_SceneScrubRate=0;
 		}
 	}
 	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo())
@@ -1060,11 +1070,13 @@ void SceneCacheFrame(bool capture)
 					if (broad && entity.ModelPose && entity.ModelPose->ModelInfo->WireEdges.empty())
 					{
 						if (audit) (observed != g_SceneAuditDraws.end() ? seen : unseen)++;
-                        if(g_SceneLightingCapture){
-                            ++lightingModels;
-                            if(audit&&observed!=g_SceneAuditDraws.end()&&Mirv_Tf2_CaptureSceneLighting(g_SceneAuditFrame,row.ObservedRenderable,entity)){
+                        if(g_SceneLightingCapture)++lightingModels;
+                        if((g_SceneLightingCapture||g_SceneSurfaceCapture)&&audit&&observed!=g_SceneAuditDraws.end()){
+                            if(Mirv_Tf2_CaptureSceneLighting(g_SceneAuditFrame,row.ObservedRenderable,entity)&&g_SceneLightingCapture){
                                 ++lightingCaptured;localLights+=entity.ModelLighting->Count;
                             }
+                            if(!g_SceneLightingCapture)entity.ModelLighting.reset();
+                            if(!g_SceneSurfaceCapture){entity.ModelDecals={};entity.ModelDecalData.reset();}
                         }
 						using Source = advancedfx::SceneCache::Entity::SkinSource;
 						switch (entity.SkinFrom) {
@@ -1638,7 +1650,7 @@ static void ScenePreviewTime(double time)
 	SceneCacheFrame(false);
 	auto view = SceneCacheView();
 	auto &path = g_Hook_VClient_RenderView.m_CamPath;
-	if (view && !MirvCam_RigPreviewActive() && MirvCampathPreview_IsActive() && path.CanEval())
+	if (view && g_SceneLinkCampathClock && !MirvCam_RigPreviewActive() && MirvCampathPreview_IsActive() && path.CanEval())
 	{
 		const bool driving = std::exchange(g_SceneDrivingCamera, true);
 		MirvCampathPreview_SetTime(view->ClientTime - path.GetOffset());
@@ -1655,7 +1667,7 @@ void SceneCacheFollowCameraTime(double clientTime)
 {
 	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
 	const auto &frames = g_SceneCache.Frames();
-	if (!g_ScenePreview || g_SceneDrivingCamera || MirvCam_RigPreviewActive() || frames.empty() ||
+	if (!g_ScenePreview || !g_SceneLinkCampathClock || g_SceneDrivingCamera || MirvCam_RigPreviewActive() || frames.empty() ||
 		!std::isfinite(clientTime))
 		return;
 	const auto current = SceneCacheView();
@@ -3015,6 +3027,17 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 		}
 		g_SequencerNeedsRefresh = true;
 	}
+	else if (!_stricmp(op,"speed")&&args->ArgC()==3)
+	{
+		char *end=nullptr;errno=0;const char *raw=args->ArgV(2);const double speed=std::strtod(raw,&end);
+		ok=end!=raw&&!*end&&errno!=ERANGE&&SceneStartPlayback(speed);
+	}
+	else if (!_stricmp(op,"linkCamera")&&integer(value)&&(value==0||value==1))
+	{
+		g_SceneLinkCampathClock=value!=0;
+		if(g_SceneLinkCampathClock&&g_ScenePreview)ScenePreviewTime(g_SceneCursor);
+		ok=true;
+	}
 	else if (!_stricmp(op, "rate") && integer(value) && value >= -10000 && value <= 10000)
 	{
 		if (!value)
@@ -3267,6 +3290,8 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 		    "  mirv_cache preview <0|1> - Preview retained history without seeking the demo.\n"
 		    "  mirv_cache goto <tick> | step <signed ticks>\n"
 		    "  mirv_cache rate <-10000..10000> - Cached ticks/sec; 0 stops.\n"
+		    "  mirv_cache speed <-8..8> - Signed scene-time multiplier; 0 freezes.\n"
+		    "  mirv_cache linkCamera <0|1> - Link native campath preview and scene clocks.\n"
 		    "  mirv_cache animation <smooth|nearest>\n"
 		    "  mirv_cache models <0|1> | bounds <0|1>\n"
 		    "  mirv_cache bounds <category|all|missing> <0|1>\n"
@@ -3289,7 +3314,7 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 		advancedfx::Warning("Scene cache command rejected. Use mirv_cache help for syntax.\n");
 		return;
 	}
-	advancedfx::Message("Scene cache: record %d, preview %d; rate %d ticks/s; tick %d; %zu frames, %.2f MiB "
+	advancedfx::Message("Scene cache: record %d, preview %d; rate %.4g ticks/s; tick %d; %zu frames, %.2f MiB "
 	                    "payload; coverage at cursor %s.\n",
 	                    int(g_SceneRecord), int(g_ScenePreview), g_SceneScrubRate, int(g_SequencerFrame),
 	                    g_SceneCache.Count(), g_SceneCache.Bytes() / 1048576.0,
@@ -7625,6 +7650,20 @@ static void DrawSceneCacheMenu(int playhead)
 	if (ImGui::CollapsingHeader("Preview", ImGuiTreeNodeFlags_DefaultOpen))
 	{
 		DrawOverlayHint("Scrub cached history with the playhead or Right Ctrl + arrows / Home / End.");
+        if(g_SceneRenderSnapshot){
+            ImGui::BeginDisabled(!g_ScenePreview||g_SceneCache.Frames().empty());
+            if(ImGui::InputFloat("Cached playback speed",&g_ScenePlaybackSpeed,.25f,1.f,"%.3fx")){
+                if(!std::isfinite(g_ScenePlaybackSpeed))g_ScenePlaybackSpeed=1;
+                g_ScenePlaybackSpeed=std::clamp(g_ScenePlaybackSpeed,-8.f,8.f);
+                if(g_SceneScrubRate)SceneStartPlayback(g_ScenePlaybackSpeed);
+            }
+            if(ImGui::Button("Play cached"))SceneStartPlayback(g_ScenePlaybackSpeed==0?1:g_ScenePlaybackSpeed);
+            ImGui::SameLine();if(ImGui::Button("Reverse cached"))SceneStartPlayback(-std::max(.001f,std::abs(g_ScenePlaybackSpeed)));
+            ImGui::SameLine();if(ImGui::Button("Freeze scene"))SceneCacheStopScrub();
+            if(ImGui::Checkbox("Link campath and scene clocks",&g_SceneLinkCampathClock)&&g_SceneLinkCampathClock)ScenePreviewTime(g_SceneCursor);
+            ImGui::EndDisabled();
+            DrawOverlayHint("Unlink the native campath preview to move its camera independently of the cached scene. Camera clips and rig previews retain their existing timing.");
+        }
 		if (ImGui::Checkbox("Smooth cached animation", &g_SceneSmoothAnimation))
 			SceneCacheFrame(false);
 		bool models = g_SceneDrawModels.load();
@@ -8635,8 +8674,9 @@ static void DrawWorkRangeControls(int playhead, int total)
 				g_WorkLoopRevision = g_SceneCache.Revision();
 				g_WorkLoop = true;
 				g_SceneScrubLast = std::chrono::steady_clock::now();
-				ScenePreviewTime(g_WorkLoopFirst);
-				g_WorkStatus = "Looping cached range. Manual scrubbing pauses the loop.";
+				if(g_ScenePlaybackSpeed==0)g_ScenePlaybackSpeed=1;
+				ScenePreviewTime(g_ScenePlaybackSpeed<0?g_WorkLoopLast:g_WorkLoopFirst);
+				g_WorkStatus = "Looping cached range at selected speed. Manual scrubbing pauses the loop.";
 			}
 			else g_WorkStatus = "Cached loop requires continuous recorded coverage from In through Out.";
 		}

@@ -371,6 +371,22 @@ inline const char *AtlasReadLabel(AtlasRead status){
     default:return "disabled";
     }
 }
+// The engine's live slot stores the exact projection matrix, origin,
+// direction, and falloff values. Validate any retained projection against
+// these copied values; a recycled handle alone is insufficient identity.
+struct ShadowProjectionWitness {
+    std::array<float,16> Matrix{};
+    std::array<float,3> Origin{},Direction{};
+    float Height=0,FalloffOffset=0,FalloffAmount=0;
+    bool Matches(const Shadow &s)const{
+        return Matrix==s.Matrix&&Origin==s.Origin&&Direction==s.Direction&&
+            Height==s.Height&&FalloffOffset==s.FalloffOffset&&FalloffAmount==s.FalloffAmount;
+    }
+    bool operator==(const ShadowProjectionWitness &s)const{
+        return Matrix==s.Matrix&&Origin==s.Origin&&Direction==s.Direction&&
+            Height==s.Height&&FalloffOffset==s.FalloffOffset&&FalloffAmount==s.FalloffAmount;
+    }
+};
 struct Frame {
     int Tick=-1;
     std::uint64_t World=0; // session generation, never a native pointer

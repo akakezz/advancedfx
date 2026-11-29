@@ -2,6 +2,12 @@
 #include <cassert>
 using namespace advancedfx::SceneSurfaces;
 int main(){
+    {Shadow s;s.Matrix[0]=1;s.Origin={1,2,3};s.Direction={0,0,-1};s.Height=20;s.FalloffOffset=4;s.FalloffAmount=.5f;
+     ShadowProjectionWitness w;w.Matrix=s.Matrix;w.Origin=s.Origin;w.Direction=s.Direction;w.Height=s.Height;
+     w.FalloffOffset=s.FalloffOffset;w.FalloffAmount=s.FalloffAmount;
+     assert(w.Matches(s));auto stale=w;stale.Origin[0]+=1;assert(!stale.Matches(s)&&!(stale==w));
+     stale=w;stale.Matrix[15]=2;assert(!stale.Matches(s));stale=w;stale.Height+=1;assert(!stale.Matches(s));}
+
     // The exact producer list filter preserves order and refuses invalid
     // or mixed-material buckets without publishing any partial output.
     {

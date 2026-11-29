@@ -12670,10 +12670,10 @@ static bool SceneInstallLightingObservation(){
 }
 #endif
 }
-bool Mirv_Tf2_BeginSceneLightingAudit(bool enabled){
+bool Mirv_Tf2_BeginSceneLightingAudit(bool enabled,bool decals){
 #ifdef _WIN64
     g_SceneLightingArmed=false;g_SceneLightingFrame=-1;g_SceneLightingObservations.clear();
-    g_SceneDecalObservations.clear();g_SceneDecalBytes=0;g_SceneDecalArmed=enabled&&MaterialSystem_IsImmediate()&&SceneInstallModelDecalObservation();
+    g_SceneDecalObservations.clear();g_SceneDecalBytes=0;g_SceneDecalArmed=decals&&MaterialSystem_IsImmediate()&&SceneInstallModelDecalObservation();
     if(enabled&&SceneInstallLightingObservation()){g_SceneLightingArmed=true;return true;}
 #endif
     return false;

@@ -508,7 +508,7 @@ void Mirv_Tf2_CollectSceneEntities(bool projectiles, bool weapons, bool cosmetic
 void Mirv_Tf2_InstallSceneStudioState(void *studio);
 const char *Mirv_Tf2_SceneStudioInstallStatus();
 // Same ordinary view, engine-thread, transient observation; only value data enters history.
-bool Mirv_Tf2_BeginSceneLightingAudit(bool enabled);
+bool Mirv_Tf2_BeginSceneLightingAudit(bool enabled,bool decals=false);
 void Mirv_Tf2_FinishSceneLightingAudit(int frame);
 bool Mirv_Tf2_CaptureSceneLighting(int frame,const void *renderable,advancedfx::SceneCache::Entity &entity);
 void Mirv_Tf2_ReleaseSceneMaterials(); // Engine-thread level shutdown; queued references remain pinned.
