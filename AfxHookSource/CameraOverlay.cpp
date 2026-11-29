@@ -11,6 +11,7 @@
 #include "MirvTime.h"
 #include "RenderView.h"
 #include "WrpVEngineClient.h"
+#include "addresses.h"
 #include <cerrno>
 #include <climits>
 #include "hlaeFolder.h"
