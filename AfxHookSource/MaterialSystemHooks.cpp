@@ -107,10 +107,11 @@ bool MaterialSystem_IsImmediate() {
         !g_Old_CMaterialSystem_GetRenderCallQueue(g_pMaterialSystem,0);
 }
 
-bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor * pFunctor) {
+static bool MaterialSystem_ExecuteOnRenderThreadImpl(CMaterialSystemFunctor * pFunctor,const void * expectedQueue) {
     if(g_pMaterialSystem && AFXADDR_GET(materialsystem_GetRenderCallQueue)) {
         if(3 == AFXADDR_GET(materialsystem_CFunctor_vtable_size)) {
             if(void * pCallQueue =  g_Old_CMaterialSystem_GetRenderCallQueue(g_pMaterialSystem, 0)) {
+                if(expectedQueue && pCallQueue != expectedQueue) {delete pFunctor;return false;}
                 CMaterialSystemFunctor3 * pFunctor2 = new CMaterialSystemFunctor3(pFunctor);
                 pFunctor2->AddRef();
                 CMatCallQueue_QueueFunctor_t pQueueFunctorInternal = (CMatCallQueue_QueueFunctor_t)AFXADDR_GET(materialsystem_CMatCallQueue_QueueFunctor);
@@ -121,12 +122,14 @@ bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor * pFunctor) {
 #endif //#ifndef _WIN64                 
                 pFunctor2->Release();
             } else {
+                if(expectedQueue) {delete pFunctor;return false;}
                 pFunctor->operator()();
                 delete pFunctor;
             }
             return true;
         } else if(4 == AFXADDR_GET(materialsystem_CFunctor_vtable_size)) {
             if(void * pCallQueue =  g_Old_CMaterialSystem_GetRenderCallQueue(g_pMaterialSystem, 0)) {
+                if(expectedQueue && pCallQueue != expectedQueue) {delete pFunctor;return false;}
                 CMaterialSystemFunctor4 * pFunctor2 = new CMaterialSystemFunctor4(pFunctor);
                 pFunctor2->AddRef();
                 switch(g_SourceSdkVer) {
@@ -160,13 +163,14 @@ bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor * pFunctor) {
 #endif //#ifndef _WIN64                
                 pFunctor2->Release();
             } else {
+                if(expectedQueue) {delete pFunctor;return false;}
                 pFunctor->operator()();
                 delete pFunctor;
             }
             return true;
         }
     }
-    else if(g_SourceSdkVer == SourceSdkVer_CSSV34) {
+    else if(!expectedQueue && g_SourceSdkVer == SourceSdkVer_CSSV34) {
         // This game is non-queued (luckily)
         pFunctor->operator()();
         delete pFunctor;
@@ -174,6 +178,15 @@ bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor * pFunctor) {
     }
     delete pFunctor;
     return false;
+}
+
+bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor * pFunctor) {
+    return MaterialSystem_ExecuteOnRenderThreadImpl(pFunctor,nullptr);
+}
+
+bool MaterialSystem_ExecuteOnRenderThreadForQueue(CMaterialSystemFunctor * pFunctor,const void * expectedQueue) {
+    if(!expectedQueue || !MaterialSystem_CanExecuteOnRenderThread()) {delete pFunctor;return false;}
+    return MaterialSystem_ExecuteOnRenderThreadImpl(pFunctor,expectedQueue);
 }
 
 bool Hook_MaterialSystem_GetRenderCallQueue(void)
