@@ -525,7 +525,7 @@ void Mirv_Tf2_ClearSceneResidentAssets();
 void Mirv_Tf2_SceneAssetStatus(unsigned &resident,unsigned long long &hits,unsigned long long &adds);
 // Engine-thread textured view. Queued mode retains per-draw ordered completion tokens.
 // Pair successful begin with end. allowQueued is opt-in at the caller.
-bool Mirv_Tf2_BeginSceneStudioBatch(bool allowQueued = false);
+bool Mirv_Tf2_BeginSceneStudioBatch(bool allowQueued = false,bool fastAppearance = false);
 void Mirv_Tf2_EndSceneStudioBatch();
 
 // Engine-thread polling; worker callbacks never call MDL/material APIs.
