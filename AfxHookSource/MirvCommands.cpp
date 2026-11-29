@@ -1740,7 +1740,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
     // The producer callback is engine-thread confined; use thread-local
     // owned memory rather than retaining any native resource between frames.
     static thread_local Billboard::MeshCache geometryCache;
-    if(!nativeDetached)geometryCache.Begin(sample);
+    static thread_local QueuedInputMemo inputMemo;
+    if(nativeDetached)inputMemo.Begin(sample);
+    else geometryCache.Begin(sample);
     std::size_t decodeHits=0,meshHits=0,nativeLists=0,independentLists=0,nativeRotations=0;
     const auto begin=reinterpret_cast<NoArg>(ms+0x2a940);
     owner.End=reinterpret_cast<NoArg>(ms+0x2ba90);
@@ -1801,6 +1803,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             hashMatches(client,0x8f72c0,0xb0,0x6b17351d6b456108ULL)&&
             hashMatches(client,0x8f8f00,0x9b0,0xb1dc5a141a6c2c36ULL);
         std::size_t cpuInvoked=0,shaderInvoked=0,orientationRestores=0,trailInvoked=0,trailParticles=0,ropeInvoked=0,ropeParticles=0;
+        std::size_t recordedInputHits=0,recordedInputMisses=0;
         SceneQueuedNativeReplay experiment;
         experiment.Context=context;
         experiment.Draw=[&](const Collection &historical,const RestoreBinding &binding,std::string &why){
@@ -1885,8 +1888,12 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             // PlanDetached has already validated all varying/constant buffers.
             // Check the subset the actual renderer reads, including finite
             // sequence and clock values before it indexes a native sheet.
-            if(rope?!QueuedNativeRopeInputs(frame,historical):(trail?!QueuedNativeTrailInputs(frame,historical,sheet!=0):!QueuedNativeSpriteInputs(frame,historical,shaderSprite,sheet!=0)))
-                return skip(rope?"missing or invalid historical rope inputs":trail?"missing or invalid historical trail inputs":"missing or invalid historical sprite inputs");
+            const auto inputKind=rope?QueuedInputKind::Rope:trail?(sheet?QueuedInputKind::TrailSheet:QueuedInputKind::Trail):
+                shaderSprite?(sheet?QueuedInputKind::ShaderSpriteSheet:QueuedInputKind::ShaderSprite):
+                (sheet?QueuedInputKind::CpuSpriteSheet:QueuedInputKind::CpuSprite);
+            const auto inputs=inputMemo.Get(frame,binding.Recorded,inputKind);
+            if(inputs.Hit)++recordedInputHits;else ++recordedInputMisses;
+            if(!inputs.Valid)return skip(rope?"missing or invalid historical rope inputs":trail?"missing or invalid historical trail inputs":"missing or invalid historical sprite inputs");
             if(rope){
                 using MaxVertices=int(*)(void*,void*);using MaxIndices=int(*)(void*);
                 const int vertices=reinterpret_cast<MaxVertices>(ms+0x2c750)(context,reinterpret_cast<void*>(materialPtr));
@@ -1899,13 +1906,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 // Native sheets have at most 64 sequences. Validate the
                 // selected sequence arrays against the actual detached sheet.
                 // Their allocation is owned by the native particle manager.
-                std::set<unsigned> sequences;
-                for(unsigned i=0;i<historical.Active;++i)for(unsigned attr:{unsigned(Sequence),unsigned(Sequence2)}){
-                    if(attr==Sequence2&&!shaderSprite)continue;
-                    float value=0;if(!Float(frame,historical,attr,i,0,value)||value<0||value>=64)return skip("sheet sequence");
-                    sequences.insert(static_cast<unsigned>(value));
-                }
-                for(auto sequence:sequences){
+                for(unsigned sequence=0;sequence<64;++sequence){
+                    if(!(inputs.Sequences&(std::uint64_t(1)<<sequence)))continue;
                     Address samples=0;int sampleCount=0;unsigned char clamp=0;
                     if(!getOperator(sheet+8+8*sequence,samples)||!samples||
                        !getOperator(sheet+0x288+4*sequence,sampleCount)||sampleCount<=0||sampleCount>1024||
@@ -1971,6 +1973,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         auto nativeResult=SceneNativeParticleOperation(frame,0,true,fastMemory,fastReads,false,prepared,&experiment);
         nativeResult.FastReads+=operatorFastReads;nativeResult.SystemReads+=operatorSystemReads;
         nativeResult.ReadFaults+=operatorReadFaults;
+        nativeResult.Status+="; recorded queued input checks hits/misses "+
+            std::to_string(recordedInputHits)+"/"+std::to_string(recordedInputMisses);
         nativeResult.Status+="; queued operator validation reads direct/system/faults "+
             std::to_string(operatorFastReads)+"/"+std::to_string(operatorSystemReads)+"/"+std::to_string(operatorReadFaults);
         // This marker is diagnostic, not a claim of GPU visibility. Native

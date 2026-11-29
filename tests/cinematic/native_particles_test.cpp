@@ -489,6 +489,30 @@ int main(){
      auto fewer=nc;fewer.Active=1;check(!QueuedNativeRopeInputs(nativeInputs,fewer),"rope rejects fewer than two points");
      check(!QueuedNativeSpriteInputs(nativeInputs,nc,true,false)&&!QueuedNativeSpriteInputs(nativeInputs,nc,false,true),"native shader/sheet needs additional recorded attributes");
      nc.Time=std::numeric_limits<float>::quiet_NaN();check(!QueuedNativeSpriteInputs(nativeInputs,nc,false,false),"native invalid clock rejected");}
+    // Memoization uses immutable lease identity, collection index and exact
+    // renderer/sheet variant. Neither an invalid result nor a same-tick
+    // replacement may authorize a different historical input.
+    {
+        auto f=bill;f.Collections[0].HasTime=true;f.Collections[0].Time=1.f;
+        auto lease=std::make_shared<const Frame>(f);
+        QueuedInputMemo memo;memo.Begin(lease);
+        auto first=memo.Get(*lease,0,QueuedInputKind::CpuSprite);
+        auto repeat=memo.Get(*lease,0,QueuedInputKind::CpuSprite);
+        check(first.Valid&&!first.Hit&&repeat.Valid&&repeat.Hit,"queued recorded input cache reuses exact variant");
+        auto shader=memo.Get(*lease,0,QueuedInputKind::ShaderSprite);
+        check(!shader.Valid&&!shader.Hit,"shader variant does not inherit CPU eligibility");
+        check(memo.Get(*lease,0,QueuedInputKind::ShaderSprite).Hit,"negative result cached");
+        auto rope=memo.Get(*lease,0,QueuedInputKind::Rope);
+        check(rope.Valid&&!rope.Hit,"rope variant independently validated");
+        f.Collections[0].Time=std::numeric_limits<float>::quiet_NaN();
+        auto replacement=std::make_shared<const Frame>(f);
+        check(!memo.Get(*replacement,0,QueuedInputKind::CpuSprite).Valid,"foreign lease evaluated without stale authorization");
+        memo.Begin(replacement);
+        auto changed=memo.Get(*replacement,0,QueuedInputKind::CpuSprite);
+        check(!changed.Valid&&!changed.Hit,"same tick replacement invalidates memo");
+        std::weak_ptr<const Frame> weak=replacement;replacement.reset();
+        check(weak.expired(),"queued input memo never owns historical frame");
+    }
     // Exact queued staging descriptor and world-space packed vertex payload.
     Billboard::PackedMesh packedMesh;
     check(Billboard::Build(particles,cam,true,mesh)&&Billboard::PackWorld(mesh,cam,0x40205,packedMesh)&&

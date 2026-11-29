@@ -1131,6 +1131,50 @@ inline bool QueuedNativeRopeInputs(const Frame &frame,const Collection &c){
         }
     return true;
 }
+// Recorded-only queued operator input memo. The native renderer family,
+// actual sheet, material, clock activation and all native allocations are
+// still selected and validated on every draw. No native pointers are cached.
+enum class QueuedInputKind : unsigned {CpuSprite, CpuSpriteSheet, ShaderSprite, ShaderSpriteSheet, Trail, TrailSheet, Rope, Count};
+struct QueuedInputCheck {
+    bool Valid=false,Hit=false;
+    std::uint64_t Sequences=0;
+};
+inline QueuedInputCheck CheckQueuedInputs(const Frame &frame,const Collection &c,QueuedInputKind kind){
+    QueuedInputCheck result;
+    const bool trail=kind==QueuedInputKind::Trail||kind==QueuedInputKind::TrailSheet;
+    const bool shader=kind==QueuedInputKind::ShaderSprite||kind==QueuedInputKind::ShaderSpriteSheet;
+    const bool sheet=kind==QueuedInputKind::CpuSpriteSheet||kind==QueuedInputKind::ShaderSpriteSheet||kind==QueuedInputKind::TrailSheet;
+    if(kind>=QueuedInputKind::Count)return result;
+    result.Valid=kind==QueuedInputKind::Rope?QueuedNativeRopeInputs(frame,c):
+        trail?QueuedNativeTrailInputs(frame,c,sheet):QueuedNativeSpriteInputs(frame,c,shader,sheet);
+    if(result.Valid&&sheet)for(unsigned i=0;i<c.Active;++i)for(unsigned attr:{unsigned(Sequence),unsigned(Sequence2)}){
+        if(attr==Sequence2&&!shader)continue;
+        float v=0;
+        if(!Float(frame,c,attr,i,0,v)||v<0||v>=64){result.Valid=false;result.Sequences=0;return result;}
+        result.Sequences|=std::uint64_t(1)<<static_cast<unsigned>(v);
+    }
+    return result;
+}
+class QueuedInputMemo {
+    struct Entry {bool Known=false;QueuedInputCheck Result;};
+    using Row=std::array<Entry,static_cast<unsigned>(QueuedInputKind::Count)>;
+    std::weak_ptr<const Frame> Source;
+    std::vector<Row> Rows;
+public:
+    void Begin(const std::shared_ptr<const Frame> &sample){
+        if(sample&&Source.lock()==sample)return;
+        Source=sample;Rows.clear();
+        if(sample&&sample->Collections.size()<=Layout::MaxCollections)Rows.resize(sample->Collections.size());
+    }
+    QueuedInputCheck Get(const Frame &frame,std::size_t index,QueuedInputKind kind){
+        if(index>=frame.Collections.size()||kind>=QueuedInputKind::Count)return {};
+        if(index>=Rows.size()||Source.lock().get()!=&frame)return CheckQueuedInputs(frame,frame.Collections[index],kind);
+        auto &entry=Rows[index][static_cast<unsigned>(kind)];
+        if(entry.Known){auto result=entry.Result;result.Hit=true;return result;}
+        entry.Result=CheckQueuedInputs(frame,frame.Collections[index],kind);entry.Known=true;
+        return entry.Result;
+    }
+};
 struct ReplayResult {
     bool MainView=false;
     std::size_t Attempts=0,Trees=0,Nodes=0,Particles=0,Rejected=0,PreflightRejected=0;
