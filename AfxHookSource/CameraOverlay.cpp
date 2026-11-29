@@ -271,6 +271,17 @@ static std::vector<std::string> g_ScenePoseFailureExamples;
 static bool g_SceneNetworkAudit=false;
 static int g_SceneNetworkAuditTick=-1;
 static std::string g_SceneNetworkAuditReport;
+// Opt-in combined profile. The event history is a bounded diagnostic and
+// never drives particle, decal or gameplay state.
+static bool g_SceneHybridEnabled=false,g_SceneHybridBrush=false;
+static unsigned g_SceneHybridRegisteredEvents=0;
+struct SceneHybridEvent {int Tick,User,Attacker,Entity;std::string Name;};
+static std::vector<SceneHybridEvent> g_SceneHybridEvents;
+static unsigned long long g_SceneHybridEventDropped=0;
+static void SceneResetHybridTake(){
+    g_SceneHybridEvents.clear();g_SceneHybridEventDropped=0;
+    Mirv_Tf2_ResetHybridBrushCounters();
+}
 static bool SceneResolvePlayer(int index, int &user, ScenePlayerSelection &selection)
 {
 	char name[128];
@@ -412,6 +423,7 @@ static bool SceneCommitCaptureFrame(advancedfx::SceneCache::Frame frame,int tick
     if(reset){
         SceneClearEffects();SceneClearNativeParticles();
         g_SceneNetworkAuditTick=-1;g_SceneNetworkAuditReport.clear();
+        SceneResetHybridTake();
         ++g_SceneDrawEpoch;g_SceneSampleReady=false;SceneResetProfile();
     }
     g_SceneCaptureResetPending=false;
@@ -742,6 +754,7 @@ static void SceneClearHistory()
 	g_ScenePoseCaptured = g_ScenePoseFailures = 0;
     g_ScenePoseFailureTick=-1;g_ScenePoseFailureExamples.clear();
     g_SceneNetworkAuditTick=-1;g_SceneNetworkAuditReport.clear();
+    SceneResetHybridTake();
 	SceneResetProfile();
 	g_SceneLastTick = -1;g_SceneCaptureResetPending=false;
 	g_ScenePerf={};
@@ -868,6 +881,22 @@ bool SceneCacheReplayActive()
 	const auto view = SceneCacheView();
 	// A genuinely empty historical frame must not show actors from the future.
 	return view && view->RenderSnapshot;
+}
+std::shared_ptr<const advancedfx::SceneCache::Frame> SceneCacheHybridBrushView(){
+    std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+    if(!g_SceneHybridBrush||!SceneCacheReplayActive()||!Mirv_Tf2_SceneStationaryReady())return {};
+    return SceneCacheView();
+}
+void SceneCacheHybridGameEvent(const char *name,int user,int attacker,int entity){
+    std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+    if(!g_SceneHybridEnabled||!g_SceneRecord||g_ScenePreview||!name||!g_VEngineClient||
+       !g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()||g_VEngineClient->IsDrawingLoadingImage()||
+       g_SceneCaptureResetPending)return;
+    int tick=-1;
+    if(!GetCurrentDemoTick(tick)||tick<0||(g_SceneLastTick>=0&&tick<g_SceneLastTick)||
+       (g_SceneRangeEnabled&&(tick<g_SceneRangeFirst||tick>g_SceneRangeLast)))return;
+    if(g_SceneHybridEvents.size()>=8192){++g_SceneHybridEventDropped;return;}
+    g_SceneHybridEvents.push_back({tick,user,attacker,entity,std::string(name).substr(0,63)});
 }
 bool SceneCacheSuppressLiveStudio()
 {
@@ -1093,9 +1122,13 @@ void SceneCacheFrame(bool capture)
 			    (entity.Category == MIRV_TF2_ENTITY_PROP && g_SceneProps))
 			{
 				std::string status;
-				if (Mirv_Tf2_CaptureScenePose(row.Index, entity, status, row.ObservedObject))
+				if (Mirv_Tf2_CaptureScenePose(row.Index, entity, status, row.ObservedObject,g_SceneHybridBrush&&broad))
 				{
-					++g_ScenePoseCaptured;
+					if(entity.BrushModelIndex>0&&!entity.ModelPose){
+                        frame.Entities.push_back(std::move(entity));
+                        continue; // native rigid brush reference, not a studio pose
+                    }
+                    ++g_ScenePoseCaptured;
 					if (broad && entity.ModelPose && entity.ModelPose->ModelInfo->WireEdges.empty())
 					{
 						if (audit) (observed != g_SceneAuditDraws.end() ? seen : unseen)++;
@@ -2630,6 +2663,43 @@ static const char *SceneValidationSetup(){
     g_SceneBenchReport.clear();g_SceneBenchFile.clear();g_ScenePerf={};
     g_SceneSampleReady=false;++g_SceneDrawEpoch;return nullptr;
 }
+static std::string SceneHybridReport(){
+    std::ostringstream out;
+    out<<"Hybrid profile "<<g_SceneHybridEnabled<<"; native brush "<<g_SceneHybridBrush<<"; "<<Mirv_Tf2_HybridBrushReport()<<"\n";
+    std::size_t frames=0,refs=0,rigid=0,moving=0;std::set<std::uint64_t> identities,moved;
+    std::map<std::uint64_t,std::array<float,6>> previous;
+    for(const auto &frame:g_SceneCache.Frames()){
+        ++frames;
+        for(const auto &e:frame.Entities){
+            if(e.ModelPose&&e.ModelPose->Local.size()==1&&e.ModelPose->Fixed.empty())++rigid;
+            if(e.BrushModelIndex<=0)continue;
+            ++refs;identities.insert(e.Identity);
+            std::array<float,6> value{e.Origin[0],e.Origin[1],e.Origin[2],e.Angles[0],e.Angles[1],e.Angles[2]};
+            auto it=previous.find(e.Identity);
+            if(it!=previous.end()&&it->second!=value){++moving;moved.insert(e.Identity);}
+            previous[e.Identity]=value;
+        }
+    }
+    out<<"  Retained frames "<<frames<<"; native brush references "<<refs<<", unique identities "<<identities.size()
+       <<", changed-transform samples "<<moving<<", moving brush identities "<<moved.size()
+       <<"; exact single-local-bone samples "<<rigid<<"\n";
+    if(auto view=SceneCacheView()){
+        std::size_t selected=0;for(const auto &e:view->Entities)selected+=e.BrushModelIndex>0;
+        out<<"  Published cursor native brush references "<<selected<<" (not pixel coverage)\n";
+    }
+    out<<"  Public client game event subscriptions "<<g_SceneHybridRegisteredEvents<<"/12; delivered events "<<g_SceneHybridEvents.size()
+       <<", dropped "<<g_SceneHybridEventDropped<<" (not raw packet or decal events)\n";
+    std::map<std::string,unsigned> counts;for(const auto &e:g_SceneHybridEvents)++counts[e.Name];
+    for(const auto &row:counts)out<<"    "<<row.first<<": "<<row.second<<"\n";
+    const auto first=g_SceneHybridEvents.size()>24?g_SceneHybridEvents.size()-24:0;
+    for(std::size_t i=first;i<g_SceneHybridEvents.size();++i){
+        const auto &e=g_SceneHybridEvents[i];out<<"    tick "<<e.Tick<<" "<<e.Name<<" user "<<e.User<<" attacker "<<e.Attacker<<" entity "<<e.Entity<<"\n";
+    }
+    const auto &j=g_SceneEffects;
+    out<<"  Particle tool events "<<j.Events.size()<<", create "<<j.Counts[0]<<", destroy "<<j.Counts[1]
+       <<", dropped "<<j.Dropped<<" (requires game tool message delivery; no event replay)\n";
+    return out.str();
+}
 static std::string SceneValidationReport(){
     std::ostringstream out;
     out<<"Scene Cache consolidated validation (native submission/coverage, NOT pixel validation)\n";
@@ -2672,6 +2742,7 @@ static std::string SceneValidationReport(){
         out<<"Published model sample: tick "<<view->DemoTime/SceneTickInterval()<<"; studio "<<studio<<", brush wire "<<brush<<", missing pose "<<missing<<", lit "<<lit<<", local lights "<<local<<", known modulation "<<modulated<<"\n";
         out<<"Studio decal inventory (capture only): known models "<<decalKnown<<"/"<<studio<<", affected "<<decalModels<<", batches "<<decalBatches<<", vertices "<<decalVertices<<", indices "<<decalIndices<<", geometry models "<<decalGeometry<<", geometry bytes "<<decalGeometryBytes<<", directly skinnable batches "<<decalSkinBatches<<"\n";
     }else out<<"Published model sample: unavailable\n";
+    out<<SceneHybridReport();
     out<<"Network audit "<<g_SceneNetworkAudit<<"; last audited capture tick "<<g_SceneNetworkAuditTick<<" (not preview tick)\n";
     if(!g_SceneNetworkAuditReport.empty())out<<g_SceneNetworkAuditReport<<"\n";
     out<<"Last accepted model capture tick "<<g_ScenePoseFailureTick<<"; up to 64 capture failure examples (not necessarily the requested preview tick): "<<g_ScenePoseFailureExamples.size()<<"\n";
@@ -2756,6 +2827,30 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 	auto integer = [&](int &value) { return args->ArgC() == 3 && parseInteger(2, value); };
 	int value = 0;
 	bool ok = false;
+    if(!_stricmp(op,"hybrid")){
+        if(args->ArgC()==3&&!_stricmp(args->ArgV(2),"setup")){
+            if(const auto *reason=SceneValidationSetup()){advancedfx::Warning("Hybrid setup rejected: %s\n",reason);return;}
+            SceneStandardReplayChannels(); // preserve ordinary textured/particle appearance
+            g_SceneHybridEnabled=true;g_SceneHybridBrush=Mirv_Tf2_InstallHybridBrush();
+            g_SceneHybridRegisteredEvents=Mirv_Tf2_RegisterHybridGameEvents();
+            g_SceneNetworkAudit=true;g_SceneNetworkAuditTick=-1;g_SceneNetworkAuditReport.clear();
+            g_SceneEffectsEnabled=true;SceneClearEffects();SceneResetHybridTake();
+            g_SceneMainViewOnly=g_ScenePreviewCull=g_SceneActorCull=true;
+            g_SceneDrawing.Bounds=false;
+            advancedfx::Message("Hybrid profile armed. Capture one fresh interval, stop/pause, preview an earlier tick, then mirv_cache validate report. Native brush %d, event subscriptions %u.\n",int(g_SceneHybridBrush),g_SceneHybridRegisteredEvents);
+        }else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"brush")&&parseInteger(3,value)&&(value==0||value==1)){
+            if(g_SceneBench.Active||g_SceneRecord){advancedfx::Warning("Stop capture/benchmark before changing hybrid brush mode.\n");return;}
+            g_SceneHybridBrush=value&&Mirv_Tf2_InstallHybridBrush();
+            ++g_SceneDrawEpoch;
+        }else if(args->ArgC()==3&&!_stricmp(args->ArgV(2),"off")){
+            if(g_SceneBench.Active||g_SceneRecord){advancedfx::Warning("Stop capture/benchmark before disabling hybrid.\n");return;}
+            g_SceneHybridEnabled=g_SceneHybridBrush=g_SceneNetworkAudit=g_SceneEffectsEnabled=false;
+            ++g_SceneDrawEpoch;
+        }else if(args->ArgC()!=3||_stricmp(args->ArgV(2),"status")){
+            advancedfx::Message("mirv_cache hybrid <setup|status|off> | brush <0|1>\n");return;
+        }
+        advancedfx::Message("%s",SceneHybridReport().c_str());return;
+    }
     if(!_stricmp(op,"network")){
         if(args->ArgC()==3&&(!_stricmp(args->ArgV(2),"0")||!_stricmp(args->ArgV(2),"1"))){
             if(g_SceneBench.Active){advancedfx::Message("Stop the benchmark before changing the network audit.\n");return;}
@@ -3365,6 +3460,7 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 		    "  mirv_cache perf [reset|mainOnly <0|1>|cull <0|1>|actorCull <0|1>|residency <0|1>|fastWrites <0|1>|fastReads <0|1>|batchStudio <0|1>|batchQueued <0|1>|bench [full|models|report|cancel]] - CPU replay timings and failure diagnostics.\n"
             "  mirv_cache validate <setup|report> - Fresh consolidated validation profile or combined report.\n"
             "  mirv_cache network <0|1|status> - Optional decoder-backed entity coverage audit during broad capture.\n"
+            "  mirv_cache hybrid <setup|status|off> | brush <0|1> - Combined demo-assisted experiment.\n"
             "  mirv_cache status - Detailed capture/render diagnostics.\n"
 		    "Cached navigation: Right Ctrl + arrows / Home / End.\n");
 		return;
