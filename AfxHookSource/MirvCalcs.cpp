@@ -11508,6 +11508,17 @@ static std::shared_ptr<const advancedfx::SceneCache::Model> SceneBrushModel(cons
 	auto fs = g_AppSystemFactory
 	              ? static_cast<SceneBaseFileSystem *>(g_AppSystemFactory("VBaseFileSystem011", nullptr))
 	              : nullptr;
+#ifdef _WIN32
+	// Use the same verified public filesystem fallback as the VVD reader.
+	if (!fs)
+	{
+		auto module = GetModuleHandleW(L"filesystem_stdio.dll");
+		using Factory = void *(__cdecl *)(const char *, int *);
+		auto factory = module ? reinterpret_cast<Factory>(GetProcAddress(module, "CreateInterface")) : nullptr;
+		if (factory)
+			fs = static_cast<SceneBaseFileSystem *>(factory("VBaseFileSystem011", nullptr));
+	}
+#endif
 	void *handle = fs ? fs->Open(level.c_str(), "rb", "GAME") : nullptr;
 	struct CloseFile
 	{
@@ -11664,8 +11675,8 @@ bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity
 		auto metadata = SceneBrushModel(name);
 		if (!metadata)
 		{
-			status = "Brush model mesh unavailable: map BSP missing, compressed or unsupported; optional "
-			         "bounds retained.";
+			status = "Brush model mesh unavailable: map BSP missing, compressed or unsupported; optional bounds retained. Model: ";
+			status += name ? name : "(unnamed)";
 			return false;
 		}
 		auto pose = std::make_shared<Cache::Pose>();
@@ -11681,7 +11692,8 @@ bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity
 	unsigned int checksum;
 	if (!name || std::strlen(name) >= 260 || !SceneStudioHeader(header, count, checksum))
 	{
-		status = "Selected model has no supported studio header (maximum 128 bones).";
+		status = "Selected model has no supported studio header (maximum 128 bones). Model: ";
+		status += name ? name : "(unnamed)";
 		return false;
 	}
 	// Metadata is shared across frames of this model; all data is copied out of
@@ -11744,7 +11756,8 @@ bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity
 	if (!globals || !renderable->SetupBones(bones, MIRV_TF2_MAX_BONES, SOURCESDK_BONE_USED_BY_ANYTHING,
 	                                        globals->curtime_get()))
 	{
-		status = "SetupBones did not provide a pose; proxy bounds retained.";
+		status = "SetupBones did not provide a pose; proxy bounds retained. Model: ";
+		status += metadata->Name;
 		return false;
 	}
 	SOURCESDK::matrix3x4_t root;
@@ -11765,7 +11778,8 @@ bool Mirv_Tf2_CaptureScenePose(int index, advancedfx::SceneCache::Entity &entity
 		                           double(matrix[2][0]) * matrix[2][0];
 		if (axisLength2 < 1e-12)
 		{
-			status = "Required bone matrix is unavailable; proxy bounds retained.";
+			status = "Required bone matrix is unavailable; proxy bounds retained. Model: ";
+			status += metadata->Name;
 			return false;
 		}
 		std::memcpy(pose->Bones[i].data(), bones[i].m_flMatVal, sizeof(bones[i]));
@@ -12514,9 +12528,17 @@ static bool SceneStudioVerifiedSetterSlots(void *studio,const char *&diagnostic)
         {advancedfx::SceneLighting::AmbientRgbaSlot,reinterpret_cast<std::uintptr_t>(SceneStudioAmbient4)},
         {18,reinterpret_cast<std::uintptr_t>(SceneStudioLights)}
     };
+    // Five required setter slots occupy one contiguous 13-pointer range.
+    // Read it once rather than issuing five guarded reads per verification.
+    // Fall back to the original individual guarded reads if the span fails.
+    std::array<std::uintptr_t,13> setterRange{};
+    const bool rangeRead=SceneLightingRead(table+16*sizeof(void*),setterRange);
     for(const auto &slot:slots){
         std::uintptr_t target=0;
-        if(!SceneLightingRead(table+slot.first*sizeof(void*),target)||target!=slot.second){
+        const bool read=rangeRead&&slot.first>=16&&slot.first<=28
+            ?(target=setterRange[slot.first-16],true)
+            :SceneLightingRead(table+slot.first*sizeof(void*),target);
+        if(!read||target!=slot.second){
             switch(slot.first){
                 case 16:diagnostic="studio runtime RGB ambient hook mismatch";break;
                 case 17:diagnostic="studio runtime RGBA ambient hook mismatch";break;
