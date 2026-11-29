@@ -901,3 +901,17 @@ at engine+0x116ad7 (decal dispatcher), +0x121f7b/+0x122106/+0x127be1/
 the temporary cvar; visual suppression requires testing. Full historical
 shadow replacement, atlas and deferred decal geometry ownership remain open.
 No automatic queue mode switches; no modern renderer changes.
+
+### Normal renderable scene-cache UI
+
+Standard mode enables full available model/lighting, modern/legacy particles
+and surfaces on selection, with captured appearance and neutral fallback.
+Normal preview controls group modern+legacy particles and world decal replay;
+shadow policy is live/hide/historical (hide live when unavailable). No UI queue
+switch buttons. All existing per-channel capture, particle renderer, isolation,
+surface and performance overrides remain in Diagnostics or console. Standard
+settings reset is explicit, preserves retained history and does not change the
+engine queue mode. Legacy diagnostic mode and fresh validation profile remain
+separate. Queued particle isolation and full historical surfaces remain limited.
+User-confirmed queued live shadow hiding; historical decals not yet visually
+working. Avoid blanket decal hide in the default historical decal profile.

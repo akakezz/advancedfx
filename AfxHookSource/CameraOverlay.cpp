@@ -2486,27 +2486,53 @@ static void SceneNeutralModelAppearance(){
     g_SceneReplayModulation=g_SceneReplayLighting=false;
     ++g_SceneDrawEpoch;
 }
+// One ordinary renderable-scene profile. Only invoke on selecting a fresh
+// mode, never every UI frame or when switching the engine queue context.
+// Advanced overrides and console commands remain independent.
+static void SceneStandardReplayChannels(){
+    g_SceneDrawModels.store(true);g_SceneSuppressLiveStudio=true;
+    g_SceneNativeParticlesEnabled=g_SceneNativeParticleAppearance=true;
+    SceneParticlePreviewMode(1);
+    g_SceneQueuedNative=true;g_SceneQueuedBillboards=false;
+    g_SceneLegacyCapture=g_SceneLegacyReplay=g_SceneLegacyAll=g_SceneLegacyQueued=true;
+    g_SceneLegacyMarkers=false;g_SceneSuppressLiveParticles=true;
+    g_SceneSurfaceCapture=g_SceneHistoricalShadows=g_SceneHistoricalDecals=true;
+    g_SceneRemovedDecals=g_SceneDecalOpacity=g_SceneQueuedDecals=true;
+    // Prefer historical shadows, hide live shadows if replay is unavailable.
+    // Do not blanket-hide decals: that disables the ordinary dispatcher.
+    g_SceneHideShadows=true;g_SceneHideDecals=false;
+    g_SceneLightingCapture=g_SceneReplayLighting=g_SceneReplayModulation=true;
+    g_SceneEffectsEnabled=false;
+    ++g_SceneDrawEpoch;
+}
+static void SceneSetReplayParticles(bool enabled){
+    SceneParticlePreviewMode(enabled?1:0);
+    g_SceneLegacyReplay=enabled;g_SceneLegacyMarkers=false;
+    g_SceneSuppressLiveParticles=enabled;
+    if(enabled){g_SceneQueuedNative=true;g_SceneQueuedBillboards=false;g_SceneLegacyQueued=true;}
+    ++g_SceneDrawEpoch;
+}
+static void SceneSetReplayDecals(bool enabled){
+    g_SceneHistoricalDecals=g_SceneRemovedDecals=g_SceneDecalOpacity=enabled;
+    g_SceneQueuedDecals=enabled;
+    if(enabled)g_SceneHideDecals=false;
+}
 static bool SceneSelectCacheMode(bool renderable){
     if(g_SceneRenderSnapshot==renderable)return true;
     if(SceneCacheModeChangeBlocked())return false;
     g_SceneRenderSnapshot=renderable;
     if(renderable){
-        g_SceneDrawModels.store(true);g_SceneSuppressLiveStudio=true;
-        SceneParticleCaptureEnabled(true);
-        SceneParticlePreviewMode(1);
-        g_SceneQueuedNative=true;g_SceneQueuedBillboards=false;
+        SceneStandardReplayChannels();
     }else{
         SceneParticlePreviewMode(g_SceneNativeParticlesEnabled?2:0);
         g_SceneQueuedNative=g_SceneQueuedBillboards=false;
+        g_SceneLegacyReplay=g_SceneLegacyCapture=g_SceneLegacyAll=g_SceneLegacyMarkers=false;
+        g_SceneLegacyQueued=false;
+        g_SceneSurfaceCapture=g_SceneHistoricalShadows=g_SceneHistoricalDecals=false;g_SceneQueuedDecals=false;
+        g_SceneLightingCapture=false;
+        g_SceneSuppressLiveParticles=g_SceneHideShadows=g_SceneHideDecals=false;
+        SceneNeutralModelAppearance();
     }
-    // Keep the default new-mode surface area small. Additional channels
-    // and historical appearance are explicit opt-ins, never hidden.
-    g_SceneLegacyReplay=g_SceneLegacyCapture=g_SceneLegacyAll=g_SceneLegacyMarkers=false;
-    g_SceneLegacyQueued=renderable;
-    g_SceneSurfaceCapture=g_SceneHistoricalShadows=g_SceneHistoricalDecals=false;g_SceneQueuedDecals=renderable;
-    g_SceneLightingCapture=false;
-    g_SceneSuppressLiveParticles=g_SceneHideShadows=g_SceneHideDecals=false;
-    SceneNeutralModelAppearance();
     g_SceneSampleReady=false;
     return true;
 }
@@ -7446,7 +7472,7 @@ static void DrawSceneCacheMenu(int playhead)
     if(ImGui::Combo("Scene cache mode",&cacheMode,cacheModes,2))SceneSelectCacheMode(cacheMode==1);
     ImGui::EndDisabled();
     if(modeBlocked&&ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))ImGui::SetTooltip("%s",modeBlocked);
-    ImGui::TextDisabled(g_SceneRenderSnapshot?"Native textured models and historical effects; experimental.":"Original category-based capture, diagnostic meshes and overlays.");
+    ImGui::TextDisabled(g_SceneRenderSnapshot?"Historical scene capture and replay; adapts to the active renderer.":"Original category-based capture, diagnostic meshes and overlays.");
 	ImGui::Text("%s | %zu frames | %.2f MiB", g_SceneRecord ? "Recording / armed" : "Stopped",
 	            g_SceneCache.Count(), g_SceneCache.Bytes() / 1048576.0);
 	if (g_SceneCache.Count() > 1)
@@ -7456,21 +7482,7 @@ static void DrawSceneCacheMenu(int playhead)
 	if (ImGui::CollapsingHeader("Capture", ImGuiTreeNodeFlags_DefaultOpen))
 	{
         if(g_SceneRenderSnapshot){
-            DrawOverlayHint("All available registered models are captured automatically. Capture pauses while previewing.");
-            bool particles=g_SceneNativeParticlesEnabled;
-            if(ImGui::Checkbox("Capture modern particles",&particles))SceneParticleCaptureEnabled(particles);
-            if(ImGui::TreeNode("Additional capture channels")){
-                if(ImGui::Checkbox("Capture legacy particles",&g_SceneLegacyCapture)&&g_SceneLegacyCapture){
-                    g_SceneLegacyHistory.Clear();g_SceneLegacyIsolationFailed.Reset();g_SceneLegacyCaptureStatus="Not captured.";
-                }
-                if(g_SceneLegacyCapture&&ImGui::Checkbox("Include other exact simple emitters",&g_SceneLegacyAll))g_SceneLegacyHistory.Clear();
-                if(ImGui::Checkbox("Capture shadows and world decals",&g_SceneSurfaceCapture)&&g_SceneSurfaceCapture){
-                    g_SceneSurfaces.Clear();Mirv_Tf2_ResetSurfaces();
-                }
-                ImGui::Checkbox("Capture historical model lighting",&g_SceneLightingCapture);
-                if(g_SceneLightingCapture)DrawOverlayHint(g_SceneLightingStatus.c_str());
-                ImGui::TreePop();
-            }
+            DrawOverlayHint("Records models, lighting, particles and available surface history by default. Capture pauses during preview.");
         }else{
             bool particles=g_SceneNativeParticlesEnabled;
             if(ImGui::Checkbox("Capture particles (TF2 x64 experiment)",&particles)){
@@ -7599,8 +7611,6 @@ static void DrawSceneCacheMenu(int playhead)
 	if (ImGui::CollapsingHeader("Preview", ImGuiTreeNodeFlags_DefaultOpen))
 	{
 		DrawOverlayHint("Scrub cached history with the playhead or Right Ctrl + arrows / Home / End.");
-		if (g_SceneRenderSnapshot && ImGui::Checkbox("Suppress live studio models (experimental)", &g_SceneSuppressLiveStudio))
-			++g_SceneDrawEpoch;
 		if (ImGui::Checkbox("Smooth cached animation", &g_SceneSmoothAnimation))
 			SceneCacheFrame(false);
 		bool models = g_SceneDrawModels.load();
@@ -7627,69 +7637,21 @@ static void DrawSceneCacheMenu(int playhead)
             }
             if(g_SceneReplayLighting||g_SceneReplayModulation)
                 DrawOverlayHint("Captured appearance uses recorded lighting, color and opacity when available; uncaptured lighting uses neutral fallback.");
-            ImGui::Separator();
-            ImGui::TextUnformatted("Particles");
-            int particleMode=g_SceneNativeParticleReplay?1:g_SceneNativeParticleMarkers?(g_SceneNativeParticleStyled?2:3):0;
-            const char *particleModes[]={"Off","Native textured / queued experiment","Styled diagnostic markers","Uniform diagnostic markers"};
-            if(ImGui::Combo("Cached particles",&particleMode,particleModes,4))SceneParticlePreviewMode(particleMode);
-            if(particleMode==1){
-                const bool immediate=MaterialSystem_IsImmediate();
-                ImGui::Text("Actual material context: %s",immediate?"Immediate":"Queued");
-                if(ImGui::Checkbox("Native replay in queued mode",&g_SceneQueuedNative)){
-                    if(g_SceneQueuedNative)g_SceneQueuedBillboards=false;
-                    g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
-                }
-                if(ImGui::Checkbox("Independent billboard comparison (experimental)",&g_SceneQueuedBillboards)){
-                    if(g_SceneQueuedBillboards)g_SceneQueuedNative=false;
-                    g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
-                }
-                DrawOverlayHint(immediate?"Immediate uses native replay. Queued native uses the actual sprite operator; billboards use independent geometry.":"Queued modes are partial overlays; live particles remain visible.");
-                if(!immediate&&!g_SceneQueuedBillboards&&!g_SceneQueuedNative)DrawOverlayHint("Modern queued replay is OFF. Enable queued native above to test cached particles.");
-                if(immediate){
-                    if(ImGui::Button("Use queued rendering (mat_queue_mode 2)"))Afx_ExecClientCmd("mat_queue_mode 2");
-                }else if(ImGui::Button("Use immediate rendering (mat_queue_mode 0)"))Afx_ExecClientCmd("mat_queue_mode 0");
-                if(ImGui::IsItemHovered())ImGui::SetTooltip("Changes the global engine queue setting. Restore it after testing.");
-                if(!g_SceneParticleReplayResult.Status.empty())DrawOverlayHint(g_SceneParticleReplayResult.Status.c_str());
-                ImGui::Text("Historical tick %d | submitted %zu particles | rejected %zu collections",
-                    g_SceneParticleReplayTick,g_SceneParticleReplayResult.Particles,g_SceneParticleReplayResult.Rejected);
+            bool particles=g_SceneNativeParticleReplay||g_SceneLegacyReplay;
+            if(ImGui::Checkbox("Replay particles",&particles))SceneSetReplayParticles(particles);
+            bool decals=g_SceneHistoricalDecals;
+            if(ImGui::Checkbox("Replay historical decals",&decals))SceneSetReplayDecals(decals);
+            int shadowMode=g_SceneHistoricalShadows?2:g_SceneHideShadows?1:0;
+            const char *shadowModes[]={"Live shadows","Hide shadows","Historical shadows"};
+            if(ImGui::Combo("Shadows",&shadowMode,shadowModes,3)){
+                g_SceneHistoricalShadows=shadowMode==2;g_SceneHideShadows=shadowMode!=0;
             }
-            if(ImGui::TreeNode("Particle options")){
-                ImGui::Checkbox("Replay legacy particles",&g_SceneLegacyReplay);
-                if(g_SceneLegacyReplay){
-                    ImGui::Checkbox("Queued legacy anchored-page overlay",&g_SceneLegacyQueued);
-                    DrawOverlayHint(g_SceneLegacyReplayResult.Status.c_str());
-                }
-                ImGui::Checkbox("Suppress live particles (immediate only)",&g_SceneSuppressLiveParticles);
-                if(g_SceneSuppressLiveParticles)DrawOverlayHint(g_SceneParticleIsolationStatus.c_str());
-                ImGui::Checkbox("Legacy particle diagnostic markers",&g_SceneLegacyMarkers);
-                ImGui::TreePop();
-            }
-            if(ImGui::TreeNode("Historical surfaces")){
-                ImGui::Checkbox("Projected blob shadows",&g_SceneHistoricalShadows);
-                ImGui::Checkbox("World decal visibility",&g_SceneHistoricalDecals);
-                if(g_SceneHistoricalDecals){
-                    ImGui::Checkbox("Draw removed world decals",&g_SceneRemovedDecals);
-                    ImGui::Checkbox("Replace surviving decal opacity",&g_SceneDecalOpacity);
-                    ImGui::Checkbox("Queued ordinary world decals",&g_SceneQueuedDecals);
-                }
-                if(g_SceneHistoricalShadows||g_SceneHistoricalDecals)DrawOverlayHint(g_SceneHistoricalSurfaceStatus.c_str());
-                ImGui::Checkbox("Hide live shadows (temporary)",&g_SceneHideShadows);
-                ImGui::Checkbox("Hide live decals (temporary)",&g_SceneHideDecals);
-                if(g_SceneHideShadows||g_SceneHideDecals)DrawOverlayHint("Temporary cvar suppression during view submission in either queue mode; historical shadow replacement remains immediate-only.");
-                ImGui::TreePop();
-            }
-            if(ImGui::TreeNode("Performance")){
-                if(ImGui::Button("Recommended fast preview")){
-                    g_SceneMainViewOnly=g_ScenePreviewCull=g_SceneKeepAssets=g_SceneBatchStudio=g_SceneBatchQueued=g_SceneFastParticleReads=g_SceneFastParticleWrites=true;
-                    g_SceneActorCull=false;++g_SceneDrawEpoch;
-                }
-                ImGui::Checkbox("Main view only",&g_SceneMainViewOnly);
-                ImGui::Checkbox("Frustum culling",&g_ScenePreviewCull);
-                ImGui::Checkbox("Actor-group culling",&g_SceneActorCull);
-                DrawOverlayHint("Main-view-only rendering can omit models in secondary views. Culling is experimental.");
-                if(ImGui::Button("Run consolidated benchmark"))Afx_ExecClientCmd("mirv_cache perf bench");
-                ImGui::TreePop();
-            }
+            if(shadowMode==2&&!MaterialSystem_IsImmediate())
+                ImGui::TextDisabled(g_SceneHideShadows?"Historical shadows unavailable in queued mode; live shadows hidden.":"Historical shadows unavailable in queued mode; live shadows retained.");
+            if(!MaterialSystem_IsImmediate()&&particles)
+                ImGui::TextDisabled("Queued replay supports a subset of effects; live particles may remain.");
+            if(decals)
+                ImGui::TextDisabled("Historical decals: partial coverage; removed marks may be missing.");
         }else{
             int markerMode=g_SceneNativeParticleMarkers?(g_SceneNativeParticleStyled?1:2):0;
             const char *markerModes[]={"Off","Styled markers","Uniform markers"};
@@ -7787,10 +7749,8 @@ static void DrawSceneCacheMenu(int playhead)
 		}
         if(g_SceneRenderSnapshot)ImGui::TreePop();
         }
-		ImGui::TextDisabled(g_SceneRenderSnapshot ? "Live studio suppression is partial; queued particles are overlays." : "Visual preview only; live models remain visible.");
-		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Brush wireframes require readable BSP geometry. Bounds are independent of "
-			                  "Show path.\nParticle snapshots are optional; audio and full simulation are not cached.");
+		if(!g_SceneRenderSnapshot)ImGui::TextDisabled("Visual preview only; live models remain visible.");
+
 
 		if (g_ScenePreview && !SceneCacheView())
 			ImGui::TextDisabled("No recorded coverage at this playhead.");
@@ -7833,6 +7793,88 @@ static void DrawSceneCacheMenu(int playhead)
 	}
 	if (ImGui::CollapsingHeader("Diagnostics"))
 	{
+        if(g_SceneRenderSnapshot){
+            ImGui::BeginDisabled(g_SceneBench.Active||g_SceneBenchRestoreQueue);
+            ImGui::Text("Material context: %s",MaterialSystem_IsImmediate()?"Immediate":"Queued");
+            if(ImGui::Button("Restore standard scene settings"))SceneStandardReplayChannels();
+            if(ImGui::Checkbox("Suppress live studio models (experimental)",&g_SceneSuppressLiveStudio))++g_SceneDrawEpoch;
+            bool captureParticles=g_SceneNativeParticlesEnabled;
+            if(ImGui::Checkbox("Capture modern particles",&captureParticles))SceneParticleCaptureEnabled(captureParticles);
+            if(ImGui::TreeNode("Additional capture channels")){
+                if(ImGui::Checkbox("Capture legacy particles",&g_SceneLegacyCapture)&&g_SceneLegacyCapture){
+                    g_SceneLegacyHistory.Clear();g_SceneLegacyIsolationFailed.Reset();g_SceneLegacyCaptureStatus="Not captured.";
+                }
+                if(g_SceneLegacyCapture&&ImGui::Checkbox("Include other exact simple emitters",&g_SceneLegacyAll))g_SceneLegacyHistory.Clear();
+                if(ImGui::Checkbox("Capture shadows and world decals",&g_SceneSurfaceCapture)&&g_SceneSurfaceCapture){
+                    g_SceneSurfaces.Clear();Mirv_Tf2_ResetSurfaces();
+                }
+                ImGui::Checkbox("Capture historical model lighting",&g_SceneLightingCapture);
+                if(g_SceneLightingCapture)DrawOverlayHint(g_SceneLightingStatus.c_str());
+                ImGui::TreePop();
+            }
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Particle renderer overrides");
+            int particleMode=g_SceneNativeParticleReplay?1:g_SceneNativeParticleMarkers?(g_SceneNativeParticleStyled?2:3):0;
+            const char *particleModes[]={"Off","Native textured / queued experiment","Styled diagnostic markers","Uniform diagnostic markers"};
+            if(ImGui::Combo("Cached particles",&particleMode,particleModes,4))SceneParticlePreviewMode(particleMode);
+            if(particleMode==1){
+                const bool immediate=MaterialSystem_IsImmediate();
+                ImGui::Text("Actual material context: %s",immediate?"Immediate":"Queued");
+                if(ImGui::Checkbox("Native replay in queued mode",&g_SceneQueuedNative)){
+                    if(g_SceneQueuedNative)g_SceneQueuedBillboards=false;
+                    g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
+                }
+                if(ImGui::Checkbox("Independent billboard comparison (experimental)",&g_SceneQueuedBillboards)){
+                    if(g_SceneQueuedBillboards)g_SceneQueuedNative=false;
+                    g_SceneParticleReplayResult={};g_SceneParticleReplayTick=-1;
+                }
+                DrawOverlayHint(immediate?"Immediate uses native replay. Queued native uses the actual sprite operator; billboards use independent geometry.":"Queued modes are partial overlays; live particles remain visible.");
+                if(!immediate&&!g_SceneQueuedBillboards&&!g_SceneQueuedNative)DrawOverlayHint("Modern queued replay is OFF. Enable queued native above to test cached particles.");
+                if(!g_SceneParticleReplayResult.Status.empty())DrawOverlayHint(g_SceneParticleReplayResult.Status.c_str());
+                ImGui::Text("Historical tick %d | submitted %zu particles | rejected %zu collections",
+                    g_SceneParticleReplayTick,g_SceneParticleReplayResult.Particles,g_SceneParticleReplayResult.Rejected);
+            }
+            if(ImGui::TreeNode("Particle options")){
+                ImGui::Checkbox("Replay legacy particles",&g_SceneLegacyReplay);
+                if(g_SceneLegacyReplay){
+                    ImGui::Checkbox("Queued legacy anchored-page overlay",&g_SceneLegacyQueued);
+                    DrawOverlayHint(g_SceneLegacyReplayResult.Status.c_str());
+                }
+                ImGui::Checkbox("Suppress live particles (immediate only)",&g_SceneSuppressLiveParticles);
+                if(g_SceneSuppressLiveParticles)DrawOverlayHint(g_SceneParticleIsolationStatus.c_str());
+                ImGui::Checkbox("Legacy particle diagnostic markers",&g_SceneLegacyMarkers);
+                ImGui::TreePop();
+            }
+            if(ImGui::TreeNode("Historical surfaces")){
+                ImGui::Checkbox("Projected blob shadows",&g_SceneHistoricalShadows);
+                ImGui::Checkbox("World decal visibility",&g_SceneHistoricalDecals);
+                if(g_SceneHistoricalDecals){
+                    ImGui::Checkbox("Draw removed world decals",&g_SceneRemovedDecals);
+                    ImGui::Checkbox("Replace surviving decal opacity",&g_SceneDecalOpacity);
+                    ImGui::Checkbox("Queued ordinary world decals",&g_SceneQueuedDecals);
+                }
+                if(g_SceneHistoricalShadows||g_SceneHistoricalDecals)DrawOverlayHint(g_SceneHistoricalSurfaceStatus.c_str());
+                ImGui::Checkbox("Hide live shadows (temporary)",&g_SceneHideShadows);
+                ImGui::Checkbox("Hide live decals (temporary)",&g_SceneHideDecals);
+                if(g_SceneHideShadows||g_SceneHideDecals)DrawOverlayHint("Temporary cvar suppression during view submission in either queue mode; historical shadow replacement remains immediate-only.");
+                ImGui::TreePop();
+            }
+            if(ImGui::TreeNode("Performance")){
+                if(ImGui::Button("Recommended fast preview")){
+                    g_SceneMainViewOnly=g_ScenePreviewCull=g_SceneKeepAssets=g_SceneBatchStudio=g_SceneBatchQueued=g_SceneFastParticleReads=g_SceneFastParticleWrites=true;
+                    g_SceneActorCull=false;++g_SceneDrawEpoch;
+                }
+                ImGui::Checkbox("Main view only",&g_SceneMainViewOnly);
+                ImGui::Checkbox("Frustum culling",&g_ScenePreviewCull);
+                ImGui::Checkbox("Actor-group culling",&g_SceneActorCull);
+                DrawOverlayHint("Main-view-only rendering can omit models in secondary views. Culling is experimental.");
+                if(ImGui::Button("Run consolidated benchmark"))Afx_ExecClientCmd("mirv_cache perf bench");
+                ImGui::TreePop();
+            }
+
+            ImGui::EndDisabled();
+        }
 		ImGui::Text("Pose captures: %llu | Unavailable: %llu", g_ScenePoseCaptured, g_ScenePoseFailures);
 		if (g_SceneRenderSnapshot) DrawOverlayHint(g_SceneAuditStatus.c_str());
 		ImGui::Text("Capture ms: last %.3f | mean %.3f | peak %.3f (%llu frames)", g_SceneCaptureMs,
