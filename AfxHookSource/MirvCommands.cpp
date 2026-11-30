@@ -922,6 +922,7 @@ struct SceneQueuedNativeReplay {
     std::function<const char *(advancedfx::NativeParticles::Address)> RejectLeaf;
     std::function<const char *(std::size_t)> PriorLeafRejection;
     std::function<void(std::size_t,const std::string &)> ObserveLeafRejection;
+    std::function<void()> FinishTree;
     std::function<advancedfx::NativeParticles::QueuedNativeOutcome(const advancedfx::NativeParticles::Collection &,
         const advancedfx::NativeParticles::RestoreBinding &,std::string &)> Draw;
 };
@@ -1361,7 +1362,11 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                             const auto drawStart=std::chrono::steady_clock::now();
                             const auto outcome=queued->Draw(c,binding,reason);
                             result.RenderMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count();
-                            if(outcome==QueuedNativeOutcome::Invoked){++result.Nodes;result.Particles+=c.Active;}
+                            if(outcome==QueuedNativeOutcome::Invoked){
+                                ++result.Nodes;result.Particles+=c.Active;
+                                if(binding.Recorded==index&&children[index].empty()&&queued->ObserveLeafRejection)
+                                    queued->ObserveLeafRejection(index,{});
+                            }
                             else{
                                 ++queuedSkipped;++result.Rejected;++queuedReasons[reason.empty()?"unknown operator rejection":reason];
                                 if(outcome==QueuedNativeOutcome::Skipped&&binding.Recorded==index&&children[index].empty()&&queued->ObserveLeafRejection)
@@ -1369,6 +1374,10 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                             }
                             if(outcome==QueuedNativeOutcome::Stop){++result.CleanupFailures;listChanged=true;break;}
                         }
+                        // Restore producer binding before reset/destruction
+                        // or any subsequent native factory call, including
+                        // an early Stop or partially submitted tree.
+                        if(queued->FinishTree)queued->FinishTree();
                         if(result.Nodes!=oldNodes)++result.Trees;
                         ok=true;
                     }else {
@@ -1856,6 +1865,38 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         const auto matrixMode=reinterpret_cast<Mode>(ms+0x2cf00);
         const auto getInt=reinterpret_cast<GetInt>(ms+0x20c80);
         const auto setInt=reinterpret_cast<SetInt>(ms+0x21ce0);
+        // MatrixMode always updates the producer stack pointer and enqueues
+        // a command, even for the current mode. Verify both bodies and the
+        // original stack top before eliding identical state restores.
+        Address previousStack=0;
+        const bool stateBatch=fastReads&&
+            hashMatches(ms,0x2cf00,0xb1,0x1af51a93ad5c868cULL)&&
+            hashMatches(ms,0x33b60,0x2b,0x9a9f6d3bca2bf838ULL)&&
+            hashMatches(ms,0x2a9d0,0x10c,0x70bcf3584017aa2bULL)&&
+            SurfaceGet(ctx+0xa0,previousStack)&&previousStack>=0x10000;
+        std::size_t matrixNoops=0,orientationNoops=0,deferredBinds=0,treeBinds=0;
+        bool treeNeedsRestore=false;
+        auto restoreMatrix=[&](){
+            int mode=-1;Address stack=0;
+            if(stateBatch&&!MaterialSystem_IsImmediate()&&
+               getOperator(ctx+0x98,mode)&&mode==previousMode&&
+               getOperator(ctx+0xa0,stack)&&stack==previousStack){++matrixNoops;return;}
+            matrixMode(context,previousMode);
+        };
+        auto restoreState=[&](bool defer){
+            // All three verified operator bodies bind their own material
+            // before geometry submission. Only defer a restore within the
+            // same already activated tree and with a view-owned material pin.
+            if(defer){treeNeedsRestore=true;++deferredBinds;}
+            else{bind(context,reinterpret_cast<void*>(original.Real),nullptr);treeNeedsRestore=false;}
+            restoreMatrix();
+        };
+        auto finishTree=[&](){
+            if(!treeNeedsRestore)return;
+            bind(context,reinterpret_cast<void*>(original.Real),nullptr);
+            treeNeedsRestore=false;++treeBinds;
+            restoreMatrix();
+        };
         const bool trailVerified=hashMatches(client,0x8f67f0,0x700,0x79de169a69cc118fULL)&&
             hashMatches(client,0x8fdb70,0x742,0x35b374644954f6eeULL);
         const bool ropeVerified=hashMatches(client,0x8f7370,0x590,0xb5e4930f96bb43c1ULL)&&
@@ -1902,6 +1943,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         } pins{{},0,0,0,inc,dec};
         SceneQueuedNativeReplay experiment;
         experiment.Context=context;
+        experiment.FinishTree=finishTree;
         experiment.PriorLeafRejection=[&](std::size_t i){return leafMemo.Get(i);};
         experiment.ObserveLeafRejection=[&](std::size_t i,const std::string &reason){leafMemo.Observe(i,reason);};
         experiment.RejectLeaf=[&](Address def)->const char *{
@@ -2063,9 +2105,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             if(!viewPinned)inc(reinterpret_cast<void*>(material.Wrapper));
             MaterialPin pin{viewPinned?Address(0):material.Wrapper,dec};
             struct RestoreBinding {
-                void *Context;Address Original;Bind Restore;Mode MatrixMode;int PriorMode;
-                ~RestoreBinding(){Restore(Context,reinterpret_cast<void*>(Original),nullptr);MatrixMode(Context,PriorMode);}
-            } restore{context,original.Real,bind,matrixMode,previousMode};
+                decltype(restoreState) &Restore;bool Deferred;
+                ~RestoreBinding(){Restore(Deferred);}
+            } restore{restoreState,stateBatch&&viewPinned};
             if(rope){
                 const auto nativeStart=std::chrono::steady_clock::now();
                 reinterpret_cast<Operator>(client+0x8f7370)(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
@@ -2105,7 +2147,15 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             const auto nativeStart=std::chrono::steady_clock::now();
             renderSprite(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
             (shaderSprite?shaderSpriteMs:cpuSpriteMs)+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-nativeStart).count();
-            if(variable)++orientationRestores;
+            if(variable){
+                // Exact sprite body writes op+0x74 to $orientation; the
+                // alternate matrix branch (orientation 2) is excluded.
+                // A getter alone is NOT proof: queued variables can have
+                // no producer shadow. Only elide an identical known write.
+                if(stateBatch&&oldOrientation==orientation&&getInt(variable)==oldOrientation){
+                    orientationScope.Changed=false;++orientationNoops;
+                }else ++orientationRestores;
+            }
             if(shaderSprite)++shaderInvoked;else ++cpuInvoked;
             if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdleWithReader(ms,context,getOperator)){
                 why="native sprite left queue mesh busy";return QueuedNativeOutcome::Stop;
@@ -2114,9 +2164,13 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         };
         auto nativeResult=SceneNativeParticleOperation(frame,0,true,fastMemory,fastReads,false,prepared,&experiment);
         const auto releaseStart=std::chrono::steady_clock::now();
+        finishTree(); // defensive final restoration before ordered pin releases
         pins.Finish();
         nativeResult.RenderMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-releaseStart).count();
         nativeResult.Status+="; view material pins unique/reused "+std::to_string(pins.Added)+"/"+std::to_string(pins.Hits);
+        nativeResult.Status+="; tree binding batching "+std::string(stateBatch?"on":"off")+
+            ", deferred/tree restores "+std::to_string(deferredBinds)+"/"+std::to_string(treeBinds)+
+            ", redundant matrix/orientation restores avoided "+std::to_string(matrixNoops)+"/"+std::to_string(orientationNoops);
         nativeResult.NativeSpriteCpuMs=cpuSpriteMs;nativeResult.NativeSpriteShaderMs=shaderSpriteMs;
         nativeResult.NativeTrailMs=trailMs;nativeResult.NativeRopeMs=ropeMs;
         nativeResult.NativeSpriteCpuCalls=cpuInvoked;nativeResult.NativeSpriteShaderCalls=shaderInvoked;
