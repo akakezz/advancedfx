@@ -96,6 +96,15 @@ extern CommandSystem g_CommandSystem;
 extern WrpVEngineClient * g_VEngineClient;
 
 HMODULE g_H_EngineDll = 0;
+
+namespace {
+enum class OwnedReason : unsigned char {None,Definition,Renderer,Material,Initializer,Sheet,Buffer,Before,NotDrawn,After,Shape,LiveOwner,LiveLayout,Constant,DrawGuard,Count};
+        static constexpr const char *ownedReasonNames[]={"none","definition/layout","renderer family","material/branch","initializer",
+            "sheet lookup","owned buffer","pre-draw mismatch","native not submitted","post-draw mismatch","shape changed",
+            "live owner/sheet","live capacity/stride","constant mismatch","native draw guard"};
+        static_assert(sizeof(ownedReasonNames)/sizeof(*ownedReasonNames)==static_cast<unsigned>(OwnedReason::Count),"owned reason labels");
+}
+
 #ifdef _WIN64
 namespace {bool SceneParticleMaterialIdentity(std::uint64_t material,std::string &name,std::uint64_t &format);}
 #endif
@@ -2296,12 +2305,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             ownedHash(ms,0xd660,9,0xb4d8c70dc1586c6dULL,"texture name d660")&&
             ownedHash(ms,0x76a70,0x77,0x1acafd2a2739b857ULL,"material symbol name 76a70")&&
             ownedHash(ms,0x3ac60,7,0xbc32d15ef85389cfULL,"texture flags 3ac60");
-        enum class OwnedReason : unsigned char {None,Definition,Renderer,Material,Initializer,Sheet,Buffer,Before,NotDrawn,After,Shape,LiveOwner,LiveLayout,Constant,DrawGuard,Count};
-        static constexpr const char *ownedReasonNames[]={"none","definition/layout","renderer family","material/branch","initializer",
-            "sheet lookup","owned buffer","pre-draw mismatch","native not submitted","post-draw mismatch","shape changed",
-            "live owner/sheet","live capacity/stride","constant mismatch","native draw guard"};
-        static_assert(sizeof(ownedReasonNames)/sizeof(*ownedReasonNames)==static_cast<unsigned>(OwnedReason::Count),"owned reason labels");
-        struct OwnedWitness {bool Checked=false,Pending=false,Passed=false;OwnedRenderShape Shape;OwnedReason Reason=OwnedReason::None;};
+                struct OwnedWitness {bool Checked=false,Pending=false,Passed=false;OwnedRenderShape Shape;OwnedReason Reason=OwnedReason::None;};
         struct OwnedMemo {
             std::weak_ptr<const advancedfx::NativeParticles::Frame> Sample;
             std::vector<OwnedWitness> Witnesses;
