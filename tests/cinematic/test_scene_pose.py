@@ -101,7 +101,7 @@ auto g_AppSystemFactory=Factory;
 struct BrushEngine {std::string Level,Directory;const char*GetLevelName(){return Level.c_str();}const char*GetGameDirectory(){return Directory.c_str();}} brushEngine;auto*g_VEngineClient=&brushEngine;
 bool queueAvailable=true,immediate=false;
 bool MaterialSystem_IsImmediate(){return immediate;}
-bool Mirv_Tf2_BeginSceneStudioBatch(bool allowQueued=false);
+bool Mirv_Tf2_BeginSceneStudioBatch(bool allowQueued=false,bool fastAppearance=false);
 std::vector<std::unique_ptr<CMaterialSystemFunctor>> retirements;
 bool MaterialSystem_CanExecuteOnRenderThread(){return queueAvailable;}
 bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor*f){assert(std::this_thread::get_id()==fixture.EngineThread);retirements.emplace_back(f);return true;}

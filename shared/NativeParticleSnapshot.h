@@ -1081,6 +1081,66 @@ struct QueuedSpriteAudit {
 // our approximation's two packed vertex formats. Shader orientation 2
 // uses uncaptured control-point matrix state; CPU alternate branches are
 // not part of this first producer-side experiment.
+// Read-only equivalent of the exact factory's dictionary name lookup.
+// On any malformed/unreadable/ambiguous data the caller uses the factory.
+// Native find uses the symbol tree's +0x30 temporary search pointer;
+// this traversal neither calls it nor changes that pointer.
+template<class Reader>
+Address FindQueuedDefinition(Address dict,const std::array<char,128> &name,Reader read){
+    const auto end=std::find(name.begin(),name.end(),'\0');
+    if(end==name.begin()||end==name.end()||dict<0x10000||dict>UINT64_MAX-0x70)return 0;
+    const auto ascii=[](unsigned char c){return c<128;};
+    if(!std::all_of(name.begin(),end,ascii))return 0;
+    auto get=[&](Address a,Address off,auto &v){
+        return a>=0x10000&&a<=UINT64_MAX-off&&a+off<=UINT64_MAX-sizeof(v)&&read(a+off,&v,sizeof(v));
+    };
+    Address definitions=0,nodes=0,blocks=0;int defCount=0,defCap=0,nodeCap=0,blockCount=0;
+    std::uint16_t root=0xffff;unsigned char insensitive=0;
+    if(!get(dict,0,definitions)||!get(dict,8,defCap)||!get(dict,0x10,defCount)||
+       !get(dict,0x28,nodes)||!get(dict,0x30,nodeCap)||!get(dict,0x38,root)||
+       !get(dict,0x48,insensitive)||!get(dict,0x58,blocks)||!get(dict,0x68,blockCount)||
+       defCount<=0||defCount>65535||defCap<defCount||defCap>65536||
+       nodeCap<=0||nodeCap>65536||blockCount<=0||blockCount>65535||insensitive>1)return 0;
+    auto fold=[&](unsigned char ch){return insensitive&&ch>='A'&&ch<='Z'?unsigned(ch+32):unsigned(ch);};
+    std::array<std::uint16_t,64> visited{};std::size_t visits=0;
+    auto index=root;
+    while(index!=0xffff&&visits<visited.size()){
+        if(index>=nodeCap||std::find(visited.begin(),visited.begin()+visits,index)!=visited.begin()+visits)return 0;
+        visited[visits++]=index;
+        // Native RB-tree node: left/right at +0/+2, string pool block
+        // and byte offset at +8/+0xa, 12-byte stride.
+        std::array<std::uint16_t,6> node{};
+        if(!get(nodes,Address(index)*12,node)||node[4]>=blockCount||node[4]==0xffff||node[5]==0xffff)return 0;
+        Address block=0;int capacity=0,used=0;
+        if(!get(blocks,Address(node[4])*8,block)||!get(block,0,capacity)||!get(block,4,used)||
+           capacity<=0||capacity>1048576||used<=node[5]||used>capacity)return 0;
+        std::array<char,128> key{};
+        const auto length=(std::min)(key.size(),std::size_t(used-node[5]));
+        const Address off=8u+node[5];
+        if(block>UINT64_MAX-off||block+off>UINT64_MAX-length||!read(block+off,key.data(),length))return 0;
+        const auto keyEnd=std::find(key.begin(),key.begin()+length,'\0');
+        if(keyEnd==key.begin()+length||!std::all_of(key.begin(),keyEnd,ascii))return 0;
+        int order=0;
+        for(std::size_t j=0;j<key.size();++j){
+            const auto a=fold(static_cast<unsigned char>(name[j])),b=fold(static_cast<unsigned char>(key[j]));
+            if(a!=b){order=a<b?-1:1;break;}
+            if(!a)break;
+        }
+        if(order){index=node[order<0?0:1];continue;}
+        Address def=0,nativeName=0,checkDefinitions=0,checkNodes=0,checkBlocks=0;
+        int checkCount=0;std::uint16_t checkRoot=0xffff;
+        std::array<char,128> actual{};
+        const auto exactLength=std::size_t(end-name.begin())+1;
+        if(index>=defCount||!get(definitions,Address(index)*8,def)||!get(def,Layout::DefinitionName,nativeName)||
+           nativeName<0x10000||nativeName>UINT64_MAX-exactLength||!read(nativeName,actual.data(),exactLength)||
+           !std::equal(name.begin(),end+1,actual.begin())||
+           !get(dict,0,checkDefinitions)||checkDefinitions!=definitions||!get(dict,0x10,checkCount)||checkCount!=defCount||
+           !get(dict,0x28,checkNodes)||checkNodes!=nodes||!get(dict,0x38,checkRoot)||checkRoot!=root||
+           !get(dict,0x58,checkBlocks)||checkBlocks!=blocks)return 0;
+        return def;
+    }
+    return 0;
+}
 enum class QueuedNativeOutcome {Skipped,Invoked,Stop};
 inline bool QueuedNativeSpriteOrientation(bool shader,int orientation){
     return shader?(orientation==0||orientation==1||orientation==3):orientation==0;

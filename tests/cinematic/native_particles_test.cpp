@@ -56,6 +56,27 @@ int main(){
     char text[128]="test_effect";
     put(def+DefinitionName,name);put(name,text);
     put(coll+Definition,def);put(child+Definition,def);put(coll+Clock,2.5f);put(child+Clock,1.5f);
+    // Read-only factory dictionary lookup: exact name, bounded tree,
+    // string pool, definition vector and same native definition name.
+    {
+        constexpr Address dictionary=0x60000000,defs=0x61000000,nodes=0x62000000,blocks=0x63000000,block=0x64000000;
+        put(dictionary,defs);put(dictionary+8,2);put(dictionary+0x10,2);
+        put(dictionary+0x28,nodes);put(dictionary+0x30,2);put(dictionary+0x38,std::uint16_t(0));
+        put(dictionary+0x48,static_cast<unsigned char>(1));put(dictionary+0x58,blocks);put(dictionary+0x68,1);
+        put(defs,Address(0));put(defs+8,def);
+        put(nodes,std::array<std::uint16_t,6>{0xffff,1,0xffff,0,0,0});
+        put(nodes+12,std::array<std::uint16_t,6>{0xffff,0xffff,0,0,0,4});
+        put(blocks,block);put(block,128);put(block+4,16);
+        const char keys[16]={'a','a','a',0,'t','e','s','t','_','e','f','f','e','c','t',0};put(block+8,keys);
+        std::array<char,128> wanted{};std::copy(text,text+sizeof("test_effect"),wanted.begin());
+        check(FindQueuedDefinition(dictionary,wanted,read)==def,"verified symbol lookup yields exact definition");
+        wanted[0]='T';check(!FindQueuedDefinition(dictionary,wanted,read),"case-insensitive lookup still requires exact recorded definition name");wanted[0]='t';
+        put(nodes,std::array<std::uint16_t,6>{0xffff,0,0xffff,0,0,0});
+        check(!FindQueuedDefinition(dictionary,wanted,read),"cyclic symbol traversal rejected");
+        put(nodes,std::array<std::uint16_t,6>{0xffff,1,0xffff,0,0,0});
+        put(block+4,10);check(!FindQueuedDefinition(dictionary,wanted,read),"unterminated pool string rejected");
+        put(block+4,16);put(dictionary+0x10,1);check(!FindQueuedDefinition(dictionary,wanted,read),"definition index out of range rejected");
+    }
     // Definition metadata is captured independently of future live witnesses.
     constexpr Address renderArray=0x55000000,renderOp=0x56000000,trailOp=0x57000000;
     put(def+0x268,renderArray);put(def+0x278,2);

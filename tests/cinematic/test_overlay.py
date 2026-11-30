@@ -146,7 +146,13 @@ std::vector<MirvTf2SceneEntity> sceneExtraEntities;
 void Mirv_Tf2_CollectSceneEntities(bool projectiles,bool weapons,bool cosmetics,bool ragdolls,bool gibs,bool buildings,bool props,std::vector<MirvTf2SceneEntity>&out,bool generic=false){out.clear();if(sceneEntityAvailable){MirvTf2SceneEntity row;row.Index=1;row.Snapshot.Identity=repairTestUser;for(auto&v:row.Snapshot.Maxs)v=10;out.push_back(row);}for(auto&row:sceneExtraEntities)if(row.Snapshot.Category==0||(row.Snapshot.Category==1&&projectiles)||(row.Snapshot.Category==2&&weapons)||(row.Snapshot.Category==3&&cosmetics)||(row.Snapshot.Category==5&&ragdolls)||(row.Snapshot.Category==6&&gibs)||(row.Snapshot.Category==7&&buildings)||(row.Snapshot.Category==8&&props)||generic)out.push_back(row);}
 void Mirv_Tf2_ReleaseSceneMaterials(){}
 void Mirv_Tf2_SceneRenderFrame(){}
-bool Mirv_Tf2_BeginSceneStudioBatch(bool){return false;}void Mirv_Tf2_EndSceneStudioBatch(){}
+bool Mirv_Tf2_BeginSceneStudioBatch(bool,bool=false){return false;}void Mirv_Tf2_EndSceneStudioBatch(){}
+void Mirv_Tf2_ResetHybridBrushCounters(){}
+bool Mirv_Tf2_CaptureHybridBrushReference(int,advancedfx::SceneCache::Entity&,std::string&,void*){return false;}
+std::string Mirv_Tf2_SceneNetworkAudit(const advancedfx::SceneCache::Frame&){return {};}
+std::string Mirv_Tf2_HybridBrushReport(){return {};}
+bool Mirv_Tf2_InstallHybridBrush(){return false;}
+unsigned Mirv_Tf2_RegisterHybridGameEvents(){return 0;}
 void Mirv_Tf2_SceneAssetResidency(bool){}void Mirv_Tf2_SceneAssetStatus(unsigned &n,unsigned long long &h,unsigned long long &a){n=0;h=a=0;}
 void Mirv_Tf2_SceneRenderStatus(unsigned &pending,unsigned &peak){pending=peak=0;}
 const char *Mirv_Tf2_SceneStudioInstallStatus(){return "Fixture: installed";}
@@ -1456,6 +1462,13 @@ namespace AngleFieldReaderTest {
 struct Renderable { float Angles[3]={4,5,6}; const float*GetRenderAngles(){return Angles;} } renderable;
 struct CMirvTf2ClientUnknown { Renderable *GetClientRenderable(){return &renderable;} };
 struct Entity: CMirvTf2ClientUnknown { float Pitch=30; } entity;
+using SIZE_T=size_t;
+void *GetCurrentProcess(){return nullptr;}
+bool ReadProcessMemory(void*,const void*src,void*dst,size_t n,size_t*got){
+ const auto a=reinterpret_cast<uintptr_t>(src),b=reinterpret_cast<uintptr_t>(&entity);
+ if(a<b||a-b>sizeof(entity)||n>sizeof(entity)-(a-b))return false;
+ std::memcpy(dst,src,n);*got=n;return true;
+}
 struct Tools { void*FirstEntity(){return &entity;}void*NextEntity(void*){return nullptr;}int GetEntIndex(void*){return 1;} } tools;
 struct CClientToolsTf2 {static CClientToolsTf2 *Instance(){static CClientToolsTf2 t;return &t;}Tools*GetClientTools(){return &tools;}};
 READER_IMPLEMENTATION
