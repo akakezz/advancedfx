@@ -1237,11 +1237,13 @@ public:
 };
 struct ReplayResult {
     bool MainView=false;
-    std::size_t Attempts=0,Trees=0,Nodes=0,Particles=0,Rejected=0,PreflightRejected=0;
+    std::size_t Attempts=0,Trees=0,Nodes=0,Particles=0,Rejected=0,PreflightRejected=0,LeafFactoriesAvoided=0;
     std::string Status;
     double FactoryMs=0,PlanMs=0,CopyMs=0,RenderMs=0,DestroyMs=0,GateMs=0,ActivationMs=0,ResetMs=0;
     std::size_t FastWrites=0,SystemWrites=0,WriteFaults=0,CleanupFailures=0;
     std::size_t FastReads=0,SystemReads=0,ReadFaults=0;
+    double NativeSpriteCpuMs=0,NativeSpriteShaderMs=0,NativeTrailMs=0,NativeRopeMs=0;
+    std::size_t NativeSpriteCpuCalls=0,NativeSpriteShaderCalls=0,NativeTrailCalls=0,NativeRopeCalls=0;
     bool GeometryAccountingRestored=false;
     std::vector<std::uint32_t> RendererTargets,PostRenderTargets;
     QueuedSpriteAudit SpriteAudit;

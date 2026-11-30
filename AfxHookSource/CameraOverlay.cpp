@@ -146,7 +146,7 @@ struct ScenePerfStat {
 };
 struct ScenePerfCounters {
     ScenePerfStat Sample,ModelDraw,ParticleAcquire,ParticleDraw,LegacyDraw,SurfaceBegin,SurfaceEnd,LegacyCapture,SurfaceCapture;
-    unsigned long long ParticleMain=0,ParticleRejected=0,ParticleAttempts=0,ParticlePreflightRejected=0,LegacyRejected=0;
+    unsigned long long ParticleMain=0,ParticleRejected=0,ParticleAttempts=0,ParticlePreflightRejected=0,ParticleLeafFactoriesAvoided=0,LegacyRejected=0;
     ScenePerfStat MainModelDraw,OtherModelDraw,UnknownModelDraw,MainParticleDraw;
     unsigned long long NonMainModelSkipped=0,NonMainParticleSkipped=0,ModelsCulled=0,ActorsCulled=0;
     int LastModelFailureTick=-1;
@@ -156,6 +156,8 @@ struct ScenePerfCounters {
     std::string SlowestModelAsset;
     int SlowestModelTick=-1;
     double ParticleFactoryMs=0,ParticlePlanMs=0,ParticleCopyMs=0,ParticleRenderMs=0,ParticleDestroyMs=0;
+    double NativeSpriteCpuMs=0,NativeSpriteShaderMs=0,NativeTrailMs=0,NativeRopeMs=0;
+    unsigned long long NativeSpriteCpuCalls=0,NativeSpriteShaderCalls=0,NativeTrailCalls=0,NativeRopeCalls=0;
     double ParticleGateMs=0,ParticleActivationMs=0,ParticleResetMs=0;
     unsigned long long FastWrites=0,SystemWrites=0,WriteFaults=0,CleanupFailures=0;
     unsigned long long FastReads=0,SystemReads=0,ReadFaults=0;
@@ -786,6 +788,19 @@ static void SceneBenchFrame(std::chrono::steady_clock::time_point now){
                 }
             }
             g_SceneBenchReport+="  Recorded preflight factories avoided: "+std::to_string(g_ScenePerf.ParticlePreflightRejected-b.Before.ParticlePreflightRejected)+"\n";
+            g_SceneBenchReport+="  Rejected leaf factories avoided: "+std::to_string(g_ScenePerf.ParticleLeafFactoriesAvoided-b.Before.ParticleLeafFactoriesAvoided)+"\n";
+            const auto &n=g_ScenePerf;const auto &z=b.Before;
+            const auto cpu=n.NativeSpriteCpuMs-z.NativeSpriteCpuMs,shader=n.NativeSpriteShaderMs-z.NativeSpriteShaderMs;
+            const auto trail=n.NativeTrailMs-z.NativeTrailMs,rope=n.NativeRopeMs-z.NativeRopeMs;
+            const double frames=b.Frames;
+            std::snprintf(line,sizeof(line),"  Native operator bodies ms/frame: CPU sprites %.3f, shader sprites %.3f, trails %.3f, ropes %.3f; operator wrapper/guards %.3f (producer CPU only)\n",
+                cpu/frames,shader/frames,trail/frames,rope/frames,
+                (std::max)(0.0,(n.ParticleRenderMs-z.ParticleRenderMs-cpu-shader-trail-rope)/frames));
+            g_SceneBenchReport+=line;
+            std::snprintf(line,sizeof(line),"  Native operator calls/frame: CPU sprites %.1f, shader sprites %.1f, trails %.1f, ropes %.1f\n",
+                double(n.NativeSpriteCpuCalls-z.NativeSpriteCpuCalls)/frames,double(n.NativeSpriteShaderCalls-z.NativeSpriteShaderCalls)/frames,
+                double(n.NativeTrailCalls-z.NativeTrailCalls)/frames,double(n.NativeRopeCalls-z.NativeRopeCalls)/frames);
+            g_SceneBenchReport+=line;
             g_SceneBenchReport+="  Isolation eligibility: "+g_SceneIsolationEligibility+"\n";
             g_SceneBenchReport+="  Native particle status: "+g_SceneParticleReplayResult.Status+"\n  Legacy status: "+g_SceneLegacyReplayResult.Status+"\n  Surface status: "+g_SceneHistoricalSurfaceStatus+"\n";
         }
@@ -1650,6 +1665,11 @@ void SceneCacheDrawParticles()
     g_ScenePerf.ParticleMain+=result.MainView;
     if(result.MainView)g_ScenePerf.MainParticleDraw.Add(begin,sample->Tick);
     g_ScenePerf.ParticleAttempts+=result.Attempts;g_ScenePerf.ParticleRejected+=result.Rejected;g_ScenePerf.ParticlePreflightRejected+=result.PreflightRejected;
+    g_ScenePerf.ParticleLeafFactoriesAvoided+=result.LeafFactoriesAvoided;
+    g_ScenePerf.NativeSpriteCpuMs+=result.NativeSpriteCpuMs;g_ScenePerf.NativeSpriteShaderMs+=result.NativeSpriteShaderMs;
+    g_ScenePerf.NativeTrailMs+=result.NativeTrailMs;g_ScenePerf.NativeRopeMs+=result.NativeRopeMs;
+    g_ScenePerf.NativeSpriteCpuCalls+=result.NativeSpriteCpuCalls;g_ScenePerf.NativeSpriteShaderCalls+=result.NativeSpriteShaderCalls;
+    g_ScenePerf.NativeTrailCalls+=result.NativeTrailCalls;g_ScenePerf.NativeRopeCalls+=result.NativeRopeCalls;
     g_ScenePerf.ParticleFactoryMs+=result.FactoryMs;g_ScenePerf.ParticlePlanMs+=result.PlanMs;g_ScenePerf.ParticleCopyMs+=result.CopyMs;
     g_ScenePerf.ParticleRenderMs+=result.RenderMs;g_ScenePerf.ParticleDestroyMs+=result.DestroyMs;
     g_ScenePerf.ParticleGateMs+=result.GateMs;g_ScenePerf.ParticleActivationMs+=result.ActivationMs;g_ScenePerf.ParticleResetMs+=result.ResetMs;

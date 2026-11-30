@@ -920,6 +920,8 @@ struct SceneQueuedNativeReplay {
     // Negative-only, exact live definition witness. No native factory
     // object is created for an independently rejected leaf.
     std::function<const char *(advancedfx::NativeParticles::Address)> RejectLeaf;
+    std::function<const char *(std::size_t)> PriorLeafRejection;
+    std::function<void(std::size_t,const std::string &)> ObserveLeafRejection;
     std::function<advancedfx::NativeParticles::QueuedNativeOutcome(const advancedfx::NativeParticles::Collection &,
         const advancedfx::NativeParticles::RestoreBinding &,std::string &)> Draw;
 };
@@ -1164,9 +1166,8 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
         hashMatches(0x8e0e30,0xba,0x32b04de0d4629bc6ULL)&&
         hashMatches(0x92aa30,0x1a0,0x48c4b295de451a8bULL)&&
         hashMatches(0x919090,0xba,0x060dca4d1a373cd0ULL);
-    // Only name->definition addresses within this synchronous callback.
-    // Classification itself rechecks current live renderer/material state.
-    std::map<std::string,Address> leafDefinitions;
+    // No definition address is retained across factory calls. Look up only
+    // a leaf already rejected by the native path for this immutable sample.
     std::map<std::string,std::size_t> queuedReasons;
     // Only allocation capacity is reused between attempts in this callback.
     // Every native address and validation result is recomputed for the
@@ -1186,19 +1187,26 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
 #ifdef _MSC_VER
         region={};readRegion={}; // never reuse page permissions across native allocations
 #endif
-        if(leafPreflight&&old.Active&&children[index].empty()){
-            const auto start=std::chrono::steady_clock::now();
-            const std::string name(old.Name.begin(),nameEnd);
-            auto found=leafDefinitions.find(name);
-            if(found==leafDefinitions.end())found=leafDefinitions.emplace(name,FindQueuedDefinition(dict,old.Name,readDetached)).first;
-            const char *why=found->second?queued->RejectLeaf(found->second):nullptr;
-            result.GateMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-            if(why){
-                ++leafFactoriesAvoided;++result.PreflightRejected;++result.Rejected;
-                ++queuedSkipped;++queuedReasons[why];
-                return true; // an independently rejected leaf has no fallback descendants
+        if(leafPreflight&&queued->PriorLeafRejection&&old.Active&&children[index].empty()){
+            const char *prior=queued->PriorLeafRejection(index);
+            if(prior){
+                const auto start=std::chrono::steady_clock::now();
+                Address currentManager=0,currentDict=0;
+                const auto def=read(base+0x10067e0,&currentManager,sizeof(currentManager))&&currentManager==manager&&
+                    read(manager+0xe0,&currentDict,sizeof(currentDict))&&currentDict==dict?
+                    FindQueuedDefinition(dict,old.Name,readDetached):0;
+                const char *why=def?queued->RejectLeaf(def):nullptr;
+                result.GateMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                if(why&&!std::strcmp(why,prior)){
+                    ++leafFactoriesAvoided;++result.Rejected;
+                    ++queuedSkipped;++queuedReasons[why];
+                    return true; // an independently rejected leaf has no fallback descendants
+                }
             }
         }
+#ifdef _MSC_VER
+        region={};readRegion={}; // the preceding lookup is not a detached allocation
+#endif
         const auto factoryStart=std::chrono::steady_clock::now();
         void *object=make(reinterpret_cast<void*>(manager),old.Name.data(),0.0f,1);
         result.FactoryMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-factoryStart).count();
@@ -1354,7 +1362,11 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                             const auto outcome=queued->Draw(c,binding,reason);
                             result.RenderMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-drawStart).count();
                             if(outcome==QueuedNativeOutcome::Invoked){++result.Nodes;result.Particles+=c.Active;}
-                            else{++queuedSkipped;++result.Rejected;++queuedReasons[reason.empty()?"unknown operator rejection":reason];}
+                            else{
+                                ++queuedSkipped;++result.Rejected;++queuedReasons[reason.empty()?"unknown operator rejection":reason];
+                                if(outcome==QueuedNativeOutcome::Skipped&&binding.Recorded==index&&children[index].empty()&&queued->ObserveLeafRejection)
+                                    queued->ObserveLeafRejection(index,reason);
+                            }
                             if(outcome==QueuedNativeOutcome::Stop){++result.CleanupFailures;listChanged=true;break;}
                         }
                         if(result.Nodes!=oldNodes)++result.Trees;
@@ -1412,7 +1424,8 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
             std::to_string(result.Particles)+" historical particles passed to native renderer (not pixel coverage); "+
             std::to_string(queuedSkipped)+" operator rejections, "+std::to_string(queuedBudget)+" budget exclusions; live isolation reported separately":
             "Native particle submissions (not pixel coverage)";
-        result.Status+="; factories avoided by recorded preflight "+std::to_string(result.PreflightRejected-leafFactoriesAvoided);
+        result.Status+="; factories avoided by recorded preflight "+std::to_string(result.PreflightRejected);
+        result.LeafFactoriesAvoided=leafFactoriesAvoided;
         if(queued)result.Status+="; rejected leaf factories avoided "+std::to_string(leafFactoriesAvoided);
         if(queued)for(const auto &reason:queuedReasons)result.Status+="; "+reason.first+" "+std::to_string(reason.second);
         if(action==GeometryAccountingAction::Uncertain)result.Status+="; WARNING: live geometry accounting changed unexpectedly; not overwritten";
@@ -1850,6 +1863,27 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             hashMatches(client,0x8f8f00,0x9b0,0xb1dc5a141a6c2c36ULL);
         std::size_t cpuInvoked=0,shaderInvoked=0,orientationRestores=0,trailInvoked=0,trailParticles=0,ropeInvoked=0,ropeParticles=0;
         std::size_t recordedInputHits=0,recordedInputMisses=0;
+        // A prior rejection only selects candidates for live negative
+        // preflight. It is never sufficient to suppress a factory itself.
+        struct LeafRejectionMemo {
+            std::weak_ptr<const Frame> Source;
+            std::vector<unsigned char> Reasons;
+            void Begin(const std::shared_ptr<const Frame> &s){
+                if(Source.lock()!=s){Source=s;Reasons.assign(s->Collections.size()<=Layout::MaxCollections?s->Collections.size():0,0);}
+            }
+            static const char *Name(unsigned reason){
+                switch(reason){case 1:return "unsupported orientation";case 2:return "rope tessellation contract";
+                    case 3:return "unsupported renderer or post callback";default:return nullptr;}
+            }
+            void Observe(std::size_t i,const std::string &reason){
+                if(i>=Reasons.size())return;
+                Reasons[i]=0;for(unsigned n=1;n<=3;++n)if(reason==Name(n)){Reasons[i]=static_cast<unsigned char>(n);break;}
+            }
+            const char *Get(std::size_t i)const{return i<Reasons.size()?Name(Reasons[i]):nullptr;}
+        };
+        static thread_local LeafRejectionMemo leafMemo;
+        leafMemo.Begin(sample);
+        double cpuSpriteMs=0,shaderSpriteMs=0,trailMs=0,ropeMs=0;
         // Pin each unique material once for this producer view, instead of
         // incrementing/decrementing for every collection. Native decrements
         // are enqueued after all draws and orientation restores, before the
@@ -1868,6 +1902,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         } pins{{},0,0,0,inc,dec};
         SceneQueuedNativeReplay experiment;
         experiment.Context=context;
+        experiment.PriorLeafRejection=[&](std::size_t i){return leafMemo.Get(i);};
+        experiment.ObserveLeafRejection=[&](std::size_t i,const std::string &reason){leafMemo.Observe(i,reason);};
         experiment.RejectLeaf=[&](Address def)->const char *{
             resetOperatorRegions();
             int childCount=-1,count=-1;Address array=0,op=0,table=0,target=0;
@@ -2031,13 +2067,17 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 ~RestoreBinding(){Restore(Context,reinterpret_cast<void*>(Original),nullptr);MatrixMode(Context,PriorMode);}
             } restore{context,original.Real,bind,matrixMode,previousMode};
             if(rope){
+                const auto nativeStart=std::chrono::steady_clock::now();
                 reinterpret_cast<Operator>(client+0x8f7370)(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
+                ropeMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-nativeStart).count();
                 ++ropeInvoked;ropeParticles+=historical.Active;
                 if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdleWithReader(ms,context,getOperator)){why="native rope left queue mesh busy";return QueuedNativeOutcome::Stop;}
                 return QueuedNativeOutcome::Invoked;
             }
             if(trail){
+                const auto nativeStart=std::chrono::steady_clock::now();
                 reinterpret_cast<Operator>(client+0x8f67f0)(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
+                trailMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-nativeStart).count();
                 ++trailInvoked;trailParticles+=historical.Active;
                 if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdleWithReader(ms,context,getOperator)){why="native trail left queue mesh busy";return QueuedNativeOutcome::Stop;}
                 return QueuedNativeOutcome::Invoked;
@@ -2062,7 +2102,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             // sorting, sheet evaluation and mesh construction. It may use
             // GPU-expanded vertex streams: we never synthesize those bytes.
             orientationScope.Changed=true;
+            const auto nativeStart=std::chrono::steady_clock::now();
             renderSprite(reinterpret_cast<void*>(op),context,reinterpret_cast<void*>(node),reinterpret_cast<void*>(scratch));
+            (shaderSprite?shaderSpriteMs:cpuSpriteMs)+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-nativeStart).count();
             if(variable)++orientationRestores;
             if(shaderSprite)++shaderInvoked;else ++cpuInvoked;
             if(MaterialSystem_IsImmediate()||!SurfaceQueuedMeshIdleWithReader(ms,context,getOperator)){
@@ -2075,6 +2117,10 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         pins.Finish();
         nativeResult.RenderMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-releaseStart).count();
         nativeResult.Status+="; view material pins unique/reused "+std::to_string(pins.Added)+"/"+std::to_string(pins.Hits);
+        nativeResult.NativeSpriteCpuMs=cpuSpriteMs;nativeResult.NativeSpriteShaderMs=shaderSpriteMs;
+        nativeResult.NativeTrailMs=trailMs;nativeResult.NativeRopeMs=ropeMs;
+        nativeResult.NativeSpriteCpuCalls=cpuInvoked;nativeResult.NativeSpriteShaderCalls=shaderInvoked;
+        nativeResult.NativeTrailCalls=trailInvoked;nativeResult.NativeRopeCalls=ropeInvoked;
         nativeResult.FastReads+=operatorFastReads;nativeResult.SystemReads+=operatorSystemReads;
         nativeResult.ReadFaults+=operatorReadFaults;
         nativeResult.Status+="; recorded queued input checks hits/misses "+

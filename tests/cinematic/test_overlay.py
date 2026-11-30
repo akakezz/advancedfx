@@ -112,6 +112,12 @@ bool g_Tf2RecorderSoundMute=false;bool Tf2RecorderSoundPov(){return false;}
 #include <iostream>
 #include <string>
 #include <vector>
+// The extracted network audit is not exercised by this fixture. Fail
+// closed for arbitrary process memory; dedicated diagnostic fixtures below
+// provide their own bounded readers.
+using SIZE_T=size_t;
+void *GetCurrentProcess(){return nullptr;}
+bool ReadProcessMemory(void*,const void*,void*,size_t,size_t *got){if(got)*got=0;return false;}
 #define MAX_PATH 260
 #define CP_UTF8 65001
 #define SW_SHOWNORMAL 1
