@@ -149,6 +149,7 @@ struct ScenePerfCounters {
     unsigned long long ParticleMain=0,ParticleRejected=0,ParticleAttempts=0,ParticlePreflightRejected=0,ParticleLeafFactoriesAvoided=0,LegacyRejected=0;
     unsigned long long OwnedLeaves=0,OwnedParticles=0,OwnedFallbacks=0,OwnedWitnessChecks=0,OwnedWitnessMatches=0,OwnedWitnessRejected=0;
     double OwnedPreparationMs=0,OwnedWitnessMs=0;
+    unsigned long long OwnedProofHits=0,OwnedProofMisses=0;
     ScenePerfStat MainModelDraw,OtherModelDraw,UnknownModelDraw,MainParticleDraw;
     unsigned long long NonMainModelSkipped=0,NonMainParticleSkipped=0,ModelsCulled=0,ActorsCulled=0;
     int LastModelFailureTick=-1;
@@ -176,7 +177,13 @@ static bool g_SceneBatchQueued=true; // ordered per-draw tokens, reversible
 static bool g_SceneFastParticleWrites=true; // verified detached allocations only
 static bool g_SceneFastParticleReads=true; // verified detached validation only
 static bool g_SceneFastStudio=true; // structural proof scoped to one textured view batch
+// Distinct from the draw/sample revision: changing the preview cursor
+// does not invalidate pointer-free structural proofs. New take or device
+// lifecycle does. The native renderer only reads this atomic epoch.
+static std::atomic_ullong g_SceneParticleProofEpoch{1};
+unsigned long long SceneParticleProofEpoch(){return g_SceneParticleProofEpoch.load();}
 static void SceneClearNativeParticles() {
+    ++g_SceneParticleProofEpoch;
     g_SceneNativeParticles.Clear(); g_SceneNativeParticleSamples=0;
     g_SceneParticlePrepared.reset();g_SceneIsolationFailed.Reset();g_SceneIsolationEligibility="Not evaluated.";
     g_SceneDetachedTick=g_SceneDetachedIndex=-1;g_SceneDetachedStatus="Not run.";
@@ -252,6 +259,7 @@ void SceneCacheFocus(bool focused)
 	if (g_SceneFocused.exchange(focused) != focused)
 	{
 		++g_SceneLifecycleEpoch;
+		++g_SceneParticleProofEpoch;
 		++g_SceneDrawEpoch;
 	}
 }
@@ -260,6 +268,7 @@ void SceneCacheDevicePresent(bool success)
 	if (g_SceneDeviceReady.exchange(success) != success)
 	{
 		++g_SceneLifecycleEpoch;
+		++g_SceneParticleProofEpoch;
 		++g_SceneDrawEpoch;
 	}
 }
@@ -798,6 +807,8 @@ static void SceneBenchFrame(std::chrono::steady_clock::time_point now){
                 (n.OwnedWitnessMs-z.OwnedWitnessMs)/b.Frames,n.OwnedWitnessChecks-z.OwnedWitnessChecks,
                 n.OwnedWitnessMatches-z.OwnedWitnessMatches,n.OwnedWitnessRejected-z.OwnedWitnessRejected);
             g_SceneBenchReport+=line;
+            g_SceneBenchReport+="  Cross-sample owned shape proof candidate hits/misses: "+
+                std::to_string(n.OwnedProofHits-z.OwnedProofHits)+"/"+std::to_string(n.OwnedProofMisses-z.OwnedProofMisses)+" (not draw coverage)\n";
             const auto cpu=n.NativeSpriteCpuMs-z.NativeSpriteCpuMs,shader=n.NativeSpriteShaderMs-z.NativeSpriteShaderMs;
             const auto trail=n.NativeTrailMs-z.NativeTrailMs,rope=n.NativeRopeMs-z.NativeRopeMs;
             const double frames=b.Frames;
@@ -1678,6 +1689,7 @@ void SceneCacheDrawParticles()
     g_ScenePerf.OwnedWitnessChecks+=result.OwnedWitnessChecks;g_ScenePerf.OwnedWitnessMatches+=result.OwnedWitnessMatches;
     g_ScenePerf.OwnedWitnessRejected+=result.OwnedWitnessRejected;
     g_ScenePerf.OwnedPreparationMs+=result.OwnedPreparationMs;g_ScenePerf.OwnedWitnessMs+=result.OwnedWitnessMs;
+    g_ScenePerf.OwnedProofHits+=result.OwnedProofHits;g_ScenePerf.OwnedProofMisses+=result.OwnedProofMisses;
     g_ScenePerf.NativeSpriteCpuMs+=result.NativeSpriteCpuMs;g_ScenePerf.NativeSpriteShaderMs+=result.NativeSpriteShaderMs;
     g_ScenePerf.NativeTrailMs+=result.NativeTrailMs;g_ScenePerf.NativeRopeMs+=result.NativeRopeMs;
     g_ScenePerf.NativeSpriteCpuCalls+=result.NativeSpriteCpuCalls;g_ScenePerf.NativeSpriteShaderCalls+=result.NativeSpriteShaderCalls;

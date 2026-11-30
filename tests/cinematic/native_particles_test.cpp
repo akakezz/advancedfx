@@ -551,6 +551,19 @@ int main(){
             b.Start=static_cast<std::uint32_t>(f.Words.size());b.Count=(varying?2:1)*width;
             for(unsigned j=0;j<b.Count;++j)f.Words.push_back(a*100+j);
         }
+        OwnedRenderProofCache proofs;
+        std::array<char,128> name{};std::memcpy(name.data(),"test_effect",12);
+        proofs.Begin(1);check(!proofs.Has(name),"new proof epoch empty");
+        proofs.Remember(name,shape);check(proofs.Has(name)&&proofs.Matches(name,shape),"owned scalar proof stored");
+        auto changed=shape;changed.Orientation=3;
+        check(!proofs.Matches(name,changed),"different current orientation rejects proof");
+        changed=shape;changed.Initializers[2]=1;
+        check(!proofs.Matches(name,changed),"different current initializer shape rejects proof");
+        auto other=name;other[0]='X';check(!proofs.Has(other),"different definition name rejects proof");
+        proofs.Begin(1);check(proofs.Matches(name,shape),"same epoch retains cross-sample proof");
+        proofs.Begin(2);check(!proofs.Has(name)&&proofs.Size()==0,"lifecycle change clears proof");
+        for(unsigned i=0;i<600;++i){std::array<char,128> key{};std::snprintf(key.data(),key.size(),"effect_%u",i);proofs.Remember(key,shape);}
+        check(proofs.Size()==512,"owned proof storage bounded");
         OwnedRenderNode node;
         check(node.Build(f,0,shape,0x12345678,0),"owned projection builds without native factory");
         check(node.Read<int>(Layout::Active)==5&&node.Read<int>(0x30)==2&&node.Read<float>(0x3c)==c.Step&&

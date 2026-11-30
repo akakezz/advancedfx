@@ -1251,16 +1251,47 @@ public:
 // registered list, recursive Render or post-render callback. All data is
 // 16-byte aligned and retains captured SIMD lane order and stride.
 struct OwnedRenderShape {
-    std::uint32_t Varying=0,Initial=0;
-    int MaxAllowed=0;
+    std::uint32_t Varying=0,Initial=0,ReadMask=0,WriteMask=0,OperatorFlags=0;
+    int MaxAllowed=0,Orientation=-1;
+    std::array<unsigned,6> Initializers{};
     std::size_t ScratchBytes=0,ScratchOffset=0;
     bool Trail=false,Sheet=false;
     float ZOffset=0;
     bool operator==(const OwnedRenderShape &b)const{
-        return Varying==b.Varying&&Initial==b.Initial&&MaxAllowed==b.MaxAllowed&&
+        return Varying==b.Varying&&Initial==b.Initial&&ReadMask==b.ReadMask&&WriteMask==b.WriteMask&&
+            OperatorFlags==b.OperatorFlags&&Orientation==b.Orientation&&Initializers==b.Initializers&&MaxAllowed==b.MaxAllowed&&
             ScratchBytes==b.ScratchBytes&&ScratchOffset==b.ScratchOffset&&
             Trail==b.Trail&&Sheet==b.Sheet&&ZOffset==b.ZOffset;
     }
+};
+// Positive structural proof only. Names and scalar layout descriptions are
+// owned, bounded and epoch-scoped. Never cache material, sheet, definition,
+// collection, scratch, attribute or other native addresses. A hit authorizes
+// a new comparison with current resources; it does not authorize a draw.
+class OwnedRenderProofCache {
+    static constexpr std::size_t Limit=512;
+    std::uint64_t Epoch=0;
+    std::map<std::string,OwnedRenderShape> Proofs;
+    static std::string Name(const std::array<char,128> &name){
+        const auto end=std::find(name.begin(),name.end(),'\0');
+        return end==name.end()||end==name.begin()?std::string{}:std::string(name.begin(),end);
+    }
+public:
+    void Begin(std::uint64_t epoch){if(epoch!=Epoch){Proofs.clear();Epoch=epoch;}}
+    bool Has(const std::array<char,128> &name)const{
+        const auto key=Name(name);return !key.empty()&&Proofs.find(key)!=Proofs.end();
+    }
+    bool Matches(const std::array<char,128> &name,const OwnedRenderShape &shape)const{
+        const auto key=Name(name);const auto found=Proofs.find(key);
+        return !key.empty()&&found!=Proofs.end()&&found->second==shape;
+    }
+    void Remember(const std::array<char,128> &name,const OwnedRenderShape &shape){
+        const auto key=Name(name);if(key.empty())return;
+        const auto found=Proofs.find(key);
+        if(found!=Proofs.end())found->second=shape;
+        else if(Proofs.size()<Limit)Proofs.emplace(key,shape);
+    }
+    std::size_t Size()const{return Proofs.size();}
 };
 class OwnedRenderNode {
     struct alignas(16) Block {std::array<std::uint32_t,4> Words{};};
@@ -1351,6 +1382,7 @@ struct ReplayResult {
     std::size_t Attempts=0,Trees=0,Nodes=0,Particles=0,Rejected=0,PreflightRejected=0,LeafFactoriesAvoided=0;
     std::size_t OwnedLeaves=0,OwnedParticles=0,OwnedFallbacks=0;
     std::size_t OwnedWitnessChecks=0,OwnedWitnessMatches=0,OwnedWitnessRejected=0;
+    std::size_t OwnedProofHits=0,OwnedProofMisses=0;
     double OwnedPreparationMs=0,OwnedWitnessMs=0;
     std::string Status;
     double FactoryMs=0,PlanMs=0,CopyMs=0,RenderMs=0,DestroyMs=0,GateMs=0,ActivationMs=0,ResetMs=0;
