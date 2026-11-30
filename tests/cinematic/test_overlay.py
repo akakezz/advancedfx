@@ -1336,6 +1336,20 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
   b.ModelRevision=g_SceneCache.Revision();b.ParticleRevision=g_SceneNativeParticles.Revision;
   b.LegacyRevision=g_SceneLegacyHistory.Revision;b.Smooth=g_SceneSmoothAnimation;
   const auto benchStart=std::chrono::steady_clock::now();
+  // The dedicated owned ladder reuses full historical phase settings.
+  {auto saved=b;b.OwnedComparison=b.LegacyLadder=true;
+   b.OriginalOwnedMode=1;g_SceneOwnedParticleMode.store(1);
+   check(SceneBenchPhaseCount()==4,"Owned benchmark has live and factory/owned/factory phases");
+   SceneBenchApply(1,benchStart);check(SceneOwnedParticleMode()==0&&g_SceneNativeParticleReplay&&g_SceneLegacyReplay&&g_SceneFastParticleReads&&!g_SceneMainViewOnly,"Owned baseline uses full optimized scene");
+   SceneBenchApply(2,benchStart);check(SceneOwnedParticleMode()==2&&g_SceneNativeParticleReplay&&g_SceneLegacyReplay&&g_SceneFastParticleReads&&!g_SceneMainViewOnly,"Owned phase changes only mode");
+   check(!SceneSetOwnedParticleMode(0)&&SceneOwnedParticleMode()==2,"Owned mode cannot change during benchmark");
+   SceneBenchApply(3,benchStart);check(SceneOwnedParticleMode()==0,"Owned baseline repeats");
+   SceneBenchStop("fixture");check(SceneOwnedParticleMode()==1,"Owned benchmark restores original mode");
+   g_SceneOwnedParticleMode.store(0);b=saved;
+   // Restore the flags changed by the legacy ladder fixture.
+   g_SceneSuppressLiveStudio=b.StudioSuppression;g_SceneLegacyTextured=b.LegacyTextured;
+   g_SceneReplayModulation=b.Modulation;g_SceneReplayLighting=b.Lighting;g_SceneFastStudio=b.FastStudio;
+   g_SceneQueuedNative=b.QueuedNative;g_SceneSuppressLiveParticles=b.IsolateParticles;}
   SceneBenchApply(0,benchStart);check(!g_ScenePreview&&!g_SceneRecord,"Benchmark baseline preserves history and stops capture");
   SceneBenchFrame(benchStart+std::chrono::milliseconds(600));
   check(b.Active&&b.Measuring&&b.RenderCallbacks==1,"Benchmark begins from render callbacks without global frame clock");

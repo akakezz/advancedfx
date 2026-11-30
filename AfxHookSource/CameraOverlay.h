@@ -76,6 +76,8 @@ bool SceneCacheAuditActive();
 void SceneCachePublishModelAudit(int frame, std::map<const void *, int> submissions);
 std::shared_ptr<const std::vector<advancedfx::SceneCache::Line>> SceneCacheLines();
 unsigned long long SceneParticleProofEpoch();
+int SceneOwnedParticleMode();
+bool SceneSetOwnedParticleMode(int mode);
 void SceneCacheFocus(bool focused);
 void SceneCacheDevicePresent(bool success);
 void SceneCacheConsole(advancedfx::ICommandArgs *args);

@@ -181,6 +181,8 @@ static bool g_SceneFastStudio=true; // structural proof scoped to one textured v
 // does not invalidate pointer-free structural proofs. New take or device
 // lifecycle does. The native renderer only reads this atomic epoch.
 static std::atomic_ullong g_SceneParticleProofEpoch{1};
+static std::atomic<int> g_SceneOwnedParticleMode{0};
+int SceneOwnedParticleMode(){return g_SceneOwnedParticleMode.load();}
 unsigned long long SceneParticleProofEpoch(){return g_SceneParticleProofEpoch.load();}
 static void SceneClearNativeParticles() {
     ++g_SceneParticleProofEpoch;
@@ -448,7 +450,8 @@ static bool SceneCommitCaptureFrame(advancedfx::SceneCache::Frame frame,int tick
 // Single-run benchmark: engine-frame wall time, not GPU timestamps.
  // All mode changes are temporary; recording and demo transport are untouched.
 struct SceneBenchState {
-    bool Active=false, Measuring=false, ModelsOnly=false, Immediate=false, LegacyLadder=false;
+    bool Active=false, Measuring=false, ModelsOnly=false, Immediate=false, LegacyLadder=false,OwnedComparison=false;
+    int OriginalOwnedMode=0;
     bool StudioSuppression=false,LegacyTextured=false,Modulation=false,Lighting=false,FastStudio=false;
     bool AutoQueue=false,Switching=false,SwitchWritten=false;
     int Suite=0,OriginalQueue=0,OwnedQueue=0,TargetQueue=0;
@@ -469,6 +472,11 @@ struct SceneBenchState {
     bool Smooth=false;
 };
 static SceneBenchState g_SceneBench;
+bool SceneSetOwnedParticleMode(int mode){
+    std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+    if(mode<0||mode>2||g_SceneBench.Active)return false;
+    g_SceneOwnedParticleMode.store(mode);return true;
+}
 static std::string g_SceneBenchReport;
 static std::filesystem::path g_SceneBenchFile;
 static bool g_SceneBenchRestoreQueue=false;
@@ -504,8 +512,13 @@ static int SceneBenchNativePhase(const SceneBenchState &b){return SceneBenchBill
 static bool SceneBenchCombinedNative(const SceneBenchState &b){return SceneBenchQueuedNative(b)&&(SceneBenchQueuedLegacy(b)||b.IsolateParticles);}
 static int SceneBenchCombinedPhase(const SceneBenchState &b){return SceneBenchNativePhase(b)+int(SceneBenchQueuedNative(b));}
 static bool SceneBenchNativeIsolation(const SceneBenchState &b){return b.Active&&SceneBenchCombinedNative(b)&&b.Phase==SceneBenchCombinedPhase(b)&&b.IsolateParticles;}
-static int SceneBenchPhaseCount(){const auto &b=g_SceneBench;return b.LegacyLadder?18:b.ModelsOnly?SceneBenchCombinedPhase(b)+int(SceneBenchCombinedNative(b)):18;}
+static int SceneBenchPhaseCount(){const auto &b=g_SceneBench;return b.OwnedComparison?4:b.LegacyLadder?18:b.ModelsOnly?SceneBenchCombinedPhase(b)+int(SceneBenchCombinedNative(b)):18;}
 static const char *SceneBenchLabel(int phase){
+    if(g_SceneBench.OwnedComparison){
+        static const char *names[]={"Live demo baseline","Full historical replay, factory baseline",
+            "Full historical replay, owned particle experiment","Full historical replay, factory baseline repeat"};
+        return names[phase];
+    }
     if(g_SceneBench.LegacyLadder){
         static const char *names[]={"Live demo baseline","Legacy diagnostic overlay (live scene retained)",
             "Legacy diagnostic replacement (effects hidden)","Textured neutral replacement","Textured + recorded modulation",
@@ -537,6 +550,12 @@ static const char *SceneBenchLabel(int phase){
 static void SceneBenchApply(int phase,std::chrono::steady_clock::time_point now){
     auto &b=g_SceneBench;b.Phase=phase;b.Measuring=false;b.Frames=0;b.Start=now;b.LastRender=now;b.PreviousRender=now;b.FrameMs.clear();b.Audited=false;b.SpriteAudit={};
     if(b.LegacyLadder){
+        if(b.OwnedComparison){
+            g_SceneOwnedParticleMode.store(phase==2?2:0);
+            // All three historical phases use exactly the existing phase 17
+            // (fully optimized all-view replay). Only owned mode changes.
+            if(phase)phase=17;
+        }
         const bool replacement=phase>=2,all=phase==10||phase==11||phase>=14;
         g_SceneRecord=false;g_ScenePreview=phase!=0;g_SceneDrawModels=true;
         g_SceneSuppressLiveStudio=replacement;
@@ -601,6 +620,7 @@ static void SceneBenchApply(int phase,std::chrono::steady_clock::time_point now)
 }
 static void SceneBenchStop(const char *reason){
     auto &b=g_SceneBench;if(!b.Active)return;b.Active=false;
+    if(b.OwnedComparison)g_SceneOwnedParticleMode.store(b.OriginalOwnedMode);
     g_SceneRecord=b.Record;g_ScenePreview=b.Preview;g_SceneDrawModels=b.Models;
     if(b.LegacyLadder){
         g_SceneSuppressLiveStudio=b.StudioSuppression;g_SceneLegacyTextured=b.LegacyTextured;
@@ -723,7 +743,8 @@ static void SceneBenchFrame(std::chrono::steady_clock::time_point now){
         g_SceneBenchReport+=line;
         g_SceneBenchReport+="  Optimization switches: batch studio verification "+std::to_string(int(g_SceneFastStudio))+
             "; detached fast writes "+std::to_string(int(g_SceneFastParticleWrites))+
-            "; detached fast reads "+std::to_string(int(g_SceneFastParticleReads))+"\n";
+            "; detached fast reads "+std::to_string(int(g_SceneFastParticleReads))+
+            "; experimental owned particle mode "+std::to_string(SceneOwnedParticleMode())+"\n";
         if(b.Phase>=2){
             g_SceneBenchReport+="  Live particles: "+g_SceneParticleIsolationStatus+"; shadows: "+g_SceneSurfaceStatus[0]+"; decals: "+g_SceneSurfaceStatus[1]+"\n";
             if(g_SceneNativeParticleReplay)
@@ -3159,18 +3180,21 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
             const bool modelsOnly=args->ArgC()==4&&!_stricmp(args->ArgV(3),"models");
             const bool fullOnly=args->ArgC()==4&&!_stricmp(args->ArgV(3),"full");
             const bool automatic=args->ArgC()==3;
-            const bool legacyLadder=args->ArgC()==4&&!_stricmp(args->ArgV(3),"legacy");
+            const bool ownedComparison=args->ArgC()==4&&!_stricmp(args->ArgV(3),"owned");
+            const bool legacyLadder=ownedComparison||(args->ArgC()==4&&!_stricmp(args->ArgV(3),"legacy"));
             float queueMode=0;
             const bool queueKnown=Mirv_Tf2_SceneDrawVisibility("mat_queue_mode",queueMode,false)&&
                 (queueMode==-1||queueMode==0||queueMode==1||queueMode==2);
             if((!automatic&&!modelsOnly&&!fullOnly&&!legacyLadder)||g_SceneBench.Active||g_SceneBenchRestoreQueue||!SceneCacheReplayActive()||
                (legacyLadder&&(g_SceneRenderSnapshot||!g_SceneLegacyReplacement||g_SceneRecord))||
+               (ownedComparison&&MaterialSystem_IsImmediate())||
                !SceneBenchTransportReady(modelsOnly||automatic||legacyLadder)||(automatic&&!queueKnown)||
                g_SceneScrubRate||g_WorkLoop||Recording::IsActive()||MirvCampathPreview_IsActive()||MirvCam_RigPreviewActive()||
                g_SceneCache.Frames().empty()){
-                advancedfx::Message("Benchmark requires stationary native cached preview (broad or legacy replacement), paused/frozen demo, no active camera path/rig preview or video recording. Use perf bench [full|models|legacy|report|cancel].\n");return;
+                advancedfx::Message("Benchmark requires stationary native cached preview (broad or legacy replacement), paused/frozen demo, no active camera path/rig preview or video recording. Use perf bench [full|models|legacy|owned|report|cancel]. The owned comparison requires queued material context.\n");return;
             }
             auto &b=g_SceneBench;b={};b.Active=true;b.ModelsOnly=modelsOnly;b.AutoQueue=automatic;b.LegacyLadder=legacyLadder;
+            b.OwnedComparison=ownedComparison;b.OriginalOwnedMode=SceneOwnedParticleMode();
             b.StudioSuppression=g_SceneSuppressLiveStudio;b.LegacyTextured=g_SceneLegacyTextured;b.Modulation=g_SceneReplayModulation;b.Lighting=g_SceneReplayLighting;b.FastStudio=g_SceneFastStudio;b.OriginalQueue=b.OwnedQueue=int(queueMode);b.Immediate=MaterialSystem_IsImmediate();b.Record=g_SceneRecord;b.Preview=g_ScenePreview;b.Models=g_SceneDrawModels;
             b.MainOnly=g_SceneMainViewOnly;b.Cull=g_ScenePreviewCull;b.Native=g_SceneNativeParticleReplay;b.Legacy=g_SceneLegacyReplay;
             b.Residency=g_SceneKeepAssets;b.FastWrites=g_SceneFastParticleWrites;b.BatchStudio=g_SceneBatchStudio;b.FastReads=g_SceneFastParticleReads;b.BatchQueued=g_SceneBatchQueued;b.ActorCull=g_SceneActorCull;
@@ -3187,7 +3211,8 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
             std::snprintf(config,sizeof(config),"Requested preview: native %d legacy %d historical shadows %d decals %d; live studio suppression %d particles %d; hide shadows %d decals %d. Disabled effects remain disabled in the full suite. Model history %zu, particle %zu, legacy %zu, surface %zu frames.\n",
                 int(b.Native),int(b.Legacy),int(b.Shadows),int(b.Decals),int(g_SceneSuppressLiveStudio),int(g_SceneSuppressLiveParticles),int(b.HideShadows),int(b.HideDecals),g_SceneCache.Frames().size(),g_SceneNativeParticles.Frames.size(),g_SceneLegacyHistory.Frames.size(),g_SceneSurfaces.Frames.size());
             g_SceneBenchReport+=config;
-            if(legacyLadder)g_SceneBenchReport+="Optimization ablations: phases 14-18 compare original studio verification and system particle transfers with batch structural verification and guarded direct transfers. Immutable particle preparation reused in all native phases.\n";
+            if(ownedComparison)g_SceneBenchReport+="Owned comparison: live baseline, full factory baseline, full owned mode 2, full factory repeat. All historical settings identical, same tick/camera/context; compare submitted particles and owned factory savings, not FPS alone. Original owned mode restored on stop.\n";
+            else if(legacyLadder)g_SceneBenchReport+="Optimization ablations: phases 14-18 compare original studio verification and system particle transfers with batch structural verification and guarded direct transfers. Immutable particle preparation reused in all native phases.\n";
             g_SceneBenchReport+="Modern queued overlay requested "+std::to_string(int(b.QueuedBillboards))+
                 "; modern queued native requested "+std::to_string(int(b.QueuedNative))+
                 "; legacy queued overlay requested "+std::to_string(int(b.LegacyQueued))+
@@ -3213,9 +3238,10 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
         else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"fastStudio")&&parseInteger(3,value)&&(value==0||value==1))g_SceneFastStudio=value!=0;
         else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"fastWrites")&&parseInteger(3,value)&&(value==0||value==1))g_SceneFastParticleWrites=value!=0;
         else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"fastReads")&&parseInteger(3,value)&&(value==0||value==1))g_SceneFastParticleReads=value!=0;
+        else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"ownedParticles")&&parseInteger(3,value)&&value>=0&&value<=2)SceneSetOwnedParticleMode(value);
         else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"batchQueued")&&parseInteger(3,value)&&(value==0||value==1))g_SceneBatchQueued=value!=0;
         else if(args->ArgC()==4&&!_stricmp(args->ArgV(2),"batchStudio")&&parseInteger(3,value)&&(value==0||value==1))g_SceneBatchStudio=value!=0;
-        else if(args->ArgC()!=2){advancedfx::Message("mirv_cache perf [reset|mainOnly <0|1>|cull <0|1>|actorCull <0|1>|residency <0|1>|fastStudio <0|1>|fastWrites <0|1>|fastReads <0|1>|batchStudio <0|1>|batchQueued <0|1>]\n");return;}
+        else if(args->ArgC()!=2){advancedfx::Message("mirv_cache perf [reset|mainOnly <0|1>|cull <0|1>|actorCull <0|1>|residency <0|1>|fastStudio <0|1>|fastWrites <0|1>|fastReads <0|1>|ownedParticles <0|1|2>|batchStudio <0|1>|batchQueued <0|1>]\n");return;}
         advancedfx::Message("Scene cache CPU timing (not GPU completion), cursor %.3f ticks; capture %d, preview %d.\n",g_SceneCursor/SceneTickInterval(),int(g_SceneRecord),int(g_ScenePreview));
         g_ScenePerf.Sample.Print("Historical model sampling");
         g_ScenePerf.ModelDraw.Print("Studio replay submission");

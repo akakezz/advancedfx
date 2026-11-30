@@ -917,7 +917,6 @@ struct SceneDetachedRegions {
 // resources are pinned by the native wrapper, never by the detached tree.
 // Experimental owned nodes are deliberately opt-in until real TF2 parity is
 // verified. 1 = compare only, 2 = compare and reuse proven leaf shapes.
-static std::atomic<int> g_SceneOwnedParticleMode{0};
 struct SceneQueuedNativeReplay {
     std::function<bool(std::size_t)> HasOwnedLeaf;
     std::function<advancedfx::NativeParticles::QueuedNativeOutcome(std::size_t,advancedfx::NativeParticles::Address,advancedfx::NativeParticles::Address,std::string &)> TryOwnedLeaf;
@@ -1964,6 +1963,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             hashMatches(client,0x8f72c0,0xb0,0x6b17351d6b456108ULL)&&
             hashMatches(client,0x8f8f00,0x9b0,0xb1dc5a141a6c2c36ULL);
         std::size_t cpuInvoked=0,shaderInvoked=0,orientationRestores=0,trailInvoked=0,trailParticles=0,ropeInvoked=0,ropeParticles=0;
+        // Native FindVarFast validates the token's cached index and symbol
+        // against the current material. Reuse this scalar only in the view.
+        unsigned orientationToken=0;
         std::size_t recordedInputHits=0,recordedInputMisses=0;
         // A prior rejection only selects candidates for live negative
         // preflight. It is never sufficient to suppress a factory itself.
@@ -2186,7 +2188,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 return QueuedNativeOutcome::Invoked;
             }
             unsigned token=0;
-            auto *variable=reinterpret_cast<FindVar>(ms+0x6ca0)(reinterpret_cast<void*>(material.Real),"$orientation",&token);
+            auto *variable=reinterpret_cast<FindVar>(ms+0x6ca0)(reinterpret_cast<void*>(material.Real),"$orientation",fastReads?&orientationToken:&token);
             int oldOrientation=0;
             if(variable){
                 const Address addr=reinterpret_cast<Address>(variable);
@@ -2227,7 +2229,7 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         // shape memo contains only scalar values for the immutable sample;
         // native definition, sheet, material and attribute pointers are
         // reacquired inside every individual producer callback.
-        const int ownedMode=g_SceneOwnedParticleMode.load();
+        const int ownedMode=AfxHookSource::CameraOverlay::SceneOwnedParticleMode();
         const bool ownedAbi=ownedMode&&fastReads&&
             hashMatches(client,0x8dbdf0,0x23ad,0x27b780e95d3d5482ULL)&&
             hashMatches(client,0x8e16c0,0xb30,0xd931c3bd3f9429d7ULL)&&
@@ -2278,6 +2280,10 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         };
         // Only use already resolved texture variables. In particular the
         // queued shadow slot or a not-yet-cached sheet must take the factory.
+        // The material-var symbol table is global, but retain only this
+        // scalar during the current producer view. Still validate the
+        // matched var's exact name, texture, ownership and sheet each time.
+        std::uint16_t baseTextureSymbol=0xffff;
         auto currentSheet=[&](Address manager,const Material &material,Address &sheet){
             sheet=0;unsigned char enabled=0;
             if(!getOperator(manager+0x1ae,enabled))return false;
@@ -2290,9 +2296,14 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 Address var=0,table=0,fn=0;std::uint16_t symbol=0;
                 if(!getOperator(vars+8*i,var)||!var||!getOperator(var,table)||table!=ms+0xba4b8||
                    !getOperator(table+8,fn)||fn!=ms+0x21020||!getOperator(var+0x26,symbol)||symbol==0xffff)return false;
+                if(baseTextureSymbol!=0xffff&&symbol!=baseTextureSymbol)continue;
                 std::array<char,128> name{};
                 if(!copyName(reinterpret_cast<Address>(reinterpret_cast<Name>(fn)(reinterpret_cast<void*>(var))),name))return false;
-                if(_stricmp(name.data(),"$basetexture"))continue;
+                if(_stricmp(name.data(),"$basetexture")){
+                    if(baseTextureSymbol==symbol)return false;
+                    continue;
+                }
+                baseTextureSymbol=symbol;
                 unsigned char type=0,flags=0;Address owner=0,tag=0,shadowTag=0,texture=0;
                 if(!getOperator(var+0x24,type)||(type&0xf)!=3||
                    !getOperator(var+0x28,owner)||owner!=material.Real||
@@ -4877,8 +4888,10 @@ static void CampathPreview_PrintHelp()
 CON_COMMAND(mirv_cache_owned_particles, "Experimental owned native particle leaves: 0 off, 1 compare, 2 compare and reuse")
 {
     if(args->ArgC()==2&&(!std::strcmp(args->ArgV(1),"0")||!std::strcmp(args->ArgV(1),"1")||!std::strcmp(args->ArgV(1),"2")))
-        g_SceneOwnedParticleMode.store(atoi(args->ArgV(1)));
-    Tier0_Msg("mirv_cache_owned_particles 0|1|2 (current %d; default 0, experimental)\n",g_SceneOwnedParticleMode.load());
+        if(!AfxHookSource::CameraOverlay::SceneSetOwnedParticleMode(atoi(args->ArgV(1)))){
+            Tier0_Msg("Owned particle mode cannot change during an active benchmark.\n");return;
+        }
+    Tier0_Msg("mirv_cache_owned_particles 0|1|2 (current %d; default 0, experimental)\n",AfxHookSource::CameraOverlay::SceneOwnedParticleMode());
 }
 
 CON_COMMAND(mirv_cache, "Record and preview historical scene poses")
