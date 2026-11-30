@@ -1086,11 +1086,12 @@ struct QueuedSpriteAudit {
 // Native find uses the symbol tree's +0x30 temporary search pointer;
 // this traversal neither calls it nor changes that pointer.
 template<class Reader>
-Address FindQueuedDefinition(Address dict,const std::array<char,128> &name,Reader read){
+bool ReadQueuedDictionaryValue(Address dict,const std::array<char,128> &name,Reader read,Address &value){
+    value=0;
     const auto end=std::find(name.begin(),name.end(),'\0');
-    if(end==name.begin()||end==name.end()||dict<0x10000||dict>UINT64_MAX-0x70)return 0;
+    if(end==name.begin()||end==name.end()||dict<0x10000||dict>UINT64_MAX-0x70)return false;
     const auto ascii=[](unsigned char c){return c<128;};
-    if(!std::all_of(name.begin(),end,ascii))return 0;
+    if(!std::all_of(name.begin(),end,ascii))return false;
     auto get=[&](Address a,Address off,auto &v){
         return a>=0x10000&&a<=UINT64_MAX-off&&a+off<=UINT64_MAX-sizeof(v)&&read(a+off,&v,sizeof(v));
     };
@@ -1100,26 +1101,26 @@ Address FindQueuedDefinition(Address dict,const std::array<char,128> &name,Reade
        !get(dict,0x28,nodes)||!get(dict,0x30,nodeCap)||!get(dict,0x38,root)||
        !get(dict,0x48,insensitive)||!get(dict,0x58,blocks)||!get(dict,0x68,blockCount)||
        defCount<=0||defCount>65535||defCap<defCount||defCap>65536||
-       nodeCap<=0||nodeCap>65536||blockCount<=0||blockCount>65535||insensitive>1)return 0;
+       nodeCap<=0||nodeCap>65536||blockCount<=0||blockCount>65535||insensitive>1)return false;
     auto fold=[&](unsigned char ch){return insensitive&&ch>='A'&&ch<='Z'?unsigned(ch+32):unsigned(ch);};
     std::array<std::uint16_t,64> visited{};std::size_t visits=0;
     auto index=root;
     while(index!=0xffff&&visits<visited.size()){
-        if(index>=nodeCap||std::find(visited.begin(),visited.begin()+visits,index)!=visited.begin()+visits)return 0;
+        if(index>=nodeCap||std::find(visited.begin(),visited.begin()+visits,index)!=visited.begin()+visits)return false;
         visited[visits++]=index;
         // Native RB-tree node: left/right at +0/+2, string pool block
         // and byte offset at +8/+0xa, 12-byte stride.
         std::array<std::uint16_t,6> node{};
-        if(!get(nodes,Address(index)*12,node)||node[4]>=blockCount||node[4]==0xffff||node[5]==0xffff)return 0;
+        if(!get(nodes,Address(index)*12,node)||node[4]>=blockCount||node[4]==0xffff||node[5]==0xffff)return false;
         Address block=0;int capacity=0,used=0;
         if(!get(blocks,Address(node[4])*8,block)||!get(block,0,capacity)||!get(block,4,used)||
-           capacity<=0||capacity>1048576||used<=node[5]||used>capacity)return 0;
+           capacity<=0||capacity>1048576||used<=node[5]||used>capacity)return false;
         std::array<char,128> key{};
         const auto length=(std::min)(key.size(),std::size_t(used-node[5]));
         const Address off=8u+node[5];
-        if(block>UINT64_MAX-off||block+off>UINT64_MAX-length||!read(block+off,key.data(),length))return 0;
+        if(block>UINT64_MAX-off||block+off>UINT64_MAX-length||!read(block+off,key.data(),length))return false;
         const auto keyEnd=std::find(key.begin(),key.begin()+length,'\0');
-        if(keyEnd==key.begin()+length||!std::all_of(key.begin(),keyEnd,ascii))return 0;
+        if(keyEnd==key.begin()+length||!std::all_of(key.begin(),keyEnd,ascii))return false;
         int order=0;
         for(std::size_t j=0;j<key.size();++j){
             const auto a=fold(static_cast<unsigned char>(name[j])),b=fold(static_cast<unsigned char>(key[j]));
@@ -1127,19 +1128,28 @@ Address FindQueuedDefinition(Address dict,const std::array<char,128> &name,Reade
             if(!a)break;
         }
         if(order){index=node[order<0?0:1];continue;}
-        Address def=0,nativeName=0,checkDefinitions=0,checkNodes=0,checkBlocks=0;
+        Address candidate=0,checkDefinitions=0,checkNodes=0,checkBlocks=0;
         int checkCount=0;std::uint16_t checkRoot=0xffff;
-        std::array<char,128> actual{};
-        const auto exactLength=std::size_t(end-name.begin())+1;
-        if(index>=defCount||!get(definitions,Address(index)*8,def)||!get(def,Layout::DefinitionName,nativeName)||
-           nativeName<0x10000||nativeName>UINT64_MAX-exactLength||!read(nativeName,actual.data(),exactLength)||
-           !std::equal(name.begin(),end+1,actual.begin())||
+        if(index>=defCount||!get(definitions,Address(index)*8,candidate)||
            !get(dict,0,checkDefinitions)||checkDefinitions!=definitions||!get(dict,0x10,checkCount)||checkCount!=defCount||
            !get(dict,0x28,checkNodes)||checkNodes!=nodes||!get(dict,0x38,checkRoot)||checkRoot!=root||
-           !get(dict,0x58,checkBlocks)||checkBlocks!=blocks)return 0;
-        return def;
+           !get(dict,0x58,checkBlocks)||checkBlocks!=blocks)return false;
+        value=candidate;return true;
     }
-    return 0;
+    return false;
+}
+template<class Reader>
+Address FindQueuedDefinition(Address dict,const std::array<char,128> &name,Reader read){
+    Address def=0,nativeName=0;
+    const auto end=std::find(name.begin(),name.end(),'\0');
+    if(end==name.begin()||end==name.end()||!ReadQueuedDictionaryValue(dict,name,read,def)||
+       def<0x10000||def>UINT64_MAX-Layout::DefinitionName-sizeof(nativeName)||
+       !read(def+Layout::DefinitionName,&nativeName,sizeof(nativeName)))return 0;
+    std::array<char,128> actual{};
+    const auto exactLength=std::size_t(end-name.begin())+1;
+    if(nativeName<0x10000||nativeName>UINT64_MAX-exactLength||!read(nativeName,actual.data(),exactLength)||
+       !std::equal(name.begin(),end+1,actual.begin()))return 0;
+    return def;
 }
 enum class QueuedNativeOutcome {Skipped,Invoked,Stop};
 inline bool QueuedNativeSpriteOrientation(bool shader,int orientation){
@@ -1233,6 +1243,107 @@ public:
         if(entry.Known){auto result=entry.Result;result.Hit=true;return result;}
         entry.Result=CheckQueuedInputs(frame,frame.Collections[index],kind);entry.Known=true;
         return entry.Result;
+    }
+};
+// A render-only, HLAE-owned projection of the exact verified collection
+// fields read by native shader sprites and CPU trails. It is NOT a native
+// CParticleCollection: never pass it to a factory, destructor, simulator,
+// registered list, recursive Render or post-render callback. All data is
+// 16-byte aligned and retains captured SIMD lane order and stride.
+struct OwnedRenderShape {
+    std::uint32_t Varying=0,Initial=0;
+    int MaxAllowed=0;
+    std::size_t ScratchBytes=0,ScratchOffset=0;
+    bool Trail=false,Sheet=false;
+    float ZOffset=0;
+    bool operator==(const OwnedRenderShape &b)const{
+        return Varying==b.Varying&&Initial==b.Initial&&MaxAllowed==b.MaxAllowed&&
+            ScratchBytes==b.ScratchBytes&&ScratchOffset==b.ScratchOffset&&
+            Trail==b.Trail&&Sheet==b.Sheet&&ZOffset==b.ZOffset;
+    }
+};
+class OwnedRenderNode {
+    struct alignas(16) Block {std::array<std::uint32_t,4> Words{};};
+    static_assert(sizeof(Block)==16&&alignof(Block)==16,"native SIMD staging alignment");
+    alignas(16) std::array<unsigned char,0x2790> Node{};
+    std::vector<Block> Attributes,Scratch;
+    std::array<std::size_t,Layout::AttributeCount> Starts{};
+    template<class T> void Put(std::size_t offset,const T &v){std::memcpy(Node.data()+offset,&v,sizeof(v));}
+public:
+    OwnedRenderNode()=default;
+    OwnedRenderNode(const OwnedRenderNode&)=delete;
+    OwnedRenderNode& operator=(const OwnedRenderNode&)=delete;
+    void Clear(){Node.fill(0);}
+    const unsigned char *Data()const{return Node.data();}
+    Address Native()const{return reinterpret_cast<std::uintptr_t>(Node.data());}
+    template<class T> T Read(std::size_t offset)const{T result{};if(offset<=Node.size()&&sizeof(T)<=Node.size()-offset)std::memcpy(&result,Node.data()+offset,sizeof(T));return result;}
+    bool Build(const Frame &f,std::size_t index,const OwnedRenderShape &shape,Address definition,Address sheet){
+        Clear();
+        constexpr std::uint32_t mask=(std::uint32_t(1)<<Layout::AttributeCount)-1;
+        if(!f.Complete||!f.Appearance||index>=f.Collections.size()||definition<0x10000||
+           shape.Sheet!=bool(sheet)||shape.MaxAllowed<=0||shape.MaxAllowed>Layout::MaxDetachedActive||
+           shape.ScratchBytes>65536||shape.ScratchOffset>shape.ScratchBytes||
+           shape.ScratchBytes-shape.ScratchOffset<(shape.Trail?0x20u:0x15u)||
+           (shape.Varying&~mask)||!std::isfinite(shape.ZOffset)||std::abs(shape.ZOffset)>100000.f)return false;
+        const auto &c=f.Collections[index];
+        if(!c.Active||c.Active>static_cast<unsigned>(shape.MaxAllowed)||c.Mask!=mask||
+           !c.HasTime||!std::isfinite(c.Time)||!c.HasStep||!std::isfinite(c.Step)||c.Step<0||c.Step>10000.f)return false;
+        std::size_t blocks=0;
+        for(unsigned a=0;a<Layout::AttributeCount;++a){
+            const auto &b=c.Attributes[a];const auto width=4u*Components(a);
+            const bool varying=(shape.Varying&(std::uint32_t(1)<<a))!=0;
+            const auto words=(varying?(std::size_t(c.Active)+3)/4:1)*width;
+            if(b.Stride!=(varying?width:0)||b.Count!=words||b.Start>f.Words.size()||words>f.Words.size()-b.Start)return false;
+            Starts[a]=blocks;blocks+=words/4+(varying?Components(a):0); // one zero SIMD padding group
+        }
+        Attributes.assign(blocks,Block{});
+        Scratch.assign((shape.ScratchBytes+15)/16,Block{});
+        for(unsigned a=0;a<Layout::AttributeCount;++a){
+            const auto &b=c.Attributes[a];auto *dst=Attributes.data()+Starts[a];
+            std::memcpy(dst,f.Words.data()+b.Start,std::size_t(b.Count)*sizeof(std::uint32_t));
+            const Address ptr=reinterpret_cast<std::uintptr_t>(dst),stride=b.Stride;
+            Put(Layout::Xyz+a*sizeof(Address),ptr);Put(Layout::XyzStride+a*sizeof(Address),stride);
+        }
+        const auto active=static_cast<int>(c.Active);
+        const auto prefix=ActivationPrefix(c.Time,active);
+        const auto capacity=((shape.MaxAllowed+3)/4)*4+4;
+        const Address scratch=reinterpret_cast<std::uintptr_t>(Scratch.data());
+        Put(0x10,sheet);Put(0x20,prefix);Put(Layout::Active,active);Put(0x3c,c.Step);
+        Put(Layout::Definition,definition);Put(0x60,capacity);Put(0x64,shape.MaxAllowed);Put(0x2278,scratch);
+        // Base constructor zeroes +0x22c4..+0x22db. Sprite/trail initializer
+        // copies op+0x38 to its z field; auxiliary CP state is excluded.
+        auto *s=reinterpret_cast<unsigned char*>(Scratch.data())+shape.ScratchOffset;
+        std::memcpy(s+(shape.Trail?0x8:0x10),&shape.ZOffset,sizeof(float));
+        return true;
+    }
+    // Compare against a freshly factory-restored, successfully activated
+    // leaf before authorizing any future owned draw for this sample.
+    template<class Reader> bool MatchesFactory(const Frame &f,std::size_t index,const OwnedRenderShape &shape,Address native,Reader read)const{
+        if(index>=f.Collections.size()||native<0x10000||native>UINT64_MAX-Node.size())return false;
+        auto equalField=[&](std::size_t off,std::size_t bytes){
+            std::array<unsigned char,32> value{};
+            return bytes<=value.size()&&read(native+off,value.data(),bytes)&&std::equal(value.begin(),value.begin()+bytes,Node.begin()+off);
+        };
+        if(!equalField(0x10,8)||!equalField(0x20,32)||!equalField(0x58,16)||
+           !equalField(0x22b8,8)||!equalField(0x22c4,24)||!equalField(0x2788,8))return false;
+        Address scratch=0;
+        if(!read(native+0x2278,&scratch,sizeof(scratch))||scratch<0x10000||scratch>UINT64_MAX-shape.ScratchOffset-0x20)return false;
+        const auto zOff=shape.Trail?0x8u:0x10u,auxOff=shape.Trail?0xcu:0x14u;
+        float z=0;unsigned char aux=1;
+        if(!read(scratch+shape.ScratchOffset+zOff,&z,sizeof(z))||z!=shape.ZOffset||
+           !read(scratch+shape.ScratchOffset+auxOff,&aux,1)||aux)return false;
+        std::vector<std::uint32_t> words;
+        for(unsigned a=0;a<Layout::AttributeCount;++a){
+            Address ptr=0,stride=0;
+            const auto &b=f.Collections[index].Attributes[a];
+            if(!read(native+Layout::Xyz+a*8,&ptr,8)||ptr<0x10000||
+               !read(native+Layout::XyzStride+a*8,&stride,8)||stride!=b.Stride||b.Count>Layout::WordLimit||
+               b.Start>f.Words.size()||b.Count>f.Words.size()-b.Start)return false;
+            words.resize(b.Count);
+            if(!read(ptr,words.data(),words.size()*sizeof(std::uint32_t))||
+               !std::equal(words.begin(),words.end(),f.Words.begin()+b.Start))return false;
+        }
+        return true;
     }
 };
 struct ReplayResult {

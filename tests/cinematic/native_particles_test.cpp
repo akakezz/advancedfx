@@ -70,6 +70,10 @@ int main(){
         const char keys[16]={'a','a','a',0,'t','e','s','t','_','e','f','f','e','c','t',0};put(block+8,keys);
         std::array<char,128> wanted{};std::copy(text,text+sizeof("test_effect"),wanted.begin());
         check(FindQueuedDefinition(dictionary,wanted,read)==def,"verified symbol lookup yields exact definition");
+        Address value=1;put(defs+8,Address(0));
+        check(ReadQueuedDictionaryValue(dictionary,wanted,read,value)&&value==0,"populated sheet symbol may map to known null");
+        check(!FindQueuedDefinition(dictionary,wanted,read),"null dictionary value is not a definition");
+        put(defs+8,def);
         wanted[0]='T';check(!FindQueuedDefinition(dictionary,wanted,read),"case-insensitive lookup still requires exact recorded definition name");wanted[0]='t';
         put(nodes,std::array<std::uint16_t,6>{0xffff,0,0xffff,0,0,0});
         check(!FindQueuedDefinition(dictionary,wanted,read),"cyclic symbol traversal rejected");
@@ -533,6 +537,36 @@ int main(){
         check(!changed.Valid&&!changed.Hit,"same tick replacement invalidates memo");
         std::weak_ptr<const Frame> weak=replacement;replacement.reset();
         check(weak.expired(),"queued input memo never owns historical frame");
+    }
+    // Owned native render node preserves aligned historical words, original
+    // strides, active padding, and never copies a live native object.
+    {
+        Frame f;f.Complete=f.Appearance=true;f.Collections.resize(1);
+        auto &c=f.Collections[0];c.Active=5;c.HasTime=c.HasStep=true;c.Time=2.f;c.Step=.015f;
+        OwnedRenderShape shape;shape.MaxAllowed=16;shape.ScratchBytes=64;shape.ScratchOffset=16;shape.ZOffset=3.f;
+        for(unsigned a=0;a<Layout::AttributeCount;++a){
+            const auto width=4u*Components(a);const bool varying=(a%2)==0;
+            if(varying)shape.Varying|=1u<<a;
+            c.Mask|=1u<<a;auto &b=c.Attributes[a];b.Stride=varying?width:0;
+            b.Start=static_cast<std::uint32_t>(f.Words.size());b.Count=(varying?2:1)*width;
+            for(unsigned j=0;j<b.Count;++j)f.Words.push_back(a*100+j);
+        }
+        OwnedRenderNode node;
+        check(node.Build(f,0,shape,0x12345678,0),"owned projection builds without native factory");
+        check(node.Read<int>(Layout::Active)==5&&node.Read<int>(0x30)==2&&node.Read<float>(0x3c)==c.Step&&
+              node.Read<Address>(Layout::Definition)==0x12345678&&node.Read<Address>(0x2788)==0,"owned native scalar fields");
+        for(unsigned a=0;a<Layout::AttributeCount;++a){
+            const auto p=node.Read<Address>(Layout::Xyz+a*8);const auto &b=c.Attributes[a];
+            const auto *words=reinterpret_cast<const std::uint32_t*>(static_cast<std::uintptr_t>(p));
+            check(!(p&15)&&node.Read<Address>(Layout::XyzStride+a*8)==b.Stride&&
+                  std::equal(words,words+b.Count,f.Words.begin()+b.Start),"aligned exact native attribute lanes");
+            if(b.Stride)check(words[b.Count]==0,"extra SIMD padding initialized");
+        }
+        auto direct=[](Address a,void *out,std::size_t n){std::memcpy(out,reinterpret_cast<const void*>(static_cast<std::uintptr_t>(a)),n);return true;};
+        check(node.MatchesFactory(f,0,shape,node.Native(),direct),"owned projection equivalence fixture");
+        auto bad=shape;bad.ScratchOffset=63;check(!node.Build(f,0,bad,0x12345678,0),"undersized scratch rejected");
+        bad=shape;bad.Varying^=1;check(!node.Build(f,0,bad,0x12345678,0),"unexpected native layout rejected");
+        node.Clear();check(!node.Read<Address>(Layout::Definition)&&!node.Read<Address>(Layout::Xyz),"private native bindings cleared");
     }
     // Exact queued staging descriptor and world-space packed vertex payload.
     Billboard::PackedMesh packedMesh;

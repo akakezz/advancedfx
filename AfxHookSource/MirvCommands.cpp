@@ -1918,9 +1918,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         // A prior rejection only selects candidates for live negative
         // preflight. It is never sufficient to suppress a factory itself.
         struct LeafRejectionMemo {
-            std::weak_ptr<const Frame> Source;
+            std::weak_ptr<const advancedfx::NativeParticles::Frame> Source;
             std::vector<unsigned char> Reasons;
-            void Begin(const std::shared_ptr<const Frame> &s){
+            void Begin(const std::shared_ptr<const advancedfx::NativeParticles::Frame> &s){
                 if(Source.lock()!=s){Source=s;Reasons.assign(s->Collections.size()<=Layout::MaxCollections?s->Collections.size():0,0);}
             }
             static const char *Name(unsigned reason){
