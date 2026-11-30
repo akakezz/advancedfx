@@ -1377,7 +1377,11 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                         // Restore producer binding before reset/destruction
                         // or any subsequent native factory call, including
                         // an early Stop or partially submitted tree.
-                        if(queued->FinishTree)queued->FinishTree();
+                        if(queued->FinishTree){
+                            const auto finishStart=std::chrono::steady_clock::now();
+                            queued->FinishTree();
+                            result.RenderMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-finishStart).count();
+                        }
                         if(result.Nodes!=oldNodes)++result.Trees;
                         ok=true;
                     }else {
@@ -1876,19 +1880,26 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             SurfaceGet(ctx+0xa0,previousStack)&&previousStack>=0x10000;
         std::size_t matrixNoops=0,orientationNoops=0,deferredBinds=0,treeBinds=0;
         bool treeNeedsRestore=false;
-        auto restoreMatrix=[&](){
+        auto matrixUnchanged=[&](){
             int mode=-1;Address stack=0;
-            if(stateBatch&&!MaterialSystem_IsImmediate()&&
-               getOperator(ctx+0x98,mode)&&mode==previousMode&&
-               getOperator(ctx+0xa0,stack)&&stack==previousStack){++matrixNoops;return;}
+            return stateBatch&&!MaterialSystem_IsImmediate()&&
+                getOperator(ctx+0x98,mode)&&mode==previousMode&&
+                getOperator(ctx+0xa0,stack)&&stack==previousStack;
+        };
+        auto restoreMatrix=[&](){
+            if(matrixUnchanged()){++matrixNoops;return;}
             matrixMode(context,previousMode);
         };
         auto restoreState=[&](bool defer){
             // All three verified operator bodies bind their own material
             // before geometry submission. Only defer a restore within the
             // same already activated tree and with a view-owned material pin.
-            if(defer){treeNeedsRestore=true;++deferredBinds;}
-            else{bind(context,reinterpret_cast<void*>(original.Real),nullptr);treeNeedsRestore=false;}
+            // On unexpected matrix changes, keep the original immediate
+            // bind-then-matrix restore ordering rather than batching.
+            if(defer&&matrixUnchanged()){
+                treeNeedsRestore=true;++deferredBinds;++matrixNoops;return;
+            }
+            bind(context,reinterpret_cast<void*>(original.Real),nullptr);treeNeedsRestore=false;
             restoreMatrix();
         };
         auto finishTree=[&](){
