@@ -1776,18 +1776,55 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         return SurfaceRead(address,out,size);
     };
     auto getOperator=[&](Address address,auto &value){return readOperator(address,&value,sizeof(value));};
+    // Separate immutable module ABI from mutable material state. Re-reading
+    // code bytes with ReadProcessMemory on every one of dozens of operators
+    // adds kernel transitions with no new object validation. Only hoist
+    // exact slots/signatures in committed read-only image pages, and only
+    // for this producer view; otherwise retain every original narrow check.
+    auto readOnlyImage=[&](Address address,std::size_t bytes){
+        if(!bytes||address<ms||address>UINT64_MAX-bytes)return false;
+        MEMORY_BASIC_INFORMATION info{};
+        if(!VirtualQuery(reinterpret_cast<const void*>(address),&info,sizeof(info))||info.State!=MEM_COMMIT||
+           info.Type!=MEM_IMAGE||reinterpret_cast<Address>(info.AllocationBase)!=ms||
+           (info.Protect&(PAGE_GUARD|PAGE_NOACCESS)))return false;
+        const auto protection=info.Protect&0xff;
+        if(protection!=PAGE_READONLY&&protection!=PAGE_EXECUTE_READ)return false;
+        const auto begin=reinterpret_cast<Address>(info.BaseAddress);
+        return info.RegionSize<=UINT64_MAX-begin&&address>=begin&&address+bytes<=begin+info.RegionSize;
+    };
+    auto materialAbi=[&](){
+        if(!nativeDetached||!fastReads)return false;
+        const std::pair<Address,Address> slots[]={
+            {0xb4ba0+0xa8,0xae40},{0xb4ec0+0xa8,0x79f0},{0xb4ec0+0x1c0,0x82d0},
+            {0xb4ec0+0x2e8,0x7720},{0xb4ec0+0x2f0,0x7710},{0xb4ec0+0xa0,0x78f0},
+            {0xb4ec0+0x60,0x7a30},{0xb4ec0+0x68,0x6550},{0xb4ba0+0x60,0xae60},{0xb4ba0+0x68,0xaad0},
+            {0xb4ec0+0x178,0x6ca0},{0xb4ec0+0x198,0x8340},
+            {0xb4ba0+0x178,0xac90},{0xb4ba0+0x198,0xae90}
+        };
+        for(const auto &slot:slots){
+            Address target=0;
+            if(!readOnlyImage(ms+slot.first,sizeof(target))||!SurfaceGet(ms+slot.first,target)||target!=ms+slot.second)return false;
+        }
+        return readOnlyImage(ms+0xae40,14)&&readOnlyImage(ms+0x7a12,7)&&readOnlyImage(ms+0x82d0,9)&&
+            SurfaceMatch(ms,0xae40,{0x48,0x8b,0x49,0x08,0x48,0x8b,0x01,0x48,0xff,0xa0,0xa8,0,0,0})&&
+            SurfaceMatch(ms,0x7a12,{0x83,0x7b,0x40,0,0x0f,0x9f,0xc0})&&
+            SurfaceMatch(ms,0x82d0,{0x0f,0xb6,0x41,0x28,0xd0,0xe8,0x24,0x01,0xc3});
+    };
+    const bool staticMaterialAbi=materialAbi();
+    std::size_t materialAbiHits=0;
     auto resolve=[&](Address ptr,Material &out,bool sprite){
         materialReason="ordinary precached proxy-free material";
         Address table=0,real=ptr,wrapper=0,back=0,func=0;
-        if(!SurfaceQueuedMaterialReadyWithReader(ptr,getOperator)||!getOperator(ptr,table))return false;
+        if(!SurfaceQueuedMaterialReadyWithReader(ptr,getOperator,staticMaterialAbi?ms:0)||!getOperator(ptr,table))return false;
+        if(staticMaterialAbi)++materialAbiHits;
         materialReason="real material identity";
         if(table==ms+0xb4ba0){if(!getOperator(ptr+8,real))return false;}
         if(real<0x10000||!getOperator(real,table)||table!=ms+0xb4ec0||
-           !getOperator(table+0x2e8,func)||func!=ms+0x7720||
+           (!staticMaterialAbi&&(!getOperator(table+0x2e8,func)||func!=ms+0x7720||
            !getOperator(table+0x2f0,func)||func!=ms+0x7710||
            !getOperator(table+0xa0,func)||func!=ms+0x78f0||
            !getOperator(table+0x60,func)||func!=ms+0x7a30||
-           !getOperator(table+0x68,func)||func!=ms+0x6550)return false;
+           !getOperator(table+0x68,func)||func!=ms+0x6550)))return false;
         materialReason="native reference wrapper or precache state";
         wrapper=real+0xd0;
         // Zero wrapper references is valid if the real material is already
@@ -1795,7 +1832,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         // wrapper cannot disappear independently of the real object.
         int realRefs=0,wrapperRefs=0;unsigned char flags=0;
         if(!getOperator(wrapper,table)||table!=ms+0xb4ba0||!getOperator(wrapper+8,back)||back!=real||
-           !getOperator(table+0x60,func)||func!=ms+0xae60||!getOperator(table+0x68,func)||func!=ms+0xaad0||
+           (!staticMaterialAbi&&(!getOperator(table+0x60,func)||func!=ms+0xae60||
+             !getOperator(table+0x68,func)||func!=ms+0xaad0))||
            !getOperator(real+0x24,realRefs)||realRefs<=0||realRefs>1000000||
            !getOperator(wrapper+0x20,wrapperRefs)||wrapperRefs<0||wrapperRefs>=1000000||
            !getOperator(real+0x28,flags)||!(flags&8))return false;
@@ -2109,9 +2147,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
             if(trail&&shaderSprite)return skip("shader trail branch");
             if(rope&&(shaderSprite||sheet))return skip("shader or sheet rope branch");
             if(sprite&&!QueuedNativeSpriteOrientation(shaderSprite,orientation))return skip("unsupported orientation");
-            if(!getOperator(materialPtr,table)||
-               !getOperator(table+0x178,target)||target!=ms+(table==ms+0xb4ec0?0x6ca0:0xac90)||
-               !getOperator(table+0x198,target)||target!=ms+(table==ms+0xb4ec0?0x8340:0xae90))
+            if(!getOperator(materialPtr,table)||(table!=ms+0xb4ec0&&table!=ms+0xb4ba0)||
+               (!staticMaterialAbi&&(!getOperator(table+0x178,target)||target!=ms+(table==ms+0xb4ec0?0x6ca0:0xac90)||
+               !getOperator(table+0x198,target)||target!=ms+(table==ms+0xb4ec0?0x8340:0xae90))))
                 return skip("native material operator slots");
             const auto meshFormat=Billboard::DynamicFormat(material.Format);
             if(!meshFormat)return skip("empty native vertex format");
@@ -2461,6 +2499,8 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         nativeResult.ReadFaults+=operatorReadFaults;
         nativeResult.Status+="; recorded queued input checks hits/misses "+
             std::to_string(recordedInputHits)+"/"+std::to_string(recordedInputMisses);
+        nativeResult.Status+="; view material ABI "+std::string(staticMaterialAbi?"verified once":"per operator")+
+            ", readiness proof uses "+std::to_string(materialAbiHits);
         nativeResult.Status+="; queued operator validation reads direct/system/faults "+
             std::to_string(operatorFastReads)+"/"+std::to_string(operatorSystemReads)+"/"+std::to_string(operatorReadFaults);
         // This marker is diagnostic, not a claim of GPU visibility. Native

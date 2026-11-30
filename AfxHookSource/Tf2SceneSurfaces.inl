@@ -1197,20 +1197,22 @@ static bool SurfaceNativeDrawContext(SurfaceAddress engine,void *context,void *&
 // A queued bind can run material proxies on the producer. Restrict this
 // experiment to an already-precached, proxy-free ordinary CMaterial, or
 // its exact queue-friendly wrapper. No new material is loaded or retained.
-template<class Getter> static bool SurfaceQueuedMaterialReadyWithReader(SurfaceAddress material,const Getter &get){
-    const auto base=reinterpret_cast<SurfaceAddress>(GetModuleHandleA("materialsystem.dll"));
+template<class Getter> static bool SurfaceQueuedMaterialReadyWithReader(SurfaceAddress material,const Getter &get,SurfaceAddress verifiedAbiBase=0){
+    // A nonzero base is a caller's scoped proof of the exact code and both
+    // read-only vtables. All mutable fields below are always read anew.
+    const auto base=verifiedAbiBase?verifiedAbiBase:reinterpret_cast<SurfaceAddress>(GetModuleHandleA("materialsystem.dll"));
     SurfaceAddress vt=0,real=material,error=0,fn=0;
     if(!base||!get(material,vt))return false;
     if(vt==base+0xb4ba0){
-        if(!get(vt+0xa8,fn)||fn!=base+0xae40||
-           !SurfaceMatch(base,0xae40,{0x48,0x8b,0x49,0x08,0x48,0x8b,0x01,0x48,0xff,0xa0,0xa8,0,0,0})||
+        if((!verifiedAbiBase&&(!get(vt+0xa8,fn)||fn!=base+0xae40||
+           !SurfaceMatch(base,0xae40,{0x48,0x8b,0x49,0x08,0x48,0x8b,0x01,0x48,0xff,0xa0,0xa8,0,0,0})))||
            !get(material+8,real)||!get(real,vt))return false;
     }
     unsigned char flags=0;int proxies=-1;
-    return vt==base+0xb4ec0&&get(vt+0xa8,fn)&&fn==base+0x79f0&&
+    return vt==base+0xb4ec0&&(verifiedAbiBase||(get(vt+0xa8,fn)&&fn==base+0x79f0&&
         SurfaceMatch(base,0x7a12,{0x83,0x7b,0x40,0,0x0f,0x9f,0xc0})&&
         get(vt+0x1c0,fn)&&fn==base+0x82d0&&
-        SurfaceMatch(base,0x82d0,{0x0f,0xb6,0x41,0x28,0xd0,0xe8,0x24,0x01,0xc3})&&
+        SurfaceMatch(base,0x82d0,{0x0f,0xb6,0x41,0x28,0xd0,0xe8,0x24,0x01,0xc3})))&&
         get(real+0x28,flags)&&(flags&2)&&get(real+0x40,proxies)&&proxies==0&&
         get(base+0xf2538,error)&&error&&real!=error&&material!=error;
 }
