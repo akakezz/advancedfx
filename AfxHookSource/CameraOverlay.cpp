@@ -147,6 +147,8 @@ struct ScenePerfStat {
 struct ScenePerfCounters {
     ScenePerfStat Sample,ModelDraw,ParticleAcquire,ParticleDraw,LegacyDraw,SurfaceBegin,SurfaceEnd,LegacyCapture,SurfaceCapture;
     unsigned long long ParticleMain=0,ParticleRejected=0,ParticleAttempts=0,ParticlePreflightRejected=0,ParticleLeafFactoriesAvoided=0,LegacyRejected=0;
+    unsigned long long OwnedLeaves=0,OwnedParticles=0,OwnedFallbacks=0,OwnedWitnessChecks=0,OwnedWitnessMatches=0,OwnedWitnessRejected=0;
+    double OwnedPreparationMs=0,OwnedWitnessMs=0;
     ScenePerfStat MainModelDraw,OtherModelDraw,UnknownModelDraw,MainParticleDraw;
     unsigned long long NonMainModelSkipped=0,NonMainParticleSkipped=0,ModelsCulled=0,ActorsCulled=0;
     int LastModelFailureTick=-1;
@@ -790,6 +792,12 @@ static void SceneBenchFrame(std::chrono::steady_clock::time_point now){
             g_SceneBenchReport+="  Recorded preflight factories avoided: "+std::to_string(g_ScenePerf.ParticlePreflightRejected-b.Before.ParticlePreflightRejected)+"\n";
             g_SceneBenchReport+="  Rejected leaf factories avoided: "+std::to_string(g_ScenePerf.ParticleLeafFactoriesAvoided-b.Before.ParticleLeafFactoriesAvoided)+"\n";
             const auto &n=g_ScenePerf;const auto &z=b.Before;
+            std::snprintf(line,sizeof(line),"  Owned native leaves/particles/fallbacks per frame: %.1f/%.1f/%.1f; preparation/witness ms/frame %.3f/%.3f; new witness checks/matches/rejections %llu/%llu/%llu (measurement interval)\n",
+                double(n.OwnedLeaves-z.OwnedLeaves)/b.Frames,double(n.OwnedParticles-z.OwnedParticles)/b.Frames,
+                double(n.OwnedFallbacks-z.OwnedFallbacks)/b.Frames,(n.OwnedPreparationMs-z.OwnedPreparationMs)/b.Frames,
+                (n.OwnedWitnessMs-z.OwnedWitnessMs)/b.Frames,n.OwnedWitnessChecks-z.OwnedWitnessChecks,
+                n.OwnedWitnessMatches-z.OwnedWitnessMatches,n.OwnedWitnessRejected-z.OwnedWitnessRejected);
+            g_SceneBenchReport+=line;
             const auto cpu=n.NativeSpriteCpuMs-z.NativeSpriteCpuMs,shader=n.NativeSpriteShaderMs-z.NativeSpriteShaderMs;
             const auto trail=n.NativeTrailMs-z.NativeTrailMs,rope=n.NativeRopeMs-z.NativeRopeMs;
             const double frames=b.Frames;
@@ -1666,6 +1674,10 @@ void SceneCacheDrawParticles()
     if(result.MainView)g_ScenePerf.MainParticleDraw.Add(begin,sample->Tick);
     g_ScenePerf.ParticleAttempts+=result.Attempts;g_ScenePerf.ParticleRejected+=result.Rejected;g_ScenePerf.ParticlePreflightRejected+=result.PreflightRejected;
     g_ScenePerf.ParticleLeafFactoriesAvoided+=result.LeafFactoriesAvoided;
+    g_ScenePerf.OwnedLeaves+=result.OwnedLeaves;g_ScenePerf.OwnedParticles+=result.OwnedParticles;g_ScenePerf.OwnedFallbacks+=result.OwnedFallbacks;
+    g_ScenePerf.OwnedWitnessChecks+=result.OwnedWitnessChecks;g_ScenePerf.OwnedWitnessMatches+=result.OwnedWitnessMatches;
+    g_ScenePerf.OwnedWitnessRejected+=result.OwnedWitnessRejected;
+    g_ScenePerf.OwnedPreparationMs+=result.OwnedPreparationMs;g_ScenePerf.OwnedWitnessMs+=result.OwnedWitnessMs;
     g_ScenePerf.NativeSpriteCpuMs+=result.NativeSpriteCpuMs;g_ScenePerf.NativeSpriteShaderMs+=result.NativeSpriteShaderMs;
     g_ScenePerf.NativeTrailMs+=result.NativeTrailMs;g_ScenePerf.NativeRopeMs+=result.NativeRopeMs;
     g_ScenePerf.NativeSpriteCpuCalls+=result.NativeSpriteCpuCalls;g_ScenePerf.NativeSpriteShaderCalls+=result.NativeSpriteShaderCalls;

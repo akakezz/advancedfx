@@ -922,6 +922,7 @@ struct SceneQueuedNativeReplay {
     std::function<bool(std::size_t)> HasOwnedLeaf;
     std::function<advancedfx::NativeParticles::QueuedNativeOutcome(std::size_t,advancedfx::NativeParticles::Address,advancedfx::NativeParticles::Address,std::string &)> TryOwnedLeaf;
     std::function<void(std::size_t,const advancedfx::NativeParticles::RestoreBinding &,advancedfx::NativeParticles::Address)> ObserveOwnedLeaf;
+    std::function<double()> OwnedDrawMs;
     void *Context=nullptr;
     // Negative-only, exact live definition witness. No native factory
     // object is created for an independently rejected leaf.
@@ -1223,9 +1224,17 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                 read(base+Layout::Manager+Layout::RootHead,&head,sizeof(head))&&head==headBefore?
                 FindQueuedDefinition(dict,old.Name,readDetached):0;
             std::string reason;
+            const double drawBefore=queued->OwnedDrawMs?queued->OwnedDrawMs():0;
             const auto outcome=def?queued->TryOwnedLeaf(index,manager,def,reason):QueuedNativeOutcome::Skipped;
+            const double drawAfter=queued->OwnedDrawMs?queued->OwnedDrawMs():0;
+            const double total=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+            const double preparation=(std::max)(0.0,total-(drawAfter-drawBefore));
+            result.OwnedPreparationMs+=preparation;
+            result.GateMs+=preparation;
+            result.RenderMs+=drawAfter-drawBefore;
+            const auto finishStart=std::chrono::steady_clock::now();
             if(queued->FinishTree)queued->FinishTree();
-            result.RenderMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+            result.RenderMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-finishStart).count();
             if(!read(base+Layout::Manager+Layout::RootHead,&head,sizeof(head))||head!=headBefore||
                outcome==QueuedNativeOutcome::Stop){
                 ++result.CleanupFailures;listChanged=true;return reject("owned leaf producer lifecycle changed");
@@ -1400,7 +1409,8 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
                                     if(queued->ObserveOwnedLeaf){
                                         const auto witnessStart=std::chrono::steady_clock::now();
                                         queued->ObserveOwnedLeaf(index,binding,manager);
-                                        result.GateMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-witnessStart).count();
+                                        const double witnessMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-witnessStart).count();
+                                        result.OwnedWitnessMs+=witnessMs;result.GateMs+=witnessMs;
                                     }
                                 }
                             }
@@ -1476,6 +1486,7 @@ static advancedfx::NativeParticles::ReplayResult SceneNativeParticleOperation(
             "Native particle submissions (not pixel coverage)";
         result.Status+="; factories avoided by recorded preflight "+std::to_string(result.PreflightRejected);
         result.LeafFactoriesAvoided=leafFactoriesAvoided;
+        result.OwnedLeaves=ownedLeaves;result.OwnedParticles=ownedParticles;result.OwnedFallbacks=ownedFallbacks;
         if(queued)result.Status+="; rejected leaf factories avoided "+std::to_string(leafFactoriesAvoided)+
             "; owned leaf factories avoided/particles/fallbacks "+std::to_string(ownedLeaves)+"/"+
             std::to_string(ownedParticles)+"/"+std::to_string(ownedFallbacks);
@@ -2242,7 +2253,11 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
         }else if(ownedAbi&&ownedMemo.Witnesses.empty()&&frame.Collections.size()<=Layout::MaxCollections)
             ownedMemo.Witnesses.resize(frame.Collections.size());
         std::size_t witnessChecks=0,witnessMatches=0,witnessRejected=0;
-        OwnedRenderNode ownedNode;
+        // No buffer allocations or native layout verification in mode 0.
+        std::unique_ptr<OwnedRenderNode> ownedStorage;
+        if(ownedAbi)ownedStorage=std::make_unique<OwnedRenderNode>();
+        double ownedDrawMs=0;
+        experiment.OwnedDrawMs=[&](){return ownedDrawMs;};
         auto copyName=[&](Address address,std::array<char,128> &name){
             if(address<0x10000||address>UINT64_MAX-name.size())return false;
             if(!readOperator(address,name.data(),name.size())){
@@ -2344,9 +2359,9 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                 auto &w=ownedMemo.Witnesses[index];if(w.Checked)return;
                 w.Checked=true;++witnessChecks;Address sheet=0;
                 w.Passed=describeOwned(binding.Definition,manager,w.Shape,sheet)&&
-                    ownedNode.Build(frame,index,w.Shape,binding.Definition,sheet)&&
-                    ownedNode.MatchesFactory(frame,index,w.Shape,binding.Native,readOperator);
-                ownedNode.Clear();
+                    ownedStorage->Build(frame,index,w.Shape,binding.Definition,sheet)&&
+                    ownedStorage->MatchesFactory(frame,index,w.Shape,binding.Native,readOperator);
+                ownedStorage->Clear();
                 if(w.Passed)++witnessMatches;else ++witnessRejected;
             };
             if(ownedMode==2){
@@ -2374,14 +2389,18 @@ advancedfx::NativeParticles::ReplayResult Mirv_Tf2_RenderQueuedBillboards(const 
                            !std::equal(values.begin(),values.begin()+b.Count,frame.Words.begin()+b.Start))
                             return QueuedNativeOutcome::Skipped;
                     }
-                    if(!ownedNode.Build(frame,index,current,def,sheet))return QueuedNativeOutcome::Skipped;
-                    const auto outcome=experiment.Draw(c,{ownedNode.Native(),index,def},reason);
-                    ownedNode.Clear();return outcome;
+                    if(!ownedStorage->Build(frame,index,current,def,sheet))return QueuedNativeOutcome::Skipped;
+                    const auto start=std::chrono::steady_clock::now();
+                    const auto outcome=experiment.Draw(c,{ownedStorage->Native(),index,def},reason);
+                    ownedDrawMs+=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+                    ownedStorage->Clear();return outcome;
                 };
             }
         }
         auto nativeResult=SceneNativeParticleOperation(frame,0,true,fastMemory,fastReads,false,prepared,&experiment);
-        const auto proven=std::count_if(ownedMemo.Witnesses.begin(),ownedMemo.Witnesses.end(),[](const OwnedWitness &w){return w.Passed;});
+        nativeResult.OwnedWitnessChecks=witnessChecks;nativeResult.OwnedWitnessMatches=witnessMatches;
+        nativeResult.OwnedWitnessRejected=witnessRejected;
+        const auto proven=ownedAbi?std::count_if(ownedMemo.Witnesses.begin(),ownedMemo.Witnesses.end(),[](const OwnedWitness &w){return w.Passed;}):0;
         nativeResult.Status+="; owned leaf mode/ABI "+std::to_string(ownedMode)+"/"+(ownedAbi?"verified":"off or unavailable")+
             "; owned witness checks/matches/rejections "+std::to_string(witnessChecks)+"/"+std::to_string(witnessMatches)+"/"+
             std::to_string(witnessRejected)+"; sample proven leaves "+std::to_string(proven);

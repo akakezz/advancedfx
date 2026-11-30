@@ -1349,6 +1349,9 @@ public:
 struct ReplayResult {
     bool MainView=false;
     std::size_t Attempts=0,Trees=0,Nodes=0,Particles=0,Rejected=0,PreflightRejected=0,LeafFactoriesAvoided=0;
+    std::size_t OwnedLeaves=0,OwnedParticles=0,OwnedFallbacks=0;
+    std::size_t OwnedWitnessChecks=0,OwnedWitnessMatches=0,OwnedWitnessRejected=0;
+    double OwnedPreparationMs=0,OwnedWitnessMs=0;
     std::string Status;
     double FactoryMs=0,PlanMs=0,CopyMs=0,RenderMs=0,DestroyMs=0,GateMs=0,ActivationMs=0,ResetMs=0;
     std::size_t FastWrites=0,SystemWrites=0,WriteFaults=0,CleanupFailures=0;
