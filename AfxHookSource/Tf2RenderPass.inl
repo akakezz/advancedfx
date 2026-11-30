@@ -32,6 +32,7 @@ static_assert(offsetof(Tf2ViewProjectionPrefix, Near) == 88, "TF2 projection ABI
 int g_Tf2CapturedFrame = -1;
 Tf2RenderPass g_Tf2ActivePass = Tf2RenderPass::Count;
 std::map<const void *, unsigned> g_Tf2RenderGroups;
+bool g_Tf2ReplayStudio = false;
 // Source SDK ModelRenderInfo_t prefix; the rest is forwarded untouched.
 struct Tf2ModelInfoPrefix {
  float Origin[3], Angles[3];
@@ -69,6 +70,9 @@ void __fastcall Tf2PassDrawModel(void *self,
  const auto &model = *static_cast<const Tf2ModelInfoPrefix *>(info);
  const auto found = g_Tf2RenderGroups.find(model.Renderable);
  const unsigned group = found == g_Tf2RenderGroups.end() ? 0 : found->second;
+ // During Scene Cache preview, omit live studio models while leaving brush/world
+ // geometry and the cached scene overlay untouched.
+ if (g_Tf2ReplayStudio && g_Tf2ActivePass == Tf2RenderPass::Count && (group & 8)) return;
  if (group & 4) return; // Native in-eye target/gear, including ordinary screen rendering.
  bool draw = true;
  if (g_Tf2ActivePass == Tf2RenderPass::World || isolate) {
@@ -104,6 +108,48 @@ void __fastcall Tf2PassDrawModel(void *self,
  } else if (isolate) Tf2PassColor(2);
  if(holdout)Tf2PassColor(9);
 }
+// Read or temporarily change a TF2 draw cvar. Unsupported engine builds fail closed.
+bool Tf2SceneDrawVisibility(const char *name, float &value, bool write) {
+#ifdef _WIN64
+ if (g_SourceSdkVer != SourceSdkVer_TF2) return false;
+ auto access = [&](auto *iface) {
+  if (!iface) return false;
+  auto *var = iface->FindVar(name);
+  if (!var) return false;
+  if (write) {
+   if (!std::isfinite(value)) return false;
+   var->SetValue(value);
+   return var->GetFloat() == value;
+  }
+  value = var->GetFloat();
+  return std::isfinite(value);
+ };
+ if (SOURCESDK::L4D2::g_pCVar) return access(SOURCESDK::L4D2::g_pCVar);
+ return access(SOURCESDK::CSS::g_pCVar);
+#else
+ return false;
+#endif
+}
+// Temporarily disable live effects while the cached-scene preview is drawn.
+// Restore only values that are still zero, preserving external cvar changes.
+struct Tf2LiveDrawCvarScope {
+ const char *Name;
+ float Saved = 0;
+ bool Own = false;
+ explicit Tf2LiveDrawCvarScope(const char *name, bool enabled) : Name(name) {
+  if (!enabled || !Tf2SceneDrawVisibility(Name, Saved, false) || Saved == 0.0f) return;
+  float zero = 0.0f;
+  if (Tf2SceneDrawVisibility(Name, zero, true)) Own = true;
+ }
+ Tf2LiveDrawCvarScope(const Tf2LiveDrawCvarScope &) = delete;
+ Tf2LiveDrawCvarScope &operator=(const Tf2LiveDrawCvarScope &) = delete;
+ ~Tf2LiveDrawCvarScope() {
+  if (!Own) return;
+  float current = 0.0f;
+  if (!Tf2SceneDrawVisibility(Name, current, false) || current == 0.0f)
+   Tf2SceneDrawVisibility(Name, Saved, true);
+ }
+};
 void __fastcall Tf2PassRenderFrame(void *self,
 #ifndef _WIN64
  void *edx,
@@ -113,20 +159,30 @@ void __fastcall Tf2PassRenderFrame(void *self,
  const bool outer = g_Tf2ActivePass == Tf2RenderPass::Count;
  struct GroupScope {
   bool Outer;
-  ~GroupScope() { if (Outer) g_Tf2RenderGroups.clear(); }
+  ~GroupScope() { if (Outer) { g_Tf2RenderGroups.clear(); g_Tf2ReplayStudio = false; } }
  } groupScope{outer};
  bool any = false;
  if (outer) {
   for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i)
    any |= g_AfxStreams.Tf2PassRecording(Tf2RenderPass(i));
   const int hidden = MirvPovSpectate_HiddenPlayer();
-  if (any || hidden) Mirv_Tf2_RenderGroups(g_Tf2RenderGroups, hidden);
+  g_Tf2ReplayStudio = !any && Tf2RenderPassSupported() &&
+   AfxHookSource::CameraOverlay::SceneCachePreviewActive() &&
+   bool(AfxHookSource::CameraOverlay::SceneCacheView());
+  if (any || hidden || g_Tf2ReplayStudio)
+   Mirv_Tf2_RenderGroups(g_Tf2RenderGroups, hidden, g_Tf2ReplayStudio);
  }
- g_Tf2OriginalFrame(self,
+ {
+  const bool isolateLiveEffects = outer && g_Tf2ReplayStudio;
+  Tf2LiveDrawCvarScope shadows("r_shadows", isolateLiveEffects);
+  Tf2LiveDrawCvarScope decals("r_drawdecals", isolateLiveEffects);
+  Tf2LiveDrawCvarScope particles("r_drawparticles", isolateLiveEffects);
+  g_Tf2OriginalFrame(self,
 #ifndef _WIN64
-  edx,
+   edx,
 #endif
-  rect);
+   rect);
+ }
  // Normal TF2 frames enter View_Render, not the tools-only RenderView entry.
  // GetPlayerView copies Source SDK 2013's 200-byte CViewSetup into bounded,
  // generously sized aligned storage; it is forwarded opaquely, never cast to CS:GO.

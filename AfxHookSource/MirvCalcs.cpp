@@ -12050,12 +12050,27 @@ void Mirv_Tf2_DebugEntityLabel(int address)
 }
 
 // Per-render snapshot: no engine entity pointers survive the synchronous pass batch.
-void Mirv_Tf2_RenderGroups(std::map<const void *, unsigned> &groups, int hiddenPlayer)
+void Mirv_Tf2_RenderGroups(std::map<const void *, unsigned> &groups, int hiddenPlayer, bool markStudio)
 {
  groups.clear();
  auto tools = CClientToolsTf2::Instance();
  auto iface = tools ? tools->GetClientTools() : nullptr;
  if (!iface) return;
+ // During ordinary Scene Cache preview only studio renderables need indexing.
+ // Avoid category and ownership traversal used by separate capture passes.
+ if (markStudio && hiddenPlayer <= 0) {
+  auto info = Mirv_Tf2_GetModelInfo();
+  if (!info) return;
+  size_t scanned = 0;
+  for (auto object = iface->FirstEntity(); object && scanned++ < 4096; object = iface->NextEntity(object)) {
+   auto unknown = reinterpret_cast<CMirvTf2ClientUnknown *>(object);
+   auto renderable = unknown->GetClientRenderable();
+   if (!renderable || iface->GetEntIndex(object) == 0) continue;
+   if (auto model = renderable->GetModel())
+    if (info->GetModelType(model) == 3) groups[renderable] = 8;
+  }
+  return;
+ }
  struct Row { const void *Renderable; unsigned Handle, Parent, Group; };
  std::vector<Row> rows;
  std::map<unsigned, unsigned> handles;
@@ -12074,6 +12089,10 @@ void Mirv_Tf2_RenderGroups(std::map<const void *, unsigned> &groups, int hiddenP
     category == MIRV_TF2_ENTITY_COSMETIC || category == MIRV_TF2_ENTITY_RAGDOLL ||
     category == MIRV_TF2_ENTITY_GIB) ? 1 : 0;
   if (hiddenPlayer > 0 && iface->GetEntIndex(object) == hiddenPlayer) group |= 4;
+  // Bit 8 identifies studio models for the live-scene suppression path.
+  if (markStudio) if (auto info = Mirv_Tf2_GetModelInfo())
+   if (auto model = renderable->GetModel())
+    if (iface->GetEntIndex(object) != 0 && info->GetModelType(model) == 3) group |= 8;
   unsigned parent = 0xffffffffu;
   if (auto network = unknown->GetClientNetworkable())
    Mirv_Tf2_SceneMoveParent(object, SceneInterfaceCall<const void *>(network, 2), parent);
