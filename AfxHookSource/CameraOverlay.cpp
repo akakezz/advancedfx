@@ -11,6 +11,7 @@
 #include "MirvTime.h"
 #include "RenderView.h"
 #include "WrpVEngineClient.h"
+#include "addresses.h"
 #include <cerrno>
 #include <climits>
 #include "hlaeFolder.h"
@@ -1280,7 +1281,11 @@ static bool StartWorkTransport(bool record)
 	g_WorkTransport = record ? WorkTransport::Armed : WorkTransport::Playback;
 	g_WorkPreviousTick = tick;
 	g_WorkStatus = record ? "Recording armed: waiting for In." : "Playing actual demo to Out.";
-	Afx_ExecClientCmd("demo_timescale 1; demo_resume");
+	auto *timeInfo = g_VEngineClient->GetDemoInfoEx();
+	// The global cinematic clock is intentionally preserved for range takes.
+	// A frozen scene is not a progressing actual-demo range.
+	Afx_ExecClientCmd(MirvTime_Tf2CinematicEnabled() && timeInfo &&
+		timeInfo->GetDemoPlaybackTimeScale() > 0 ? "demo_resume" : "demo_timescale 1; demo_resume");
 	return true;
 }
 // Engine FRAME_START, even with the overlay closed. Never seek implicitly;
@@ -9688,6 +9693,16 @@ void Draw()
 			if (ImGui::InputText("Capture FPS (input)", g_RecordFps, sizeof(g_RecordFps),
 				ImGuiInputTextFlags_CharsDecimal))
 				ImGui::MarkIniSettingsDirty();
+            if(g_SourceSdkVer==SourceSdkVer_TF2){
+                ImGui::SeparatorText("Global demo time");
+                bool cinematicTime=MirvTime_Tf2CinematicEnabled();
+                ImGui::BeginDisabled(Recording::IsActive());
+                if(ImGui::Checkbox("Enable cinematic demo timescale and pitch",&cinematicTime))
+                    Afx_ExecClientCmd(cinematicTime?"mirv_timescale enable":"mirv_timescale off");
+                ImGui::EndDisabled();
+                DrawOverlayHint("Global demo timing, not a recording speed setting. Toggle before recording; use mirv_timescale <speed> to change actual demo speed and pitch, including during a take. Capture FPS and Scene Cache time are independent.");
+                ImGui::TextDisabled("%s",MirvTime_Tf2CinematicStatus());
+            }
 			const auto keyLabel = g_RecordCapturingHotkey
 				? std::string("Press a key... (Esc cancel, Backspace clear)")
 				: RecordHotkeyLabel();

@@ -75,3 +75,8 @@ private:
 };
 
 extern CMirvTime g_MirvTime;
+
+// Global TF2 demo time control, independent of the scene cache.
+bool MirvTime_Tf2CinematicEnabled();
+const char *MirvTime_Tf2CinematicStatus();
+bool MirvTime_SetTf2CinematicEnabled(bool enabled);

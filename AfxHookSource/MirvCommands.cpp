@@ -10,6 +10,7 @@ extern SOURCESDK::CreateInterfaceFn g_AppSystemFactory;
 
 #include "RenderView.h"
 #include "MirvTime.h"
+#include "../shared/CinematicTimescale.h"
 
 #include "WrpVEngineClient.h"
 #include "WrpConsole.h"
@@ -41,6 +42,7 @@ extern SOURCESDK::CreateInterfaceFn g_AppSystemFactory;
 #include <climits>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -7374,6 +7376,31 @@ CON_COMMAND(mirv_loadlibrary, "Load a DLL.")
 	);
 }
 
+// Actual demo clock, not cached scene navigation. Enable before a take;
+ // numeric speed changes remain available during a take.
+CON_COMMAND(mirv_timescale, "Global TF2 cinematic demo timescale and Replay pitch")
+{
+    const char *op=args->ArgC()==2?args->ArgV(1):"status";
+    if(args->ArgC()==2&&(!_stricmp(op,"enable")||!_stricmp(op,"off"))){
+        const bool enable=!_stricmp(op,"enable");
+        if(!MirvTime_SetTf2CinematicEnabled(enable))Tier0_Warning("Cinematic timescale transition declined.\n");
+        else if(!enable&&g_VEngineClient&&g_VEngineClient->IsPlayingDemo())g_VEngineClient->ClientCmd_Unrestricted("demo_timescale 1");
+    }else if(args->ArgC()==2&&_stricmp(op,"status")){
+        char *end=nullptr;errno=0;const double speed=std::strtod(op,&end);
+        if(end==op||*end||errno==ERANGE||!advancedfx::CinematicTimescale::ValidSpeed(speed)){
+            Tier0_Warning("mirv_timescale <0 or 0.05..8>|enable|off|status\n");return;
+        }
+        if(!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()||
+           (!MirvTime_Tf2CinematicEnabled()&&!MirvTime_SetTf2CinematicEnabled(true))){
+            Tier0_Warning("Cinematic timescale unavailable: %s\n",MirvTime_Tf2CinematicStatus());return;
+        }
+        char command[80];std::snprintf(command,sizeof(command),"demo_timescale %.7g",speed);
+        g_VEngineClient->ClientCmd_Unrestricted(command);
+    }
+    auto *demo=g_VEngineClient&&g_VEngineClient->IsPlayingDemo()?g_VEngineClient->GetDemoInfoEx():nullptr;
+    Tier0_Msg("mirv_timescale <0 or 0.05..8>|enable|off|status. %s\n",MirvTime_Tf2CinematicStatus());
+    if(demo)Tier0_Msg("Actual demo scale: %.6g; capture FPS remains independent.\n",demo->GetDemoPlaybackTimeScale());
+}
 #ifndef _WIN64
 CON_COMMAND(mirv_time, "time control")
 {

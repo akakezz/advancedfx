@@ -22,6 +22,10 @@ on:
       - 'AfxHookSource/Gui.cpp'
       - 'AfxHookSource/main.cpp'
       - 'AfxHookSource/MirvCommands.cpp'
+      - 'AfxHookSource/MirvTime.cpp'
+      - 'AfxHookSource/MirvTime.h'
+      - 'shared/CinematicTimescale.h'
+      - 'shared/CinematicTimeBuilds.h'
       - 'tests/cinematic/**'
       - '.github/workflows/camera-transitions.yml'
   workflow_dispatch:
@@ -35,6 +39,10 @@ jobs:
           submodules: recursive
       - name: Check custom mode planning and fitted preview geometry
         run: python3 tests/cinematic/test_recording_resolution.py
+      - name: Check independent fixed-rate cinematic movie audio clock
+        run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/cinematic_timescale_test.cpp -o /tmp/cinematic-time-tests && /tmp/cinematic-time-tests
+      - name: Check supported TF2 engine build tables
+        run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/cinematic_timebuilds_test.cpp -o /tmp/cinematic-build-tests && /tmp/cinematic-build-tests
       - name: Check project persistence, overlapping transitions, Bezier and frozen poses
         run: python3 tests/cinematic/test_camera_project.py --build-dir /tmp/hlae-camera-transition-tests
 
