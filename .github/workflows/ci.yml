@@ -2,10 +2,10 @@ name: Build Release
 
 on:
   push:
-    branches: [main]
+    branches: [main, feature/code-cleanup]
   merge_group:
   pull_request:
-    branches: [main]
+    branches: [main, feature/cinematic-campath]
 
 jobs:
   build:
@@ -32,3 +32,12 @@ jobs:
       - name: CMake - Build Staging
         working-directory: "${{github.workspace}}"
         run: cmake -DAFX_MULTIBUILD_STAGING=ON -P cmake/MultiBuild.cmake
+
+      - name: Configure focused Demo Library storage tests
+        run: cmake -S tests/cinematic -B build-demo-storage-tests -A x64
+
+      - name: Build focused Demo Library storage tests
+        run: cmake --build build-demo-storage-tests --config Release --target demo_storage_tests
+
+      - name: Run focused Demo Library storage tests
+        run: ctest --test-dir build-demo-storage-tests -C Release -R demo_storage_regressions --output-on-failure
