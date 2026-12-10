@@ -1,6 +1,7 @@
 #include "shared/DemoBookmarks.h"
 #include "shared/DemoCollections.h"
 #include "shared/DemoLibrary.h"
+#include "shared/DemoLibraryCache.h"
 #include "shared/DemoTimeline.h"
 
 #include <algorithm>
@@ -518,14 +519,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               "The deepest source-root identity survives library restart and refresh");
     }
 
-    std::filesystem::path cacheFile;
-    for (const auto &entry : std::filesystem::recursive_directory_iterator(cacheDirectory))
-        if (entry.is_regular_file() && entry.path().extension() == ".didx")
-        {
-            cacheFile = entry.path();
-            break;
-        }
-    Check(!cacheFile.empty(), "The cache writer produces a .didx file");
+    const auto cacheFile = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, demo);
+    Check(std::filesystem::exists(cacheFile), "The cache writer produces the expected .didx file");
     WriteText(cacheFile, "truncated cache");
     DemoLibrary::Library corruptCache;
     corruptCache.Initialize(cacheDirectory);
