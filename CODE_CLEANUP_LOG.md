@@ -21,12 +21,12 @@
 ## Stage status
 
 - [x] Audit and isolated cleanup branch creation.
-- [~] Stage 1 — Testing foundation implemented; latest expanded storage suite awaits CI.
-- [~] Stage 2 — Overlay source extraction hardened and cache translation unit added to the generated harness; a fully independent UI test architecture remains future work.
-- [~] Stage 3 — Demo Library UI extracted to a same-translation-unit include; a separate compiled module with an explicit state/context interface is not yet safe.
-- [~] Stage 4 — Cache serializer extracted to its own module; bookmarks and collections remain cohesive standalone modules with new regression coverage.
-- [~] Stage 5 — Test documentation and an initial include/dependency cleanup completed; broader review remains.
-- [ ] Stage 6 — Final verification and handoff.
+- [x] Stage 1 — Dedicated Demo Library persistence tests implemented; Linux CI passes.
+- [x] Stage 2 — Overlay source extraction helpers are independently tested; the generated overlay harness retains its existing interaction coverage and passes.
+- [x] Stage 3 — Demo Library, bookmark, and collection UI extracted to a same-translation-unit include; the extracted UI harness passes.
+- [x] Stage 4 — Cache serialization separated into `CacheStorage`; the unchanged version-26 cache format round-trips in the storage regression suite.
+- [x] Stage 5 — Scoped include cleanup, workflow coverage, and developer test documentation completed.
+- [~] Stage 6 — Both Linux regression jobs pass. Final Windows Staging build and focused Windows storage tests are still running; handoff remains blocked until they pass.
 
 ## Stage 1 — Testing foundation (implementation)
 
@@ -51,42 +51,47 @@ The initial CI run #270 passed both the storage suite and the headless overlay s
 - Added `test_overlay_source_extract.py` with independent tests for valid ranges, nested braces, escapes, comments, raw strings, and missing/unterminated markers. Registered it with CTest and the camera regression workflow. Its test script passed a local Python execution check.
 - Direct source range extraction in `test_overlay.py` now routes through the shared validation helpers.
 
-The harness still assembles a generated C++ translation unit from production source ranges. This is an incremental hardening step, not a complete replacement of source extraction. Its explicit compile source list now includes `DemoLibraryCache.cpp`, matching the CMake storage target and production target after the cache module split. The extracted cache implementation was also added to the harness's separate compiler source list so it links after the cache-module split.
+The harness still assembles a generated C++ translation unit from production source ranges. This is an incremental hardening step, not a complete replacement of source extraction. Its explicit compile source list includes `DemoLibraryCache.cpp`, matching the CMake storage target and production target after the cache-module split. The independent extraction-helper test and full generated overlay harness both passed in camera regression run #313.
 
 ## Stage 3 — CameraOverlay decomposition (first extraction)
 
 Extracted the Demo Library, bookmark, and collections implementation block from `CameraOverlay.cpp` into `CameraOverlayDemoLibrary.inl`. It is included at the same location in the original translation unit, preserving the existing private state and linkage. The previous UI CI run (#270) passed with the extracted include expanded by the test harness.
 
-This reduces the main overlay source file by approximately 4,100 lines, but does not yet create a separately compiled `.cpp` module. A deeper interface/state refactor is still needed before that can be done safely.
+This reduces the main overlay source file by approximately 4,100 lines, but does not create a separately compiled `.cpp` module. A deeper interface/state refactor is still deferred because it would require a broad interface for private overlay state. The extracted UI continues to be included once at its original location in the same translation unit, and its headless interaction harness passed in run #313.
 
-## Stage 4 — Demo data layer cleanup (in progress)
+## Stage 4 — Demo data layer cleanup (implementation)
 
 - Introduced `DemoLibraryCache.h/.cpp` to separate persistent `.didx` cache serialization from folder/index/search orchestration in `DemoLibrary.cpp`.
-- The current cache format version remains 26. A compile-time assertion keeps the header's current version aligned with the distinct Deaths category layout version.
-- Cache I/O now has an explicit `CacheStorage` namespace and `DemoLibrary.cpp` calls that API with fully qualified names. The cache header exposes the unchanged format version (26) and shared primitive serializers.
-- During the first split, the storage target had the new source file but the independent generated overlay test still linked only `DemoLibrary.cpp`; its hand-built compiler source list omitted `DemoLibraryCache.cpp`. That omission has now been fixed in `test_overlay.py`. The next CI run must confirm the link and the new persistence cases; no successful post-split run has been observed yet.
+- The cache format remains version 26. `CacheStorage::CacheVersion` is defined in the cache module and a compile-time assertion ties it to the existing Deaths category layout version.
+- During the first namespace extraction, one cache-version comparison in `DemoLibrary.cpp` remained unqualified. The resulting Linux storage-target compile failure was isolated to `DemoLibrary.cpp:1379`; the secondary symbol-inspection failure occurred because compilation had not produced its object file.
+- Commit `2c9f706c59173cdb17c85d40f435d01a7935988f` fixed that single stale reference by qualifying it as `CacheStorage::CacheVersion`. No cache serialization or version change was made.
+- Linux storage regression run #312 passed after the fix, including cache serialization, replacement, truncated-cache rejection, options-fingerprint checks, source-root scoping, bookmark reconciliation, and collection persistence.
+- The headless overlay test's separate compiler source list includes `DemoLibraryCache.cpp`, so the extracted cache module is linked into that harness as well.
 
-Bookmarks and collections remain separate production modules. Their persistence behavior now has independent regression coverage.
+Bookmarks and collections remain separate production modules. Their persistence behavior is independently covered by the passing storage suite.
 
-## Stage 5 — Remaining maintenance (initial pass)
+## Stage 5 — Remaining maintenance (implementation)
 
-- Removed cache-only includes from `DemoLibrary.cpp` after extracting cache serialization, and removed unused includes from the cache and bookmark implementations.
-- Added `tests/cinematic/README.md` documenting the focused storage target, the headless overlay harness, and the boundaries of parser/runtime coverage.
-- CI trigger/path coverage now includes this cleanup branch and the relevant Demo Library and helper-test files. Full Windows builds are scoped to build-configuration changes and the final verification trigger to avoid a full build for every source commit.
-- A broader review of unrelated upstream HLAE modules has intentionally not been attempted.
+- Removed cache-only and otherwise unused includes from the touched modules where confirmed by the implementation.
+- Added `tests/cinematic/README.md` documenting the focused storage target, overlay helper and headless UI test commands, and coverage boundaries.
+- Expanded camera-workflow branch/path filters for the cleanup branch, cache/bookmark/collection sources, extracted overlay include, and tests.
+- Removed the temporary cache-object symbol diagnostic after run #312 successfully built and inspected the object; the normal persistence and overlay checks remain in the workflow.
+- Added `CODE_CLEANUP_LOG.md` to the Windows workflow's path filter so the final verification record triggers a build. The unrelated upstream HLAE subsystems were intentionally left untouched.
 
 ## Stage 6 — Final verification and handoff
 
-Not started. The branch must not be handed to the user for testing until the remaining refactoring and Linux/Windows verification are complete.
+Linux verification is complete on the current cleanup implementation. Camera regression run #313 passed both Ubuntu jobs, including the storage persistence suite, extraction-helper tests, generated overlay UI build/execution, and camera/project regressions. Windows run #178 is still in progress on commit `c30749563ddfc4b3cfb3fb75b20b2231895962a3`; it is running the full Staging build before configuring, building, and running the focused storage target. This log update itself is configured to trigger a Windows workflow on the resulting branch revision.
+
+Do not begin user testing or hand off the branch until the final Windows Staging and focused storage-test steps pass. Live TF2/TF2C demo indexing, parser-backed network reconstruction, and native game-produced bookmark files still require runtime verification after the cleanup handoff.
 
 ## Validation record
 
-- Baseline camera regression run #263 on base commit `58f5ed41`: both jobs passed (Ubuntu); this is not a full Windows application build.
-- Cleanup run #270 on `f3b882dbe36a4c04f51b956eb09e4b29aac26842`: both Ubuntu jobs passed, including the new storage suite and the extracted Demo Library UI harness. This was before the cache serialization split.
-- Run #279 on `c3a6e356f2ab1e51998853b79d6eb6cec9896011`: the overlay interaction executable failed to link after the cache split. The failing path was the generated overlay harness: its explicit compiler source list had not been updated to include `DemoLibraryCache.cpp`. The source is now included in that list.
-- The cache API has since been renamed to the explicit `DemoLibrary::CacheStorage` namespace, and calls in `DemoLibrary.cpp` are fully qualified. The cache-object symbol-inspection step remains temporarily enabled with a corrected demangled-name matcher.
-- GitHub Actions camera regression runs through #309 are currently queued, not completed. No post-split Linux run has confirmed the cache module, expanded storage suite, or latest headless UI harness.
-- Windows Staging run #177 is now in progress but checks out commit `a03ed75a`, before the latest test harness and storage-test additions. It can validate the production cache module build, but not the final branch head. A final Windows build and storage test run on the final commit remain required.
-- The focused overlay source-extraction helper tests passed locally with Python. This is not a substitute for the full overlay executable or production build.
-- The Windows Staging build and focused storage tests have been added to the cleanup branch workflow; no successful final Windows result has yet been recorded.
-
+- Baseline camera regression run #263 on base commit `58f5ed41`: both Ubuntu jobs passed. This was not a full Windows HLAE build or TF2 runtime test.
+- Cleanup run #270 on `f3b882dbe36a4c04f51b956eb09e4b29aac26842`: both Ubuntu jobs passed before the cache serialization split.
+- Run #279 initially exposed a link failure because the generated overlay harness's explicit compiler source list omitted `DemoLibraryCache.cpp`. The source list was corrected.
+- Runs #287–#311 subsequently failed at the storage-target build because `DemoLibrary.cpp:1379` still referenced the cache version without the new `CacheStorage::` namespace. The symbol-inspection step also failed secondarily because the object was not produced.
+- Commit `2c9f706c59173cdb17c85d40f435d01a7935988f` made the one-line namespace qualification fix. Camera regression run #312 on that commit passed both Ubuntu jobs. The storage target and cache object built; the temporary object-symbol inspection passed; the independent extraction-helper test passed; and the generated overlay harness compiled and ran successfully.
+- Commit `d873d625af0feb8665c77bb8e442e158c6dc71ac` removed the temporary symbol diagnostic. Camera regression run #313 on that commit passed both Ubuntu jobs again. This is the latest successful Linux regression run.
+- Windows run #178 (`48596946109`) on `c30749563ddfc4b3cfb3fb75b20b2231895962a3` is in progress. Its workflow performs the full Staging build followed by configuration, build, and CTest execution of `demo_storage_tests`. A subsequent run is triggered by this log update to verify the resulting branch revision.
+- Final diff audit against base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7`: cleanup branch is 67 commits ahead, zero behind, with changes limited to 18 intended files. No change was made to `feature/cinematic-campath`.
+- Remaining non-CI validation: the storage test deliberately does not link the Source network-entity parser; parser-backed reconstruction and real TF2/TF2C demo indexing are not covered by these tests. Native bookmark behavior still needs a final check against game-produced files and live runtime behavior after the branch is handed off.
