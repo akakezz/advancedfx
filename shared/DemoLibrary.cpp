@@ -3,20 +3,12 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <chrono>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <fstream>
-#include <functional>
 #include <limits>
 #include <map>
-#include <unordered_map>
 #include <system_error>
-#include <string_view>
-#include <type_traits>
 
 namespace advancedfx
 {
