@@ -774,7 +774,7 @@ static void EnsureDemoLibrary()
     initialized = true;
 }
 
-static void PollDemoLibraryPendingSeek()
+static void PollDemoLibraryPendingSeek(const DemoLibraryOverlayContext &context)
 {
     auto &ui = g_DemoLibraryUi;
     if (!ui.PendingSeek)
@@ -784,7 +784,7 @@ static void PollDemoLibraryPendingSeek()
         --ui.PendingSeekWaitFrames;
         return;
     }
-    auto &timeline = g_SequencerTimeline;
+    auto &timeline = context.Sequencer;
     if (ui.PendingSeekRequiresIndex && timeline.Worker.valid())
         return;
     if (timeline.PlaybackFile.empty())
@@ -809,23 +809,23 @@ static void PollDemoLibraryPendingSeek()
             return;
         }
     }
-    else if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo())
+    else if (!context.EngineClient || !context.EngineClient->IsPlayingDemo())
         return;
 
-    if (ui.PendingSeekRequiresIndex ? TimelineMatchesDemo() :
-        (g_VEngineClient && g_VEngineClient->IsPlayingDemo()))
+    if (ui.PendingSeekRequiresIndex ? context.TimelineMatchesDemo() :
+        (context.EngineClient && context.EngineClient->IsPlayingDemo()))
     {
         const int targetTick = ui.PendingSeekLeadIn
             ? (std::max)(0, ui.PendingTick - (std::max)(0, timeline.EventLeadTicks))
             : (std::max)(0, ui.PendingTick);
         // A freshly issued playdemo can make the timeline appear ready a frame
         // before the engine's seek controller accepts seeks. Retry on rejection.
-        if (!Afx_TryGotoDemoTick(targetTick))
+        if (!context.TryGoToDemoTick(targetTick))
         {
             ui.SearchStatus = "Demo loaded; waiting for the seek controller to become ready...";
             return;
         }
-        Afx_ExecClientCmd("demo_resume");
+        context.ExecuteClientCommand("demo_resume");
         ui.SearchStatus = ui.PendingSeekRequiresIndex
             ? "Opened demo, sought to the selected event, and resumed playback."
             : "Opened demo, sought to the selected bookmark, and resumed playback.";
@@ -834,13 +834,13 @@ static void PollDemoLibraryPendingSeek()
     }
 }
 
-static void ActivateDemoSearchResult(bool seek)
+static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, bool seek)
 {
     auto &ui = g_DemoLibraryUi;
     if (ui.SelectedResult < 0 || std::size_t(ui.SelectedResult) >= ui.Results.size())
         return;
     const auto &result = ui.Results[std::size_t(ui.SelectedResult)];
-    auto &timeline = g_SequencerTimeline;
+    auto &timeline = context.Sequencer;
     const auto file = result.File;
     std::filesystem::path canonicalFile;
     try
@@ -875,7 +875,7 @@ static void ActivateDemoSearchResult(bool seek)
                 const auto activeIndex = std::filesystem::weakly_canonical(timeline.Index.File, indexCheckError);
                 activeIndexMatches = !indexCheckError && activeIndex == canonicalFile;
             }
-            if (!activeIndexMatches) StartTimelineIndex(file);
+            if (!activeIndexMatches) context.StartTimelineIndex(file);
         }
         ui.SearchStatus = "Updated the pending seek target for the demo that is already opening.";
         return;
@@ -895,10 +895,10 @@ static void ActivateDemoSearchResult(bool seek)
         : std::filesystem::weakly_canonical(timeline.Index.File, indexError);
     if (seek && !playbackError && !indexError && !timeline.PlaybackFile.empty() && !timeline.Index.File.empty() &&
         activePlayback == canonicalFile && activeIndex == canonicalFile &&
-        TimelineMatchesDemo())
+        context.TimelineMatchesDemo())
     {
         const int targetTick = (std::max)(0, result.EventValue.Tick - (std::max)(0, timeline.EventLeadTicks));
-        if (Afx_TryGotoDemoTick(targetTick))
+        if (context.TryGoToDemoTick(targetTick))
         {
             ui.SearchStatus = "Sought to the selected event.";
             return;
@@ -921,7 +921,7 @@ static void ActivateDemoSearchResult(bool seek)
         ui.SearchStatus = "The demo path contains characters that cannot be passed safely to playdemo.";
         return;
     }
-    Afx_ExecClientCmd(("playdemo \"" + path + "\"").c_str());
+    context.ExecuteClientCommand(("playdemo \"" + path + "\"").c_str());
     // Keep the sequencer's expected playback path in sync with the demo-picker
     // path so pending event seeks do not remain attached to the previous demo.
     NotifyDemoPlaybackFile(path.c_str());
@@ -932,14 +932,14 @@ static void ActivateDemoSearchResult(bool seek)
     ui.PendingSeekRequiresIndex = true;
     ui.PendingSeekWaitFrames = seek ? 2 : 0;
     if (seek && !timeline.AutoIndex)
-        StartTimelineIndex(file);
+        context.StartTimelineIndex(file);
     ui.SearchStatus = seek ? "Waiting for the selected demo to load before seeking..." : "Requested demo playback.";
 }
 
-static void ActivateDemoBookmark(const std::filesystem::path &file, int tick, bool withLeadIn = false)
+static void ActivateDemoBookmark(const DemoLibraryOverlayContext &context, const std::filesystem::path &file, int tick, bool withLeadIn = false)
 {
     auto &ui = g_DemoLibraryUi;
-    auto &timeline = g_SequencerTimeline;
+    auto &timeline = context.Sequencer;
     std::error_code error;
     const auto canonicalFile = std::filesystem::weakly_canonical(file, error);
     if (error || !std::filesystem::is_regular_file(canonicalFile, error) || error)
@@ -967,12 +967,12 @@ static void ActivateDemoBookmark(const std::filesystem::path &file, int tick, bo
         ? std::filesystem::path()
         : std::filesystem::weakly_canonical(timeline.PlaybackFile, playbackError);
     if (!playbackError && !timeline.PlaybackFile.empty() && activePlayback == canonicalFile &&
-        g_VEngineClient && g_VEngineClient->IsPlayingDemo())
+        context.EngineClient && context.EngineClient->IsPlayingDemo())
     {
         const int targetTick = withLeadIn
             ? (std::max)(0, tick - (std::max)(0, timeline.EventLeadTicks))
             : (std::max)(0, tick);
-        if (Afx_TryGotoDemoTick(targetTick))
+        if (context.TryGoToDemoTick(targetTick))
         {
             ui.SearchStatus = withLeadIn
                 ? "Sought to the selected bookmark with lead-in."
@@ -995,7 +995,7 @@ static void ActivateDemoBookmark(const std::filesystem::path &file, int tick, bo
         ui.SearchStatus = "The demo path contains characters that cannot be passed safely to playdemo.";
         return;
     }
-    Afx_ExecClientCmd(("playdemo \"" + path + "\"").c_str());
+    context.ExecuteClientCommand(("playdemo \"" + path + "\"").c_str());
     NotifyDemoPlaybackFile(path.c_str());
     ui.PendingSeek = true;
     ui.PendingFile = canonicalFile;
@@ -1006,10 +1006,10 @@ static void ActivateDemoBookmark(const std::filesystem::path &file, int tick, bo
     ui.SearchStatus = "Waiting for the selected demo to load before seeking to its bookmark...";
 }
 
-static bool IsDemoPlaybackActive(const std::filesystem::path &file)
+static bool IsDemoPlaybackActive(const DemoLibraryOverlayContext &context, const std::filesystem::path &file)
 {
-    auto &timeline = g_SequencerTimeline;
-    if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() ||
+    auto &timeline = context.Sequencer;
+    if (!context.EngineClient || !context.EngineClient->IsPlayingDemo() ||
         file.empty() || timeline.PlaybackFile.empty())
         return false;
     std::error_code error;
@@ -1019,7 +1019,7 @@ static bool IsDemoPlaybackActive(const std::filesystem::path &file)
     return !error && requested == playback;
 }
 
-static bool DrawDemoLibraryPersistentTreeNode(const char *label, bool &savedOpen,
+static bool DrawDemoLibraryPersistentTreeNode(const DemoLibraryOverlayContext &context, const char *label, bool &savedOpen,
                                                ImGuiTreeNodeFlags flags = 0)
 {
     ImGui::SetNextItemOpen(savedOpen, ImGuiCond_Always);
@@ -1028,21 +1028,21 @@ static bool DrawDemoLibraryPersistentTreeNode(const char *label, bool &savedOpen
     {
         savedOpen = open;
         ImGui::MarkIniSettingsDirty();
-        SaveOverlayPreferences();
+        context.SaveOverlayPreferences();
     }
     return open;
 }
 
-static void DrawDemoBookmarkEditor(const std::filesystem::path &file, const char *header,
+static void DrawDemoBookmarkEditor(const DemoLibraryOverlayContext &context, const std::filesystem::path &file, const char *header,
                                    int suggestedTick, bool canSeekActiveDemo, bool libraryMode)
 {
     if (file.empty()) return;
     const auto key = DemoBookmarkEditorKey(file);
     auto &editor = GetDemoBookmarkEditor(file);
     ImGui::PushID(key.c_str());
-    auto bookmarkEditorOpenIt = g_OverlayPaths.demoLibrary.BookmarkEditorOpen.find(key);
-    if (bookmarkEditorOpenIt == g_OverlayPaths.demoLibrary.BookmarkEditorOpen.end())
-        bookmarkEditorOpenIt = g_OverlayPaths.demoLibrary.BookmarkEditorOpen.emplace(key, true).first;
+    auto bookmarkEditorOpenIt = context.OverlayPaths.demoLibrary.BookmarkEditorOpen.find(key);
+    if (bookmarkEditorOpenIt == context.OverlayPaths.demoLibrary.BookmarkEditorOpen.end())
+        bookmarkEditorOpenIt = context.OverlayPaths.demoLibrary.BookmarkEditorOpen.emplace(key, true).first;
     bool &bookmarkEditorOpen = bookmarkEditorOpenIt->second;
     ImGui::SetNextItemOpen(bookmarkEditorOpen, ImGuiCond_Always);
     const bool editorOpen = ImGui::CollapsingHeader(header);
@@ -1050,7 +1050,7 @@ static void DrawDemoBookmarkEditor(const std::filesystem::path &file, const char
     {
         bookmarkEditorOpen = editorOpen;
         ImGui::MarkIniSettingsDirty();
-        SaveOverlayPreferences();
+        context.SaveOverlayPreferences();
     }
     if (editorOpen)
     {
@@ -1083,10 +1083,10 @@ static void DrawDemoBookmarkEditor(const std::filesystem::path &file, const char
                             SelectDemoBookmark(editor, static_cast<int>(i));
                             if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                             {
-                                if (libraryMode) ActivateDemoBookmark(file, bookmark.Tick, g_OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn);
+                                if (libraryMode) ActivateDemoBookmark(context, file, bookmark.Tick, context.OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn);
                                 else if (canSeekActiveDemo)
-                                    Afx_GotoDemoTick(g_OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn
-                                        ? EventSeekTick(bookmark.Tick) : bookmark.Tick);
+                                    context.GoToDemoTick(context.OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn
+                                        ? context.EventSeekTick(bookmark.Tick) : bookmark.Tick);
                             }
                         }
                         if (ImGui::IsItemHovered() && !bookmark.RecordedAt.empty())
@@ -1097,16 +1097,16 @@ static void DrawDemoBookmarkEditor(const std::filesystem::path &file, const char
 
             // This is a global seek preference, so keep it independent of which
             // bookmark (or demo) is currently selected.
-            if (ImGui::Checkbox("Seek with lead-in", &g_OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn))
+            if (ImGui::Checkbox("Seek with lead-in", &context.OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn))
             {
                 ImGui::MarkIniSettingsDirty();
-                SaveOverlayPreferences();
+                context.SaveOverlayPreferences();
             }
-            if (g_OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn)
+            if (context.OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn)
             {
                 ImGui::SetNextItemWidth(150.0f);
-                ImGui::InputInt("Lead-in (ticks)", &g_SequencerTimeline.EventLeadTicks, 1, 100);
-                g_SequencerTimeline.EventLeadTicks = (std::max)(0, g_SequencerTimeline.EventLeadTicks);
+                ImGui::InputInt("Lead-in (ticks)", &context.Sequencer.EventLeadTicks, 1, 100);
+                context.Sequencer.EventLeadTicks = (std::max)(0, context.Sequencer.EventLeadTicks);
                 ImGui::TextDisabled("This tick amount is shared with event seeking.");
             }
 
@@ -1138,9 +1138,9 @@ static void DrawDemoBookmarkEditor(const std::filesystem::path &file, const char
                 if (ImGui::Button(libraryMode ? "Open demo and seek" : "Seek to bookmark"))
                 {
                     const auto &bookmark = editor.Document.Bookmarks[static_cast<std::size_t>(editor.Selected)];
-                    if (libraryMode) ActivateDemoBookmark(file, bookmark.Tick, g_OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn);
-                    else Afx_GotoDemoTick(g_OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn
-                        ? EventSeekTick(bookmark.Tick) : bookmark.Tick);
+                    if (libraryMode) ActivateDemoBookmark(context, file, bookmark.Tick, context.OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn);
+                    else context.GoToDemoTick(context.OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn
+                        ? context.EventSeekTick(bookmark.Tick) : bookmark.Tick);
                 }
                 ImGui::EndDisabled();
                 ImGui::SameLine();
@@ -1207,18 +1207,18 @@ static void DrawDemoBookmarkEditor(const std::filesystem::path &file, const char
     ImGui::PopID();
 }
 
-static std::filesystem::path SequencerBookmarkFile()
+static std::filesystem::path SequencerBookmarkFile(const DemoLibraryOverlayContext &context)
 {
-    auto &timeline = g_SequencerTimeline;
+    auto &timeline = context.Sequencer;
     std::filesystem::path file = timeline.Index.File;
-    if (g_VEngineClient && g_VEngineClient->IsPlayingDemo() && !timeline.PlaybackFile.empty())
+    if (context.EngineClient && context.EngineClient->IsPlayingDemo() && !timeline.PlaybackFile.empty())
         file = timeline.PlaybackFile;
     return file;
 }
 
-static void CancelSequencerBookmarkDrag()
+static void CancelSequencerBookmarkDrag(const DemoLibraryOverlayContext &context)
 {
-    auto &timeline = g_SequencerTimeline;
+    auto &timeline = context.Sequencer;
     if (!timeline.DragBookmarkActive) return;
     const auto found = g_DemoBookmarkEditors.find(timeline.DragBookmarkFileKey);
     if (found != g_DemoBookmarkEditors.end() && timeline.DragBookmarkIndex >= 0 &&
@@ -1235,25 +1235,25 @@ static void CancelSequencerBookmarkDrag()
     timeline.DragBookmarkFileKey.clear();
 }
 
-static void DrawSequencerBookmarkRuler(int visibleStart, int visibleEnd)
+static void DrawSequencerBookmarkRuler(const DemoLibraryOverlayContext &context, int visibleStart, int visibleEnd)
 {
-    auto &timeline = g_SequencerTimeline;
-    const auto bookmarkFile = SequencerBookmarkFile();
+    auto &timeline = context.Sequencer;
+    const auto bookmarkFile = SequencerBookmarkFile(context);
     if (bookmarkFile.empty())
     {
-        CancelSequencerBookmarkDrag();
+        CancelSequencerBookmarkDrag(context);
         return;
     }
 
     auto &editor = GetDemoBookmarkEditor(bookmarkFile);
     if (!editor.Document.Loaded || editor.Document.Bookmarks.empty())
     {
-        CancelSequencerBookmarkDrag();
+        CancelSequencerBookmarkDrag(context);
         return;
     }
 
     const auto editorKey = DemoBookmarkEditorKey(bookmarkFile);
-    const bool editable = !g_LockKeyTimes;
+    const bool editable = !context.LockKeyTimes;
 
     // Bookmark ticks are mapped directly by NeoSequencer. No timeline row,
     // Work Range marker, or invisible anchor item participates in positioning.
@@ -1273,14 +1273,14 @@ static void DrawSequencerBookmarkRuler(int visibleStart, int visibleEnd)
             static_cast<std::size_t>(timeline.DragBookmarkIndex) < editor.Document.Bookmarks.size();
         if (!sameEditor || ImGui::IsKeyPressed(ImGuiKey_Escape) || !editable)
         {
-            CancelSequencerBookmarkDrag();
+            CancelSequencerBookmarkDrag(context);
         }
         else if (haveMapping && ImGui::IsMouseDown(ImGuiMouseButton_Left))
         {
             int maxTick = INT_MAX;
-            if (g_VEngineClient && g_VEngineClient->IsPlayingDemo())
+            if (context.EngineClient && context.EngineClient->IsPlayingDemo())
             {
-                if (auto *demo = g_VEngineClient->GetDemoInfoEx())
+                if (auto *demo = context.EngineClient->GetDemoInfoEx())
                     if (demo->GetDemoPlaybackTotalTicks() > 0)
                         maxTick = demo->GetDemoPlaybackTotalTicks();
             }
@@ -1323,7 +1323,7 @@ static void DrawSequencerBookmarkRuler(int visibleStart, int visibleEnd)
         }
         else if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
         {
-            CancelSequencerBookmarkDrag();
+            CancelSequencerBookmarkDrag(context);
         }
     }
 
@@ -1379,7 +1379,7 @@ static void DrawSequencerBookmarkRuler(int visibleStart, int visibleEnd)
             if (doubleClicked)
             {
                 SelectDemoBookmark(editor, static_cast<int>(i));
-                ActivateDemoBookmark(bookmarkFile, bookmark.Tick, g_OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn);
+                ActivateDemoBookmark(context, bookmarkFile, bookmark.Tick, context.OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn);
             }
             else if (!timeline.DragBookmarkActive && editable && clicked && haveMouseTick)
             {
@@ -1406,10 +1406,10 @@ static void DrawSequencerBookmarkRuler(int visibleStart, int visibleEnd)
 }
 
 static bool g_DemoLibraryOverlaySettingsApplied = false;
-static void ApplyDemoLibraryOverlaySettings()
+static void ApplyDemoLibraryOverlaySettings(const DemoLibraryOverlayContext &context)
 {
 	if (g_DemoLibraryOverlaySettingsApplied) return;
-	const auto &saved = g_OverlayPaths.demoLibrary;
+	const auto &saved = context.OverlayPaths.demoLibrary;
 	auto copyText = [](char *destination, std::size_t capacity, const std::string &source)
 	{
 		if (capacity) std::snprintf(destination, capacity, "%s", source.c_str());
@@ -1461,9 +1461,9 @@ static void ApplyDemoLibraryOverlaySettings()
 	ui.RecorderDeathsOnly = saved.RecorderDeathsOnly;
 	for (std::size_t i = 0; i < advancedfx::DemoTimeline::CategoryCount; ++i)
 		ui.Categories[i] = i < 64 && (saved.CategoriesMask & (1ull << i)) != 0;
-	g_SequencerTimeline.EventLeadTicks = std::clamp(saved.EventLeadTicks, 0, 1000000);
-	g_SequencerTimeline.AutoIndex = saved.AutoIndexOpenedDemos;
-	auto &eventState = g_SequencerTimeline;
+	context.Sequencer.EventLeadTicks = std::clamp(saved.EventLeadTicks, 0, 1000000);
+	context.Sequencer.AutoIndex = saved.AutoIndexOpenedDemos;
+	auto &eventState = context.Sequencer;
 	copyText(eventState.Search, sizeof(eventState.Search), saved.SequencerEventSearch);
 	copyText(eventState.EventCondition, sizeof(eventState.EventCondition), saved.SequencerEventCondition);
 	copyText(eventState.EventPlayerName, sizeof(eventState.EventPlayerName), saved.SequencerEventPlayerName);
@@ -1491,10 +1491,10 @@ static void ApplyDemoLibraryOverlaySettings()
 	g_DemoLibraryOverlaySettingsApplied = true;
 }
 
-static void CaptureDemoLibraryOverlaySettings()
+static void CaptureDemoLibraryOverlaySettings(const DemoLibraryOverlayContext &context)
 {
-	ApplyDemoLibraryOverlaySettings();
-	auto &saved = g_OverlayPaths.demoLibrary;
+	ApplyDemoLibraryOverlaySettings(context);
+	auto &saved = context.OverlayPaths.demoLibrary;
 	auto &ui = g_DemoLibraryUi;
 	bool changed = false;
 	auto captureText = [&](std::string &destination, const char *source)
@@ -1588,9 +1588,9 @@ static void CaptureDemoLibraryOverlaySettings()
 	for (std::size_t i = 0; i < advancedfx::DemoTimeline::CategoryCount && i < 64; ++i)
 		if (ui.Categories[i]) categoriesMask |= (1ull << i);
 	if (saved.CategoriesMask != categoriesMask) { saved.CategoriesMask = categoriesMask; changed = true; }
-	captureInt(saved.EventLeadTicks, g_SequencerTimeline.EventLeadTicks);
-	captureBool(saved.AutoIndexOpenedDemos, g_SequencerTimeline.AutoIndex);
-	const auto &eventState = g_SequencerTimeline;
+	captureInt(saved.EventLeadTicks, context.Sequencer.EventLeadTicks);
+	captureBool(saved.AutoIndexOpenedDemos, context.Sequencer.AutoIndex);
+	const auto &eventState = context.Sequencer;
 	captureText(saved.SequencerEventSearch, eventState.Search);
 	captureText(saved.SequencerEventCondition, eventState.EventCondition);
 	captureText(saved.SequencerEventPlayerName, eventState.EventPlayerName);
@@ -1629,7 +1629,7 @@ static void CaptureDemoLibraryOverlaySettings()
 	}
 	if (savePending && std::chrono::steady_clock::now() >= saveAt)
 	{
-		SaveOverlayPreferences();
+		context.SaveOverlayPreferences();
 		savePending = false;
 	}
 }
@@ -1775,11 +1775,11 @@ static bool AddDemoCollectionReference(std::uint64_t collectionId,
     return true;
 }
 
-static void OpenDemoCollectionReference(const advancedfx::DemoCollections::Reference &reference)
+static void OpenDemoCollectionReference(const DemoLibraryOverlayContext &context, const advancedfx::DemoCollections::Reference &reference)
 {
     if (reference.Kind == advancedfx::DemoCollections::ReferenceKind::Moment)
     {
-        ActivateDemoBookmark(reference.DemoFile, reference.StartTick, false);
+        ActivateDemoBookmark(context, reference.DemoFile, reference.StartTick, false);
         return;
     }
     std::error_code error;
@@ -1795,14 +1795,14 @@ static void OpenDemoCollectionReference(const advancedfx::DemoCollections::Refer
         g_DemoCollectionsUi.Status = "The demo path contains characters that cannot be passed safely to playdemo.";
         return;
     }
-    Afx_ExecClientCmd(("playdemo \"" + path + "\"").c_str());
+    context.ExecuteClientCommand(("playdemo \"" + path + "\"").c_str());
     NotifyDemoPlaybackFile(path.c_str());
     g_DemoLibraryUi.PendingSeek = false;
     g_DemoLibraryUi.PendingSeekWaitFrames = 0;
     g_DemoCollectionsUi.Status = "Requested playback of the selected demo.";
 }
 
-static bool DrawDemoLibraryAccentHeader(const char *label, const ImVec4 &accent,
+static bool DrawDemoLibraryAccentHeader(const DemoLibraryOverlayContext &context, const char *label, const ImVec4 &accent,
                                         bool &savedOpen, ImGuiTreeNodeFlags flags = 0);
 
 static void DrawDemoLibrarySectionDivider()
@@ -1838,7 +1838,7 @@ static void DrawDemoCollectionRatingStar(ImDrawList *drawList, const ImVec2 &cen
         drawList->AddPolyline(points, IM_ARRAYSIZE(points), color, ImDrawFlags_Closed, 1.15f);
 }
 
-static void DrawDemoCollectionsPanel(const std::vector<std::filesystem::path> &roots,
+static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, const std::vector<std::filesystem::path> &roots,
                                      const std::vector<advancedfx::DemoLibrary::Entry> &entries,
                                      const advancedfx::DemoLibrary::SearchResult *selectedSearchResult)
 {
@@ -1866,9 +1866,9 @@ static void DrawDemoCollectionsPanel(const std::vector<std::filesystem::path> &r
 
     // Match the other top-level sections: the muted teal header tint is
     // paired with the same narrow accent bar on the far left.
-    const bool curationOpen = DrawDemoLibraryAccentHeader(
+    const bool curationOpen = DrawDemoLibraryAccentHeader(context, 
         "Collections and curated moments", curationAccent,
-        g_OverlayPaths.demoLibrary.CollectionsOpen);
+        context.OverlayPaths.demoLibrary.CollectionsOpen);
     if (!curationOpen)
         return;
     if (!g_DemoCollections.IsInitialized())
@@ -1986,8 +1986,8 @@ static void DrawDemoCollectionsPanel(const std::vector<std::filesystem::path> &r
                 return entry.Map;
         return std::string();
     };
-    const bool havePlayingDemo = g_VEngineClient && g_VEngineClient->IsPlayingDemo() &&
-        !g_SequencerTimeline.PlaybackFile.empty();
+    const bool havePlayingDemo = context.EngineClient && context.EngineClient->IsPlayingDemo() &&
+        !context.Sequencer.PlaybackFile.empty();
     int activePlayheadTick = -1;
     const bool haveActivePlayheadTick = havePlayingDemo && GetCurrentDemoTick(activePlayheadTick) &&
         activePlayheadTick >= 0;
@@ -2111,7 +2111,7 @@ static void DrawDemoCollectionsPanel(const std::vector<std::filesystem::path> &r
         else if (!specialSourceFilter && !g_DemoLibraryUi.BookmarkSourceRoot.empty())
             initialSourceRoot = g_DemoLibraryUi.BookmarkSourceRoot;
         else if (!specialSourceFilter && havePlayingDemo)
-            initialSourceRoot = DemoCollectionSourceRoot(g_SequencerTimeline.PlaybackFile, roots);
+            initialSourceRoot = DemoCollectionSourceRoot(context.Sequencer.PlaybackFile, roots);
         if (g_DemoCollections.CreateCollection(ui.CreateName, ui.CreateDescription,
                 initialSourceRoot, &id, &error))
         {
@@ -2354,14 +2354,14 @@ static void DrawDemoCollectionsPanel(const std::vector<std::filesystem::path> &r
     ImGui::PopStyleColor(3);
     if (addPlayheadPressed)
     {
-        const auto file = g_SequencerTimeline.PlaybackFile;
+        const auto file = context.Sequencer.PlaybackFile;
         AddDemoCollectionReference(ui.SelectedCollectionId, file,
             DemoCollectionSourceRoot(file, roots), advancedfx::DemoCollections::ReferenceKind::Moment,
             advancedfx::DemoCollections::ReferenceOrigin::Playhead, activePlayheadTick, ui.NewMomentEndTick,
             "Playhead moment at tick " + std::to_string(activePlayheadTick),
-            TimelineMatchesDemo() ? g_SequencerTimeline.Index.Map : collectionMapForFile(file),
-            TimelineMatchesDemo() ? g_SequencerTimeline.Index.TotalTicks : 0,
-            TimelineMatchesDemo() ? g_SequencerTimeline.Index.Interval : 0.0);
+            context.TimelineMatchesDemo() ? context.Sequencer.Index.Map : collectionMapForFile(file),
+            context.TimelineMatchesDemo() ? context.Sequencer.Index.TotalTicks : 0,
+            context.TimelineMatchesDemo() ? context.Sequencer.Index.Interval : 0.0);
         ui.NewMomentEndTick = -1;
     }
     ImGui::EndDisabled();
@@ -2385,21 +2385,21 @@ static void DrawDemoCollectionsPanel(const std::vector<std::filesystem::path> &r
     ImGui::BeginDisabled(!havePlayingDemo);
     if (ImGui::Button("Add playing demo"))
     {
-        const auto file = g_SequencerTimeline.PlaybackFile;
+        const auto file = context.Sequencer.PlaybackFile;
         AddDemoCollectionReference(ui.SelectedCollectionId, file,
             DemoCollectionSourceRoot(file, roots), advancedfx::DemoCollections::ReferenceKind::Demo,
             advancedfx::DemoCollections::ReferenceOrigin::Playhead, -1, -1,
             file.filename().u8string(),
-            TimelineMatchesDemo() ? g_SequencerTimeline.Index.Map : collectionMapForFile(file),
-            TimelineMatchesDemo() ? g_SequencerTimeline.Index.TotalTicks : 0,
-            TimelineMatchesDemo() ? g_SequencerTimeline.Index.Interval : 0.0);
+            context.TimelineMatchesDemo() ? context.Sequencer.Index.Map : collectionMapForFile(file),
+            context.TimelineMatchesDemo() ? context.Sequencer.Index.TotalTicks : 0,
+            context.TimelineMatchesDemo() ? context.Sequencer.Index.Interval : 0.0);
     }
     ImGui::EndDisabled();
     if (ImGui::Button("Browse for demo file..."))
     {
         addDemoDialog.SetTitle("Add demo to collection");
         addDemoDialog.SetTypeFilters({".dem"});
-        if (!g_OverlayPaths.demoDir.empty()) addDemoDialog.SetDirectory(g_OverlayPaths.demoDir);
+        if (!context.OverlayPaths.demoDir.empty()) addDemoDialog.SetDirectory(context.OverlayPaths.demoDir);
         addDemoDialog.Open();
     }
     addDemoDialog.Display();
@@ -2695,7 +2695,7 @@ static void DrawDemoCollectionsPanel(const std::vector<std::filesystem::path> &r
             ImGui::BeginDisabled(!sourceStatus.Exists);
             if (ImGui::Button(selectedReference->Kind == advancedfx::DemoCollections::ReferenceKind::Moment
                                   ? "Open and seek" : "Open demo"))
-                OpenDemoCollectionReference(*selectedReference);
+                OpenDemoCollectionReference(context, *selectedReference);
             ImGui::EndDisabled();
             ImGui::SameLine();
             if (ImGui::Button("Locate / relink source..."))
@@ -2777,7 +2777,7 @@ static void DrawDemoCollectionsPanel(const std::vector<std::filesystem::path> &r
 }
 
 
-static bool DrawDemoLibraryAccentHeader(const char *label, const ImVec4 &accent,
+static bool DrawDemoLibraryAccentHeader(const DemoLibraryOverlayContext &context, const char *label, const ImVec4 &accent,
                                         bool &savedOpen, ImGuiTreeNodeFlags flags)
 {
     const ImVec4 header(accent.x * 0.22f, accent.y * 0.22f, accent.z * 0.22f, 0.64f);
@@ -2792,7 +2792,7 @@ static bool DrawDemoLibraryAccentHeader(const char *label, const ImVec4 &accent,
     {
         savedOpen = open;
         ImGui::MarkIniSettingsDirty();
-        SaveOverlayPreferences();
+        context.SaveOverlayPreferences();
     }
     ImGui::PopStyleColor(3);
 
@@ -2823,9 +2823,9 @@ static void DrawDemoLibraryAccentLabel(const char *label, const ImVec4 &accent,
     ImGui::Separator();
 }
 
-static void DrawDemoLibraryTab()
+static void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
 {
-    ApplyDemoLibraryOverlaySettings();
+    ApplyDemoLibraryOverlaySettings(context);
     EnsureDemoLibrary();
     auto &library = GetDemoLibrary();
     static bool initialScanComplete = false;
@@ -2863,8 +2863,8 @@ static void DrawDemoLibraryTab()
     if (ImGui::Button("Add demo folder..."))
     {
         folderDialog.SetTitle("Add demo folder to library");
-        if (!g_OverlayPaths.demoDir.empty())
-            folderDialog.SetDirectory(g_OverlayPaths.demoDir);
+        if (!context.OverlayPaths.demoDir.empty())
+            folderDialog.SetDirectory(context.OverlayPaths.demoDir);
         folderDialog.Open();
     }
     ImGui::EndDisabled();
@@ -2963,8 +2963,8 @@ static void DrawDemoLibraryTab()
                 std::size_t(indexedCount), std::size_t(failedCount), std::size_t(missingCount));
     ImGui::TextDisabled("Indexed cache: %.1f MiB | %llu events", double(totalCacheBytes) / (1024.0 * 1024.0),
                         static_cast<unsigned long long>(totalEvents));
-    if (DrawDemoLibraryPersistentTreeNode("Index breakdown",
-            g_OverlayPaths.demoLibrary.IndexBreakdownOpen))
+    if (DrawDemoLibraryPersistentTreeNode(context, "Index breakdown",
+            context.OverlayPaths.demoLibrary.IndexBreakdownOpen))
     {
         const char *categoryNames[] = {"Status effects", "Rounds", "Objectives", "Players", "Buildings", "Combat", "Deaths", "Support", "Movement", "Special", "Other"};
         for (std::size_t i = 0; i < categoryTotals.size(); ++i)
@@ -2976,8 +2976,8 @@ static void DrawDemoLibraryTab()
     const ImVec4 bookmarkAccent(0.91f, 0.71f, 0.39f, 1.0f);
     DrawDemoLibraryAccentLabel("DEMO INDEX & EVENT SEARCH", demoLibraryAccent,
         "Source folders, indexing profiles and event discovery");
-    if (DrawDemoLibraryAccentHeader("Source folders and cache management", demoLibraryAccent,
-            g_OverlayPaths.demoLibrary.SourceFoldersOpen))
+    if (DrawDemoLibraryAccentHeader(context, "Source folders and cache management", demoLibraryAccent,
+            context.OverlayPaths.demoLibrary.SourceFoldersOpen))
     {
         ImGui::TextWrapped("Each demo belongs to its most specific configured source folder. Uncheck demos to exclude them from future indexing batches; existing caches remain searchable until you explicitly delete them.");
         ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
@@ -3004,9 +3004,9 @@ static void DrawDemoLibraryTab()
             ImGui::PushID(rootKey.c_str());
             const std::string nodeLabel = rootLabel + " | " + std::to_string(folderEntries.size()) +
                 " demos | " + std::to_string(indexed) + " indexed | " + std::to_string(enabled) + " enabled";
-            auto sourceFolderState = g_OverlayPaths.demoLibrary.SourceFolderOpen.find(rootKey);
-            if (sourceFolderState == g_OverlayPaths.demoLibrary.SourceFolderOpen.end())
-                sourceFolderState = g_OverlayPaths.demoLibrary.SourceFolderOpen.emplace(rootKey, false).first;
+            auto sourceFolderState = context.OverlayPaths.demoLibrary.SourceFolderOpen.find(rootKey);
+            if (sourceFolderState == context.OverlayPaths.demoLibrary.SourceFolderOpen.end())
+                sourceFolderState = context.OverlayPaths.demoLibrary.SourceFolderOpen.emplace(rootKey, false).first;
             ImGui::SetNextItemOpen(sourceFolderState->second, ImGuiCond_Always);
             const bool sourceFolderOpen = ImGui::TreeNodeEx("##source_folder", ImGuiTreeNodeFlags_None,
                 "%s", nodeLabel.c_str());
@@ -3014,7 +3014,7 @@ static void DrawDemoLibraryTab()
             {
                 sourceFolderState->second = sourceFolderOpen;
                 ImGui::MarkIniSettingsDirty();
-                SaveOverlayPreferences();
+                context.SaveOverlayPreferences();
             }
             if (sourceFolderOpen)
             {
@@ -3122,8 +3122,8 @@ static void DrawDemoLibraryTab()
         }
     }
     const auto networkDiagnostics = library.NetworkDiagnostics();
-    if (DrawDemoLibraryAccentHeader("Network reconstruction diagnostics", demoLibraryAccent,
-            g_OverlayPaths.demoLibrary.NetworkDiagnosticsOpen))
+    if (DrawDemoLibraryAccentHeader(context, "Network reconstruction diagnostics", demoLibraryAccent,
+            context.OverlayPaths.demoLibrary.NetworkDiagnosticsOpen))
     {
         if (networkDiagnostics.IndexedDemos == 0)
             ImGui::TextDisabled("No indexed demos are available for network-state diagnostics.");
@@ -3152,9 +3152,9 @@ static void DrawDemoLibraryTab()
                 if (a->Count != b->Count) return a->Count > b->Count;
                 return a->Name < b->Name;
             });
-            if (!frequentDerived.empty() && DrawDemoLibraryPersistentTreeNode(
+            if (!frequentDerived.empty() && DrawDemoLibraryPersistentTreeNode(context, 
                     "Most common retained reconstructed event types",
-                    g_OverlayPaths.demoLibrary.MostCommonDerivedEventsOpen))
+                    context.OverlayPaths.demoLibrary.MostCommonDerivedEventsOpen))
             {
                 const std::size_t showCount = (std::min)(frequentDerived.size(), std::size_t(12));
                 for (std::size_t i = 0; i < showCount; ++i)
@@ -3192,8 +3192,8 @@ static void DrawDemoLibraryTab()
                 ImGui::TextDisabled("Uninterpreted-property audit is disabled (recommended for normal indexing).");
             ImGui::TextDisabled("Temporary-entity and sound decoding are disabled; these streams do not create cached events.");
             if (!networkDiagnostics.UnmappedProperties.empty() &&
-                DrawDemoLibraryPersistentTreeNode("Most frequent uninterpreted network properties",
-                    g_OverlayPaths.demoLibrary.UninterpretedPropertiesOpen))
+                DrawDemoLibraryPersistentTreeNode(context, "Most frequent uninterpreted network properties",
+                    context.OverlayPaths.demoLibrary.UninterpretedPropertiesOpen))
             {
                 for (const auto &property : networkDiagnostics.UnmappedProperties)
                     ImGui::TextDisabled("%s: %u changes", property.Name.c_str(), property.ChangeCount);
@@ -3251,8 +3251,8 @@ static void DrawDemoLibraryTab()
     }
     ImGui::EndChild();
 
-    if (DrawDemoLibraryAccentHeader("Indexing options", demoLibraryAccent,
-            g_OverlayPaths.demoLibrary.IndexingOptionsOpen))
+    if (DrawDemoLibraryAccentHeader(context, "Indexing options", demoLibraryAccent,
+            context.OverlayPaths.demoLibrary.IndexingOptionsOpen))
     {
         ImGui::TextDisabled("These options control what is stored in the cache. Changing them marks existing indexes for re-indexing.");
         auto applyIndexConfig = [&]() {
@@ -3366,8 +3366,8 @@ static void DrawDemoLibraryTab()
     allSuggestions.insert(allSuggestions.end(), autocompleteCatalog.Demos.begin(), autocompleteCatalog.Demos.end());
     DemoLibraryStringAutocomplete("##demo_library_query", ui.Query, sizeof(ui.Query), allSuggestions,
                                   "demo_library_query_suggestions");
-    if (DrawDemoLibraryAccentHeader("Advanced filters", demoLibraryAccent,
-            g_OverlayPaths.demoLibrary.AdvancedFiltersOpen))
+    if (DrawDemoLibraryAccentHeader(context, "Advanced filters", demoLibraryAccent,
+            context.OverlayPaths.demoLibrary.AdvancedFiltersOpen))
     {
         ImGui::TextDisabled("Demo filename");
         ImGui::SameLine(120.0f);
@@ -3504,10 +3504,10 @@ static void DrawDemoLibraryTab()
         }
     }
 
-    if (DrawDemoLibraryAccentHeader("Browse indexed events by category", demoLibraryAccent,
-            g_OverlayPaths.demoLibrary.EventBrowseOpen))
+    if (DrawDemoLibraryAccentHeader(context, "Browse indexed events by category", demoLibraryAccent,
+            context.OverlayPaths.demoLibrary.EventBrowseOpen))
     {
-        static int browseCategory = g_OverlayPaths.demoLibrary.EventBrowseCategory;
+        static int browseCategory = context.OverlayPaths.demoLibrary.EventBrowseCategory;
         const char *categoryLabels[] = {
             "Status effects", "Rounds", "Objectives", "Players", "Buildings",
             "Combat", "Deaths", "Support", "Movement", "Special", "Other / unclassified"
@@ -3516,9 +3516,9 @@ static void DrawDemoLibraryTab()
         if (ImGui::Combo("Category##demo_library_browse_category", &browseCategory,
                          categoryLabels, IM_ARRAYSIZE(categoryLabels)))
         {
-            g_OverlayPaths.demoLibrary.EventBrowseCategory = browseCategory;
+            context.OverlayPaths.demoLibrary.EventBrowseCategory = browseCategory;
             ImGui::MarkIniSettingsDirty();
-            SaveOverlayPreferences();
+            context.SaveOverlayPreferences();
         }
         if (ImGui::Button("Search only this category"))
         {
@@ -3646,7 +3646,7 @@ static void DrawDemoLibraryTab()
                     (ui.SearchHasMore ? " (more available)." : ".");
                 if (ui.RestoreSelectedResult)
                 {
-                    const auto &savedSelection = g_OverlayPaths.demoLibrary;
+                    const auto &savedSelection = context.OverlayPaths.demoLibrary;
                     auto selected = std::find_if(ui.Results.begin(), ui.Results.end(), [&](const auto &result) {
                         return result.File.u8string() == savedSelection.SelectedResultFile &&
                             result.SourceRoot.u8string() == savedSelection.SelectedResultSourceRoot &&
@@ -3739,7 +3739,7 @@ static void DrawDemoLibraryTab()
                         // Selection is non-destructive; only an intentional
                         // double-click starts the open-and-seek action.
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                            ActivateDemoSearchResult(true);
+                            ActivateDemoSearchResult(context, true);
                     }
                     ImGui::NextColumn();
                     const auto sourceFolder = DemoLibraryUniqueSourceFolderLabel(result.SourceRoot, roots);
@@ -3905,15 +3905,15 @@ static void DrawDemoLibraryTab()
         ImGui::EndChild();
         ImGui::BeginDisabled(ui.SelectedResult < 0);
         if (ImGui::Button("Open demo"))
-            ActivateDemoSearchResult(false);
+            ActivateDemoSearchResult(context, false);
         ImGui::SameLine();
         if (ImGui::Button("Open and seek to event"))
-            ActivateDemoSearchResult(true);
+            ActivateDemoSearchResult(context, true);
         ImGui::EndDisabled();
     }
     DrawDemoLibrarySectionDivider();
-    if (DrawDemoLibraryAccentHeader("Demo bookmarks", bookmarkAccent,
-            g_OverlayPaths.demoLibrary.BookmarksOpen))
+    if (DrawDemoLibraryAccentHeader(context, "Demo bookmarks", bookmarkAccent,
+            context.OverlayPaths.demoLibrary.BookmarksOpen))
     {
         DrawDemoLibraryAccentLabel("BOOKMARK BROWSER", bookmarkAccent,
             "Native bookmarks across configured source folders");
@@ -4042,8 +4042,8 @@ static void DrawDemoLibraryTab()
                             ui.BookmarkSelectionPending = false;
                         }
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                            ActivateDemoBookmark(bookmark.DemoFile, bookmark.Tick,
-                                                 g_OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn);
+                            ActivateDemoBookmark(context, bookmark.DemoFile, bookmark.Tick,
+                                                 context.OverlayPaths.demoLibrary.BookmarkSeekWithLeadIn);
                     }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", bookmark.SourceRoot.u8string().c_str());
                     ImGui::NextColumn();
@@ -4089,18 +4089,18 @@ static void DrawDemoLibraryTab()
                 ui.BookmarkSelectionPending = false;
             }
             int suggestedBookmarkTick = ui.BookmarkSelectedTick >= 0 ? ui.BookmarkSelectedTick : 0;
-            if (TimelineMatchesDemo())
+            if (context.TimelineMatchesDemo())
             {
                 std::error_code playbackError, bookmarkError;
-                const auto playback = std::filesystem::weakly_canonical(g_SequencerTimeline.PlaybackFile, playbackError);
+                const auto playback = std::filesystem::weakly_canonical(context.Sequencer.PlaybackFile, playbackError);
                 const auto bookmarkFile = std::filesystem::weakly_canonical(ui.BookmarkDemoFile, bookmarkError);
                 if (!playbackError && !bookmarkError && playback == bookmarkFile)
                     GetCurrentDemoTick(suggestedBookmarkTick);
             }
             ImGui::Separator();
             ImGui::TextDisabled("Selected demo: %s", ui.BookmarkDemoFile.u8string().c_str());
-            DrawDemoBookmarkEditor(ui.BookmarkDemoFile, "Edit selected demo bookmarks", suggestedBookmarkTick,
-                                   TimelineMatchesDemo(), true);
+            DrawDemoBookmarkEditor(context, ui.BookmarkDemoFile, "Edit selected demo bookmarks", suggestedBookmarkTick,
+                                   context.TimelineMatchesDemo(), true);
         }
         else
             ImGui::TextDisabled("Select a bookmark above to edit its demo's native bookmarks.");
@@ -4109,7 +4109,7 @@ static void DrawDemoLibraryTab()
         ui.SelectedResult >= 0 && static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size()
             ? &ui.Results[static_cast<std::size_t>(ui.SelectedResult)] : nullptr;
     DrawDemoLibrarySectionDivider();
-    DrawDemoCollectionsPanel(roots, entries, selectedSearchResult);
+    DrawDemoCollectionsPanel(context, roots, entries, selectedSearchResult);
     if (!g_DemoLibraryUi.SearchStatus.empty())
         ImGui::TextWrapped("%s", g_DemoLibraryUi.SearchStatus.c_str());
     const auto cachePath = library.CacheDirectory().u8string();
