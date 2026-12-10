@@ -1,6 +1,15 @@
 #pragma once
 
 #include <cstdint>
+
+#ifndef _WIN32
+using INT_PTR = std::intptr_t;
+#ifndef SW_SHOWNORMAL
+#define SW_SHOWNORMAL 1
+#endif
+void *ShellExecuteW(void *, const wchar_t *, const wchar_t *, void *, void *, int);
+void *ShellExecuteW(void *, const wchar_t *, const char *, void *, void *, int);
+#endif
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.h>
