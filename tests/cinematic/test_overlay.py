@@ -80,6 +80,8 @@ bool g_Tf2RecorderSoundMute=false;bool Tf2RecorderSoundPov(){return false;}
 #include <cstdarg>
 #include <set>
 #include <cstddef>
+#include <cstdint>
+using INT_PTR = std::intptr_t;
 #define __fastcall
 #define __thiscall
 #define __cdecl
@@ -105,9 +107,12 @@ bool g_Tf2RecorderSoundMute=false;bool Tf2RecorderSoundPov(){return false;}
 #define CP_UTF8 65001
 #define SW_SHOWNORMAL 1
 const char*GetHlaeFolder(){return ".";}
+const wchar_t*GetHlaeFolderW(){return L".";}
+const wchar_t*GetHlaeRoamingAppDataFolderW(){return L".";}
 int GetWindowsDirectoryA(char*,int){return 0;}
 int MultiByteToWideChar(int,int,const char*,int,wchar_t*,int){return 0;}
 void* ShellExecuteW(void*,const wchar_t*,const wchar_t*,void*,void*,int){return nullptr;}
+void* ShellExecuteW(void*,const wchar_t*,const char*,void*,void*,int){return nullptr;}
 template<size_t N,class... Args>int sprintf_s(char(&b)[N],const char*f,Args...a){return snprintf(b,N,f,a...);}
 template<size_t N>void strncpy_s(char(&b)[N],const char*s,size_t){snprintf(b,N,"%s",s);}
 bool UTF8StringToWideString(const char*s,std::wstring&w){try{w=std::wstring_convert<std::codecvt_utf8<wchar_t>>{}.from_bytes(s);return true;}catch(...){return false;}}
