@@ -7,38 +7,7 @@ parser.add_argument("--build-dir",type=Path,default=Path(tempfile.gettempdir())/
 parser.add_argument("--sanitize",action="store_true")
 args=parser.parse_args()
 root=Path(__file__).resolve().parents[2];imgui=args.imgui_dir.resolve();out=args.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
-def marker_at(source, marker, label, start_at=0):
-    position = source.find(marker, start_at)
-    if position < 0:
-        raise RuntimeError(f"Overlay test could not find production marker for {label}: {marker!r}")
-    return position
-
-def source_region(source, start_marker, end_marker, label, start_at=0):
-    start = marker_at(source, start_marker, label + " start", start_at)
-    end = marker_at(source, end_marker, label + " end", start + len(start_marker))
-    if end <= start:
-        raise RuntimeError(f"Overlay test found an invalid production source range for {label}.")
-    return source[start:end]
-
-def marker_before(source, marker, label, before_at):
-    position = source.rfind(marker, 0, before_at)
-    if position < 0:
-        raise RuntimeError(f"Overlay test could not find the preceding production marker for {label}: {marker!r}")
-    return position
-
-def braced_region(source, start_marker, label):
-    start = marker_at(source, start_marker, label + " start")
-    body = marker_at(source, "{", label + " opening brace", start)
-    depth = 0
-    for position in range(body, len(source)):
-        if source[position] == "{":
-            depth += 1
-        elif source[position] == "}":
-            depth -= 1
-            if depth == 0:
-                return source[start:position + 1]
-    raise RuntimeError(f"Overlay test found an unterminated production function for {label}.")
-
+from overlay_source_extract import braced_region, marker_at, marker_before, source_region
 s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace AfxHookSource\s*\{\s*namespace CameraOverlay\s*\{',s).start():]
 # Inline the isolated Demo Library section before instrumenting ImGui calls.
 # Production includes this file in the same translation unit; the headless test
