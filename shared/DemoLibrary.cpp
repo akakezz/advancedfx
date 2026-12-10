@@ -1376,7 +1376,7 @@ bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index 
         return false;
     // Versions 20 through 25 remain readable when their index fingerprint still
     // matches. Rewrite a compatible cache in the current format without reparsing.
-    if (header.Version < CacheVersion)
+    if (header.Version < CacheStorage::CacheVersion)
     {
         std::string ignoredFailure;
         CacheStorage::WriteCacheFile(cacheFile, out, &ignoredFailure);
