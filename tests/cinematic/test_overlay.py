@@ -1261,7 +1261,7 @@ void Tests(){
  int offset=int(reinterpret_cast<uintptr_t>(&entity.Pitch)-reinterpret_cast<uintptr_t>(&entity));float value=-999,angles[3]={};Mirv_Tf2_ReadDiagnosticFields(1,&entity,&offset,&value,1,angles);check(value==30&&angles[0]==4,"The actual diagnostic accessor reads observed live-entity fields and render angles");value=-999;Entity stale;Mirv_Tf2_ReadDiagnosticFields(1,&stale,&offset,&value,1,angles);check(value==-999,"The actual accessor rejects an object that is no longer the current entity");Mirv_Tf2_ReadDiagnosticFields(2,&entity,&offset,&value,1,angles);check(value==-999,"The actual accessor rejects another entity index");offset=-1;Mirv_Tf2_ReadDiagnosticFields(1,&entity,&offset,&value,1,angles);check(value==-999,"Unobserved field offsets are never read");offset=65536;Mirv_Tf2_ReadDiagnosticFields(1,&entity,&offset,&value,1,angles);check(value==-999,"Out-of-bound field offsets are never read");
 }
 }
-""".replace('READER_IMPLEMENTATION',reader[a:end])
+""".replace('READER_IMPLEMENTATION',reader_diagnostic_fields)
 test=test.replace('int main(){try{',reader_fixture+'int main(){try{AngleFieldReaderTest::Tests();')
 
 def cpp_function(text, signature):
