@@ -2072,16 +2072,7 @@ static bool SequencerPathVisible(size_t index)
 	return false;
 }
 // Persisted overlay paths in imgui.ini
-static unsigned long long DemoLibrarySettingsStringHash(const std::string &value)
-{
-	unsigned long long hash = 14695981039346656037ull;
-	for (unsigned char byte : value)
-	{
-		hash ^= byte;
-		hash *= 1099511628211ull;
-	}
-	return hash;
-}
+
 static OverlayPathsSettings g_OverlayPaths;
 
 
@@ -5377,45 +5368,7 @@ static bool TimelineMatchesDemo()
 	const char *level = g_VEngineClient->GetLevelName();
 	return level && advancedfx::DemoTimeline::SameMap(level, index.Map);
 }
-static const char *const g_DemoClassLabels[] = {
-	"Any", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer"
-};
-static const char *const g_DemoClassValues[] = {
-	"", "scout", "sniper", "soldier", "demoman", "medic", "heavy", "pyro", "spy", "engineer"
-};
-static const char *const g_DemoTeamLabels[] = {"Any", "Unassigned", "Spectator", "Red", "Blue"};
-static const char *const g_DemoTeamValues[] = {"", "unassigned", "spectator", "red", "blue"};
-static const char *const g_DemoSpecialKillLabels[] = {
-	"Any", "Headshot", "Backstab", "Decapitation", "Taunt kill", "Telefrag",
-	"Shield charge kill", "Deflection kill", "Other special kill"
-};
-static const char *const g_DemoSpecialKillValues[] = {
-	"", "headshot", "backstab", "decapitation", "taunt", "telefrag",
-	"shield_charge", "deflection_kill", "other"
-};
-static const char *const g_DemoMomentLabels[] = {
-	"Any", "Medigun charge drop", "Direct hit", "Projectile deflection", "Shield charge impact"
-};
-static const char *const g_DemoMomentValues[] = {
-	"", "medigun_charge_drop", "direct_hit", "deflection", "shield_charge"
-};
-static const char *const g_DemoMedigunTypeLabels[] = {
-	"Any type", "Standard Medigun", "Kritzkrieg", "Quick-Fix", "Vaccinator", "Unknown type"
-};
-static const char *const g_DemoMedigunTypeValues[] = {
-	"", "medigun", "kritzkrieg", "quick-fix", "vaccinator", "unknown"
-};
-static const char *const g_DemoDeathCauseLabels[] = {
-	"Any", "Projectile / explosive", "Hitscan / bullets", "Melee", "Sentry",
-	"Fire / afterburn", "Fall damage", "Bleeding", "Self-inflicted / suicide",
-	"World / environmental", "Unknown source"
-};
-static const char *const g_DemoDeathCauseValues[] = {
-	"", "projectile", "hitscan", "melee", "sentry", "burning", "fall", "bleeding",
-	"suicide", "environment", "unknown"
-};
-static const char *const g_DemoDeathCriticalLabels[] = {"Any", "Critical hit", "Mini-crit", "Not critical", "Unknown"};
-static const char *const g_DemoDeathCriticalValues[] = {"", "full", "mini", "none", "unknown"};
+
 static void FilterTimelineEvents()
 {
 	auto &state = g_SequencerTimeline;
