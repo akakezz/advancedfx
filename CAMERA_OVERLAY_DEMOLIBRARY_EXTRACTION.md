@@ -99,3 +99,10 @@ The shared-state types have now been moved and the current same-TU UI has been r
 `CameraOverlay.cpp` now constructs a short-lived context at each module entry point. The context contains references to the existing preference/Sequencer objects and function pointers to the required private overlay operations. Nested calls pass the same context explicitly. The context is not stored by the module or captured by worker threads; asynchronous indexing continues to use its existing module-owned data and cancellation tokens.
 
 The module-owned `EnsureDemoLibrary` routine remains internal. Pure presentation helpers do not receive the context. This keeps the adapter limited to actual cross-boundary dependencies rather than threading a context through unrelated helpers.
+
+
+## Latest same-TU context validation
+
+- Camera regression run #326 passed both Ubuntu jobs after the context stopped exposing `WrpVEngineClient` and instead used playback-state/tick-count callbacks.
+- The catalog and hash-helper relocation was split across separate contents-API commits. The intermediate run #327 failed because the header introduced inline catalog arrays before the old `CameraOverlay.cpp` definitions were removed; run #328 then caught the hash helper being removed from `CameraOverlay.cpp` before it was added to the UI implementation. Both were ordering-only transitional failures.
+- Run #329 passed both Ubuntu jobs on the completed catalog/hash relocation. The final tree has one definition of each shared inline catalog, and `DemoLibrarySettingsStringHash` is owned by the Demo Library implementation.
