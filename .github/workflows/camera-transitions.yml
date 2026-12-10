@@ -8,7 +8,8 @@ on:
     paths:
       - 'AfxHookSource/MirvCam.cpp'
       - 'AfxHookSource/CameraOverlay.cpp'
-      - 'AfxHookSource/CameraOverlayDemoLibrary.inl'
+      - 'AfxHookSource/CameraOverlayDemoLibrary.cpp'
+      - 'AfxHookSource/CameraOverlayDemoLibrary.h'
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'AfxHookSource/CameraOverlay.h'
       - 'AfxHookSource/CampathDrawer.cpp'
