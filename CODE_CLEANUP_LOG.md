@@ -26,7 +26,7 @@
 - [x] Stage 3 — Demo Library, bookmark, and collection UI extracted to a same-translation-unit include; the extracted UI harness passes.
 - [x] Stage 4 — Cache serialization separated into `CacheStorage`; the unchanged version-26 cache format round-trips in the storage regression suite.
 - [x] Stage 5 — Scoped include cleanup, workflow coverage, and developer test documentation completed.
-- [~] Stage 6 — Both Linux regression jobs pass. Final Windows Staging build and focused Windows storage tests are still running; handoff remains blocked until they pass.
+- [x] Stage 6 — Linux regressions, full Windows Staging build, focused Windows storage tests, and final diff review passed. User handoff is ready; live TF2/TF2C runtime checks remain.
 
 ## Stage 1 — Testing foundation (implementation)
 
@@ -80,9 +80,14 @@ Bookmarks and collections remain separate production modules. Their persistence 
 
 ## Stage 6 — Final verification and handoff
 
-Linux verification is complete on the current cleanup implementation. Camera regression run #313 passed both Ubuntu jobs, including the storage persistence suite, extraction-helper tests, generated overlay UI build/execution, and camera/project regressions. Windows run #178 is still in progress on commit `c30749563ddfc4b3cfb3fb75b20b2231895962a3`; it is running the full Staging build before configuring, building, and running the focused storage target. This log update itself is configured to trigger a Windows workflow on the resulting branch revision.
+Linux and Windows CI verification are complete.
 
-Do not begin user testing or hand off the branch until the final Windows Staging and focused storage-test steps pass. Live TF2/TF2C demo indexing, parser-backed network reconstruction, and native game-produced bookmark files still require runtime verification after the cleanup handoff.
+- Camera regression run #313 passed both Ubuntu jobs: storage persistence, extraction-helper unit tests, the generated overlay UI build/execution (48,923 headless checks), and camera/project regression checks.
+- Windows run #179 passed on commit `1452cbeaf3de8139945bdcea8fee2b8ece38af5f`. The full HLAE Staging build succeeded; the focused Windows storage target configured and built; CTest reported `100% tests passed, 0 tests failed out of 1`.
+- The exact Windows-tested source tree is the same as the current branch: the only subsequent change is the CI workflow's path filter, which prevents documentation-only log updates from launching another full Windows build. A workflow run (#180) was started for that workflow-only commit as an additional check; it does not contain production source changes.
+- Final comparison against base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7` shows 18 changed files and no changes to the base branch.
+
+The cleanup stages are complete and the isolated branch is ready for user testing. The tests above do not replace live TF2/TF2C validation: real demo indexing, parser-backed network reconstruction, native game-produced bookmark synchronization, and in-game overlay behavior remain the next runtime checks.
 
 ## Validation record
 
@@ -92,6 +97,6 @@ Do not begin user testing or hand off the branch until the final Windows Staging
 - Runs #287–#311 subsequently failed at the storage-target build because `DemoLibrary.cpp:1379` still referenced the cache version without the new `CacheStorage::` namespace. The symbol-inspection step also failed secondarily because the object was not produced.
 - Commit `2c9f706c59173cdb17c85d40f435d01a7935988f` made the one-line namespace qualification fix. Camera regression run #312 on that commit passed both Ubuntu jobs. The storage target and cache object built; the temporary object-symbol inspection passed; the independent extraction-helper test passed; and the generated overlay harness compiled and ran successfully.
 - Commit `d873d625af0feb8665c77bb8e442e158c6dc71ac` removed the temporary symbol diagnostic. Camera regression run #313 on that commit passed both Ubuntu jobs again. This is the latest successful Linux regression run.
-- Windows run #178 (`48596946109`) on `c30749563ddfc4b3cfb3fb75b20b2231895962a3` is in progress. Its workflow performs the full Staging build followed by configuration, build, and CTest execution of `demo_storage_tests`. A subsequent run is triggered by this log update to verify the resulting branch revision.
-- Final diff audit against base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7`: cleanup branch is 67 commits ahead, zero behind, with changes limited to 18 intended files. No change was made to `feature/cinematic-campath`.
+- Windows run #178 (`48596946109`) on `c30749563ddfc4b3cfb3fb75b20b2231895962a3` passed both the full Staging build and focused storage tests. The final Windows run #179 (`48598228380`) then passed the same checks on the exact `1452cbeaf3de8139945bdcea8fee2b8ece38af5f` revision.
+- Final diff audit against base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7`: cleanup branch is 69 commits ahead, zero behind, with changes limited to 18 intended files. No change was made to `feature/cinematic-campath`.
 - Remaining non-CI validation: the storage test deliberately does not link the Source network-entity parser; parser-backed reconstruction and real TF2/TF2C demo indexing are not covered by these tests. Native bookmark behavior still needs a final check against game-produced files and live runtime behavior after the branch is handed off.
