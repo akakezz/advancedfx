@@ -47,14 +47,15 @@ The extraction should represent the external operations as a small context of re
 
 The current include defines functions called outside the include:
 
-- `EnsureDemoLibrary`
+- `EnsureDemoLibrary` and `GetDemoLibrary` for the Sequencer's shared persistent event-index operations.
 - `PollDemoLibraryPendingSeek`
 - `DrawSequencerBookmarkRuler`
 - `ApplyDemoLibraryOverlaySettings`
 - `CaptureDemoLibraryOverlaySettings`
 - `DrawDemoLibraryTab`
+- `DemoLibraryEventAutocomplete` and `DemoLibraryStringAutocomplete`, shared by the Sequencer event-filter panel
 
-These become the narrow declared interface of the new module. Exact signatures should be finalized after the context and shared state types are introduced.
+These are declared in `CameraOverlayDemoLibrary.h`; the autocomplete helpers remain context-free because they only operate on their input buffers/catalogs.
 
 ## Proposed extraction sequence
 
