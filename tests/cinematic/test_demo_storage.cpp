@@ -340,6 +340,8 @@ void TestCollections(const std::filesystem::path &root)
 void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
+    Check(DemoLibrary::CacheStorage::CacheVersion == 26u,
+          "The existing Demo Library .didx cache format remains version 26");
     const auto sourceDirectory = root / "library-source";
     const auto nestedSourceDirectory = sourceDirectory / "tf2c";
     const auto demo = sourceDirectory / "cache-source.dem";
