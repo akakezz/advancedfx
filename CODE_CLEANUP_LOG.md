@@ -131,3 +131,14 @@ The user requested that all remaining cleanup be completed before any merge, and
 - Do not merge until Continuations A–E and the user's final local runtime pass are complete.
 - Preserve existing interaction tests until equivalent tests compile the actual production implementation.
 - Do not claim parser reconstruction is tested until a test invokes the real parser/network reconstruction path.
+
+
+### Continuation A: shared state header introduced
+
+- Added `AfxHookSource/CameraOverlayDemoLibraryContext.h` as a private AfxHookSource header. It now owns the definitions of `DemoLibraryOverlaySettings`, `OverlayPathsSettings`, and `SequencerTimeline`, plus the proposed `DemoLibraryOverlayContext` dependency bundle.
+- `CameraOverlay.cpp` includes the header and retains the existing `g_OverlayPaths` and `g_SequencerTimeline` objects at their original initialization locations. Only the type definitions moved; the objects, defaults, destructors, and runtime ownership remain unchanged.
+- The context currently describes references to overlay preferences, Sequencer state, lock state, and the engine client, plus callbacks for preference saving, client commands, demo seeking, preview seeking, timeline indexing/matching, and library initialization. The current UI implementation has not yet been switched to use this context.
+- Registered the header in the AfxHookSource CMake source list, added it to the camera regression workflow path filter, and included it in the generated headless harness preamble so the existing extracted test can still see the moved types.
+- A source comparison against the pre-change `CameraOverlay.cpp` confirms the only production changes are the new include and removal of the two moved type definitions, replaced by the same two static state-object declarations. No UI function bodies, preference values, or runtime algorithms were changed.
+- The dependency design document was extended to include the camera-preview seek helper and the public APIs that can remain linked normally.
+- Validation is pending on the CI run triggered by these source/header/test-build changes. Do not proceed to the context call-site conversion until the header move compiles in the production target and headless overlay harness.
