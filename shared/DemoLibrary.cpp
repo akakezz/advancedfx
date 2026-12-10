@@ -14,7 +14,6 @@ namespace advancedfx
 {
 namespace DemoLibrary
 {
-using CacheStorage::CacheHeader;
 namespace
 {
 const char ManifestMagic[8] = {'H', 'L', 'I', 'B', 'R', 'O', 'O', 'T'};
