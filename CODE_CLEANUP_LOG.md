@@ -21,11 +21,11 @@
 ## Stage status
 
 - [x] Audit and isolated cleanup branch creation.
-- [ ] Stage 1 — Testing foundation.
-- [ ] Stage 2 — Overlay test architecture.
-- [ ] Stage 3 — CameraOverlay decomposition.
-- [ ] Stage 4 — Demo data layer cleanup.
-- [ ] Stage 5 — Remaining maintenance.
+- [~] Stage 1 — Testing foundation implemented; latest expanded storage suite awaits CI.
+- [~] Stage 2 — Overlay source extraction hardened and cache translation unit added to the generated harness; a fully independent UI test architecture remains future work.
+- [~] Stage 3 — Demo Library UI extracted to a same-translation-unit include; a separate compiled module with an explicit state/context interface is not yet safe.
+- [~] Stage 4 — Cache serializer extracted to its own module; bookmarks and collections remain cohesive standalone modules with new regression coverage.
+- [~] Stage 5 — Test documentation and an initial include/dependency cleanup completed; broader review remains.
 - [ ] Stage 6 — Final verification and handoff.
 
 ## Stage 1 — Testing foundation (implementation)
@@ -49,7 +49,7 @@ The initial CI run #270 passed both the storage suite and the headless overlay s
 - Added named marker helpers with descriptive errors and consolidated the C++ brace-matching extractors into a bounds-checked helper.
 - Direct source `.index()` slicing has been removed from the test body; remaining source boundaries go through the validation helpers.
 
-The harness still assembles a generated C++ translation unit from production source ranges. This is an incremental hardening step, not a complete replacement of source extraction. The extracted cache implementation was also added to the harness's separate compiler source list so it links after the cache-module split.
+The harness still assembles a generated C++ translation unit from production source ranges. This is an incremental hardening step, not a complete replacement of source extraction. Its explicit compile source list now includes `DemoLibraryCache.cpp`, matching the CMake storage target and production target after the cache module split. The extracted cache implementation was also added to the harness's separate compiler source list so it links after the cache-module split.
 
 ## Stage 3 — CameraOverlay decomposition (first extraction)
 
@@ -78,8 +78,8 @@ Not started. The branch must not be handed to the user for testing until the rem
 
 - Baseline camera regression run #263 on base commit `58f5ed41`: both jobs passed (Ubuntu); this is not a full Windows application build.
 - Cleanup run #270 on `f3b882dbe36a4c04f51b956eb09e4b29aac26842`: both Ubuntu jobs passed, including the new storage suite and the extracted Demo Library UI harness. This was before the cache serialization split.
-- Run #279 on `c3a6e356f2ab1e51998853b79d6eb6cec9896011`: the overlay interaction executable failed to link after the cache split. Inspection showed that `test_overlay.py` compiles its own generated translation unit and its explicit source list had not been updated to include `DemoLibraryCache.cpp`. That source is now included in the harness.
-- The temporary `nm -C` diagnostic is retained until a post-fix CI run confirms the cache object exports its expected API and both the storage suite and overlay harness link successfully.
-- Several subsequent Ubuntu runs and the Windows build are still queued in GitHub Actions; no post-fix run has completed yet.
+- Run #279 on `c3a6e356f2ab1e51998853b79d6eb6cec9896011`: the overlay interaction executable failed to link after the cache split. The failing path was the generated overlay harness: its explicit compiler source list had not been updated to include `DemoLibraryCache.cpp`. The source is now included in that list.
+- The cache API has since been renamed to the explicit `DemoLibrary::CacheStorage` namespace, and calls in `DemoLibrary.cpp` are fully qualified. The cache-object symbol-inspection step remains temporarily enabled with a corrected demangled-name matcher.
+- GitHub Actions runs through #301 (including the latest overlay harness source-list fix and expanded storage tests) are currently queued, not completed. The Windows Staging run #177 is also queued and predates the latest source/test additions; a final Windows build of the final branch head is still required.
 - The Windows Staging build and focused storage tests have been added to the cleanup branch workflow; no successful final Windows result has yet been recorded.
 
