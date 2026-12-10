@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -127,15 +126,14 @@ struct DemoLibraryOverlayContext
 	bool &LockKeyTimes;
 	WrpVEngineClient *EngineClient = nullptr;
 
-	std::function<void()> SaveOverlayPreferences;
-	std::function<void(const char *)> ExecuteClientCommand;
-	std::function<void(int)> GoToDemoTick;
-	std::function<bool(int)> TryGoToDemoTick;
-	std::function<void(int)> PreviewSeekTick;
-	std::function<void(const std::filesystem::path &)> StartTimelineIndex;
-	std::function<bool()> TimelineMatchesDemo;
-	std::function<int(int)> EventSeekTick;
-	std::function<void()> EnsureDemoLibrary;
+	void (*SaveOverlayPreferences)() = nullptr;
+	void (*ExecuteClientCommand)(const char *) = nullptr;
+	void (*GoToDemoTick)(int) = nullptr;
+	bool (*TryGoToDemoTick)(int) = nullptr;
+	void (*PreviewSeekTick)(int) = nullptr;
+	void (*StartTimelineIndex)(const std::filesystem::path &) = nullptr;
+	bool (*TimelineMatchesDemo)() = nullptr;
+	int (*EventSeekTick)(int) = nullptr;
 };
 
 } // namespace CameraOverlay
