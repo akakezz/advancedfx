@@ -47,7 +47,9 @@ The initial CI run #270 passed both the storage suite and the headless overlay s
 
 - `test_overlay.py` now inlines `CameraOverlayDemoLibrary.inl` before applying its widget instrumentation, so the extracted code remains covered by the same UI interaction test.
 - Added named marker helpers with descriptive errors and consolidated the C++ brace-matching extractors into a bounds-checked helper.
-- Direct source `.index()` slicing has been removed from the test body; remaining source boundaries go through the validation helpers.
+- Moved those helpers into `overlay_source_extract.py`; its brace scanner ignores C++ strings, character literals, raw strings, and comments.
+- Added `test_overlay_source_extract.py` with independent tests for valid ranges, nested braces, escapes, comments, raw strings, and missing/unterminated markers. Registered it with CTest and the camera regression workflow. Its test script passed a local Python execution check.
+- Direct source range extraction in `test_overlay.py` now routes through the shared validation helpers.
 
 The harness still assembles a generated C++ translation unit from production source ranges. This is an incremental hardening step, not a complete replacement of source extraction. Its explicit compile source list now includes `DemoLibraryCache.cpp`, matching the CMake storage target and production target after the cache module split. The extracted cache implementation was also added to the harness's separate compiler source list so it links after the cache-module split.
 
@@ -68,7 +70,10 @@ Bookmarks and collections remain separate production modules. Their persistence 
 
 ## Stage 5 — Remaining maintenance (initial pass)
 
-Removed cache-only and otherwise unused includes from `DemoLibrary.cpp` after extracting cache serialization. Broader include/dependency and documentation review remains.
+- Removed cache-only includes from `DemoLibrary.cpp` after extracting cache serialization, and removed unused includes from the cache and bookmark implementations.
+- Added `tests/cinematic/README.md` documenting the focused storage target, the headless overlay harness, and the boundaries of parser/runtime coverage.
+- CI trigger/path coverage now includes this cleanup branch and the relevant Demo Library and helper-test files. Full Windows builds are scoped to build-configuration changes and the final verification trigger to avoid a full build for every source commit.
+- A broader review of unrelated upstream HLAE modules has intentionally not been attempted.
 
 ## Stage 6 — Final verification and handoff
 
@@ -80,6 +85,8 @@ Not started. The branch must not be handed to the user for testing until the rem
 - Cleanup run #270 on `f3b882dbe36a4c04f51b956eb09e4b29aac26842`: both Ubuntu jobs passed, including the new storage suite and the extracted Demo Library UI harness. This was before the cache serialization split.
 - Run #279 on `c3a6e356f2ab1e51998853b79d6eb6cec9896011`: the overlay interaction executable failed to link after the cache split. The failing path was the generated overlay harness: its explicit compiler source list had not been updated to include `DemoLibraryCache.cpp`. The source is now included in that list.
 - The cache API has since been renamed to the explicit `DemoLibrary::CacheStorage` namespace, and calls in `DemoLibrary.cpp` are fully qualified. The cache-object symbol-inspection step remains temporarily enabled with a corrected demangled-name matcher.
-- GitHub Actions runs through #301 (including the latest overlay harness source-list fix and expanded storage tests) are currently queued, not completed. The Windows Staging run #177 is also queued and predates the latest source/test additions; a final Windows build of the final branch head is still required.
+- GitHub Actions camera regression runs through #309 are currently queued, not completed. No post-split Linux run has confirmed the cache module, expanded storage suite, or latest headless UI harness.
+- Windows Staging run #177 is now in progress but checks out commit `a03ed75a`, before the latest test harness and storage-test additions. It can validate the production cache module build, but not the final branch head. A final Windows build and storage test run on the final commit remain required.
+- The focused overlay source-extraction helper tests passed locally with Python. This is not a substitute for the full overlay executable or production build.
 - The Windows Staging build and focused storage tests have been added to the cleanup branch workflow; no successful final Windows result has yet been recorded.
 
