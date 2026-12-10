@@ -31,6 +31,24 @@ endif()
 target_include_directories(scene_cache_tests PRIVATE ../.. ../../AfxHookSource)
 add_test(NAME scene_cache_core COMMAND scene_cache_tests)
 
+# Independent persistence tests for the Demo Library, native TF2 bookmarks,
+# and curated collections. Network entity reconstruction is deliberately not
+# linked here; the test executable fails if the parser-backed hooks are called.
+add_executable(demo_storage_tests
+    test_demo_storage.cpp
+    ../../shared/DemoBookmarks.cpp
+    ../../shared/DemoCollections.cpp
+    ../../shared/DemoLibrary.cpp
+    ../../shared/DemoTimeline.cpp
+    ../../shared/DemoTimelineAnalysis.cpp
+)
+target_include_directories(demo_storage_tests PRIVATE ../.. ../../AfxHookSource)
+if(NOT MSVC)
+    target_compile_definitions(demo_storage_tests PRIVATE abstract=)
+    target_compile_options(demo_storage_tests PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/msvc_crt_compat.h)
+endif()
+add_test(NAME demo_storage_regressions COMMAND demo_storage_tests)
+
 if(UNIX)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME camera_project_transitions COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_camera_project.py" --build-dir "${CMAKE_CURRENT_BINARY_DIR}/camera-project-transitions")
