@@ -6889,11 +6889,21 @@ static void DrawCameraClipsPanel();
 // The Demo Library panel remains in this translation unit for now because it
 // shares private overlay state and Sequencer actions. Its persistence, search,
 // bookmarks, and collection UI are isolated here as a first decomposition step.
+static DemoLibraryOverlayContext MakeDemoLibraryOverlayContext()
+{
+	return DemoLibraryOverlayContext{
+		g_OverlayPaths, g_SequencerTimeline, g_LockKeyTimes, g_VEngineClient,
+		&SaveOverlayPreferences, &Afx_ExecClientCmd, &Afx_GotoDemoTick,
+		&Afx_TryGotoDemoTick, &ScenePreviewTick, &StartTimelineIndex,
+		&TimelineMatchesDemo, &EventSeekTick
+	};
+}
+
 #include "CameraOverlayDemoLibrary.inl"
 
 static void DrawSequencerDetails(int playhead)
 {
-	ApplyDemoLibraryOverlaySettings();
+	ApplyDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
 	auto &state = g_SequencerTimeline;
 	static ImGui::FileBrowser indexDialog(ImGuiFileBrowserFlags_CloseOnEsc |
 										  ImGuiFileBrowserFlags_EditPathString);
@@ -7115,7 +7125,7 @@ static void DrawSequencerDetails(int playhead)
         {
             int bookmarkPlayhead = 0;
             if (bookmarkPlaybackActive) GetCurrentDemoTick(bookmarkPlayhead);
-            DrawDemoBookmarkEditor(bookmarkFile, "Demo bookmarks", bookmarkPlayhead,
+            DrawDemoBookmarkEditor(MakeDemoLibraryOverlayContext(), bookmarkFile, "Demo bookmarks", bookmarkPlayhead,
                                    bookmarkPlaybackActive, false);
         }
 		const char *labels[] = {"Status effects", "Rounds", "Objectives", "Players", "Buildings",
@@ -7132,7 +7142,7 @@ static void DrawSequencerDetails(int playhead)
 		    sizeof(state.Search), state.Index.EventTypes, "events_tab_event_suggestions");
 		state.FilterDirty |= DemoLibraryStringAutocomplete("Status effect", state.EventCondition,
 		    sizeof(state.EventCondition), state.Index.ConditionValues, "events_tab_condition_suggestions");
-		if (DrawDemoLibraryPersistentTreeNode("Death, player and moment filters",
+		if (DrawDemoLibraryPersistentTreeNode(MakeDemoLibraryOverlayContext(), "Death, player and moment filters",
 		        g_OverlayPaths.demoLibrary.EventsTabAdvancedFiltersOpen))
 		{
 			state.FilterDirty |= ImGui::Combo("Attacker class", &state.EventAttackerClass,
@@ -7271,7 +7281,7 @@ static void DrawSequencerDetails(int playhead)
             (restoreTabNow && savedTab == 4) ? ImGuiTabItemFlags_SetSelected : 0))
     {
         rememberTab(4);
-        DrawDemoLibraryTab();
+        DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());
         ImGui::EndTabItem();
     }
 	DrawPlayerRepairEditor(playhead, restoreTabNow && savedTab == 5);
@@ -9670,7 +9680,7 @@ void Draw()
 	DrawPreviewHud();
 	PollTimelineIndex();
 	AutoIndexRequestedDemo();
-    PollDemoLibraryPendingSeek();
+    PollDemoLibraryPendingSeek(MakeDemoLibraryOverlayContext());
 	if (!g_Open)
 		return;
 	DrawCinematicFiles();
@@ -10830,7 +10840,7 @@ void Draw()
 					bool keyframeContextOpened = false;
 					ImGui::GetNeoSequencerView(&visibleStart, &visibleEnd);
                     g_SequencerTimeline.MarkerContext = false;
-                    DrawSequencerBookmarkRuler(visibleStart, visibleEnd);
+                    DrawSequencerBookmarkRuler(MakeDemoLibraryOverlayContext(), visibleStart, visibleEnd);
                     if (showEventsTrack)
                         DrawSequencerDemoEventsTrack(visibleStart, visibleEnd);
 					if (MirvCam_SequencePreviewActive() && !SceneCachePreviewActive())
@@ -11978,7 +11988,7 @@ void Draw()
 		g_TangentDrag = {};
 		g_CancelGesture = false;
 	}
-	CaptureDemoLibraryOverlaySettings();
+	CaptureDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
 	HistoryObserve();
 	if (!ImGui::IsAnyItemActive() && !ImGui::IsMouseDown(0))
 		FinishEdit();
