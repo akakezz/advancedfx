@@ -5,11 +5,10 @@ on:
     branches: [main, feature/code-cleanup]
     paths:
       # Full Windows builds are expensive; run them when build configuration
-      # changes and once at the final cleanup handoff, not on every source commit.
+      # or this workflow changes, not on every source-only or documentation commit.
       - 'CMakeLists.txt'
       - 'cmake/**'
       - '.github/workflows/ci.yml'
-      - 'CODE_CLEANUP_LOG.md'
   merge_group:
   pull_request:
     branches: [main, feature/cinematic-campath]
