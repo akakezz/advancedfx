@@ -323,7 +323,8 @@ void TestCollections(const std::filesystem::path &root)
 void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
-    const auto demo = root / "cache-source.dem";
+    const auto sourceDirectory = root / "library-source";
+    const auto demo = sourceDirectory / "cache-source.dem";
     WriteText(demo, "synthetic demo source for cache identity");
     const auto cacheDirectory = root / "demo-cache";
 
@@ -383,6 +384,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         library.Initialize(cacheDirectory);
         library.SetIndexOptions(options);
         std::string error;
+        Check(library.AddFolder(sourceDirectory, &error),
+              "A demo source folder can be added to the persistent library manifest");
+        library.Refresh();
+        auto discovered = library.Entries();
+        auto discoveredDemo = std::find_if(discovered.begin(), discovered.end(),
+            [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); });
+        Check(discoveredDemo != discovered.end() && discoveredDemo->SourceRoot == std::filesystem::weakly_canonical(sourceDirectory),
+              "Folder refresh records the source-root identity for each discovered demo");
+        library.SetEntryIndexEnabled(demo, false);
         const bool saved = library.SaveCached(original, &error);
         Check(saved, ("A valid synthetic timeline index can be written to the persistent cache: " + error).c_str());
         DemoTimeline::Index loaded;
@@ -424,6 +434,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(restored.EnableNetworkReconstruction && restored.IncludeFrequentEvents &&
               !restored.Categories[static_cast<std::size_t>(DemoTimeline::Category::StatusEffects)],
               "Indexing options survive library reinitialization");
+        const auto restoredRoots = reopened.Roots();
+        Check(restoredRoots.size() == 1 && restoredRoots.front() == std::filesystem::weakly_canonical(sourceDirectory),
+              "Configured source folders survive library reinitialization");
+        reopened.Refresh();
+        const auto restoredEntries = reopened.Entries();
+        auto restoredDemo = std::find_if(restoredEntries.begin(), restoredEntries.end(),
+            [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); });
+        Check(restoredDemo != restoredEntries.end() && !restoredDemo->IndexEnabled,
+              "Per-demo index selection survives library reinitialization and folder refresh");
     }
 
     std::filesystem::path cacheFile;
