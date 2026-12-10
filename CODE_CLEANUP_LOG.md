@@ -254,3 +254,12 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Windows run #188 (`48671080923`) is still executing the full Staging build on commit `ebdd22b3`; its focused MSVC persistence/layout target configure/build/CTest steps are queued after the Staging build. B2.2 remains pending until those Windows checks finish.
 - Updated `CODE_CLEANUP_PLAN.md`, `OVERLAY_TEST_ARCHITECTURE.md`, and `tests/cinematic/README.md` with the new module boundary, test command, and remaining B2 work.
 
+
+
+### Continuation C — Demo Library implementation organization (initial audit)
+
+- Re-audited `shared/DemoLibrary.cpp` after the cache serializer extraction. It is approximately 1,405 lines and its methods cluster into four responsibilities: persisted library roots/index selection/index options; per-root event/autocomplete catalogs and aggregate network diagnostics; root discovery/cache maintenance/index worker lifecycle; and paginated event search.
+- The shared `Library` state explains some coupling: a single mutex protects entries/settings, catalog caches share `m_CatalogGeneration`, paginated search has a reusable-index session, and indexing has a worker/cancellation/progress lifecycle. Those ownership relationships should remain explicit; splitting individual methods without considering them would merely scatter state access.
+- Candidate low-risk boundaries are a catalog/diagnostics implementation file (event catalog, autocomplete catalog, and network diagnostics) and a search implementation file (filter fingerprint and paginated search). Library settings persistence is already a coherent group, but it interacts with cache fingerprints and catalog generation; the exact split boundary still needs a dependency audit before moving it.
+- Folder discovery and asynchronous indexing should remain one cohesive ownership unit unless a narrower seam can be introduced without separating worker cancellation from entry-state updates.
+- No production code was changed during this audit. The next step is to inspect the catalog/search helper dependencies and existing tests, then choose the smallest extraction that improves ownership and independent testability.
