@@ -15,7 +15,7 @@ namespace advancedfx
 {
 namespace DemoLibrary
 {
-namespace Internal
+namespace CacheStorage
 {
 inline constexpr std::uint32_t CacheVersion = 26;
 
@@ -89,6 +89,6 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
 bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
                     std::string *failureReason);
 
-} // namespace Internal
+} // namespace CacheStorage
 } // namespace DemoLibrary
 } // namespace advancedfx
