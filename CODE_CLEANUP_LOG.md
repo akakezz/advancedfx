@@ -186,3 +186,11 @@ The user requested that all remaining cleanup be completed before any merge, and
 - The headless test now appends the actual `.cpp` implementation source to its generated test translation unit before ImGui instrumentation. This preserves current interaction coverage while Continuation B later replaces the generated-TU architecture.
 - The old `.inl` remains temporarily as an unused backup. It must be deleted after the standalone module passes CI, so the repository does not retain duplicate implementations.
 - Linux standalone-module verification and Windows Staging build are pending. No user testing is requested at this stage.
+
+
+### Standalone module Linux verification and cleanup
+
+- The first standalone-module test compile found two additional functions used directly by the Sequencer event-filter UI: `DemoLibraryEventAutocomplete` and `DemoLibraryStringAutocomplete`. They were added to the private module API and exported from the new implementation; they do not require the context.
+- Camera regression run #335 (`48654151105`, commit `9a2ed0ec`) passed both Ubuntu jobs after that API correction. The storage regression reported `100% tests passed out of 1`; the independent extraction-helper test passed; the headless overlay reported `48,923 headless Paper overlay checks passed`; project persistence and transition regressions passed.
+- Deleted the superseded `CameraOverlayDemoLibrary.inl`. CMake and the headless harness now reference only `CameraOverlayDemoLibrary.cpp`.
+- Expanded the Windows workflow path filter to trigger the full Staging build and focused storage tests when the new module, its API/context headers, or AfxHookSource CMake file changes. Windows verification is pending on the workflow run triggered by this change.
