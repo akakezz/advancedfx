@@ -144,6 +144,8 @@ target_sources(AfxHookSource PRIVATE
     ../shared/GpuCaptureFifo.h
     Tf2RenderPass.h
     Tf2RenderPass.inl
+    Tf2Flex.h
+    Tf2Flex.cpp
     Tf2PovSpectate.inl
     AfxStreams.h
     CampathDrawer.cpp

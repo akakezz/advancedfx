@@ -5750,6 +5750,42 @@ bool Mirv_Tf2_GetEntityOriginAngles(int entityIndex, float outOrigin[3], float o
 	return ok;
 }
 
+int Mirv_Tf2_GetRenderableIndices(std::uintptr_t * outPointers, int * outIndices, int maxCount)
+{
+	int count = 0;
+
+	CClientToolsTf2 * tools = CClientToolsTf2::Instance();
+	SOURCESDK::TF2::IClientTools * iface = tools ? tools->GetClientTools() : 0;
+
+	if (!iface || !outPointers || !outIndices)
+		return 0;
+
+	for (auto ent = iface->FirstEntity(); ent && count + 2 <= maxCount; ent = iface->NextEntity(ent))
+	{
+		const int index = iface->GetEntIndex(ent);
+
+		// Only network indices, the same ones mirv_listentities and mirv_listplayers show.
+		if (index < 0 || 2048 <= index)
+			continue;
+
+		CMirvTf2ClientUnknown * unknown = reinterpret_cast<CMirvTf2ClientUnknown *>(ent);
+		CMirvTf2ClientRenderable * renderable = unknown ? unknown->GetClientRenderable() : 0;
+
+		outPointers[count] = reinterpret_cast<std::uintptr_t>(ent);
+		outIndices[count] = index;
+		++count;
+
+		if (renderable)
+		{
+			outPointers[count] = reinterpret_cast<std::uintptr_t>(renderable);
+			outIndices[count] = index;
+			++count;
+		}
+	}
+
+	return count;
+}
+
 bool Mirv_Tf2_GetBones(int entityIndex, MirvTf2Bone_t * outBones, int & outCount)
 {
 	outCount = 0;

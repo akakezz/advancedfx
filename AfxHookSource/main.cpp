@@ -12,6 +12,7 @@
 #include "../shared/AfxCommandLine.h"
 #include "addresses.h"
 #include "RenderView.h"
+#include "Tf2Flex.h"
 #include "RecordingResolution.h"
 #include <SourceInterfaces.h>
 #include "WrpVEngineClient.h"
@@ -289,6 +290,7 @@ public:
 			    g_VEngineClient->IsPaused());
 		}
 		g_CommandSystem.OnExecuteCommands();
+		Tf2FlexOnPreRender(g_GetTickForCommandSystem.GetTick());
 
 		g_Engine_ClientEngineTools->PreRenderAllTools();
 	}
@@ -460,6 +462,7 @@ void MySetup(SOURCESDK::CreateInterfaceFn appSystemFactory, WrpGlobals *pGlobals
   {
    Tf2RenderPassInstallModel(appSystemFactory("VEngineModel016", nullptr));
    Tf2RenderPassInstallRenderView(appSystemFactory("VEngineRenderView014", nullptr));
+   Tf2FlexInstall(appSystemFactory("VStudioRender025", nullptr));
   }
 
 		// VEngineClient:

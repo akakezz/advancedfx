@@ -300,6 +300,11 @@ int Mirv_Tf2_EntityAddress(const void *entity);
 unsigned int Mirv_Tf2_HandleForAddress(int slot);
 bool Mirv_Tf2_GetEntityOriginAngles(int entityIndex, float outOrigin[3], float outAngles[3]);
 
+/// <summary>Engine thread. Fills (pointer, entity index) pairs for every entity with a network index: the entity
+/// pointer and its IClientRenderable pointer, so a draw call can be mapped back to the index that mirv_listentities shows.</summary>
+/// <returns>Number of pairs written (at most maxCount).</returns>
+int Mirv_Tf2_GetRenderableIndices(std::uintptr_t * outPointers, int * outIndices, int maxCount);
+
 /// <param name="outBones">Array of MIRV_TF2_MAX_BONES elements.</param>
 /// <param name="outCount">Highest valid bone index + 1.</param>
 /// <returns>true on success.</returns>
