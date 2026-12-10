@@ -175,3 +175,14 @@ The user requested that all remaining cleanup be completed before any merge, and
 - Run #326 (`48652548995`, commit `b62a8ce1`) passed both Ubuntu jobs after replacing the concrete engine pointer with playback callbacks.
 - Run #327 temporarily failed due to duplicate filter-catalog definitions while the header and source updates were being committed separately. Run #328 temporarily failed because the settings-hash helper had been removed from `CameraOverlay.cpp` before its move into the UI source was committed.
 - Run #329 (`48652888914`, commit `99e74bb4`) passed both Ubuntu jobs after both sides of those moves were present. No behavior change was intended; the 14 catalog arrays retain their exact values, and the hash function body was moved without modification.
+
+
+### Continuation A: standalone source created (validation pending)
+
+- Created `CameraOverlayDemoLibrary.h` with the narrow module API. `GetDemoLibrary` and `EnsureDemoLibrary` are exposed for the existing Sequencer indexing/cache code; the UI entry points used from `CameraOverlay.cpp` are declared with explicit context parameters.
+- Created `CameraOverlayDemoLibrary.cpp` as a real translation unit containing the implementation and its explicit includes. The externally consumed functions now have external linkage; internal UI helpers and state remain private.
+- `CameraOverlay.cpp` now includes the API header and no longer includes `CameraOverlayDemoLibrary.inl`. Its old private forward declarations for the library accessor and initializer have been removed.
+- AfxHookSource CMake now lists the new `.cpp` and API header instead of the `.inl`; camera workflow path filters track the new files.
+- The headless test now appends the actual `.cpp` implementation source to its generated test translation unit before ImGui instrumentation. This preserves current interaction coverage while Continuation B later replaces the generated-TU architecture.
+- The old `.inl` remains temporarily as an unused backup. It must be deleted after the standalone module passes CI, so the repository does not retain duplicate implementations.
+- Linux standalone-module verification and Windows Staging build are pending. No user testing is requested at this stage.
