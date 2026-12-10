@@ -432,7 +432,7 @@ static bool DemoLibraryAutocompleteInputText(const char *label, char *buffer, st
     return changed || completionApplied;
 }
 
-static bool DemoLibraryEventAutocomplete(const char *label, char *buffer, std::size_t bufferSize,
+bool DemoLibraryEventAutocomplete(const char *label, char *buffer, std::size_t bufferSize,
     const std::vector<advancedfx::DemoTimeline::EventTypeInfo> &catalog, const char *popupId)
 {
     bool completionApplied = false;
@@ -549,8 +549,8 @@ static std::string DemoLibraryWeaponSuggestionLabel(const std::string &value)
     return label;
 }
 
-static bool DemoLibraryStringAutocomplete(const char *label, char *buffer, std::size_t bufferSize,
-    const std::vector<std::string> &catalog, const char *popupId, bool weaponSuggestions = false)
+bool DemoLibraryStringAutocomplete(const char *label, char *buffer, std::size_t bufferSize,
+    const std::vector<std::string> &catalog, const char *popupId, bool weaponSuggestions)
 {
     bool completionApplied = false;
     const bool changed = DemoLibraryAutocompleteInputText(label, buffer, bufferSize, popupId, completionApplied);
