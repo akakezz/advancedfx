@@ -42,6 +42,9 @@ namespace ImGui
         ImVec2 TopBarStartCursor = {0, 0}; // Cursor on top, below Zoom slider
         ImVec2 StartValuesCursor = {0, 0}; // Cursor on top of values
         ImVec2 ValuesCursor = {0, 0}; // Current cursor position, used for values drawing
+        // Window clip before BeginNeoSequencer applies its below-header clip.
+        ImVec2 SequencerClipMin = {0, 0};
+        ImVec2 SequencerClipMax = {0, 0};
 
         ImVec2 Size = {0, 0}; // Size of whole sequencer
         ImVec2 TopBarSize = {0, 0}; // Size of top bar without Zoom
@@ -224,6 +227,54 @@ namespace ImGui
         return (float) (frame - context.OffsetFrame - context.StartFrame) * perFrameWidth;
     }
 
+    // These helpers deliberately share the exact mapping used by keyframes and NeoTimelineSpan.
+    bool GetNeoSequencerHeaderRect(ImVec2 *min, ImVec2 *max)
+    {
+        IM_ASSERT(inSequencer);
+        if (!min || !max) return false;
+        auto &context = sequencerData.at(currentSequencer);
+        const float left = context.StartValuesCursor.x + GetStyle().FramePadding.x + context.ValuesWidth;
+        const float right = context.TopLeftCursor.x + context.Size.x;
+        const float top = context.TopBarStartCursor.y;
+        const float bottom = top + context.TopBarSize.y;
+        min->x = ImMax(left, context.SequencerClipMin.x);
+        min->y = ImMax(top, context.SequencerClipMin.y);
+        max->x = ImMin(right, context.SequencerClipMax.x);
+        max->y = ImMin(bottom, context.SequencerClipMax.y);
+        return max->x > min->x && max->y > min->y;
+    }
+
+    bool GetNeoSequencerFrameScreenX(FrameIndexType frame, float *x)
+    {
+        IM_ASSERT(inSequencer);
+        if (!x) return false;
+        auto &context = sequencerData.at(currentSequencer);
+        const float step = getPerFrameWidth(context);
+        if (!std::isfinite(step) || step <= 0.0f) return false;
+        const float left = context.StartValuesCursor.x + GetStyle().FramePadding.x + context.ValuesWidth;
+        *x = left + getKeyframePositionX(frame, context);
+        return std::isfinite(*x);
+    }
+
+    bool GetNeoSequencerFrameFromScreenX(float x, FrameIndexType *frame)
+    {
+        IM_ASSERT(inSequencer);
+        if (!frame || !std::isfinite(x)) return false;
+        auto &context = sequencerData.at(currentSequencer);
+        const float step = getPerFrameWidth(context);
+        if (!std::isfinite(step) || step <= 0.0f || !std::isfinite(context.Zoom) || context.Zoom <= 0.0f)
+            return false;
+        const float left = context.StartValuesCursor.x + GetStyle().FramePadding.x + context.ValuesWidth;
+        const FrameIndexType viewStart = context.StartFrame + context.OffsetFrame;
+        const double viewCount = ceil((double(context.EndFrame) - context.StartFrame + 1.0) / context.Zoom);
+        const FrameIndexType viewEnd = static_cast<FrameIndexType>(ImMin(
+            double(context.EndFrame), double(viewStart) + ImMax(1.0, viewCount) - 1.0));
+        const double tick = double(context.StartFrame) + context.OffsetFrame +
+            floor((double(x) - left) / double(step) + 0.5);
+        *frame = static_cast<FrameIndexType>(ImClamp(tick, double(viewStart), double(viewEnd)));
+        return true;
+    }
+
     static float getWorkTimelineWidth(ImGuiNeoSequencerInternalData& context)
     {
         const auto perFrameWidth = getPerFrameWidth(context);
@@ -263,6 +314,9 @@ namespace ImGui
         const ImVec2 timelineXRange = {timelineXmin, // min
                                        timelineXmin + context.Size.x - context.ValuesWidth};
 
+        // Widen the playhead hit region to match the bookmark pin's click width.
+        pointerRect.Min.x -= 6.0f;
+        pointerRect.Max.x += 6.0f;
         const auto hovered =
             ItemHoverable(pointerRect, GetCurrentWindow()->GetID("##_top_selector_neo"), ImGuiItemFlags_None);
 
@@ -1116,6 +1170,11 @@ namespace ImGui
         //if (enableSelection)
         //processSelection(context);
 
+        // Preserve the child-window clip so callers can draw in the fixed header
+        // even though BeginNeoSequencer clips subsequent drawing below it.
+        context.SequencerClipMin = drawList->GetClipRectMin();
+        context.SequencerClipMax = drawList->GetClipRectMax();
+
         const auto clipMin = context.TopBarStartCursor + ImVec2(0, context.TopBarSize.y);
 
         // No extra bottom clipping needed when labels are drawn on-keyframe
@@ -1482,6 +1541,24 @@ namespace ImGui
         *frame = ImClamp(context.DragFrame, double(context.StartFrame), double(context.EndFrame));
         return true;
     }
+
+    bool IsNeoSequencerPlayheadInteractive()
+    {
+        IM_ASSERT(inSequencer);
+        auto& context = sequencerData.at(currentSequencer);
+        if (context.HoldingCurrentFrame)
+            return true;
+
+        // Expand the pointer's hit area to the bookmark-pin hit width. This
+        // makes the playhead win even when the click lands on a pin's edge.
+        ImRect hit = getCurrentFrameBB(context.DisplayFrame, context);
+        hit.Min.x -= 8.0f;
+        hit.Max.x += 8.0f;
+        hit.Min.y -= 2.0f;
+        hit.Max.y += 2.0f;
+        return hit.Contains(GetMousePos());
+    }
+
     void SetNeoSequencerPlayhead(double frame, FrameIndexType reference)
     {
         IM_ASSERT(inSequencer);

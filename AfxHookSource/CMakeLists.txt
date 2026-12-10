@@ -69,6 +69,35 @@ add_library(AfxHookSource MODULE)
 
 # Use the existing HLAE GUI/device backend for the TF2 camera workspace.
 include(FetchContent)
+
+# Source 1 / TF2 SendTable and PacketEntities decoder. Pin the exact source
+# revision so demo interpretation cannot silently change with upstream main.
+set(TFDEMO_BUILD_C_API OFF CACHE BOOL "" FORCE)
+set(TFDEMO_BUILD_NET OFF CACHE BOOL "" FORCE)
+set(TFDEMO_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(TFDEMO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TFDEMO_BUILD_FUZZERS OFF CACHE BOOL "" FORCE)
+set(TFDEMO_INSTALL OFF CACHE BOOL "" FORCE)
+# Keep the parser static even if the parent build enables BUILD_SHARED_LIBS.
+if(DEFINED BUILD_SHARED_LIBS)
+    set(_AFX_RESTORE_BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS}")
+    set(_AFX_RESTORE_BUILD_SHARED_LIBS_DEFINED TRUE)
+endif()
+set(BUILD_SHARED_LIBS OFF)
+FetchContent_Declare(tf_demo_parser_cpp
+    GIT_REPOSITORY https://github.com/davenonymous/tf-demo-parser-cpp.git
+    GIT_TAG b2195ca9ded8ab3b8d16c8b09775857d8418e2fb
+    GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(tf_demo_parser_cpp)
+if(_AFX_RESTORE_BUILD_SHARED_LIBS_DEFINED)
+    set(BUILD_SHARED_LIBS "${_AFX_RESTORE_BUILD_SHARED_LIBS}")
+else()
+    unset(BUILD_SHARED_LIBS)
+endif()
+unset(_AFX_RESTORE_BUILD_SHARED_LIBS)
+unset(_AFX_RESTORE_BUILD_SHARED_LIBS_DEFINED)
+
 FetchContent_Declare(afx_imgui
     URL https://github.com/ocornut/imgui/archive/refs/tags/v1.89.9-docking.tar.gz
     DOWNLOAD_EXTRACT_TIMESTAMP FALSE
@@ -88,6 +117,19 @@ if(CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
     install(FILES "${afx_imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION bin/licenses RENAME imgui.txt COMPONENT x64-source1)
 else()
     install(FILES "${afx_imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION bin/licenses RENAME imgui.txt)
+endif()
+if(CMAKE_GENERATOR_PLATFORM STREQUAL "x64")
+    install(FILES
+        "${tf_demo_parser_cpp_SOURCE_DIR}/LICENSE.txt"
+        "${tf_demo_parser_cpp_SOURCE_DIR}/licenses/tf-demo-parser.txt"
+        DESTINATION bin/licenses COMPONENT x64-source1
+    )
+else()
+    install(FILES
+        "${tf_demo_parser_cpp_SOURCE_DIR}/LICENSE.txt"
+        "${tf_demo_parser_cpp_SOURCE_DIR}/licenses/tf-demo-parser.txt"
+        DESTINATION bin/licenses
+    )
 endif()
 
 add_dependencies(AfxHookSource
@@ -119,12 +161,13 @@ target_link_directories(AfxHookSource PRIVATE
 )
 
 target_link_libraries(AfxHookSource PRIVATE
+    tfdemo::tfdemo
     gdi32
     d3d11 dxgi d3dcompiler
     "${AFX_OPENEXR_LINK_LIBRARIES}"
 )
 
-target_sources(AfxHookSource PRIVATE   
+target_sources(AfxHookSource PRIVATE
 
     csgo/hooks/engine/cmd.cpp
     csgo/hooks/engine/cmd.h
@@ -329,7 +372,15 @@ target_sources(AfxHookSource PRIVATE
     ../shared/CommandSystem.cpp
     ../shared/CommandSystem.h
     ../shared/DemoTimeline.cpp
+    ../shared/DemoTimelineAnalysis.cpp
+    ../shared/DemoEntityState.cpp
     ../shared/DemoTimeline.h
+    ../shared/DemoLibrary.cpp
+    ../shared/DemoLibrary.h
+    ../shared/DemoBookmarks.cpp
+    ../shared/DemoBookmarks.h
+    ../shared/DemoCollections.cpp
+    ../shared/DemoCollections.h
     ../shared/PlayerRepair.cpp
     ../shared/PlayerRepair.h
     ../shared/EasySampler.cpp

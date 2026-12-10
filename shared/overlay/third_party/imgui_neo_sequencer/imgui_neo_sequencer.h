@@ -115,6 +115,13 @@ namespace ImGui {
 
     IMGUI_API bool BeginNeoSequencer(const char* id, FrameIndexType * frame, FrameIndexType * startFrame, FrameIndexType * endFrame,const ImVec2& size = ImVec2(0, 0),ImGuiNeoSequencerFlags flags = ImGuiNeoSequencerFlags_None);
     IMGUI_API void GetNeoSequencerView(FrameIndexType *startFrame, FrameIndexType *endFrame); // Inside Begin/End.
+    // Header geometry and frame mapping are owned by the sequencer; valid inside Begin/End.
+    IMGUI_API bool GetNeoSequencerHeaderRect(ImVec2 *min, ImVec2 *max);
+    IMGUI_API bool GetNeoSequencerFrameScreenX(FrameIndexType frame, float *x);
+    IMGUI_API bool GetNeoSequencerFrameFromScreenX(float x, FrameIndexType *frame);
+    // True when the pointer is over the playhead hit area or the playhead owns a drag.
+    // Overlays should defer to the playhead while this returns true.
+    IMGUI_API bool IsNeoSequencerPlayheadInteractive();
     IMGUI_API bool GetNeoTimelineMouseFrame(FrameIndexType *frame); // Current timeline row.
     IMGUI_API bool GetNeoSequencerMouseFrame(FrameIndexType *frame, ImGuiHoveredFlags hoverFlags = 0); // Timeline/ruler only, inside Begin/End.
     IMGUI_API bool GetNeoSequencerPlayheadDrag(double *frame); // Fractional pointer drag; inside Begin/End.

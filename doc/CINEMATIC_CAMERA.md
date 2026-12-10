@@ -4,6 +4,11 @@ This feature is based on Paper's overlay and the original HLAE base commit
 `3906a61e` (upstream HLAE 2.192.10, `8abc2719`). It uses ordinary `mirv_campath` keys and the classic path renderer.
 There is no separate cinematic system or per-segment travel-blending layer.
 
+For the formal Demo Library category, search-facet, Gameplay Moment and storage
+rules, see [DEMO_LIBRARY_SEARCH.md](DEMO_LIBRARY_SEARCH.md). Native TF2 bookmark
+file formats, synchronization, lead-in seeking and Sequencer ruler behavior are
+documented in [DEMO_BOOKMARKS.md](DEMO_BOOKMARKS.md).
+
 ## Build and open
 
 Update `feature/cinematic-campath`, initialize the existing Git submodules as
@@ -216,11 +221,39 @@ lead-in** seeks the configured number of ticks earlier, clamping at zero. The
 **Go to tick** field and **Go** button provide exact navigation; Enter also seeks.
 All these routes use the existing after-seek policy.
 
-Filter deaths, rounds, objectives and player events; search names, weapons or
-other event fields. **Recorder deaths only** uses the recorded header name when
-it can be matched to a player. Names resolve from the demo's user-info snapshots
-and retain their historical values. High-frequency damage/healing notifications
-are excluded from the cinematic event track.
+Filter status effects, rounds, objectives, player events, buildings, combat,
+deaths, support, movement, special game events and unclassified events. Search
+names, weapons or any decoded event field. **Recorder deaths only** uses the recorded header name when it can be
+matched to a player. Names resolve from the demo's user-info snapshots and retain
+their historical values.
+
+The combat category includes high-signal `player_hurt` records (critical hits,
+mini-crits, special damage, bonus effects or at least 50 damage), as well as
+selected ignition, stun, jarate, deflection, domination and shield events. The
+support category includes charge deployments, selected healing events,
+invulnerability, buffs, extinguishes and Medic deaths. Small repeated healing
+updates are suppressed; player and building heals are indexed at 50 health or
+more. The Movement category includes meaningful native rocket/sticky jump events,
+teleports, air dashes, rocketpack and parachute events. Inferred airborne and
+landing state transitions are retained as player snapshots, not ordinary events. Special events include MvM,
+Halloween/boss, Robot Destruction, raid/quest, arena and competitive events,
+high-fives, achievements, item events and chat. Objective coverage also includes
+control-point state changes, overtime/sudden-death and round-timer transitions,
+payload/escort events, CTF and Pass Time events. General match start/end events
+are grouped with round progression.
+
+The Kill method enrichment recognizes the TF2 custom-kill values used by the
+reference parser. The filter groups common methods into non-overlapping choices;
+other recognized methods remain available through **Other special kill** and
+raw field inspection. Damage-source codes and weapon attribution are kept out of
+the Kill method facet. Raw high-frequency damage, small healing updates and
+unknown event types are still excluded to keep the event index bounded.
+
+This work now supplements native game events with a bounded reconstruction of
+selected networked player, weapon, building, projectile, support and objective
+state transitions. These reconstructed records are added alongside native
+events with explicit evidence labels; they do not replace or rewrite the
+recorded game-event fields.
 
 Click a marker to inspect **all events at that tick** below the timeline,
 including their individual fields. **Previous event**, **Next event** and
@@ -238,10 +271,374 @@ Unsupported, truncated or changing files report an error without publishing a
 partial index. This reader supports Source demo protocol 3, network protocols
 15–24; TF2C-specific event coverage still needs testing with real TF2C demos.
 
-The portable C++ reader uses the public Source demo layout and network/event
-layouts studied in [Valve's Source SDK](https://github.com/ValveSoftware/source-sdk-2013)
-and [demostf/parser](https://codeberg.org/demostf/parser). It adds no external
-parser runtime or build dependency.
+The timeline's native event reader uses the public Source demo layout and
+network/event layouts studied in [Valve's Source SDK](https://github.com/ValveSoftware/source-sdk-2013)
+and [demostf/parser](https://codeberg.org/demostf/parser). Networked entity
+properties are decoded by the pinned, MIT-licensed C++17
+[tf-demo-parser-cpp](https://github.com/davenonymous/tf-demo-parser-cpp) library;
+CMake fetches the exact commit used by this integration. The entity parser is
+built as a static C++ dependency and does not add a runtime DLL.
+
+### Demo library
+
+The **Demo Library** tab can scan one or more folders recursively for `.dem`
+files, batch-index discovered or stale demos, and search the completed event
+indexes across the collection. Folder roots are remembered between launches.
+Each discovered demo is grouped under its most specific configured source
+folder, and search results show the source-folder identity so similarly named
+files from separate games remain distinguishable. The Search scope selector
+can search all configured folders or one exact source root; event results,
+event-type browsing and autocomplete suggestions all use the same scope. The
+scope compares canonical folder identity, so a `TF2` root cannot accidentally
+include a `TF2C` root through substring matching. A **Search this folder**
+action in folder management selects that exact root. The active-demo Events
+tab remains scoped to the currently loaded demo. The Source folders and cache
+management panel provides per-demo Index enabled switches, folder-wide
+enable/disable, individual and folder-wide cache deletion, and folder
+unregistration. Disabling a demo only excludes it from future indexing
+batches; it does not delete an existing index. Clearing a cache deletes only
+the derived `.didx` file, never the original `.dem`. Removing a folder
+unregisters it but leaves source demos and cache files untouched. Per-demo
+inclusion preferences are stored separately in `library.index-selection`.
+Index files are stored under the HLAE roaming application-data folder in
+`DemoLibrary`; they are versioned and tied to the canonical source path, file
+size, last-write timestamp and indexing-profile fingerprint. The v7.1 cache
+format change invalidates earlier indexes, so the library rebuilds them rather
+than interpreting the old layout as the compact dictionary format. Changed
+files and indexes using another profile are marked for re-indexing.
+
+Batch indexing runs one demo at a time on a worker thread. Each file reports
+its own state, and the batch can be cancelled without publishing partial
+results. The global search performs case-insensitive substring matching over indexed
+event names, summaries and fields. Results are loaded in pages of 2,000, with a
+continuation cursor rather than a fixed overall result ceiling. Select a result
+to open its demo or open it and seek to the event (using the Events tab lead-in
+setting). The fast-seek path is used only when HLAE knows the active demo
+filename; otherwise it reopens the selected demo. Search uses completed cached
+indexes only; newly discovered demos must be indexed first.
+
+The Demo Library has a standalone **Demo bookmarks** results list independent
+of the indexed-demo table. It merges bookmark entries from per-demo
+`<demo>.json` files and the folder-wide `_events.txt` listing across configured
+source folders, including demos that have not been indexed. The active demo's
+Events tab exposes the same editing operations. Double-clicking a bookmark
+opens or seeks the relevant demo at its exact tick. The Sequencer draws
+bookmarks as draggable pins over the main time ruler, not as a gameplay-event
+track; the **Demo events** track remains available and visible by default. See
+[DEMO_BOOKMARKS.md](DEMO_BOOKMARKS.md) for file-preservation and external-change
+safeguards.
+
+The **Collections and curated moments** panel stores named collections of full
+demo references and point/range moments. Entries can be added from indexed
+event search results, native bookmarks, the active playhead, or a demo file
+picker. Each reference keeps the full source path and source-root identity,
+plus its own title, notes, rating, and optional inclusive in/out ticks. Missing
+or changed source files are reported; references can be relinked without losing
+their curation metadata. Collection data is stored separately under
+`DemoLibrary/Curation/collections.dat`, not in `.didx` event caches or native
+TF2 bookmark files. See [DEMO_COLLECTIONS.md](DEMO_COLLECTIONS.md) for its
+storage and recovery rules.
+
+The library search is separate from the active demo's sequencer event track.
+The latter continues to show and navigate the index for the currently opened
+demo. The engine interface still validates playback against map and tick count;
+the currently exposed engine metadata does not uniquely identify a demo file.
+HLAE therefore uses the observed playback-command filename when available; if it
+cannot establish that identity, it reopens the selected demo before seeking.
+
+The global search also supports category selection, demo filename, map name,
+event name, player name, weapon, and inclusive tick-range filters. A recorder-
+death-only option narrows results to deaths of the demo recorder. Filters are
+combined, so each additional field narrows the same result set. Leave a tick
+boundary at `-1` to make it unrestricted.
+
+The **Open cache folder** button opens the persistent index directory in
+Windows Explorer and the full path is shown in the tab. Cache files use the
+`.didx` extension; `library.roots` stores the scanned folder roots and
+`library.index-options` stores the indexing profile. The tab reports total cache
+size, indexed event count and per-category counts; individual demos also show
+their cache footprint.
+
+**Indexing options** determine which events are stored, not merely which are
+visible in search results. Compact keeps deaths, rounds, objectives, player and
+building events. Balanced keeps all categories while excluding routine low-value
+damage/healing and selected high-frequency events. Comprehensive also includes
+routine damage, routine healing and frequent events. The category checkboxes and
+three activity switches can be combined as a custom profile. Changing a profile
+changes its cache fingerprint and marks existing indexes for re-indexing. The
+cache format uses a per-demo string dictionary for repeated field names, player
+names and other repeated values; reconstructed search text is not stored as a
+second full copy of every event.
+
+The event-name fields in the global search and active-demo Events tab provide
+suggestions from the event types actually present in indexed demos, including
+the category and aggregate occurrence count. Long result summaries can be read
+through their tooltips or the results pane's horizontal scrollbar.
+
+Event indexing attaches event-time attacker, victim and assister class/team
+snapshots from decoded player entity state, using native event fields as the
+fallback when available. The same snapshots also provide alive and explicitly
+known airborne context. Demos or recording perspectives that do not expose a
+particular property leave that value unknown rather than guessing. Numeric
+`player_death` custom-kill values are interpreted separately from the damage
+source: methods such as headshot, backstab, decapitation, taunt, telefrag and
+shield charge populate the **Kill method** facet; they do not become damage
+source choices. The damage-source facet instead uses available damage flags,
+weapon information, attacker/victim identity and known building-inflictor data.
+
+The detailed Events filters support attacker, victim and assister class/team,
+plus Damage source, Critical status, Kill method and Gameplay moment. These
+filters only match applicable records: death facets match `player_death`, while
+`player_hurt.custom` continues to describe damage rather than a kill method.
+Nonlethal shield-charge impacts remain searchable through the independent
+**Shield charge impact** Gameplay moment.
+
+Event records now keep three distinct data layers. `Fields` contains values
+read from the event descriptor. `EnrichedFields` is a compact tagged vector:
+each entry belongs either to the context layer (resolved player names,
+class/team snapshots and known entity context) or the interpretation layer
+(kill-method type, airshot, deflection and Über drop). Search spans all three
+layers, but derived classifications never overwrite the recorded fields.
+Event-result tooltips distinguish interpretations from raw recorded fields.
+
+Airshots are classified only when a direct-hit signal and known airborne state
+coincide at the relevant event, and the attacker and victim are distinct players.
+Self-damage during a rocket or sticky jump remains a damage event, not an airshot.
+Native Über-drop classification uses an explicit `charged` value on
+`medic_death`. The entity pass also identifies the Medigun item definition when
+that network property is available. Only the standard Medigun is classified as
+`derived_medic_uber_drop`; Kritzkrieg, Quick-Fix, Vaccinator, and unknown types
+use separate charge-drop records and do not receive the `uber_drop` flag. The
+Vaccinator record includes the number of 25% charge segments ready and the
+selected resistance type when those values are available. The **Medigun charge drop** Gameplay moment includes every identified full-charge
+Medigun death. The **Medigun type** subfilter selects Standard Medigun (ÜberCharge),
+Kritzkrieg, Quick-Fix, Vaccinator or Unknown; Über drop is not a separate
+peer moment. When a native `medic_death` exists, the reconstructed Medigun type
+is merged into that record instead of creating a duplicate. Its displayed summary
+uses the merged type, so a Vaccinator drop is not described as an ÜberCharge drop.
+**Deflection kill** is derived from a `player_death`
+weapon/log-classname token beginning with `deflect_` and belongs to the Kill
+method facet, not Gameplay moments. **Medic pick** remains an informative event
+annotation; it has no dedicated filter because victim class plus player-death
+filters already express that query.
+
+The current parser records the `object_deflected` and `medic_death` descriptors,
+but some demos contain no occurrences of either event. Those missing native
+events are not hidden inside `svc_PacketEntities`: they are separate message
+streams. Entity-state reconstruction is instead the fallback evidence source
+when TF2 does not emit a dedicated event.
+
+The entity-state pass reads the demo's `dem_datatables` SendTables and class
+metadata, string-table baselines, and `svc_PacketEntities` updates. The parser
+keeps live entity properties transient and retains only bounded player-state
+snapshots (class, team, alive and explicitly known airborne state), diagnostics,
+and a curated set of reconstructed gameplay moments. Entity identity uses the
+full entity handle, so a reused entity index does not inherit an earlier
+projectile or building's history. PVS leave/re-entry remains distinct from
+entity deletion.
+
+Network parsing is a **state interpreter**, not a second general-purpose event
+recorder. The indexing options also include a **Native only** profile, which
+skips the second pass entirely and preserves the original native-game-event
+indexing path for a direct cache-size and indexing-time baseline comparison. When enabled, the
+network pass tracks the properties needed to interpret player conditions,
+projectiles, Medigun charge, buildings, control points, payload carts and flags.
+Only transitions that provide a useful searchable moment are persisted. For
+example, projectile creation, removal, owner/team changes and critical-state
+changes remain transient evidence used to identify deflections and hits; they
+are not individual event records. Active-weapon changes, routine world effects,
+and voice/announcer sounds are not indexed. Temporary-entity and sound decoding
+is disabled in the current profile.
+
+The user-facing category taxonomy is intentionally stable and assigns each event
+one primary category:
+
+- **Status effects** — conditions such as Jarate, Mad Milk, Gas Passer, burning,
+  bleeding, stun, cloak, invulnerability and buffs.
+- **Rounds** — round lifecycle, timers, game start/end and results.
+- **Objectives** — control points, payload, flags and game-mode objectives.
+- **Players** — connection, spawn, class/team changes and player lifecycle.
+- **Buildings** — construction, upgrades, sapping, repair and destruction.
+- **Combat** — damage, direct hits, projectile deflections and other combat
+  interactions that are not deaths.
+- **Deaths** — native `player_death`, `medic_death` and `environmental_death`
+  records, reconstructed `player_became_dead` fallbacks and Medigun charge-drop
+  records. Deaths remain
+  a separate category even though they are causally related to combat; this
+  preserves kill-feed browsing and lets damage events sit alongside the death.
+- **Support** — healing, Medigun activity, charge deployment and support abilities.
+- **Movement** — meaningful movement/gameplay events, not every position change.
+- **Special** — achievements and game-mode-specific or uncommon events.
+- **Other / unclassified** — events whose meaning cannot be assigned confidently.
+
+Unfamiliar event names with recognizable `player_`, `projectile_`, `building_`,
+`object_`, `medic_`, `medigun_`, `controlpoint_`, `teamplay_point_`,
+`teamplay_flag_`, or `pass_` prefixes are mapped to their closest primary
+category. A record must not be duplicated into multiple categories merely
+because it participates in more than one gameplay concept.
+
+### Search facets and non-overlap rules
+
+Search facets each answer one question. They may be combined, but must not
+present the same concept as two competing choices:
+
+- **Damage source** — the kind of source that delivered the lethal damage:
+  projectile/explosive, hitscan/bullets, melee, Sentry, fire/afterburn, fall,
+  bleeding, self-inflicted/suicide, world/environmental, or unknown. A generic
+  non-Sentry building source may be retained internally as `building`, but it
+  is not offered as a normal filter choice unless a supported use case emerges.
+  There is no **Other weapon** choice: the separate **Weapon** field is the
+  appropriate way to narrow deaths to a particular weapon.
+- **Critical status** — full critical, mini-crit, not critical, or unknown.
+- **Kill method** — headshot, backstab, decapitation, taunt kill, telefrag,
+  shield charge, deflection kill, or another explicitly recognized special kill.
+  Headshot and backstab are methods, not damage sources, so they must never
+  also appear in the Damage source list. Method groups are mutually exclusive:
+  `headshot_decapitation` is grouped under Headshot, not also under Decapitation.
+- **Weapon** — the weapon name/log classname/item identity. Weapon search is
+  independent of Damage source and Kill method.
+
+`death_cause` remains the stored compatibility field for the Damage source
+facet. `special_kill` stores only recognized kill-method codes. The custom-kill
+code alone must not be treated as a damage source when it describes a method.
+Damage flags, attacker/victim identity, weapon information and known building
+inflictor context are used where available. When the demo does not contain
+sufficient evidence, the source remains **Unknown** rather than guessing.
+A generic self-inflicted death may be classified as suicide, but it must not be
+labelled specifically as a kill-bind unless that is explicitly established.
+
+### Conditions and state transitions
+
+Selected player condition transitions use one canonical event type,
+`derived_player_condition_changed`. Each record keeps a condition ID, friendly
+condition label, active/inactive direction and native semantic alias. The
+friendly labels appear in the global **Status effect** autocomplete and the
+active-demo Events tab, so users do not need to know `derived_player_condition_changed`
+or an internal condition constant. The raw condition ID and native alias remain
+available for diagnostic detail and reconciliation. Only the curated set of
+gameplay-relevant conditions becomes searchable; other condition bits remain
+internal state.
+
+Airborne and landed changes are retained in compact player-state snapshots,
+not emitted as ordinary event records. Those snapshots support direct-hit
+analysis and airshot classification. A direct hit is the parent Gameplay
+Moment; **Airshots only** is a qualifier that narrows direct hits to cases where
+the victim's airborne state was explicitly known at that tick. This keeps the
+moment list from presenting Airshot as an unrelated peer of Direct hit.
+
+### Gameplay moment hierarchy
+
+Gameplay moments describe the kind of occurrence. Subtypes and qualifiers
+narrow that occurrence instead of creating parallel top-level moment choices:
+
+- **Medigun charge drop** is one moment. Its **Medigun type** facet narrows it
+to Standard Medigun (ÜberCharge), Kritzkrieg, Quick-Fix, Vaccinator, or unknown.
+  An Über drop is specifically a charge drop from a positively identified
+  standard Medigun; it is not a second independent moment. Vaccinator details
+  include ready charge segments and resistance type when observed. Native-only
+  demos may identify a charged Medic death but cannot always identify the
+  equipped Medigun, so their type remains unknown.
+- **Direct hit** is the parent for direct-hit moments. **Airshots only** selects
+  the subset with explicit airborne evidence; it is not a separate moment type.
+- **Projectile deflection** and **Shield charge impact** remain independent
+  moments because they describe different interactions.
+
+A moment is shown only when its required evidence is present. Projectile
+creation/removal/owner changes and other transient properties are evidence for
+reconstruction, not automatically searchable events. Direct-hit geometry is an
+estimate corroborated by a same-tick damage event; its confidence and actor
+context depend on available mappings and trajectory evidence.
+
+### Storage and indexing performance policy
+
+The cache should prioritize useful gameplay events while retaining only the
+state required to reconstruct them. Full entity-property histories, projectile
+trajectories and per-tick network snapshots are not persisted. Airborne/landing
+state changes remain in compact player-state snapshots and do not create two
+large event families. Condition-change records use a lean payload and rely on
+player-state snapshots for class/team/life/airborne context instead of repeating
+that context on every transition. Their player/action summary is generated from
+structured fields when displayed, rather than storing a unique summary string
+for every transition.
+
+Uninterpreted-property coverage is an expensive diagnostic: it examines changed
+network properties even when they have no gameplay meaning. It is therefore
+**off by default**. Enable **Collect uninterpreted property diagnostics** only
+for an explicit audit run; leave it disabled for routine indexing. Temporary-
+entity
+and sound decoding are disabled in the current profile. The displayed network
+parser timing wraps `parser.run(handlers)` and includes HLAE's entity/direct-hit
+callbacks; it is not an isolated measurement of the external parser alone.
+
+Event records use compact variable-length integer encoding, and the string
+dictionary is sorted and front-coded. Cache version 26 adds the separate Deaths
+category slot; the reader remains compatible with cache formats 20 through 25
+and remaps their category indices while reading. The category/facet and state
+transition changes update the index fingerprint, so all existing profiles
+must be re-indexed once. Afterward, Native only remains available for a direct
+comparison without the network reconstruction pass.
+
+### Event catalogue and suggestions
+
+The Events browser distinguishes **definition-only** entries with no cached
+occurrences, **native events** with cached records, and **reconstructed events**
+from network-state analysis. Definition-only entries remain visible in the
+browser for reference but are omitted from autocomplete and search suggestions.
+A native definition registered in `svc_GameEventList` is not proof that the
+event happened. Reconstructed events have no native descriptor.
+
+When a reconstructed transition corroborates a native event, the native event
+remains the single searchable record and reconstructed context is attached to
+it. When no native occurrence is present, a curated derived moment can stand on
+its own. Derived records keep an `event_alias` for the equivalent native event
+name where one exists, so the Event filter can find a reconstructed record when
+searching for a familiar native name. Event summaries should preserve useful
+kill-feed wording and actor/weapon context; user-facing separators use ASCII
+punctuation supported by the overlay font.
+
+The Library tab's **Network reconstruction diagnostics** summarize parsed
+demos, demos where reconstruction was disabled, parser failures, derived
+observations generated/merged/dropped, entity updates, and (when explicitly
+enabled) uninterpreted properties. They report cumulative and average times for
+the native packet scan, `parser.run(handlers)` plus callbacks, and entity
+finalization, as well as total processing and cache serialization/write.
+
+Routine damage events below the signal threshold and small healing updates
+are omitted by default; the Comprehensive profile can include them. Rocket,
+sticky and rocketpack jump-start transitions are used to update the internal
+airborne snapshots only when paired with a corresponding landing event in the
+same demo, reducing false positives from self-damage without a completed jump.
+Airborne/landing snapshots remain available to direct-hit/airshot analysis but
+are not persisted as ordinary Movement event records.
+
+Event categories now distinguish buildings from control-point and flag
+objectives. Building events include construction, destruction, sapping,
+removal and detonation events when those game events are present in the demo.
+Objective and building events retain their original fields and add readable
+player names for recognized user-ID fields. Objective fields that contain
+player-slot indices (capture blockers, flag participants and control-point
+cappers) are resolved through the demo's `userinfo` string table. Multi-player
+capture events retain all resolved capper names and known classes/teams.
+Event-time class/team snapshots are attached when the corresponding player
+state is known.
+
+The per-demo Events filters and global Demo Library search now support
+attacker, victim and assister name filters, plus a general player-name,
+player-class and player-team filter for objective/building actors. The global
+search also provides dedicated Damage source, Critical status, Kill method,
+Status effect, Medigun type and Airshots-only filters; the active demo's Events
+tab exposes the same facets. These role filters use case-insensitive substring
+matching for names and exact matching for class/team or normalized facet selections. Event
+autocomplete shows friendly labels alongside the raw event name and cached
+occurrence count. Definition-only native events remain in the Event Browser for
+reference but do not appear in autocomplete or search suggestions. The v28 taxonomy/state-storage revision requires a one-time rebuild of all index profiles.
+
+When a playback command's file path is known, sequencer validation matches the
+active demo to the indexed file and map rather than requiring the engine's
+reported total-tick count to equal the demo header's tick count. If no usable
+playback path is available, the earlier map-and-tick validation remains as a
+fallback. Selecting another event from a demo that is still opening updates
+the queued seek target instead of issuing another `playdemo` command.
 
 ### Experimental manual player repair
 
