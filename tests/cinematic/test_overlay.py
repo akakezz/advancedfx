@@ -9,10 +9,9 @@ args=parser.parse_args()
 root=Path(__file__).resolve().parents[2];imgui=args.imgui_dir.resolve();out=args.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
 from overlay_source_extract import braced_region, marker_at, marker_before, source_region
 s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace AfxHookSource\s*\{\s*namespace CameraOverlay\s*\{',s).start():]
-# Inline the isolated Demo Library section before instrumenting ImGui calls.
-# Production includes this file in the same translation unit; the headless test
-# expands it here so its widget-tracking substitutions cover the extracted code too.
-s=s.replace('#include "CameraOverlayDemoLibrary.inl"', (root/'AfxHookSource/CameraOverlayDemoLibrary.inl').read_text())
+# Append the actual Demo Library implementation source to the generated test TU.
+# Production compiles it independently; the headless harness instruments its ImGui calls.
+s += "\n" + (root/'AfxHookSource/CameraOverlayDemoLibrary.cpp').read_text()
 native=(root/'AfxHookSource/MirvCommands.cpp').read_text()
 fix_api=source_region(native, '// TF2 demo interpolation controls.', '// End TF2 demo interpolation controls.', 'TF2 demo interpolation controls')
 repair_api=source_region(native, '// TF2 manual player repair.', '// End TF2 manual player repair.', 'TF2 manual player repair')
@@ -54,6 +53,7 @@ const char *MirvTime_Tf2CinematicStatus(){return "Unavailable in headless overla
 #include <locale>
 #include "AfxHookSource/CameraOverlay.h"
 #include "AfxHookSource/CameraOverlayDemoLibraryContext.h"
+#include "AfxHookSource/CameraOverlayDemoLibrary.h"
 #include "shared/PlayerRepair.h"
 void MirvFix_PlayerRepairNewDemo(const char*);
 void MirvFix_PlayerAngleTraceEnd();
