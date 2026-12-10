@@ -168,3 +168,10 @@ The user requested that all remaining cleanup be completed before any merge, and
 - Moved all 14 Demo Library filter label/value arrays into `CameraOverlayDemoLibraryContext.h` as inline constexpr catalogs. Both the Demo Library UI and Sequencer event-filter UI continue using the same names and values; the duplicate static definitions were removed from `CameraOverlay.cpp`.
 - Moved `DemoLibrarySettingsStringHash` from `CameraOverlay.cpp` into the Demo Library implementation file, since it is only used by the Demo Library's persisted UI settings.
 - The context-routing build passed on run #326 before these catalog/helper moves. Runs #327/#328 are validating the catalog/hash relocation.
+
+
+### Context and catalog relocation validation
+
+- Run #326 (`48652548995`, commit `b62a8ce1`) passed both Ubuntu jobs after replacing the concrete engine pointer with playback callbacks.
+- Run #327 temporarily failed due to duplicate filter-catalog definitions while the header and source updates were being committed separately. Run #328 temporarily failed because the settings-hash helper had been removed from `CameraOverlay.cpp` before its move into the UI source was committed.
+- Run #329 (`48652888914`, commit `99e74bb4`) passed both Ubuntu jobs after both sides of those moves were present. No behavior change was intended; the 14 catalog arrays retain their exact values, and the hash function body was moved without modification.
