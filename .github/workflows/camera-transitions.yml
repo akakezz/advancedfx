@@ -78,6 +78,12 @@ jobs:
           cmake -S tests/cinematic -B /tmp/hlae-demo-storage-tests -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/hlae-demo-storage-tests --target demo_storage_tests --parallel 2
           ctest --test-dir /tmp/hlae-demo-storage-tests -R demo_storage_regressions --output-on-failure
+      - name: Inspect Demo Library cache object symbols
+        if: always()
+        run: |
+          object=$(find /tmp/hlae-demo-storage-tests/CMakeFiles/demo_storage_tests.dir -name 'DemoLibraryCache.cpp.o' -print -quit)
+          test -n "$object"
+          nm -C "$object" | grep -E ' (PathKey|CacheFile|ReadCacheFile|WriteCacheFile|WriteString|ReadString)\('
       - name: Fetch pinned Dear ImGui used by the cinematic overlay
         run: git clone --depth 1 --branch v1.89.9-docking https://github.com/ocornut/imgui.git /tmp/imgui-docking
       - name: Compile and exercise headless sequencer/Bezier overlay
