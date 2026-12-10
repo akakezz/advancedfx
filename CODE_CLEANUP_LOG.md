@@ -35,6 +35,9 @@ Added `tests/cinematic/test_demo_storage.cpp` and the `demo_storage_tests` CMake
 - Native TF2 bookmark loading/saving, preservation of unrelated JSON/master-list records, conflict detection, and missing per-demo JSON recovery.
 - Collection creation/edit/delete, multiple and duplicate references, ordering, persistence/reopen, changed-source detection, relinking, interrupted-save backup recovery, and corrupt-store rejection.
 - Demo Library `.didx` round-trip, cached event and player-state data, autocomplete values, replacement writes, persisted index options, and truncated-cache rejection.
+- Source-root identity with overlapping parent/nested roots, one-entry deduplication, deepest-root ownership, and root-scoped event search that does not cross-contaminate TF2 and TF2C roots.
+- Folder-wide bookmark enumeration that merges master and per-demo JSON records without double-counting shared entries, and retains bookmarks for demos outside the indexed list.
+- Per-demo indexing enable/disable choice and source-folder manifests across library reinitialization.
 
 The parser-backed network reconstruction entry points deliberately throw if called from this storage-only suite. This makes the test boundary explicit rather than implying that network parsing has been tested.
 
@@ -46,7 +49,7 @@ The initial CI run #270 passed both the storage suite and the headless overlay s
 - Added named marker helpers with descriptive errors and consolidated the C++ brace-matching extractors into a bounds-checked helper.
 - Direct source `.index()` slicing has been removed from the test body; remaining source boundaries go through the validation helpers.
 
-The harness still assembles a generated C++ translation unit from production source ranges. This is an incremental hardening step, not a complete replacement of source extraction.
+The harness still assembles a generated C++ translation unit from production source ranges. This is an incremental hardening step, not a complete replacement of source extraction. The extracted cache implementation was also added to the harness's separate compiler source list so it links after the cache-module split.
 
 ## Stage 3 — CameraOverlay decomposition (first extraction)
 
@@ -58,7 +61,8 @@ This reduces the main overlay source file by approximately 4,100 lines, but does
 
 - Introduced `DemoLibraryCache.h/.cpp` to separate persistent `.didx` cache serialization from folder/index/search orchestration in `DemoLibrary.cpp`.
 - The current cache format version remains 26. A compile-time assertion keeps the header's current version aligned with the distinct Deaths category layout version.
-- Cache extraction currently has an outstanding cross-translation-unit linkage problem. CI is being used to inspect the emitted cache-object symbols and settle the module boundary before proceeding.
+- Cache I/O now has an explicit `CacheStorage` namespace and `DemoLibrary.cpp` calls that API with fully qualified names. The cache header exposes the unchanged format version (26) and shared primitive serializers.
+- During the first split, the storage target had the new source file but the independent generated overlay test still linked only `DemoLibrary.cpp`; its hand-built compiler source list omitted `DemoLibraryCache.cpp`. That omission has now been fixed in `test_overlay.py`. The next CI run must confirm the link and the new persistence cases; no successful post-split run has been observed yet.
 
 Bookmarks and collections remain separate production modules. Their persistence behavior now has independent regression coverage.
 
@@ -74,7 +78,8 @@ Not started. The branch must not be handed to the user for testing until the rem
 
 - Baseline camera regression run #263 on base commit `58f5ed41`: both jobs passed (Ubuntu); this is not a full Windows application build.
 - Cleanup run #270 on `f3b882dbe36a4c04f51b956eb09e4b29aac26842`: both Ubuntu jobs passed, including the new storage suite and the extracted Demo Library UI harness. This was before the cache serialization split.
-- Run #279 on `c3a6e356f2ab1e51998853b79d6eb6cec9896011`: storage test linked unsuccessfully after the cache split due to unresolved internal cache/path API symbols. The source-level split is under correction.
-- A follow-up workflow run includes an `nm -C` inspection step so the exported symbol set can be checked even when the storage target fails to link.
+- Run #279 on `c3a6e356f2ab1e51998853b79d6eb6cec9896011`: the overlay interaction executable failed to link after the cache split. Inspection showed that `test_overlay.py` compiles its own generated translation unit and its explicit source list had not been updated to include `DemoLibraryCache.cpp`. That source is now included in the harness.
+- The temporary `nm -C` diagnostic is retained until a post-fix CI run confirms the cache object exports its expected API and both the storage suite and overlay harness link successfully.
+- Several subsequent Ubuntu runs and the Windows build are still queued in GitHub Actions; no post-fix run has completed yet.
 - The Windows Staging build and focused storage tests have been added to the cleanup branch workflow; no successful final Windows result has yet been recorded.
 
