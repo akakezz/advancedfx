@@ -38,9 +38,21 @@ python3 tests/cinematic/test_overlay_source_extract.py
 ctest --test-dir build/cinematic-tests -R overlay_source_extract --output-on-failure
 ```
 
+## Campath world-label layout tests
+
+`CampathLabelLayout.cpp` contains the CPU-only world-space label slot allocator used by `CampathDrawer.cpp`. Its focused regression test compiles the production helper directly and checks stacked labels, adjacent-cell occupancy, separated positions, base offsets, invalid inputs, reset behavior, and exhaustion of all 64 three-row slots:
+
+```sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cinematic-tests --target campath_label_layout_tests --parallel
+ctest --test-dir build/cinematic-tests -R campath_label_layout_regressions --output-on-failure
+```
+
+The headless overlay harness also links `CampathLabelLayout.cpp` as a separate production source file, so its world-label interaction checks exercise the same implementation used by the renderer.
+
 ## Headless overlay interaction tests
 
-`test_overlay.py` exercises the actual Sequencer and overlay interaction code with Dear ImGui and fake engine services. It still extracts bounded legacy camera/engine source regions to assemble a generated CameraOverlay fixture, but it compiles instrumented copies of both `CameraOverlayDemoLibrary.cpp` and `CameraOverlaySequencer.cpp` as separate source files and links them with that fixture. The fixture uses `GetSequencerTimeline()` and passes the normal `DemoLibraryOverlayContext` to automatic indexing. Run #346 passed with all 48,923 existing interaction checks.
+`test_overlay.py` exercises the actual Sequencer and overlay interaction code with Dear ImGui and fake engine services. It still extracts bounded legacy camera/engine source regions to assemble a generated CameraOverlay fixture, but it compiles instrumented copies of both `CameraOverlayDemoLibrary.cpp` and `CameraOverlaySequencer.cpp` as separate source files and links them with that fixture. The fixture uses `GetSequencerTimeline()` and passes the normal `DemoLibraryOverlayContext` to automatic indexing. It also compiles the production `CampathLabelLayout.cpp` helper separately instead of copying the old layout block from `CampathDrawer.cpp`.
 
 The workflow pins Dear ImGui to `v1.89.9-docking`. A local run can use:
 
