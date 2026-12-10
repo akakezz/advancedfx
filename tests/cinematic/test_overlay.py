@@ -26,6 +26,19 @@ def marker_before(source, marker, label, before_at):
         raise RuntimeError(f"Overlay test could not find the preceding production marker for {label}: {marker!r}")
     return position
 
+def braced_region(source, start_marker, label):
+    start = marker_at(source, start_marker, label + " start")
+    body = marker_at(source, "{", label + " opening brace", start)
+    depth = 0
+    for position in range(body, len(source)):
+        if source[position] == "{":
+            depth += 1
+        elif source[position] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:position + 1]
+    raise RuntimeError(f"Overlay test found an unterminated production function for {label}.")
+
 s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace AfxHookSource\s*\{\s*namespace CameraOverlay\s*\{',s).start():]
 # Inline the isolated Demo Library section before instrumenting ImGui calls.
 # Production includes this file in the same translation unit; the headless test
@@ -1235,11 +1248,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
 '''
 # Compile the actual identity-checked field reader against a tiny public-tools fixture.
 reader=(root/'AfxHookSource/MirvCalcs.cpp').read_text()
-a=marker_at(reader,'void Mirv_Tf2_ReadDiagnosticFields(','TF2 diagnostic field helper');b=marker_at(reader,'{','TF2 diagnostic field helper body',a);depth=1;end=b+1
-while depth:
- if reader[end]=='{':depth+=1
- elif reader[end]=='}':depth-=1
- end+=1
+reader_diagnostic_fields=braced_region(reader,'void Mirv_Tf2_ReadDiagnosticFields(','TF2 diagnostic field helper')
 reader_fixture=r"""
 namespace AngleFieldReaderTest {
 struct Renderable { float Angles[3]={4,5,6}; const float*GetRenderAngles(){return Angles;} } renderable;
@@ -1256,12 +1265,7 @@ void Tests(){
 test=test.replace('int main(){try{',reader_fixture+'int main(){try{AngleFieldReaderTest::Tests();')
 
 def cpp_function(text, signature):
- start=marker_at(text,signature,'extracted diagnostic function');body=marker_at(text,'{','extracted diagnostic function body',start);end=body+1;depth=1
- while depth:
-  if text[end]=='{':depth+=1
-  elif text[end]=='}':depth-=1
-  end+=1
- return text[start:end]
+ return braced_region(text, signature, 'extracted diagnostic function')
 deep_fixture=r"""
 namespace DeepAnimationDiagnosticTest {
 using SIZE_T=size_t;
@@ -1541,10 +1545,10 @@ mode_class=mode_class[:marker_at(mode_class,'\tSOURCESDK::TF2::IClientTools * Ge
  }
 };
 """
-start=marker_at(mode_class,'bool GetAnglesInfo(','attachment angle info method');body=marker_at(mode_class,'{','attachment angle info body',start);depth=1;end=body+1
-while depth:
- depth+=(mode_class[end]=='{')-(mode_class[end]=='}');end+=1
-mode_class=mode_class[:body]+'{ return false; }'+mode_class[end:]
+angle_info=braced_region(mode_class,'bool GetAnglesInfo(','attachment angle info method')
+angle_info_start=marker_at(mode_class,'bool GetAnglesInfo(','attachment angle info replacement')
+angle_info_body=marker_at(mode_class,'{','attachment angle info replacement body',angle_info_start)
+mode_class=mode_class[:angle_info_start]+angle_info[:len('bool GetAnglesInfo(')]+ '{ return false; }' + mode_class[angle_info_start+len(angle_info):]
 mode_math=source_region(mode_source,'static void Mirv_AngleMatrix3(','class CMirvVecAngTf2EntityIndexCalc','attachment angle math helpers')
 mode_preamble=r"""
 namespace AttachmentModeTest {
@@ -1561,10 +1565,8 @@ SOURCESDK::Vector pose{0,0,72};SOURCESDK::QAngle boneAngles{80,170,20},entityAng
 """
 mode_constants=(root/'AfxHookSource/MirvCalcs.h').read_text();mode_constants=source_region(mode_constants,'#define MIRV_TF2_BONEMODE_BONE','struct MirvTf2Bone_t','TF2 attachment mode constants')
 offset_source=(root/'AfxHookSource/MirvCam.cpp').read_text()
-start=marker_at(offset_source,'bool CMirvCam::ApplyOffset(','camera offset application method');body=marker_at(offset_source,'{','camera offset application body',start);depth=1;end=body+1
-while depth:
- depth+=(offset_source[end]=='{')-(offset_source[end]=='}');end+=1
-mode_offset='struct Offset {float m_OffsetForwad=-60,m_OffsetLeft=0,m_OffsetUp=8,m_OffsetForwardRot=0,m_OffseLeftRot=0,m_OffsetUpRot=0;'+offset_source[start:end].replace('CMirvCam::ApplyOffset','ApplyOffset')+'};\n'
+offset_function=braced_region(offset_source,'bool CMirvCam::ApplyOffset(','camera offset application method')
+mode_offset='struct Offset {float m_OffsetForwad=-60,m_OffsetLeft=0,m_OffsetUp=8,m_OffsetForwardRot=0,m_OffseLeftRot=0,m_OffsetUpRot=0;'+offset_function.replace('CMirvCam::ApplyOffset','ApplyOffset')+'};\n'
 mode_tests=r"""
 void Run(){
  for(int mode=0;mode<4;++mode)for(int selectedBone:{-1,1}){
