@@ -209,3 +209,12 @@ The user requested that all remaining cleanup be completed before any merge, and
 - Changed `test_overlay.py` so it no longer appends `CameraOverlayDemoLibrary.cpp` to the generated CameraOverlay translation unit. It now creates an instrumented copy of the production module source, includes the hook declarations, and compiles that copy as a separate source file in the same compiler invocation.
 - The generated CameraOverlay fixture continues to own the fake engine/overlay state and constructs the real `DemoLibraryOverlayContext`; the module receives it through the production API. This now tests the actual separate-TU API/link boundary while retaining the same UI tracking hooks.
 - The existing camera workflow already watches all of `tests/cinematic/**`, so the new hook header is covered without an additional path-filter change. Linux validation is pending on the new test architecture.
+
+
+### Continuation B1: separate-TU headless test passed
+
+- Camera regression run #339 (`48655739500`, commit `99a12016`) passed both Ubuntu jobs with the module compiled as a separate source file.
+- The test now builds `CameraOverlayDemoLibrary_test.cpp`, an instrumented copy of the production module, as a separate object and links it with the generated CameraOverlay fixture. The fixture supplies the fake engine and context; `overlay_test_hooks.h` supplies declarations for the ImGui tracking functions implemented in the fixture.
+- The same `48,923 headless Paper overlay checks passed`; the storage regression CTest and overlay source-extraction helper tests also passed.
+- The first attempt exposed missing Linux test declarations for `INT_PTR`, `SW_SHOWNORMAL`, and `ShellExecuteW`. These were added to the test-only hook header under `#ifndef _WIN32`; no production code was changed for that failure.
+- B1 is complete. B2 remains: the broader CameraOverlay test fixture still extracts bounded source regions, and those should be replaced incrementally with proper production seams without losing existing coverage.
