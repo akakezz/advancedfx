@@ -160,3 +160,11 @@ The user requested that all remaining cleanup be completed before any merge, and
 - The context-free `EnsureDemoLibrary` initialization routine and pure formatting/filter helpers remain internal and do not receive a context.
 - A source-level audit confirms no direct references to the four external state globals or the private callback function names remain in `CameraOverlayDemoLibrary.inl`.
 - Linux CI is pending on the context-routing commits; no translation-unit move has happened yet.
+
+
+### Context and module-owned catalog cleanup
+
+- Replaced the context's concrete engine-client pointer with two function pointers: `IsPlayingDemo` and `PlayingDemoTotalTicks`. The adapters remain in `CameraOverlay.cpp`, where the engine client is already available. The extracted UI no longer requires or forward-declares `WrpVEngineClient`.
+- Moved all 14 Demo Library filter label/value arrays into `CameraOverlayDemoLibraryContext.h` as inline constexpr catalogs. Both the Demo Library UI and Sequencer event-filter UI continue using the same names and values; the duplicate static definitions were removed from `CameraOverlay.cpp`.
+- Moved `DemoLibrarySettingsStringHash` from `CameraOverlay.cpp` into the Demo Library implementation file, since it is only used by the Demo Library's persisted UI settings.
+- The context-routing build passed on run #326 before these catalog/helper moves. Runs #327/#328 are validating the catalog/hash relocation.
