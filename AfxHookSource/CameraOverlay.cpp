@@ -2,7 +2,7 @@
 // MIT license; see shared/overlay/PORTING.md for provenance and scope.
 #include "MirvCam.h"
 #include "CameraOverlay.h"
-#include "CameraOverlayDemoLibraryContext.h"
+#include "CameraOverlayDemoLibrary.h"
 #include "RecordingResolution.h"
 #include "Tf2RenderPass.h"
 #include "CampathDrawer.h"
@@ -5175,8 +5175,6 @@ static void CancelCommandMarkerDrag()
 }
 
 
-static void EnsureDemoLibrary();
-static advancedfx::DemoLibrary::Library &GetDemoLibrary();
 static void StartTimelineIndex(const std::filesystem::path &file)
 {
 	auto &state = g_SequencerTimeline;
@@ -6864,7 +6862,7 @@ static DemoLibraryOverlayContext MakeDemoLibraryOverlayContext()
 	};
 }
 
-#include "CameraOverlayDemoLibrary.inl"
+// Demo Library implementation is compiled in CameraOverlayDemoLibrary.cpp.
 
 static void DrawSequencerDetails(int playhead)
 {
