@@ -86,7 +86,7 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 
 ### Continuation A — Independently compiled CameraOverlay Demo Library module
 
-- Replace the same-translation-unit `CameraOverlayDemoLibrary.inl` boundary with a real `.cpp` implementation and a narrow internal context interface.
+- Replace the same-translation-unit `CameraOverlayDemoLibrary.inl` boundary with a real `.cpp` implementation and a narrow internal context interface. The initial shared-state header is now in place; the context is scaffolding and is not yet wired into UI calls.
 - Keep the Demo Library, bookmark, and collection UI state private to the new module.
 - Pass shared Sequencer and overlay preference state explicitly; expose only the engine/seek/command/preference operations the UI actually needs.
 - Preserve all ImGui identifiers, preference keys/defaults, bookmark behavior, collection behavior, search semantics, and worker cancellation/lifetime.
