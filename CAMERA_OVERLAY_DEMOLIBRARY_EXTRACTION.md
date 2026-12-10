@@ -1,0 +1,74 @@
+# CameraOverlay Demo Library module extraction
+
+## Purpose
+
+This document records the dependency audit and safe extraction sequence for moving the Demo Library, bookmark, and collection UI out of `CameraOverlay.cpp` into an independently compiled implementation. This is a continuation of the original cleanup plan; it is not a behavior-change proposal.
+
+## Current boundary
+
+- `CameraOverlayDemoLibrary.inl` is approximately 4,119 lines / 218 KB.
+- It is included once at the original location in `CameraOverlay.cpp`, inside `AfxHookSource::CameraOverlay`.
+- The include currently occurs after the Sequencer timeline state, Demo Library preference state, engine helpers, and several static functions have been declared.
+- The implementation therefore has a physical file boundary, but still shares the including translation unit's private names and internal linkage.
+- The file itself has no include directives. It inherits the including translation unit's headers and declarations.
+- The module owns its own Demo Library, collection store, bookmark editor state, search state, and ImGui file dialogs. These should remain owned by the extracted implementation unless a concrete reason requires moving them.
+
+## Cross-translation-unit dependency inventory
+
+### Private overlay state currently read or modified
+
+The include directly references these names declared outside the include:
+
+- `g_OverlayPaths`: overlay preferences and persisted Demo Library UI settings. Its types are `OverlayPathsSettings` and `DemoLibraryOverlaySettings`, currently declared in `CameraOverlay.cpp`.
+- `g_SequencerTimeline`: current Sequencer event filters, selected tick, playback file, event lead-in, and bookmark-drag state. Its type is `SequencerTimeline`, currently declared in `CameraOverlay.cpp`.
+- `g_LockKeyTimes`: camera editor lock state.
+- `g_VEngineClient`: engine playback/demo information.
+
+The UI's own state remains internal to the Demo Library implementation: `g_DemoLibrary`, `g_DemoLibraryUi`, `g_DemoBookmarkEditors`, `g_DemoCollections`, `g_DemoCollectionsUi`, and their initialization/settings flags.
+
+### Catalog data currently owned by CameraOverlay.cpp
+
+The UI reads label/value arrays for player classes, teams, special kills, gameplay moments, medigun types, death causes, and critical status. These are presentation/filter catalogs rather than camera state and should move with the Demo Library UI or become immutable module-owned data.
+
+### Operations that need an explicit boundary
+
+The UI currently calls private overlay operations for:
+
+- Saving overlay preferences (`SaveOverlayPreferences`).
+- Executing a client command (`Afx_ExecClientCmd`).
+- Seeking to a demo tick (`Afx_GotoDemoTick`, `Afx_TryGotoDemoTick`).
+- Starting/validating Sequencer timeline indexing (`StartTimelineIndex`, `TimelineMatchesDemo`, `EventSeekTick`).
+- Ensuring the shared Demo Library is initialized (`EnsureDemoLibrary`).
+
+The extraction should represent these as a small context of references and callbacks. It must not expose unrelated camera/editor globals or create a global service locator. The module should not retain a pointer to a short-lived context; pass the context to its entry points and internal helpers that need it.
+
+### Entry points called by the rest of CameraOverlay.cpp
+
+The current include defines functions called outside the include:
+
+- `EnsureDemoLibrary`
+- `PollDemoLibraryPendingSeek`
+- `DrawSequencerBookmarkRuler`
+- `ApplyDemoLibraryOverlaySettings`
+- `CaptureDemoLibraryOverlaySettings`
+- `DrawDemoLibraryTab`
+
+These become the narrow declared interface of the new module. Exact signatures should be finalized after the context and shared state types are introduced.
+
+## Proposed extraction sequence
+
+1. **Introduce an internal interface header.** Move only the shared state types needed at the boundary (`DemoLibraryOverlaySettings`, `OverlayPathsSettings`, and `SequencerTimeline`) into an internal header. Add a `DemoLibraryOverlayContext` containing references to shared state and callbacks for the private operations listed above. Keep data ownership unchanged.
+2. **Route the current same-TU implementation through the context.** Convert direct accesses to external private state and helper functions to context members while the implementation is still included in the original translation unit. This creates a compile-checked seam before moving any function bodies.
+3. **Move implementation to a real `.cpp`.** Add the new source to `AfxHookSource/CMakeLists.txt`; include the internal header and ImGui dependencies explicitly. Keep module-owned UI state private to that source. Replace the `.inl` include with calls to the declared module entry points.
+4. **Update tests to compile the actual production translation unit.** Preserve the existing headless interaction assertions while removing text extraction and source-region assembly for this UI. Add a narrow test seam for the context callbacks rather than mocking or copying the UI implementation.
+5. **Verify behavior and document limitations.** Compare persisted preference keys and default values, bookmark/collection semantics, asynchronous worker lifetime, and seek behavior. Run Linux and Windows CI and the full Staging build before requesting local runtime validation.
+
+## Compatibility and safety constraints
+
+- Do not change ImGui IDs, preference keys, default values, tab selection, event filter semantics, bookmark synchronization, collection persistence, or search behavior as a side effect of extraction.
+- Do not change Sequencer event indexing or seek algorithms.
+- Do not capture a context reference in asynchronous work unless its lifetime is explicitly guaranteed. Prefer copying immutable request data and using module-owned state/cancellation tokens.
+- Keep worker/future destruction and cancellation behavior equivalent.
+- Do not remove the current headless interaction coverage until the replacement compiles and passes.
+- Keep the module boundary narrow: no broad public API expansion in `CameraOverlay.h`.
+- Keep the old `.inl` until the new translation unit compiles and the headless test exercises it; remove it only in the final move commit.
