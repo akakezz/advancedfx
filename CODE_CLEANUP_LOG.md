@@ -107,3 +107,27 @@ They then tested the suggested runtime areas, including real TF2/TF2C demos, cac
 - Final diff audit against base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7`: cleanup branch is 71 commits ahead, zero behind, with changes limited to 18 intended files. No change was made to `feature/cinematic-campath`.
 - User local validation: after pulling `feature/code-cleanup`, the user ran the Staging configure/build command documented above and reports testing the suggested real-demo, cache, bookmark, Demo Library, overlay, Sequencer, and cinematic camera areas with zero observed regressions.
 - Remaining limitation: automated storage/overlay suites still deliberately do not claim isolated parser-level coverage of the Source network-entity reconstruction implementation. The user's in-game/demo testing supplements the CI coverage, but no separate parser-focused test target was added in this cleanup.
+
+
+## Extended cleanup continuation — started
+
+The user requested that all remaining cleanup be completed before any merge, and asked that documentation be updated whenever useful. The completed initial roadmap is therefore treated as a foundation, not as the end of all maintainability work.
+
+### Continuation A: CameraOverlay module extraction — dependency audit
+
+- Current branch at start: `b424ce27659ddc0c54e5a08b7c3065d17e3d0700`.
+- `CameraOverlayDemoLibrary.inl` is approximately 4,119 lines / 218 KB and is included inside `CameraOverlay.cpp` at its original location.
+- The include inherits all headers and private names from `CameraOverlay.cpp`; it has no explicit includes.
+- Direct cross-boundary state references include `g_OverlayPaths`, `g_SequencerTimeline`, `g_LockKeyTimes`, and `g_VEngineClient`. Their types are currently private to `CameraOverlay.cpp` except the engine client type.
+- The module also depends on private preference saving, client-command, demo-seek, timeline-indexing, and timeline-match helpers.
+- The UI owns its own Demo Library instance, collection store, bookmark editor state, search state, and ImGui dialogs. These should remain module-owned.
+- Six module functions are called from elsewhere in `CameraOverlay.cpp`: `EnsureDemoLibrary`, `PollDemoLibraryPendingSeek`, `DrawSequencerBookmarkRuler`, `ApplyDemoLibraryOverlaySettings`, `CaptureDemoLibraryOverlaySettings`, and `DrawDemoLibraryTab`.
+- The full dependency inventory and proposed migration sequence are recorded in `CAMERA_OVERLAY_DEMOLIBRARY_EXTRACTION.md`.
+- No production code has been moved in this audit step. The next implementation step is to introduce an internal shared-state/context header, then route the existing implementation through it while it is still in the original translation unit. This creates a compile-checked boundary before the more consequential translation-unit move.
+
+### Guardrails for the continuation
+
+- Keep `feature/cinematic-campath` untouched; all work remains on `feature/code-cleanup`.
+- Do not merge until Continuations A–E and the user's final local runtime pass are complete.
+- Preserve existing interaction tests until equivalent tests compile the actual production implementation.
+- Do not claim parser reconstruction is tested until a test invokes the real parser/network reconstruction path.
