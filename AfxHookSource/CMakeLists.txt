@@ -193,6 +193,8 @@ target_sources(AfxHookSource PRIVATE
     AfxStreams.h
     CampathDrawer.cpp
     CampathDrawer.h
+    CampathLabelLayout.cpp
+    CampathLabelLayout.h
     EntityIndexDrawer.cpp
     EntityIndexDrawer.h
     ClientTools.cpp
