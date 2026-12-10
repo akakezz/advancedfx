@@ -40,7 +40,7 @@ ctest --test-dir build/cinematic-tests -R overlay_source_extract --output-on-fai
 
 ## Headless overlay interaction tests
 
-`test_overlay.py` exercises the actual Sequencer and overlay interaction code with Dear ImGui and fake engine services. It currently extracts a bounded set of production source regions and assembles a test translation unit. Extraction helpers validate each marker and C++ brace range, and the Demo Library `.inl` is expanded before UI instrumentation so controls in that section remain covered.
+`test_overlay.py` exercises the actual Sequencer and overlay interaction code with Dear ImGui and fake engine services. It still extracts bounded camera/engine source regions and assembles a generated test translation unit. The standalone production module `CameraOverlayDemoLibrary.cpp` is appended to that generated translation unit before ImGui instrumentation, so the current 48,923 interaction assertions continue to cover its real implementation. The production Windows/CMake build compiles the module as an independent translation unit; the next test-architecture step is to make the headless harness compile and link it separately too.
 
 The workflow pins Dear ImGui to `v1.89.9-docking`. A local run can use:
 
@@ -54,6 +54,8 @@ Add `--sanitize` to compile the headless executable with AddressSanitizer and Un
 The overlay harness covers UI interactions and selected camera/engine adapters. Its stubs for `DemoTimeline::EnrichEntityState` and `DemoTimeline::EnrichNetworkEventContext` are deliberate; real TF2/TF2C network reconstruction requires separate parser-backed tests and demo fixtures.
 
 ## Test scope
+
+The old `CameraOverlayDemoLibrary.inl` has been removed; `CameraOverlayDemoLibrary.cpp` is the sole production implementation. The current headless harness still combines that source with extracted CameraOverlay code, so it does not yet validate the module's separate-translation-unit boundary. That is the first target of the test-architecture continuation.
 
 The standalone C++ executables and Python-driven tests are complementary. A passing headless test suite is not a substitute for:
 
