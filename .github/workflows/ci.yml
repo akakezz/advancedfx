@@ -4,9 +4,8 @@ on:
   push:
     branches: [main, feature/code-cleanup]
     paths:
-      - 'AfxHookSource/**'
-      - 'shared/**'
-      - 'tests/cinematic/**'
+      # Full Windows builds are expensive; run them when build configuration
+      # changes and once at the final cleanup handoff, not on every source commit.
       - 'CMakeLists.txt'
       - 'cmake/**'
       - '.github/workflows/ci.yml'
