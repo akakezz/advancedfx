@@ -117,3 +117,10 @@ The standalone source has been created, registered, and passed Linux regression 
 - Linux storage and project regression jobs pass. **Passed in run #335**.
 - Windows Staging build compiles the new source independently, and focused storage tests remain green. **Pending run triggered by the updated Windows workflow path filter**.
 - The old `.inl` has been deleted; the new `.cpp` is the sole maintained implementation.
+
+
+## Test architecture follow-up
+
+The first standalone module CI run currently uses the production `CameraOverlayDemoLibrary.cpp` source appended to the generated headless test translation unit so the existing ImGui instrumentation can still see every widget. This verifies the implementation and preserves the existing interaction assertions, but it does not yet test the separate-TU link boundary in the headless harness. Windows Staging verifies the real production target compiles the module independently.
+
+Continuation B should first split the headless build: compile an instrumented copy of `CameraOverlayDemoLibrary.cpp` as its own object, expose the existing `track*` hooks through a test-only header, and link it against the existing generated CameraOverlay fixture. Only after that should the broader CameraOverlay source-extraction harness be reduced. Do not discard interaction assertions or replace production code with a test-only reimplementation.
