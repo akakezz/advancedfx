@@ -70,7 +70,7 @@ def braced_region(source: str, start_marker: str, label: str) -> str:
             continue
 
         if state in ("string", "character"):
-            if current == "\\\\":
+            if current == "\\":
                 # Skip the escaped character too, so an escaped quote cannot
                 # terminate the literal and braces inside it remain inert.
                 position += 2
