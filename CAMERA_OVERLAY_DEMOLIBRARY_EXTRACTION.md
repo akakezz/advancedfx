@@ -74,3 +74,28 @@ These become the narrow declared interface of the new module. Exact signatures s
 - Do not remove the current headless interaction coverage until the replacement compiles and passes.
 - Keep the module boundary narrow: no broad public API expansion in `CameraOverlay.h`.
 - Keep the old `.inl` until the new translation unit compiles and the headless test exercises it; remove it only in the final move commit.
+
+
+## Context routing implementation notes
+
+The shared-state types have now been moved and the current same-TU UI has been routed through `const DemoLibraryOverlayContext &` for the functions that directly depended on private overlay state or operations:
+
+- `PollDemoLibraryPendingSeek`
+- `ActivateDemoSearchResult`
+- `ActivateDemoBookmark`
+- `IsDemoPlaybackActive`
+- `DrawDemoLibraryPersistentTreeNode`
+- `DrawDemoBookmarkEditor`
+- `SequencerBookmarkFile`
+- `CancelSequencerBookmarkDrag`
+- `DrawSequencerBookmarkRuler`
+- `ApplyDemoLibraryOverlaySettings`
+- `CaptureDemoLibraryOverlaySettings`
+- `OpenDemoCollectionReference`
+- `DrawDemoCollectionsPanel`
+- `DrawDemoLibraryAccentHeader`
+- `DrawDemoLibraryTab`
+
+`CameraOverlay.cpp` now constructs a short-lived context at each module entry point. The context contains references to the existing preference/Sequencer objects and function pointers to the required private overlay operations. Nested calls pass the same context explicitly. The context is not stored by the module or captured by worker threads; asynchronous indexing continues to use its existing module-owned data and cancellation tokens.
+
+The module-owned `EnsureDemoLibrary` routine remains internal. Pure presentation helpers do not receive the context. This keeps the adapter limited to actual cross-boundary dependencies rather than threading a context through unrelated helpers.
