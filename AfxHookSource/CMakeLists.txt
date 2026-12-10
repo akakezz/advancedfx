@@ -203,6 +203,7 @@ target_sources(AfxHookSource PRIVATE
     CameraOverlay.cpp
     CameraOverlay.h
     CameraOverlayDemoLibrary.inl
+    CameraOverlayDemoLibraryContext.h
     ../shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp
     ../shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_internal.cpp
     ../shared/overlay/third_party/imguizmo/ImGuizmo.cpp
