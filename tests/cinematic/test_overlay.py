@@ -11,7 +11,7 @@ from overlay_source_extract import braced_region, marker_at, marker_before, sour
 s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace AfxHookSource\s*\{\s*namespace CameraOverlay\s*\{',s).start():]
 # Append the actual Demo Library implementation source to the generated test TU.
 # Production compiles it independently; the headless harness instruments its ImGui calls.
-s += "\n" + (root/'AfxHookSource/CameraOverlayDemoLibrary.cpp').read_text()
+module_source = (root/'AfxHookSource/CameraOverlayDemoLibrary.cpp').read_text()
 native=(root/'AfxHookSource/MirvCommands.cpp').read_text()
 fix_api=source_region(native, '// TF2 demo interpolation controls.', '// End TF2 demo interpolation controls.', 'TF2 demo interpolation controls')
 repair_api=source_region(native, '// TF2 manual player repair.', '// End TF2 manual player repair.', 'TF2 manual player repair')
@@ -347,6 +347,17 @@ s=s.replace('ImGui::TextUnformatted(text.c_str());','TestRecordHudText(text); Im
 s=s.replace('ImGui::TreeNode("Bounding box filters")','trackTree("Bounding box filters")')
 s=s.replace('ImGui::TreeNode("Trail categories")','trackTree("Trail categories")')
 s=s.replace('ImGui::CollapsingHeader(', 'trackHeader(').replace('ImGui::TreeNode("Player filter (optional)")','trackTree("Player filter (optional)")')
+module_source = module_source.replace('ImGui::InputInt(', 'trackInt(')
+module_source = module_source.replace('ImGui::InputText(', 'trackText(').replace('ImGui::InputTextMultiline(', 'trackMultiline(')
+module_source = module_source.replace('ImGui::InputDouble(', 'trackDouble(').replace('ImGui::Checkbox(', 'trackCheckbox(').replace('ImGui::Button(', 'trackButton(').replace('ImGui::SmallButton(', 'trackButton(').replace('ImGui::BeginTabItem(', 'trackTab(').replace('ImGui::BeginNeoSequencer(', 'trackSequencer(').replace('ImGui::BeginNeoGroup(', 'trackGroup(').replace('ImGui::Selectable(', 'trackSelectable(').replace('ImGui::BeginCombo(', 'trackCombo(').replace('ImGui::InvisibleButton(', 'trackInvisible(').replace('ImGui::Combo(', 'trackArrayCombo(').replace('ImGui::SliderFloat(', 'trackSlider(').replace('ImGui::BeginNeoTimelineEx(', 'trackTimeline(').replace('ImGui::NeoKeyframe(', 'trackKeyframe(')
+module_source = module_source.replace('ImGui::NeoTimelineSpan(', 'trackSpan(')
+module_source = module_source.replace('ImGui::MenuItem("Go to")','trackSeekMenuItem("Go to")').replace('ImGui::MenuItem("Go to with lead-in")','trackSeekMenuItem("Go to with lead-in")')
+module_source = module_source.replace('ImGui::MenuItem("Edit")','trackSeekMenuItem("Edit")').replace('ImGui::MenuItem("Remove")','trackSeekMenuItem("Remove")')
+module_source = module_source.replace('ImGui::TreeNode("Bounding box filters")','trackTree("Bounding box filters")')
+module_source = module_source.replace('ImGui::TreeNode("Trail categories")','trackTree("Trail categories")')
+module_source = module_source.replace('ImGui::TreeNode("Player filter (optional)")','trackTree("Player filter (optional)")')
+module_source = module_source.replace('ImGui::CollapsingHeader(', 'trackHeader(')
+module_source = '#include "tests/cinematic/overlay_test_hooks.h"\n' + module_source
 # Exercise MSVC's Windows macro environment after headers, including the
 # cache diagnostics and held-key controls, rather than relying on MinGW defaults.
 s=s.replace('namespace AfxHookSource', '#define min(a,b) (((a)<(b))?(a):(b))\n#define max(a,b) (((a)>(b))?(a):(b))\nnamespace AfxHookSource',1)
@@ -1641,8 +1652,9 @@ neo='struct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void 
 neo+='\nnamespace ImGui{void TestSetNeoView(float zoom,int offset){for(auto &entry:sequencerData){entry.second.Zoom=zoom;entry.second.OffsetFrame=offset;}}}\n'
 neo += '\nnamespace ImGui{ImVec2 TestNeoPlayheadPoint(double tick){auto&c=sequencerData.at(currentSequencer);return getCurrentFrameBB(tick,c).GetCenter();}double TestNeoDisplayFrame(){return sequencerData.at(currentSequencer).DisplayFrame;}}\n'
 neo_file=out/'neo_labels_test.cpp';neo_file.write_text(neo)
+module_test_source=out/'CameraOverlayDemoLibrary_test.cpp';module_test_source.write_text(module_source)
 source=out/'overlay_test.cpp';source.write_text(preamble+render_code+cursor_code+preview_api+marker_observer+marker_clock+demo_time+fix_api+pov_api+repair_api+fix_command+collision_code+s+cache_native_command+native+view+layout+test)
-cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
+cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
 if args.sanitize:cmd[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 p=subprocess.run(cmd,capture_output=True,text=True);(out/'build.log').write_text(p.stdout+p.stderr)
 if p.returncode:print(p.stderr[-6500:]);raise SystemExit(p.returncode)
