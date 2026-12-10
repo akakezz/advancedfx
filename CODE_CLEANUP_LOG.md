@@ -194,3 +194,10 @@ The user requested that all remaining cleanup be completed before any merge, and
 - Camera regression run #335 (`48654151105`, commit `9a2ed0ec`) passed both Ubuntu jobs after that API correction. The storage regression reported `100% tests passed out of 1`; the independent extraction-helper test passed; the headless overlay reported `48,923 headless Paper overlay checks passed`; project persistence and transition regressions passed.
 - Deleted the superseded `CameraOverlayDemoLibrary.inl`. CMake and the headless harness now reference only `CameraOverlayDemoLibrary.cpp`.
 - Expanded the Windows workflow path filter to trigger the full Staging build and focused storage tests when the new module, its API/context headers, or AfxHookSource CMake file changes. Windows verification is pending on the workflow run triggered by this change.
+
+
+### Standalone module API audit
+
+- The standalone build exposed that `CameraOverlay.cpp` also calls `DemoLibraryEventAutocomplete` and `DemoLibraryStringAutocomplete` for the Sequencer's event filters. Both were added to the module API without a context parameter because they are pure UI/input helpers.
+- Re-audited all functions defined by the former `.inl` against references from `CameraOverlay.cpp`. The remaining cross-translation-unit functions are now declared in `CameraOverlayDemoLibrary.h`: library accessor/initializer, seven context-aware UI entry points, and the two context-free autocomplete helpers.
+- Run #335 passed after these API additions. Windows run #181 is currently executing the full Staging build and focused storage tests on the module-extraction source tree.
