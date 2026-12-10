@@ -121,3 +121,8 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 - Avoid unrelated repository-wide cleanup.
 - Run Linux regression workflows, Windows focused tests, full Windows Staging build, and final diff audit.
 - Acceptance: all changes documented, all automated gates green, then user performs a final local runtime pass. Merge only after that pass.
+
+
+### Continuation B2 — remaining CameraOverlay and cinematic test seams
+
+The source-region inventory and safe extraction order are recorded in `OVERLAY_TEST_ARCHITECTURE.md`. First priority is the remaining Sequencer indexing/seek/marker boundary in `CameraOverlay.cpp`, followed by pure camera math/layout helpers, command adapters, and render-cache ownership. Keep legacy extraction only where a testable production seam would otherwise require unrelated engine-wide changes.
