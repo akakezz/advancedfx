@@ -3,6 +3,13 @@ name: Build Release
 on:
   push:
     branches: [main, feature/code-cleanup]
+    paths:
+      - 'AfxHookSource/**'
+      - 'shared/**'
+      - 'tests/cinematic/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
     branches: [main, feature/cinematic-campath]
