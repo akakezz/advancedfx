@@ -380,7 +380,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         library.Initialize(cacheDirectory);
         library.SetIndexOptions(options);
         std::string error;
-        Check(library.SaveCached(original, &error), "A valid synthetic timeline index can be written to the persistent cache");
+        const bool saved = library.SaveCached(original, &error);
+        Check(saved, ("A valid synthetic timeline index can be written to the persistent cache: " + error).c_str());
         DemoTimeline::Index loaded;
         Check(library.LoadCached(demo, loaded), "The persistent cache can be loaded for an unchanged source demo");
         Check(loaded.Map == original.Map && loaded.Recorder == original.Recorder &&
