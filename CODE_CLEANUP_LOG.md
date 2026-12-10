@@ -84,10 +84,16 @@ Linux and Windows CI verification are complete.
 
 - Camera regression run #313 passed both Ubuntu jobs: storage persistence, extraction-helper unit tests, the generated overlay UI build/execution (48,923 headless checks), and camera/project regression checks.
 - Windows run #179 passed on commit `1452cbeaf3de8139945bdcea8fee2b8ece38af5f`. The full HLAE Staging build succeeded; the focused Windows storage target configured and built; CTest reported `100% tests passed, 0 tests failed out of 1`.
-- The exact Windows-tested source tree is the same as the current branch: the only subsequent change is the CI workflow's path filter, which prevents documentation-only log updates from launching another full Windows build. A workflow run (#180) was started for that workflow-only commit as an additional check; it does not contain production source changes.
+- The exact Windows-tested production source tree is the same as the current branch. The only subsequent code change was the CI workflow path-filter adjustment; Windows run #180 passed on that workflow-only revision, and the later changes were documentation-only.
 - Final comparison against base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7` shows 18 changed files and no changes to the base branch.
 
-The cleanup stages are complete and the isolated branch is ready for user testing. The tests above do not replace live TF2/TF2C validation: real demo indexing, parser-backed network reconstruction, native game-produced bookmark synchronization, and in-game overlay behavior remain the next runtime checks.
+The cleanup stages and user handoff validation are complete. The user reports pulling this branch, running the Staging configure/build with:
+
+```sh
+cmake -DAFX_MULTIBUILD_CONFIGURE=ON -DAFX_MULTIBUILD_STAGING=ON -P cmake/MultiBuild.cmake
+```
+
+They then tested the suggested runtime areas, including real TF2/TF2C demos, caches, native bookmarks, Demo Library search/collections, overlay interactions, Sequencer, and cinematic camera behavior, and reported zero observed regressions. This is user-reported local runtime validation; it is not an automated result or an exhaustive guarantee beyond the test coverage performed.
 
 ## Validation record
 
@@ -98,5 +104,6 @@ The cleanup stages are complete and the isolated branch is ready for user testin
 - Commit `2c9f706c59173cdb17c85d40f435d01a7935988f` made the one-line namespace qualification fix. Camera regression run #312 on that commit passed both Ubuntu jobs. The storage target and cache object built; the temporary object-symbol inspection passed; the independent extraction-helper test passed; and the generated overlay harness compiled and ran successfully.
 - Commit `d873d625af0feb8665c77bb8e442e158c6dc71ac` removed the temporary symbol diagnostic. Camera regression run #313 on that commit passed both Ubuntu jobs again. This is the latest successful Linux regression run.
 - Windows run #178 (`48596946109`) on `c30749563ddfc4b3cfb3fb75b20b2231895962a3` passed both the full Staging build and focused storage tests. The final Windows run #179 (`48598228380`) then passed the same checks on the exact `1452cbeaf3de8139945bdcea8fee2b8ece38af5f` revision.
-- Final diff audit against base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7`: cleanup branch is 69 commits ahead, zero behind, with changes limited to 18 intended files. No change was made to `feature/cinematic-campath`.
-- Remaining non-CI validation: the storage test deliberately does not link the Source network-entity parser; parser-backed reconstruction and real TF2/TF2C demo indexing are not covered by these tests. Native bookmark behavior still needs a final check against game-produced files and live runtime behavior after the branch is handed off.
+- Final diff audit against base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7`: cleanup branch is 70 commits ahead, zero behind, with changes limited to 18 intended files. No change was made to `feature/cinematic-campath`.
+- User local validation: after pulling `feature/code-cleanup`, the user ran the Staging configure/build command documented above and reports testing the suggested real-demo, cache, bookmark, Demo Library, overlay, Sequencer, and cinematic camera areas with zero observed regressions.
+- Remaining limitation: automated storage/overlay suites still deliberately do not claim isolated parser-level coverage of the Source network-entity reconstruction implementation. The user's in-game/demo testing supplements the CI coverage, but no separate parser-focused test target was added in this cleanup.
