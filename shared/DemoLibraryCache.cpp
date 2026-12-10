@@ -28,6 +28,7 @@ constexpr std::uint32_t FrontCodedDictionaryCacheVersion = 22;
 constexpr std::uint32_t NativeParseTimingCacheVersion = 24;
 constexpr std::uint32_t CacheWriteTimingCacheVersion = 25;
 constexpr std::uint32_t DeathsCategoryCacheVersion = 26;
+static_assert(CacheVersion == DeathsCategoryCacheVersion, "Update the public cache version when the stored category layout changes.");
 
 bool IsDeathsCategoryEventName(const std::string &eventName)
 {
