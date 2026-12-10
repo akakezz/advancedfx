@@ -86,20 +86,21 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 
 ### Continuation A — Independently compiled CameraOverlay Demo Library module
 
-- Replace the same-translation-unit `CameraOverlayDemoLibrary.inl` boundary with a real `.cpp` implementation and a narrow internal context interface. The initial shared-state header is now in place; the context is scaffolding and is not yet wired into UI calls.
-- Keep the Demo Library, bookmark, and collection UI state private to the new module.
-- Pass shared Sequencer and overlay preference state explicitly; expose only the engine/seek/command/preference operations the UI actually needs. The initial context is now wired through the same-TU implementation; the independent translation-unit move is still pending.
-- Preserve all ImGui identifiers, preference keys/defaults, bookmark behavior, collection behavior, search semantics, and worker cancellation/lifetime.
-- Acceptance: production Staging builds pass; existing overlay interaction coverage runs against the actual compiled implementation; no extraction-based source assembly is required for this UI.
+- [x] Replace the same-translation-unit Demo Library include with the independently compiled `CameraOverlayDemoLibrary.cpp` and narrow internal API/context headers.
+- [x] Keep Demo Library, bookmark, collection, and search UI state private to that module. Shared overlay/Sequencer dependencies are passed through `DemoLibraryOverlayContext`; only the required entry points and autocomplete helpers cross the boundary.
+- [x] Move the UI implementation without changing ImGui identifiers, preference keys/defaults, bookmark behavior, collection behavior, search semantics, or worker cancellation/lifetime.
+- [x] Compile the production module as a separate object in the headless interaction harness. The superseded `.inl` has been removed.
 
 ### Continuation B — Overlay regression test modernization
 
-- **B1: compile the Demo Library UI module as a separate test translation unit.** [x] ImGui tracking hooks are declared in a test-only header; the harness generates an instrumented copy of the production module without extracting source regions, compiles it separately, and links it with the existing fake CameraOverlay/engine fixture. The existing 48,923 interaction assertions are preserved.
-- **B2: reduce the remaining CameraOverlay source extraction.** [ ] Introduce testable production seams for camera/Sequencer state and adapters, then replace generated source-region extraction where the real implementation can be compiled safely. Keep extraction only for isolated legacy components until equivalent seams exist.
-- **B2: reduce the remaining CameraOverlay source extraction.** Introduce testable production seams for camera/Sequencer state and adapters, then replace generated source-region extraction where the real implementation can be compiled safely. Keep source extraction only for isolated legacy components until equivalent seams exist.
-- Preserve or exceed the existing camera, Sequencer, input, and UI interaction assertions before removing the old harness.
+- **B1: compile the Demo Library UI module as a separate test translation unit.** [x] The harness compiles an instrumented copy of the production module as a separate object and links it with the CameraOverlay fixture. The 48,923 existing interaction checks are preserved.
+- **B2.1: extract the Sequencer state/indexing boundary.** [x] `CameraOverlaySequencer.cpp/.h` now own the timeline singleton, indexing lifecycle, cache integration, demo identity matching, event filtering, and lead-in calculation. `CameraOverlay.cpp` uses the module API; the test fixture accesses state through `GetSequencerTimeline()` and passes the same explicit overlay context to automatic indexing. Camera regression run #346 passed both Ubuntu jobs on commit `9bfb6efa`, including all 48,923 headless overlay checks.
+- **B2.2: extract the world-label layout helper.** [ ] Move the CPU-only world-position label slot allocator out of `CampathDrawer.cpp` into a small production helper. Link that helper directly in both focused unit tests and the headless fixture; preserve its current slot-selection and neighborhood behavior. This is the next implementation step.
+- **B2.3: isolate command and engine adapters.** [ ] Separate reusable demo-time, seek, preview, and player-repair operations from command registration and Source-engine wiring. Introduce narrow production interfaces where they improve testability.
+- **B2.4: isolate render-cache ownership and reassess legacy blocks.** [ ] Give the ImGui render cache manager an explicit queue/device boundary and compile it as a separate test object. Reassess the remaining `main.cpp` marker-update and NeoSequencer instrumentation blocks; retain extraction only where a safe production seam is not worthwhile.
+- Preserve all existing camera, Sequencer, input, and UI interaction assertions; add equivalent tests before removing any generated source region.
 - Keep parser/network reconstruction limitations explicit rather than hiding them behind permissive stubs.
-- Acceptance: B1 compiles and links the actual module as a separate object; B2 removes source extraction only after equivalent test coverage is in place.
+- Acceptance: each extracted helper is compiled from its real production source, existing coverage is preserved, and remaining source extraction is reduced only when the alternative seam is safe and useful.
 
 ### Continuation C — Demo Library implementation organization
 
