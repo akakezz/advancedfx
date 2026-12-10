@@ -50,6 +50,14 @@ if(NOT MSVC)
 endif()
 add_test(NAME demo_storage_regressions COMMAND demo_storage_tests)
 
+# CPU-only world-space label slot allocator used by CampathDrawer.
+add_executable(campath_label_layout_tests
+    test_campath_label_layout.cpp
+    ../../AfxHookSource/CampathLabelLayout.cpp
+)
+target_include_directories(campath_label_layout_tests PRIVATE ../.. ../../AfxHookSource)
+add_test(NAME campath_label_layout_regressions COMMAND campath_label_layout_tests)
+
 if(UNIX)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME overlay_source_extract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_overlay_source_extract.py")
