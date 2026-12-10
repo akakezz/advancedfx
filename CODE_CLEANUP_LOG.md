@@ -241,3 +241,16 @@ The user requested that all remaining cleanup be completed before any merge, and
 ### Next B2 priority — world-label layout helper
 
 The next candidate is the CPU-only world-position label allocator currently embedded in `CampathDrawer.cpp` (`g_WorldLabelCells` and `PlaceWorldLabel`). `test_overlay.py` still copies this block into its generated fixture and directly manipulates its static map. Extract it into a small production helper with a reset/placement API, retain D3D drawing and projection in `CampathDrawer.cpp`, and test the real helper translation unit independently and through the headless harness. Preserve current placement behavior; this is a structural extraction, not a layout redesign.
+
+
+### Continuation B2.2 — world-position label layout extraction (implementation and Linux verification)
+
+- Added `CampathLabelLayout.cpp/.h` as a CPU-only production helper. It owns the world-position cell map and three-row slot allocator; its API exposes `Reset()` and `PlaceWorldLabel(...)`.
+- `CampathDrawer.cpp` now calls `AfxHookSource::CampathLabelLayout::PlaceWorldLabel`. Camera projection, depth handling, text rendering, and D3D integration remain in `CampathDrawer.cpp`. The old inline allocator and its `bitset/map/tuple` includes were removed.
+- Removed the `CampathDrawer.cpp` source-region extraction from `tests/cinematic/test_overlay.py`. The overlay fixture calls the production helper API and compiles `CampathLabelLayout.cpp` as a separate source file.
+- Added `campath_label_layout_tests` / `campath_label_layout_regressions`. Direct tests cover coincident stack allocation, independent and neighboring world cells, base-offset rounding, invalid/non-finite input, reset, and exhaustion of all 64 three-row slots.
+- Added the helper to AfxHookSource CMake and both Linux/Windows regression workflow path filters. CI builds the focused helper target alongside Demo Library storage tests.
+- Camera regression run #353 (`48671073812`) passed both Ubuntu jobs on commit `80c4fd5c`. The focused CTest run reported `100% tests passed out of 2`; it compiled the actual `CampathLabelLayout.cpp` into both the focused test and headless overlay. The overlay again reported `48,923 headless Paper overlay checks passed`; project/transition regressions also passed.
+- Windows run #188 (`48671080923`) is still executing the full Staging build on commit `ebdd22b3`; its focused MSVC persistence/layout target configure/build/CTest steps are queued after the Staging build. B2.2 remains pending until those Windows checks finish.
+- Updated `CODE_CLEANUP_PLAN.md`, `OVERLAY_TEST_ARCHITECTURE.md`, and `tests/cinematic/README.md` with the new module boundary, test command, and remaining B2 work.
+
