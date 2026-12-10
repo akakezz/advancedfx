@@ -1,7 +1,7 @@
 name: Sampler regression
 on:
   push:
-    branches: [feature/cinematic-campath, of-feature-port-test]
+    branches: [feature/cinematic-campath, feature/code-cleanup, of-feature-port-test]
     paths: ['shared/EasySampler*', 'shared/SamplerKernels.h', 'shared/ImageFormat.h', 'shared/RecordingTiming.h', 'shared/AfxOutStreams.h', 'shared/AfxOutStreams.cpp', 'shared/ColorConversionKernels.h', 'shared/PackedVideoFrame.h', 'shared/ImageTransformer.cpp', 'tests/cinematic/test_recording_fastpath*', 'tests/cinematic/*sampler*', '.github/workflows/sampler-regression.yml']
   workflow_dispatch:
 jobs:
