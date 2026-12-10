@@ -1,0 +1,458 @@
+#include "shared/DemoBookmarks.h"
+#include "shared/DemoCollections.h"
+#include "shared/DemoLibrary.h"
+#include "shared/DemoTimeline.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+// These storage tests do not exercise network parsing. Keep the two optional
+// parser-backed entry points explicitly inert rather than pulling the external
+// Source parser into this independent persistence test executable.
+namespace advancedfx
+{
+namespace DemoTimeline
+{
+void EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &,
+                       std::atomic<float> &, bool)
+{
+    throw std::runtime_error("The storage test unexpectedly invoked network entity reconstruction.");
+}
+void EnrichNetworkEventContext(Index &)
+{
+    throw std::runtime_error("The storage test unexpectedly invoked network event enrichment.");
+}
+} // namespace DemoTimeline
+} // namespace advancedfx
+
+namespace
+{
+int g_Checks = 0;
+
+void Check(bool condition, const char *message)
+{
+    ++g_Checks;
+    if (!condition) throw std::runtime_error(message);
+}
+
+struct TemporaryDirectory
+{
+    std::filesystem::path Path;
+
+    TemporaryDirectory()
+    {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        Path = std::filesystem::temp_directory_path() /
+            ("hlae-demo-storage-tests-" + std::to_string(stamp));
+        std::filesystem::create_directories(Path);
+    }
+
+    ~TemporaryDirectory()
+    {
+        std::error_code ignored;
+        std::filesystem::remove_all(Path, ignored);
+    }
+};
+
+void WriteText(const std::filesystem::path &path, const std::string &text)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream stream(path, std::ios::binary | std::ios::trunc);
+    if (!stream || !(stream << text))
+        throw std::runtime_error("Could not write test fixture: " + path.u8string());
+}
+
+std::string ReadText(const std::filesystem::path &path)
+{
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) throw std::runtime_error("Could not read test fixture: " + path.u8string());
+    return std::string(std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>());
+}
+
+void TestBookmarks(const std::filesystem::path &root)
+{
+    using namespace advancedfx::DemoBookmarks;
+    const auto folder = root / "bookmarks";
+    const auto demo = folder / "match.dem";
+    WriteText(demo, "demo fixture");
+    const auto json = folder / "match.json";
+    const auto master = folder / "_events.txt";
+
+    WriteText(json,
+        "{\n"
+        "  \"metadata\": {\"owner\": \"test\", \"keep\": true},\n"
+        "  \"events\": [\n"
+        "    {\"name\": \"Bookmark\", \"value\": \"General\", \"tick\": 10},\n"
+        "    {\"name\": \"player_death\", \"tick\": 11, \"userid\": 7, \"custom\": \"preserve-me\"}\n"
+        "  ]\n"
+        "}\n");
+    WriteText(master,
+        "[2026/12/10 12:00] Bookmark Opening duel (\"match\" at 10)\n"
+        "[2026/12/10 12:01] Bookmark Other demo (\"another-demo\" at 12)\n"
+        "unrecognized user line must remain\n");
+
+    Document document;
+    std::string error;
+    Check(Load(demo, document, &error), "Existing TF2 bookmark files load");
+    Check(document.Bookmarks.size() == 1, "The native bookmark list contains the expected bookmark");
+    Check(document.Bookmarks[0].Tick == 10 && document.Bookmarks[0].Label == "Opening duel",
+          "The folder-wide master file supplies the user-facing bookmark label");
+    Check(document.Bookmarks[0].RecordedAt == "2026/12/10 12:00",
+          "The bookmark retains its original recording timestamp");
+
+    Bookmark added;
+    added.Tick = 30;
+    added.Label = "Late round";
+    document.Bookmarks.push_back(added);
+    Check(Save(document, &error), "A bookmark can be added to both native files");
+    Check(document.Bookmarks.size() == 2, "Saving refreshes the in-memory bookmark document");
+
+    const auto savedJson = ReadText(json);
+    const auto savedMaster = ReadText(master);
+    Check(savedJson.find("player_death") != std::string::npos &&
+          savedJson.find("preserve-me") != std::string::npos,
+          "Saving bookmarks preserves unrelated per-demo JSON events and properties");
+    Check(savedJson.find("\"metadata\"") != std::string::npos,
+          "Saving bookmarks preserves unrelated top-level JSON metadata");
+    Check(savedMaster.find("another-demo") != std::string::npos &&
+          savedMaster.find("unrecognized user line must remain") != std::string::npos,
+          "Saving one demo preserves other demos and unrecognized master-listing lines");
+    Check(savedMaster.find("Late round") != std::string::npos,
+          "The new bookmark is appended to the master listing");
+
+    Document reloaded;
+    Check(Load(demo, reloaded, &error), "The saved native bookmark files can be reloaded");
+    Check(reloaded.Bookmarks.size() == 2 &&
+          reloaded.Bookmarks[0].Label == "Opening duel" &&
+          reloaded.Bookmarks[1].Tick == 30 && reloaded.Bookmarks[1].Label == "Late round",
+          "Bookmark labels and ticks survive a save/load round trip");
+
+    Document conflicted;
+    Check(Load(demo, conflicted, &error), "The conflict fixture loads before external modification");
+    WriteText(master, ReadText(master) + "external TF2 edit\n");
+    conflicted.Bookmarks[0].Label = "Must not overwrite external edit";
+    Check(!Save(conflicted, &error), "Saving refuses to overwrite a bookmark file changed externally");
+    Check(error.find("changed outside HLAE") != std::string::npos,
+          "The external-edit conflict reports why saving was refused");
+    Check(ReadText(master).find("external TF2 edit") != std::string::npos,
+          "Conflict detection leaves the external bookmark edit untouched");
+
+    // Missing per-demo JSON must be recoverable from the folder-wide listing.
+    const auto recoveredDemo = folder / "recovered.dem";
+    WriteText(recoveredDemo, "another demo fixture");
+    WriteText(master, ReadText(master) +
+        "[2026/12/10 12:02] Bookmark Recovered mark (\"recovered\" at 44)\n");
+    Document recovered;
+    Check(Load(recoveredDemo, recovered, &error), "A missing per-demo JSON file can use the master-list recovery path");
+    Check(recovered.Bookmarks.size() == 1 && recovered.Bookmarks[0].Tick == 44 &&
+          recovered.Bookmarks[0].Label == "Recovered mark",
+          "Master-list recovery reconstructs the missing demo bookmark");
+    Check(Save(recovered, &error), "Saving recovered bookmarks creates the missing per-demo JSON file");
+    Check(std::filesystem::exists(folder / "recovered.json"),
+          "The recovery save materializes a per-demo JSON bookmark file");
+}
+
+advancedfx::DemoCollections::Reference MakeMoment(
+    const std::filesystem::path &demo, const std::filesystem::path &sourceRoot,
+    int start, int end, const std::string &title)
+{
+    advancedfx::DemoCollections::Reference reference;
+    reference.Kind = advancedfx::DemoCollections::ReferenceKind::Moment;
+    reference.StartTick = start;
+    reference.EndTick = end;
+    reference.Title = title;
+    reference.Note = "Curated note";
+    reference.Map = "cp_test";
+    reference.TotalTicks = 1200;
+    reference.TickInterval = 1.0 / 66.0;
+    std::string error;
+    Check(advancedfx::DemoCollections::CaptureFileIdentity(reference, demo, sourceRoot, &error),
+          "A collection moment captures source-file identity");
+    return reference;
+}
+
+void TestCollections(const std::filesystem::path &root)
+{
+    using namespace advancedfx::DemoCollections;
+    const auto sourceRoot = root / "demos";
+    const auto demoA = sourceRoot / "match-a.dem";
+    const auto demoB = sourceRoot / "match-b.dem";
+    WriteText(demoA, "demo A original");
+    WriteText(demoB, "demo B replacement");
+
+    const auto storeDirectory = root / "curation";
+    std::string status, error;
+    std::uint64_t favorites = 0, highlights = 0;
+    std::uint64_t firstReference = 0, secondReference = 0, crossCollectionReference = 0;
+    {
+        Store store;
+        Check(store.Initialize(storeDirectory, &status), "The collection store initializes");
+        Check(store.IsInitialized(), "The initialized state is exposed");
+
+        Check(store.CreateCollection("Favorites", "Useful demos", sourceRoot, &favorites, &error),
+              "A collection can be created with its source scope");
+        Check(store.CreateCollection("Highlights", "Best moments", sourceRoot, &highlights, &error),
+              "A second collection can be created");
+        Check(favorites != 0 && highlights != 0 && favorites != highlights,
+              "Collections receive distinct stable identifiers");
+
+        auto first = MakeMoment(demoA, sourceRoot, 100, 120, "First fight");
+        Check(store.AddReference(favorites, first, &firstReference, nullptr, &error),
+              "A moment can be added to a collection");
+        Check(firstReference != 0, "A stored moment receives a stable reference identifier");
+
+        bool alreadyPresent = false;
+        std::uint64_t duplicateId = 0;
+        Check(store.AddReference(favorites, first, &duplicateId, &alreadyPresent, &error),
+              "Adding an equivalent moment is treated as a successful no-op");
+        Check(alreadyPresent && duplicateId == firstReference,
+              "An equivalent moment reuses its existing reference rather than creating a duplicate");
+
+        auto second = MakeMoment(demoA, sourceRoot, 200, 230, "Second fight");
+        Check(store.AddReference(favorites, second, &secondReference, nullptr, &error),
+              "A collection can contain multiple moments from one demo");
+        Check(secondReference != firstReference, "Different moments receive different identifiers");
+
+        Check(store.AddReference(highlights, first, &crossCollectionReference, nullptr, &error),
+              "The same moment can belong to more than one collection");
+        Check(crossCollectionReference != firstReference,
+              "Each collection owns its own stable reference record");
+
+        auto edited = store.Collections();
+        auto found = std::find_if(edited.begin(), edited.end(),
+            [favorites](const Collection &item) { return item.Id == favorites; });
+        Check(found != edited.end() && found->References.size() == 2,
+              "The collection exposes both stored moments");
+        auto firstRecord = *std::find_if(found->References.begin(), found->References.end(),
+            [firstReference](const Reference &item) { return item.Id == firstReference; });
+        firstRecord.Rating = 5;
+        firstRecord.Note = "Keep this shot";
+        Check(store.UpdateReference(favorites, firstRecord, &error),
+              "A collection reference can be edited");
+        Check(store.MoveReference(favorites, firstReference, 1, &error),
+              "A reference can be reordered within its collection");
+        auto reordered = store.Collections();
+        auto reorderedFavorites = std::find_if(reordered.begin(), reordered.end(),
+            [favorites](const Collection &item) { return item.Id == favorites; });
+        Check(reorderedFavorites != reordered.end() &&
+              reorderedFavorites->References.front().Id == secondReference &&
+              reorderedFavorites->References.back().Id == firstReference,
+              "Reference ordering survives the move operation");
+
+        auto firstAfterEdit = reorderedFavorites->References.back();
+        Check(firstAfterEdit.Rating == 5 && firstAfterEdit.Note == "Keep this shot",
+              "Reference edits retain the rating and curation note");
+
+        // Source edits are detected without reading or modifying demo contents.
+        WriteText(demoA, "demo A replaced with different content");
+        Check(InspectFile(firstAfterEdit).Exists && InspectFile(firstAfterEdit).Changed,
+              "The store reports an existing source demo whose fingerprint changed");
+
+        Check(store.RelinkReference(favorites, firstReference, demoB, sourceRoot, &error),
+              "A reference can be relinked to another demo file");
+        auto relinkedCollections = store.Collections();
+        auto relinkedFavorite = std::find_if(relinkedCollections.begin(), relinkedCollections.end(),
+            [favorites](const Collection &item) { return item.Id == favorites; });
+        auto relinked = std::find_if(relinkedFavorite->References.begin(), relinkedFavorite->References.end(),
+            [firstReference](const Reference &item) { return item.Id == firstReference; });
+        Check(relinked != relinkedFavorite->References.end() && relinked->DemoFile == std::filesystem::weakly_canonical(demoB),
+              "Relinking updates the stored absolute source path");
+        Check(relinked->Title == "First fight" && relinked->Note == "Keep this shot" &&
+              relinked->StartTick == 100 && relinked->EndTick == 120 && relinked->Rating == 5,
+              "Relinking preserves user-authored title, note, tick range, and rating");
+        Check(relinked->Map.empty() && relinked->TotalTicks == 0 && relinked->TickInterval == 0.0,
+              "Relinking clears source-specific map and duration metadata");
+        Check(!InspectFile(*relinked).Changed,
+              "The relinked reference records the replacement source fingerprint");
+
+        Check(store.UpdateCollection(favorites, "Favorites", "Updated description", "Local tests", &error),
+              "Collection metadata and display source label can be updated");
+    }
+
+    {
+        Store reopened;
+        Check(reopened.Initialize(storeDirectory, &status), "The collection store reopens after a process-like restart");
+        const auto collections = reopened.Collections();
+        Check(collections.size() == 2, "Both collections survive persistence and reload");
+        auto favoritesCollection = std::find_if(collections.begin(), collections.end(),
+            [favorites](const Collection &item) { return item.Id == favorites; });
+        Check(favoritesCollection != collections.end() && favoritesCollection->Name == "Favorites" &&
+              favoritesCollection->SourceLabel == "Local tests" && favoritesCollection->References.size() == 2,
+              "Collection metadata and ordered references survive reload");
+        auto highlightsCollection = std::find_if(collections.begin(), collections.end(),
+            [highlights](const Collection &item) { return item.Id == highlights; });
+        Check(highlightsCollection != collections.end() && highlightsCollection->References.size() == 1,
+              "Cross-collection membership survives reload");
+
+        Check(reopened.RemoveReference(highlights, crossCollectionReference, &error),
+              "A reference can be removed without deleting its peer in another collection");
+        Check(reopened.DeleteCollection(highlights, &error),
+              "A collection can be deleted");
+        Check(reopened.Collections().size() == 1,
+              "Deleting one collection leaves the other collection intact");
+    }
+
+    // Simulate a crash after the previous store was backed up but before the
+    // replacement file was installed. Initialize must recover the backup.
+    const auto storeFile = storeDirectory / "collections.dat";
+    const auto backupFile = storeDirectory / "collections.dat.bak";
+    std::filesystem::copy_file(storeFile, backupFile);
+    std::filesystem::remove(storeFile);
+    Store recovered;
+    Check(recovered.Initialize(storeDirectory, &status),
+          "An interrupted collection save can recover its backup");
+    Check(recovered.Collections().size() == 1 && std::filesystem::exists(storeFile) &&
+          !std::filesystem::exists(backupFile),
+          "Backup recovery restores the previous valid collection store");
+
+    const auto corruptDirectory = root / "corrupt-curation";
+    WriteText(corruptDirectory / "collections.dat", "not a valid collection store");
+    Store corrupt;
+    Check(!corrupt.Initialize(corruptDirectory, &status) && !corrupt.IsInitialized(),
+          "A corrupt collection store fails closed instead of presenting empty data");
+}
+
+void TestDemoLibraryCache(const std::filesystem::path &root)
+{
+    using namespace advancedfx;
+    const auto demo = root / "cache-source.dem";
+    WriteText(demo, "synthetic demo source for cache identity");
+    const auto cacheDirectory = root / "demo-cache";
+
+    DemoTimeline::IndexOptions options;
+    options.EnableNetworkReconstruction = false;
+    options.IncludeFrequentEvents = true;
+    options.Categories[static_cast<std::size_t>(DemoTimeline::Category::StatusEffects)] = false;
+
+    DemoTimeline::Index original;
+    original.File = demo;
+    original.Map = "cp_test";
+    original.Recorder = "test-recorder";
+    original.TotalTicks = 1200;
+    original.Interval = 1.0 / 66.0;
+    original.OptionsFingerprint = options.Fingerprint();
+    original.EntityStateError = DemoTimeline::NetworkReconstructionDisabledMessage;
+    original.ReadProcessingMilliseconds = 12;
+    original.NativeParseMilliseconds = 8;
+
+    DemoTimeline::Event event;
+    event.Tick = 100;
+    event.Kind = DemoTimeline::Category::Deaths;
+    event.Name = "player_death";
+    event.Summary = "Scout eliminated Soldier";
+    event.RecorderDeath = true;
+    event.Fields["attacker"] = "2";
+    event.Fields["victim"] = "1";
+    event.EnrichedFields.push_back({"attacker_name", "Scout", DemoTimeline::FieldLayer::Context});
+    event.EnrichedFields.push_back({"death_type", "rocket", DemoTimeline::FieldLayer::Derived});
+    original.Events.push_back(event);
+
+    DemoTimeline::EventTypeInfo eventType;
+    eventType.Name = "player_death";
+    eventType.Kind = DemoTimeline::Category::Deaths;
+    eventType.Count = 1;
+    eventType.SeenCount = 1;
+    eventType.DescriptorDemoCount = 1;
+    original.EventTypes.push_back(eventType);
+
+    DemoTimeline::PlayerStateSnapshot player;
+    player.UserId = 1;
+    player.Tick = 100;
+    player.Class = 3;
+    player.Team = 2;
+    player.Alive = 0;
+    player.Airborne = 1;
+    original.PlayerStates.push_back(player);
+    original.PlayerNames = {"Scout", "Soldier"};
+    original.WeaponValues = {"Rocket Launcher"};
+    original.ConditionValues = {"Afterburn"};
+
+    {
+        DemoLibrary::Library library;
+        library.Initialize(cacheDirectory);
+        library.SetIndexOptions(options);
+        std::string error;
+        Check(library.SaveCached(original, &error), "A valid synthetic timeline index can be written to the persistent cache");
+        DemoTimeline::Index loaded;
+        Check(library.LoadCached(demo, loaded), "The persistent cache can be loaded for an unchanged source demo");
+        Check(loaded.Map == original.Map && loaded.Recorder == original.Recorder &&
+              loaded.TotalTicks == original.TotalTicks && loaded.OptionsFingerprint == options.Fingerprint(),
+              "Cache round trips preserve the demo header and indexing profile fingerprint");
+        Check(loaded.Events.size() == 1 && loaded.Events[0].Name == event.Name &&
+              loaded.Events[0].Summary == event.Summary && loaded.Events[0].Tick == event.Tick &&
+              loaded.Events[0].RecorderDeath,
+              "Cache round trips preserve event identity, tick, summary, and recorder-death state");
+        Check(loaded.Events[0].Fields == event.Fields &&
+              loaded.Events[0].EnrichedFields.size() == 2 &&
+              loaded.Events[0].EnrichedFields[0].Value == "Scout" &&
+              loaded.Events[0].EnrichedFields[1].Layer == DemoTimeline::FieldLayer::Derived,
+              "Cache round trips preserve raw and layered enriched event fields");
+        Check(loaded.EventTypes.size() == 1 && loaded.EventTypes[0].Count == 1 &&
+              loaded.PlayerStates.size() == 1 && loaded.PlayerStates[0].Airborne == 1,
+              "Cache round trips preserve event catalog and compact player-state data");
+        Check(loaded.PlayerNames == original.PlayerNames && loaded.WeaponValues == original.WeaponValues &&
+              loaded.ConditionValues == original.ConditionValues,
+              "Cache round trips preserve autocomplete catalogs");
+
+        auto changedSource = original;
+        changedSource.Events[0].Summary = "Changed summary";
+        Check(library.SaveCached(changedSource, &error), "A refreshed cache can replace an earlier cache");
+        Check(library.LoadCached(demo, loaded) && loaded.Events[0].Summary == "Changed summary",
+              "A cache replacement becomes visible after a successful write");
+
+        const auto reopenedOptionsPath = cacheDirectory / "library.index-options";
+        Check(std::filesystem::exists(reopenedOptionsPath),
+              "The library persists its indexing options separately from per-demo caches");
+    }
+
+    {
+        DemoLibrary::Library reopened;
+        reopened.Initialize(cacheDirectory);
+        const auto restored = reopened.GetIndexOptions();
+        Check(!restored.EnableNetworkReconstruction && restored.IncludeFrequentEvents &&
+              !restored.Categories[static_cast<std::size_t>(DemoTimeline::Category::StatusEffects)],
+              "Indexing options survive library reinitialization");
+    }
+
+    std::filesystem::path cacheFile;
+    for (const auto &entry : std::filesystem::recursive_directory_iterator(cacheDirectory))
+        if (entry.is_regular_file() && entry.path().extension() == ".didx")
+        {
+            cacheFile = entry.path();
+            break;
+        }
+    Check(!cacheFile.empty(), "The cache writer produces a .didx file");
+    WriteText(cacheFile, "truncated cache");
+    DemoLibrary::Library corruptCache;
+    corruptCache.Initialize(cacheDirectory);
+    DemoTimeline::Index ignored;
+    Check(!corruptCache.LoadCached(demo, ignored),
+          "A truncated cache is rejected instead of being treated as a valid index");
+}
+} // namespace
+
+int main()
+{
+    try
+    {
+        TemporaryDirectory temporary;
+        TestBookmarks(temporary.Path);
+        TestCollections(temporary.Path);
+        TestDemoLibraryCache(temporary.Path);
+        std::cout << "Demo storage tests passed (" << g_Checks << " checks).\n";
+        return 0;
+    }
+    catch (const std::exception &error)
+    {
+        std::cerr << "Demo storage test failed after " << g_Checks << " checks: " << error.what() << "\n";
+        return 1;
+    }
+}
