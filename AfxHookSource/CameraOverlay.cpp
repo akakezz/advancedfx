@@ -939,8 +939,6 @@ static double g_RecoveryNextSave = 0;
 static std::vector<std::filesystem::path> g_RecoveryCandidates;
 static std::string g_DocumentStatus;
 static void UpdateRecovery(bool force);
-static SequencerTimeline g_SequencerTimeline;
-
 static void CancelCommandMarkerDrag();
 static void SaveOverlayPreferences();
 
@@ -2084,8 +2082,8 @@ static unsigned long long DemoLibrarySettingsStringHash(const std::string &value
 	}
 	return hash;
 }
-
 static OverlayPathsSettings g_OverlayPaths;
+
 
 static bool OverlayPaths_ReadDemoLibraryLine(OverlayPathsSettings *settings,
 	const std::string &key, const std::string &value)
@@ -5173,48 +5171,9 @@ static void DrawCurveEditor()
 	ImGui::End();
 }
 // Demo events and command-marker details share the existing sequencer renderer.
-struct SequencerTimeline
-{
-	std::future<advancedfx::DemoTimeline::Index> Worker;
-	std::shared_ptr<std::atomic_bool> Cancel;
-	std::shared_ptr<std::atomic<float>> Progress;
-	std::filesystem::path Pending;
-	advancedfx::DemoTimeline::Index Index;
-	std::vector<size_t> Filtered;
-	bool Categories[advancedfx::DemoTimeline::CategoryCount] = {true, true, true, false, true, true, true, true, true, true, false}, RecorderOnly = false, FilterDirty = true;
-	char Search[128] = {};
-	int EventAttackerClass = 0, EventVictimClass = 0, EventAssisterClass = 0;
-	int EventAttackerTeam = 0, EventVictimTeam = 0, EventAssisterTeam = 0;
-	int EventSpecialKill = 0, EventMoment = 0, EventDeathCause = 0, EventDeathCritical = 0, EventMedigunType = 0;
-	bool EventAirshotsOnly = false;
-	char EventCondition[128] = {};
-	char EventPlayerName[96] = {}, EventAttackerName[96] = {};
-	char EventVictimName[96] = {}, EventAssisterName[96] = {};
-	int EventPlayerClass = 0, EventPlayerTeam = 0;
-	int SelectedTick = -1;
-	unsigned long long DragCommand = 0;
-	int DragCommandTick = 0, DragMouseTick = 0;
-	unsigned long long SelectedCommand = 0, DraftRevision = ~0ull, DraftId = 0;
-	CommandSystem::TickMarker Draft;
-	char CommandName[129] = {}, CommandBody[16385] = {};
-	std::filesystem::path CommandsFile;
-	std::string Status;
-	bool FocusEvents = false, FocusCommands = false;
-	bool AutoIndex = true, MarkerContext = false, ContextEvent = false;
-	int ContextTick = 0, EventLeadTicks = 132, GoToTick = 0;
-    bool DragBookmarkActive = false;
-    std::string DragBookmarkFileKey;
-    int DragBookmarkIndex = -1, DragBookmarkOriginalTick = 0;
-    int DragBookmarkMouseStart = 0, DragBookmarkPendingTick = 0;
-	std::string RequestedDemo;
-	std::filesystem::path PlaybackFile;
-	std::filesystem::file_time_type IndexedStamp{};
-	~SequencerTimeline()
-	{
-		if (Cancel)
-			Cancel->store(true);
-	}
-} g_SequencerTimeline;
+static SequencerTimeline g_SequencerTimeline;
+
+
 static void CancelCommandMarkerDrag()
 {
 	if (!g_SequencerTimeline.DragCommand)
@@ -5248,7 +5207,68 @@ static void StartTimelineIndex(const std::filesystem::path &file)
 	try
 	{
 		state.Worker = std::async(std::launch::async, [file, cancel, progress]() {
-			return advancedfx::DemoTimeline::Read(file, *cancel, *progress		std::error_code error;
+			return advancedfx::DemoTimeline::Read(file, *cancel, *progress);
+		});
+	}
+	catch (const std::exception &e)
+	{
+		state.Index.Error = e.what();
+	}
+}
+void NotifyDemoPlaybackFile(const char *file)
+{
+	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+	if (file && *file)
+	{
+		CancelCommandMarkerDrag();
+		if (g_WorkTransport != WorkTransport::Idle)
+			StopWorkTransport(false, "Range cleared: new demo.");
+		g_WorkIn = g_WorkOut = -1;
+		g_WorkLoop = false;
+		g_WorkStatus.clear();
+		SceneClearHistory();
+		if (g_SceneRangeEnabled)
+			g_SceneRecord = false;
+		g_SceneRangeEnabled = false;
+		g_ScenePreview = false;
+		if (g_ScenePlayerFilter)
+			g_ScenePlayerModels = false;
+		g_ScenePlayerFilter = false;
+		g_ScenePlayers.clear();
+		g_ScenePoseStatus = "New demo: record scene history to capture the enabled categories.";
+		g_SequencerTimeline.RequestedDemo = file;
+		g_SequencerTimeline.PlaybackFile.clear();
+	}
+}
+static void AutoIndexRequestedDemo()
+{
+	auto &state = g_SequencerTimeline;
+	if (state.RequestedDemo.empty())
+		return;
+	auto name = std::move(state.RequestedDemo);
+	state.RequestedDemo.clear();
+	if (!g_VEngineClient)
+		return;
+	try
+	{
+		std::filesystem::path file(name);
+		if (!file.has_extension())
+			file += ".dem";
+		if (file.is_relative())
+		{
+			const char *directory = g_VEngineClient->GetGameDirectory();
+			if (!directory || !*directory)
+				return;
+			file = file.lexically_normal();
+			auto game = std::filesystem::absolute(directory).lexically_normal();
+			while (game.filename().empty() && game.parent_path() != game)
+				game = game.parent_path();
+			std::vector<std::filesystem::path> candidates{game / file};
+			// Source/UI may report tf/name.dem instead of name.dem. Avoid tf/tf.
+			if (_stricmp(file.begin()->string().c_str(), game.filename().string().c_str()) == 0)
+				candidates.insert(candidates.begin(), game.parent_path() / file);
+			candidates.push_back(std::filesystem::absolute(file));
+			std::error_code error;
 			auto found = std::find_if(candidates.begin(), candidates.end(), [&](const auto &candidate) {
 				error.clear();
 				return std::filesystem::is_regular_file(candidate, error);
