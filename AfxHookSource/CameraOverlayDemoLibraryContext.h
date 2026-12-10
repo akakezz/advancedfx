@@ -7,6 +7,7 @@
 #include <shared/DemoTimeline.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
