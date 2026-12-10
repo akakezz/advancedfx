@@ -22,7 +22,7 @@ The include directly references these names declared outside the include:
 - `g_OverlayPaths`: overlay preferences and persisted Demo Library UI settings. Its types are `OverlayPathsSettings` and `DemoLibraryOverlaySettings`, currently declared in `CameraOverlay.cpp`.
 - `g_SequencerTimeline`: current Sequencer event filters, selected tick, playback file, event lead-in, and bookmark-drag state. Its type is `SequencerTimeline`, currently declared in `CameraOverlay.cpp`.
 - `g_LockKeyTimes`: camera editor lock state.
-- `g_VEngineClient`: engine playback/demo information.
+- Engine playback/demo information, now represented by two narrow context callbacks (`IsPlayingDemo` and `PlayingDemoTotalTicks`) rather than exposing the concrete `WrpVEngineClient` type.
 
 The UI's own state remains internal to the Demo Library implementation: `g_DemoLibrary`, `g_DemoLibraryUi`, `g_DemoBookmarkEditors`, `g_DemoCollections`, `g_DemoCollectionsUi`, and their initialization/settings flags.
 
