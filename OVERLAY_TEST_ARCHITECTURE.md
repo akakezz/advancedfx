@@ -15,7 +15,7 @@ The remaining source extraction is broader than the new module boundary. It shou
 | `CameraOverlay.cpp` | Remaining CameraOverlay namespace implementation (UI, camera controls, and private engine-facing helpers) | The harness still compiles a generated fixture from this intertwined translation unit; the Demo Library UI and Sequencer state/indexing have been removed to separate production modules. |
 | `MirvCommands.cpp` | Demo interpolation, manual player repair, POV deathcam, interpolation/repair commands, current-demo-time helpers, seek observer, campath preview controls | Command registration and Source-engine adapters are mixed with logic the test needs to exercise. |
 | `RenderView.cpp` | Preview view override, collision correction, attached camera follow/framing | View pipeline code depends on a large render context; pure math and state transitions need a smaller production seam. |
-| `CampathDrawer.cpp` | World-position-aware label slot/layout calculation | The layout algorithm is comparatively self-contained and is a good candidate for a real helper module. |
+| `CampathDrawer.cpp` | No longer extracted for world-label layout | The CPU-only slot allocator is now in `CampathLabelLayout.cpp`; CampathDrawer retains projection and D3D/text rendering. The test compiles the real helper separately. |
 | `MirvCalcs.h/.cpp` | TF2 collision declarations, ABI types, implementation | The optional collision code is embedded in a larger calculation module and currently copied into the fixture. |
 | `MirvCam.cpp` | Camera collision console command | Command parsing and state configuration are copied separately from the production file. |
 | `Gui.cpp` | ImGui render-cache manager | The render cache has a clear ownership/queue boundary but is not currently compiled as a standalone test object. |
@@ -32,15 +32,11 @@ Moved the Sequencer-owned timeline singleton and non-UI indexing/filter operatio
 
 The headless fixture links the real Sequencer module as a separate object. Its test code uses `GetSequencerTimeline()` and passes `MakeDemoLibraryOverlayContext()` to automatic indexing. Camera regression run #346 passed both Ubuntu jobs on commit `9bfb6efa`, including all 48,923 headless interaction checks.
 
-### B2.2 — Pure camera math and layout helpers — next
+### B2.2 — Pure camera math and layout helpers — in progress
 
-First extract the world-position label slot allocator from `CampathDrawer.cpp`:
+The world-position label slot allocator has been moved from `CampathDrawer.cpp` into `CampathLabelLayout.cpp/.h`. The production drawer calls this helper; camera projection, text rendering, and D3D integration remain in the drawer. The focused C++ test and separate-object headless harness integration are implemented; Linux/Windows CI validation is pending.
 
-- Move the CPU-only occupied-cell map and placement algorithm into a small production helper with an explicit reset/placement API.
-- Keep text drawing, camera projection, and D3D/render integration in `CampathDrawer.cpp`.
-- Add focused tests for invalid inputs, cell quantization, neighboring-cell occupancy, stack allocation, and exhaustion; compile the actual helper source in the headless harness as well.
-
-After that, assess attached-camera framing/collision math and reusable interpolation/pose calculations copied from `RenderView.cpp` or `MirvCalcs.cpp`. Extract only the algorithm, leaving Source/D3D adapters at their existing boundary.
+The next candidates are attached-camera framing/collision math and reusable interpolation/pose calculations copied from `RenderView.cpp` or `MirvCalcs.cpp`. Extract only CPU algorithms with explicit inputs/outputs, leaving Source/D3D adapters at their existing boundary.
 
 ### B2.3 — Command and engine adapters
 
