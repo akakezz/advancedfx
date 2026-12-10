@@ -149,3 +149,14 @@ The user requested that all remaining cleanup be completed before any merge, and
 - Refined the initial context scaffold to use plain function pointers instead of `std::function`: every current adapter is a non-capturing static overlay function, so type erasure and per-context allocation are unnecessary.
 - Removed the proposed `EnsureDemoLibrary` callback from the context because initialization is owned by the Demo Library module itself. The module should not call back into itself through its adapter.
 - The context remains a private, explicit dependency bundle; it is not yet wired into the UI functions.
+
+
+### Continuation A: explicit context wired through the existing UI
+
+- Added `MakeDemoLibraryOverlayContext()` in `CameraOverlay.cpp`. It binds the existing overlay state objects and private operations to the context using non-capturing function pointers.
+- Added explicit context parameters to the 15 UI/helper functions that directly use cross-boundary state or callbacks. Updated nested calls and the seven call sites in the rest of `CameraOverlay.cpp` to supply a fresh context.
+- Replaced direct references in the UI to `g_OverlayPaths`, `g_SequencerTimeline`, `g_LockKeyTimes`, and `g_VEngineClient` with the context fields. Private operations for preference saving, command execution, demo seeking, preview seeking, timeline indexing/matching, and event lead-in calculation now go through callbacks.
+- Context is passed by const reference and constructed as a temporary at each synchronous entry point. The UI does not retain it or capture it in worker tasks. The asynchronous indexer remains owned by the module and uses its existing cancellation state.
+- The context-free `EnsureDemoLibrary` initialization routine and pure formatting/filter helpers remain internal and do not receive a context.
+- A source-level audit confirms no direct references to the four external state globals or the private callback function names remain in `CameraOverlayDemoLibrary.inl`.
+- Linux CI is pending on the context-routing commits; no translation-unit move has happened yet.
