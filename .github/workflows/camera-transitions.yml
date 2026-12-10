@@ -84,6 +84,8 @@ jobs:
           object=$(find /tmp/hlae-demo-storage-tests/CMakeFiles/demo_storage_tests.dir -name 'DemoLibraryCache.cpp.o' -print -quit)
           test -n "$object"
           nm -C "$object" | grep -E '(PathKey|CacheFile|ReadCacheFile|WriteCacheFile|WriteString|ReadString)\('
+      - name: Check overlay source extraction helpers
+        run: python3 tests/cinematic/test_overlay_source_extract.py
       - name: Fetch pinned Dear ImGui used by the cinematic overlay
         run: git clone --depth 1 --branch v1.89.9-docking https://github.com/ocornut/imgui.git /tmp/imgui-docking
       - name: Compile and exercise headless sequencer/Bezier overlay
