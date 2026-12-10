@@ -142,3 +142,10 @@ The user requested that all remaining cleanup be completed before any merge, and
 - A source comparison against the pre-change `CameraOverlay.cpp` confirms the only production changes are the new include and removal of the two moved type definitions, replaced by the same two static state-object declarations. No UI function bodies, preference values, or runtime algorithms were changed.
 - The dependency design document was extended to include the camera-preview seek helper and the public APIs that can remain linked normally.
 - Validation is pending on the CI run triggered by these source/header/test-build changes. Do not proceed to the context call-site conversion until the header move compiles in the production target and headless overlay harness.
+
+
+### Context interface refinement
+
+- Refined the initial context scaffold to use plain function pointers instead of `std::function`: every current adapter is a non-capturing static overlay function, so type erasure and per-context allocation are unnecessary.
+- Removed the proposed `EnsureDemoLibrary` callback from the context because initialization is owned by the Demo Library module itself. The module should not call back into itself through its adapter.
+- The context remains a private, explicit dependency bundle; it is not yet wired into the UI functions.
