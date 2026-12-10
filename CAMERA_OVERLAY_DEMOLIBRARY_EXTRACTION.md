@@ -40,9 +40,9 @@ The UI currently calls private overlay operations for:
 - Starting/validating Sequencer timeline indexing (`StartTimelineIndex`, `TimelineMatchesDemo`, `EventSeekTick`).
 - Seeking the camera preview timeline (`ScenePreviewTick`).
 - The module also uses the public CameraOverlay APIs `SceneCachePreviewActive` and `NotifyDemoPlaybackFile`, plus the externally declared current-demo tick/time helpers. Those remain ordinary linked APIs and do not need to be exposed through the context.
-- Ensuring the shared Demo Library is initialized (`EnsureDemoLibrary`).
+- The Demo Library initialization routine (`EnsureDemoLibrary`) is itself module-owned and will remain internal; it is not an adapter callback.
 
-The extraction should represent these as a small context of references and callbacks. It must not expose unrelated camera/editor globals or create a global service locator. The module should not retain a pointer to a short-lived context; pass the context to its entry points and internal helpers that need it.
+The extraction should represent the external operations as a small context of references and plain function-pointer callbacks (all current adapters are non-capturing static functions). Module-owned initialization remains internal. It must not expose unrelated camera/editor globals or create a global service locator. The module should not retain a pointer to a short-lived context; pass the context to its entry points and internal helpers that need it.
 
 ### Entry points called by the rest of CameraOverlay.cpp
 
