@@ -6,11 +6,10 @@ This document records the dependency audit and safe extraction sequence for movi
 
 ## Current boundary
 
-- `CameraOverlayDemoLibrary.inl` is approximately 4,119 lines / 218 KB.
-- It is included once at the original location in `CameraOverlay.cpp`, inside `AfxHookSource::CameraOverlay`.
-- The include currently occurs after the Sequencer timeline state, Demo Library preference state, engine helpers, and several static functions have been declared.
-- The implementation therefore has a physical file boundary, but still shares the including translation unit's private names and internal linkage.
-- The file itself has no include directives. It inherits the including translation unit's headers and declarations.
+- The original `CameraOverlayDemoLibrary.inl` was approximately 4,119 lines / 218 KB.
+- Its implementation has now been moved to `CameraOverlayDemoLibrary.cpp`, compiled as an independent translation unit.
+- The new module includes its own UI, Demo Library, bookmark/collection, filesystem, and HLAE folder dependencies and receives shared overlay state through `DemoLibraryOverlayContext`.
+- `CameraOverlay.cpp` now consumes the narrow `CameraOverlayDemoLibrary.h` API. The old `.inl` is retained temporarily until the first standalone-module CI run passes, then it will be removed.
 - The module owns its own Demo Library, collection store, bookmark editor state, search state, and ImGui file dialogs. These should remain owned by the extracted implementation unless a concrete reason requires moving them.
 
 ## Cross-translation-unit dependency inventory
@@ -32,7 +31,7 @@ The UI reads label/value arrays for player classes, teams, special kills, gamepl
 
 ### Operations that need an explicit boundary
 
-The UI currently calls private overlay operations for:
+The UI currently calls private overlay operations through context callbacks for:
 
 - Saving overlay preferences (`SaveOverlayPreferences`).
 - Executing a client command (`Afx_ExecClientCmd`).
@@ -106,3 +105,14 @@ The module-owned `EnsureDemoLibrary` routine remains internal. Pure presentation
 - Camera regression run #326 passed both Ubuntu jobs after the context stopped exposing `WrpVEngineClient` and instead used playback-state/tick-count callbacks.
 - The catalog and hash-helper relocation was split across separate contents-API commits. The intermediate run #327 failed because the header introduced inline catalog arrays before the old `CameraOverlay.cpp` definitions were removed; run #328 then caught the hash helper being removed from `CameraOverlay.cpp` before it was added to the UI implementation. Both were ordering-only transitional failures.
 - Run #329 passed both Ubuntu jobs on the completed catalog/hash relocation. The final tree has one definition of each shared inline catalog, and `DemoLibrarySettingsStringHash` is owned by the Demo Library implementation.
+
+
+## Standalone module acceptance checks
+
+The first standalone source has been created and registered, but the move is not accepted until the following pass:
+
+- Production CameraOverlay code links against the API header, with no remaining direct references to Demo Library implementation-private functions.
+- Linux headless interaction test compiles and runs the new module implementation while retaining all prior widget and Sequencer checks.
+- Linux storage and project regression jobs pass.
+- Windows Staging build compiles the new source independently, and focused storage tests remain green.
+- The old `.inl` is deleted only after these checks pass and a diff audit confirms that the compiled implementation has exactly one maintained copy.
