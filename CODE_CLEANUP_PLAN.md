@@ -32,32 +32,37 @@ This branch is intentionally isolated from the feature branch. The first user-fa
 
 ### Stage 2 — Overlay test architecture
 
-- Map the source-extraction dependencies in `test_overlay.py`.
-- Replace brittle text slicing where practical with production helpers or narrow test seams.
-- Keep the existing camera, Sequencer, interaction, and input assertions while moving away from one giant generated translation unit.
-- Make test stubs explicit and ensure parser/network reconstruction tests are not falsely represented as covered by the overlay harness.
-- Acceptance: existing UI regression coverage remains green and tests compile against clearly identified production interfaces.
+- Move source-region validation and C++ brace scanning into a small reusable Python module.
+- Make brace scanning ignore string/character literals, raw strings, and comments; test the helper independently.
+- Inline the extracted Demo Library implementation before ImGui instrumentation and include every production translation unit in the harness's explicit compiler source list.
+- Keep the existing camera, Sequencer, interaction, and input assertions.
+- Make test stubs explicit; document that parser/network reconstruction is not covered by the overlay harness.
+- Deliberate boundary: the current test still assembles a generated C++ translation unit from validated production regions. Replacing that mechanism entirely is deferred until equivalent production seams and coverage can be introduced without losing the current interaction tests.
+- Acceptance: helper unit tests pass, the overlay harness compiles, and existing UI interaction coverage remains intact.
 
 ### Stage 3 — CameraOverlay decomposition
 
-- Extract cohesive Demo Library UI areas (search/indexing, bookmarks, collections/curation) from `CameraOverlay.cpp`.
-- Establish explicit interfaces for state and shared actions rather than duplicating behavior or exposing broad internals.
-- Only extract other overlay sections after their dependencies are understood.
-- Acceptance: no user-visible behavior or persisted preference changes; camera/Sequencer regressions remain green.
+- Extract the cohesive Demo Library UI block (index/search, bookmarks, and collections/curation) from `CameraOverlay.cpp` into `CameraOverlayDemoLibrary.inl`.
+- Include it at the original location in the same translation unit to preserve private state, static helper visibility, and behavior.
+- Keep the extracted block registered in the project and expand it in the headless test before widget instrumentation.
+- Deliberate boundary: this stage is a physical source decomposition, not a new independently compiled UI module. A separate `.cpp` would require a larger explicit state/context interface across many existing private overlay functions; that higher-risk redesign is not required for this cleanup.
+- Acceptance: the overlay source is materially smaller, the implementation remains in the same TU, and no user-facing behavior or persisted preferences change.
 
 ### Stage 4 — Demo data layer cleanup
 
-- Separate cache serialization from indexing/search orchestration where this can be done without changing cache semantics.
-- Clarify boundaries between bookmark parsing, document reconciliation, and transactional save behavior.
-- Clarify collection file I/O versus in-memory collection operations.
+- Separate `.didx` cache serialization into `DemoLibraryCache.h/.cpp`, leaving folder scanning, indexing orchestration, and search in `DemoLibrary.cpp`.
+- Keep the cache version at 26 and retain a compile-time assertion tying it to the existing category-layout version.
+- Preserve the already separate native bookmark and collection modules; add direct persistence, conflict, recovery, relinking, and corruption tests.
 - Keep timeline native parsing, semantic analysis, and network entity reconstruction separated.
-- Acceptance: all storage tests pass; existing data remains readable; cache format versions only change when required and explicitly migrated.
+- Acceptance: storage regressions pass and existing cache/bookmark/collection data remains compatible.
 
 ### Stage 5 — Remaining maintenance
 
-- Review duplicated helpers, include coupling, ownership/lifetime, naming, documentation drift, and build/test organization in the relevant cinematic code.
+- Remove only clearly unused includes/dependencies from the touched modules.
+- Document test targets, commands, and coverage boundaries in `tests/cinematic/README.md`.
+- Keep relevant workflow branch/path triggers aligned with the touched sources while avoiding a full Windows build for every source-only commit.
 - Avoid broad changes to unrelated upstream HLAE subsystems.
-- Acceptance: each cleanup has a concrete maintenance benefit and does not merely move code without reducing coupling.
+- Acceptance: every remaining cleanup is scoped, documented, and testable.
 
 ### Stage 6 — Final verification and handoff
 
