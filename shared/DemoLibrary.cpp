@@ -14,7 +14,7 @@ namespace advancedfx
 {
 namespace DemoLibrary
 {
-using namespace CacheStorage;
+using CacheStorage::CacheHeader;
 namespace
 {
 const char ManifestMagic[8] = {'H', 'L', 'I', 'B', 'R', 'O', 'O', 'T'};
@@ -52,7 +52,7 @@ std::uint64_t SearchFilterFingerprint(const SearchFilters &filters)
         hash ^= 0xff; hash *= 1099511628211ull;
     };
     add(filters.Text); add(filters.Demo); add(filters.Map); add(filters.Event);
-    add(filters.SourceRoot.empty() ? std::string() : PathKey(filters.SourceRoot));
+    add(filters.SourceRoot.empty() ? std::string() : CacheStorage::PathKey(filters.SourceRoot));
     add(filters.Player); add(filters.Weapon); add(filters.AttackerClass); add(filters.VictimClass);
     add(filters.AssisterClass); add(filters.AttackerTeam); add(filters.VictimTeam); add(filters.AssisterTeam);
     add(filters.SpecialKill); add(filters.DeathType); add(filters.DeathCritical); add(filters.Condition);
@@ -112,13 +112,13 @@ void Library::LoadManifest()
     char magic[sizeof(ManifestMagic)]{};
     std::uint32_t count = 0;
     if (!stream.read(magic, sizeof(magic)) || std::memcmp(magic, ManifestMagic, sizeof(magic)) ||
-        !ReadValue(stream, count) || count > 4096)
+        !CacheStorage::ReadValue(stream, count) || count > 4096)
         return;
     std::vector<std::filesystem::path> roots;
     for (std::uint32_t i = 0; i < count; ++i)
     {
         std::string value;
-        if (!ReadString(stream, value))
+        if (!CacheStorage::ReadString(stream, value))
             return;
         roots.push_back(std::filesystem::u8path(value));
     }
@@ -145,10 +145,10 @@ void Library::SaveManifest() const
         return;
     stream.write(ManifestMagic, sizeof(ManifestMagic));
     const auto count = static_cast<std::uint32_t>(roots.size());
-    if (!WriteValue(stream, count))
+    if (!CacheStorage::WriteValue(stream, count))
         return;
     for (const auto &root : roots)
-        if (!WriteString(stream, PathText(root)))
+        if (!CacheStorage::WriteString(stream, CacheStorage::PathText(root)))
             return;
     stream.close();
     if (!stream)
@@ -166,14 +166,14 @@ void Library::LoadIndexSelection()
     char magic[sizeof(SelectionMagic)]{};
     std::uint32_t count = 0;
     if (!stream.read(magic, sizeof(magic)) || std::memcmp(magic, SelectionMagic, sizeof(magic)) ||
-        !ReadValue(stream, count) || count > 1000000)
+        !CacheStorage::ReadValue(stream, count) || count > 1000000)
         return;
     std::unordered_set<std::string> disabled;
     for (std::uint32_t i = 0; i < count; ++i)
     {
         std::string path;
-        if (!ReadString(stream, path)) return;
-        disabled.insert(PathKey(std::filesystem::u8path(path)));
+        if (!CacheStorage::ReadString(stream, path)) return;
+        disabled.insert(CacheStorage::PathKey(std::filesystem::u8path(path)));
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_DisabledIndexFiles = std::move(disabled);
@@ -196,11 +196,11 @@ void Library::SaveIndexSelection() const
     if (!stream) return;
     stream.write(SelectionMagic, sizeof(SelectionMagic));
     const auto count = static_cast<std::uint32_t>(disabled.size());
-    if (!WriteValue(stream, count)) return;
+    if (!CacheStorage::WriteValue(stream, count)) return;
     std::vector<std::string> ordered(disabled.begin(), disabled.end());
     std::sort(ordered.begin(), ordered.end());
     for (const auto &path : ordered)
-        if (!WriteString(stream, path)) return;
+        if (!CacheStorage::WriteString(stream, path)) return;
     stream.close();
     if (!stream) return;
     const auto destination = directory / "library.index-selection";
@@ -222,7 +222,7 @@ void Library::LoadIndexOptions()
     char actual[8]{};
     std::uint32_t version = 0;
     if (!stream.read(actual, sizeof(actual)) || std::memcmp(actual, magic, sizeof(magic)) ||
-        !ReadValue(stream, version) || version < 1 || version > 6) return;
+        !CacheStorage::ReadValue(stream, version) || version < 1 || version > 6) return;
 
     DemoTimeline::IndexOptions options;
     const std::size_t storedCategoryCount = version >= 6 ? DemoTimeline::CategoryCount :
@@ -304,7 +304,7 @@ void Library::SaveIndexOptions() const
         std::uint8_t(options.CollectPropertyCoverageDiagnostics)
     };
     stream.write(magic, sizeof(magic));
-    if (!WriteValue(stream, version)) return;
+    if (!CacheStorage::WriteValue(stream, version)) return;
     stream.write(reinterpret_cast<const char *>(values), sizeof(values));
     stream.close();
     if (!stream) return;
@@ -340,7 +340,7 @@ void Library::SetIndexOptions(const DemoTimeline::IndexOptions &options)
 
 std::vector<DemoTimeline::EventTypeInfo> Library::EventCatalog(const std::filesystem::path &sourceRoot) const
 {
-    const auto scopeKey = sourceRoot.empty() ? std::string() : PathKey(sourceRoot);
+    const auto scopeKey = sourceRoot.empty() ? std::string() : CacheStorage::PathKey(sourceRoot);
     std::vector<Entry> entries;
     std::filesystem::path cacheDirectory;
     std::uint64_t generation = 0;
@@ -358,10 +358,10 @@ std::vector<DemoTimeline::EventTypeInfo> Library::EventCatalog(const std::filesy
     for (const auto &entry : entries)
     {
         if (entry.State != EntryState::Indexed ||
-            (!scopeKey.empty() && PathKey(entry.SourceRoot) != scopeKey))
+            (!scopeKey.empty() && CacheStorage::PathKey(entry.SourceRoot) != scopeKey))
             continue;
-        CacheHeader header;
-        if (!ReadCacheFile(CacheFile(cacheDirectory, entry.File), entry.File, nullptr, &header, fingerprint))
+        CacheStorage::CacheHeader header;
+        if (!CacheStorage::ReadCacheFile(CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File, nullptr, &header, fingerprint))
             continue;
         for (const auto &item : header.EventTypes)
         {
@@ -409,8 +409,8 @@ NetworkDiagnosticsSummary Library::NetworkDiagnostics() const
     for (const auto &entry : entries)
     {
         if (entry.State != EntryState::Indexed) continue;
-        CacheHeader header;
-        if (!ReadCacheFile(CacheFile(cacheDirectory, entry.File), entry.File, nullptr, &header, fingerprint))
+        CacheStorage::CacheHeader header;
+        if (!CacheStorage::ReadCacheFile(CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File, nullptr, &header, fingerprint))
             continue;
         add(result.IndexedDemos, 1);
         add(result.ReadProcessingMilliseconds, header.ReadProcessingMilliseconds);
@@ -467,7 +467,7 @@ NetworkDiagnosticsSummary Library::NetworkDiagnostics() const
 
 SuggestionCatalog Library::AutocompleteCatalog(const std::filesystem::path &sourceRoot) const
 {
-    const auto scopeKey = sourceRoot.empty() ? std::string() : PathKey(sourceRoot);
+    const auto scopeKey = sourceRoot.empty() ? std::string() : CacheStorage::PathKey(sourceRoot);
     std::vector<Entry> entries;
     std::filesystem::path cacheDirectory;
     std::uint64_t generation = 0;
@@ -486,10 +486,10 @@ SuggestionCatalog Library::AutocompleteCatalog(const std::filesystem::path &sour
     for (const auto &entry : entries)
     {
         if (entry.State != EntryState::Indexed ||
-            (!scopeKey.empty() && PathKey(entry.SourceRoot) != scopeKey))
+            (!scopeKey.empty() && CacheStorage::PathKey(entry.SourceRoot) != scopeKey))
             continue;
-        CacheHeader header;
-        if (!ReadCacheFile(CacheFile(cacheDirectory, entry.File), entry.File, nullptr, &header, fingerprint))
+        CacheStorage::CacheHeader header;
+        if (!CacheStorage::ReadCacheFile(CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File, nullptr, &header, fingerprint))
             continue;
         const auto filename = entry.File.filename().u8string();
         if (!filename.empty()) demos.emplace(Lower(filename), filename);
@@ -548,12 +548,12 @@ bool Library::AddFolder(const std::filesystem::path &folder, std::string *errorT
         if (errorText) *errorText = "The selected path is not an accessible directory.";
         return false;
     }
-    const auto root = Canonical(folder);
+    const auto root = CacheStorage::Canonical(folder);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        const auto key = PathKey(root);
+        const auto key = CacheStorage::PathKey(root);
         const bool exists = std::any_of(m_Roots.begin(), m_Roots.end(), [&](const auto &item) {
-            return PathKey(item) == key;
+            return CacheStorage::PathKey(item) == key;
         });
         if (!exists)
             m_Roots.push_back(root);
@@ -570,12 +570,12 @@ bool Library::RemoveFolder(const std::filesystem::path &folder, std::string *err
         if (errorText) *errorText = "Wait for the current library operation to finish.";
         return false;
     }
-    const auto key = PathKey(folder);
+    const auto key = CacheStorage::PathKey(folder);
     bool removed = false;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         auto found = std::remove_if(m_Roots.begin(), m_Roots.end(), [&](const auto &root) {
-            return PathKey(root) == key;
+            return CacheStorage::PathKey(root) == key;
         });
         removed = found != m_Roots.end();
         m_Roots.erase(found, m_Roots.end());
@@ -592,7 +592,7 @@ bool Library::RemoveFolder(const std::filesystem::path &folder, std::string *err
         // Entries that are still found through another configured root remain
         // in the refreshed list. Remove only the now-untracked missing entries.
         m_Entries.erase(std::remove_if(m_Entries.begin(), m_Entries.end(), [&](const Entry &entry) {
-            return PathKey(entry.SourceRoot) == key && entry.State == EntryState::Missing;
+            return CacheStorage::PathKey(entry.SourceRoot) == key && entry.State == EntryState::Missing;
         }), m_Entries.end());
     }
     return true;
@@ -600,13 +600,13 @@ bool Library::RemoveFolder(const std::filesystem::path &folder, std::string *err
 
 void Library::SetEntryIndexEnabled(const std::filesystem::path &file, bool enabled)
 {
-    const auto key = PathKey(file);
+    const auto key = CacheStorage::PathKey(file);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         if (enabled) m_DisabledIndexFiles.erase(key);
         else m_DisabledIndexFiles.insert(key);
         for (auto &entry : m_Entries)
-            if (PathKey(entry.File) == key)
+            if (CacheStorage::PathKey(entry.File) == key)
             {
                 entry.IndexEnabled = enabled;
                 break;
@@ -617,13 +617,13 @@ void Library::SetEntryIndexEnabled(const std::filesystem::path &file, bool enabl
 
 void Library::SetFolderIndexEnabled(const std::filesystem::path &folder, bool enabled)
 {
-    const auto key = PathKey(folder);
+    const auto key = CacheStorage::PathKey(folder);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (auto &entry : m_Entries)
-            if (PathKey(entry.SourceRoot) == key)
+            if (CacheStorage::PathKey(entry.SourceRoot) == key)
             {
-                const auto fileKey = PathKey(entry.File);
+                const auto fileKey = CacheStorage::PathKey(entry.File);
                 if (enabled) m_DisabledIndexFiles.erase(fileKey);
                 else m_DisabledIndexFiles.insert(fileKey);
                 entry.IndexEnabled = enabled;
@@ -645,7 +645,7 @@ bool Library::DeleteCacheForFile(const std::filesystem::path &file, std::string 
         directory = m_CacheDirectory;
     }
     std::error_code error;
-    const auto cacheFile = CacheFile(directory, file);
+    const auto cacheFile = CacheStorage::CacheFile(directory, file);
     const bool removed = std::filesystem::remove(cacheFile, error);
     if (error)
     {
@@ -664,7 +664,7 @@ bool Library::DeleteCacheForFile(const std::filesystem::path &file, std::string 
         m_SearchSessionIndex.reset();
         m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
         for (auto &entry : m_Entries)
-            if (PathKey(entry.File) == PathKey(file))
+            if (CacheStorage::PathKey(entry.File) == CacheStorage::PathKey(file))
             {
                 entry.State = newState;
                 entry.EventCount = 0;
@@ -687,18 +687,18 @@ std::size_t Library::DeleteCachesForFolder(const std::filesystem::path &folder, 
         return 0;
     }
     std::vector<std::filesystem::path> files;
-    const auto key = PathKey(folder);
+    const auto key = CacheStorage::PathKey(folder);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         for (const auto &entry : m_Entries)
-            if (PathKey(entry.SourceRoot) == key)
+            if (CacheStorage::PathKey(entry.SourceRoot) == key)
                 files.push_back(entry.File);
     }
     std::size_t removed = 0;
     for (const auto &file : files)
     {
         std::error_code error;
-        const bool hadCache = std::filesystem::exists(CacheFile(m_CacheDirectory, file), error) && !error;
+        const bool hadCache = std::filesystem::exists(CacheStorage::CacheFile(m_CacheDirectory, file), error) && !error;
         std::string reason;
         if (!DeleteCacheForFile(file, &reason))
         {
@@ -729,7 +729,7 @@ std::size_t Library::DeleteCachesForEnabledDemos(std::size_t *failed)
     for (const auto &file : files)
     {
         std::error_code error;
-        const bool hadCache = std::filesystem::exists(CacheFile(m_CacheDirectory, file), error) && !error;
+        const bool hadCache = std::filesystem::exists(CacheStorage::CacheFile(m_CacheDirectory, file), error) && !error;
         std::string reason;
         if (!DeleteCacheForFile(file, &reason))
         {
@@ -776,16 +776,16 @@ void Library::Refresh()
             if (extension != ".dem")
                 continue;
             Entry entry;
-            entry.File = Canonical(it->path());
-            entry.SourceRoot = BestMatchingRoot(roots, entry.File);
-            entry.IndexEnabled = disabledFiles.count(PathKey(entry.File)) == 0;
+            entry.File = CacheStorage::Canonical(it->path());
+            entry.SourceRoot = CacheStorage::BestMatchingRoot(roots, entry.File);
+            entry.IndexEnabled = disabledFiles.count(CacheStorage::PathKey(entry.File)) == 0;
             try
             {
                 entry.Size = std::filesystem::file_size(entry.File);
-                entry.Modified = ModifiedTime(entry.File);
-                CacheHeader header;
-                const auto cacheFile = CacheFile(m_CacheDirectory, entry.File);
-                if (ReadCacheFile(cacheFile, entry.File, nullptr, &header, optionsFingerprint))
+                entry.Modified = CacheStorage::ModifiedTime(entry.File);
+                CacheStorage::CacheHeader header;
+                const auto cacheFile = CacheStorage::CacheFile(m_CacheDirectory, entry.File);
+                if (CacheStorage::ReadCacheFile(cacheFile, entry.File, nullptr, &header, optionsFingerprint))
                 {
                     entry.State = EntryState::Indexed;
                     entry.EventCount = header.EventCount;
@@ -795,7 +795,7 @@ void Library::Refresh()
                 }
                 else
                 {
-                    entry.State = std::filesystem::exists(CacheFile(m_CacheDirectory, entry.File))
+                    entry.State = std::filesystem::exists(CacheStorage::CacheFile(m_CacheDirectory, entry.File))
                                       ? EntryState::Stale : EntryState::Discovered;
                 }
             }
@@ -804,10 +804,10 @@ void Library::Refresh()
                 entry.State = EntryState::Failed;
                 entry.Error = e.what();
             }
-            const auto entryKey = PathKey(entry.File);
+            const auto entryKey = CacheStorage::PathKey(entry.File);
             auto existing = discovered.find(entryKey);
             if (existing == discovered.end() ||
-                PathKey(entry.SourceRoot).size() > PathKey(existing->second.SourceRoot).size())
+                CacheStorage::PathKey(entry.SourceRoot).size() > CacheStorage::PathKey(existing->second.SourceRoot).size())
                 discovered[entryKey] = std::move(entry);
         }
     }
@@ -818,7 +818,7 @@ void Library::Refresh()
     m_SearchSessionIndex.reset();
     m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
     for (auto &old : m_Entries)
-        if (!discovered.count(PathKey(old.File)))
+        if (!discovered.count(CacheStorage::PathKey(old.File)))
         {
             old.State = EntryState::Missing;
             old.Error.clear();
@@ -826,7 +826,7 @@ void Library::Refresh()
     for (auto &item : discovered)
     {
         auto found = std::find_if(m_Entries.begin(), m_Entries.end(), [&](const Entry &entry) {
-            return PathKey(entry.File) == item.first;
+            return CacheStorage::PathKey(entry.File) == item.first;
         });
         if (found == m_Entries.end())
             m_Entries.push_back(std::move(item.second));
@@ -834,7 +834,7 @@ void Library::Refresh()
             *found = std::move(item.second);
     }
     std::sort(m_Entries.begin(), m_Entries.end(), [](const Entry &a, const Entry &b) {
-        return PathKey(a.File) < PathKey(b.File);
+        return CacheStorage::PathKey(a.File) < CacheStorage::PathKey(b.File);
     });
 }
 
@@ -890,9 +890,9 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
         const auto &file = files[i];
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
-            m_CurrentFile = PathText(file);
+            m_CurrentFile = CacheStorage::PathText(file);
             for (auto &entry : m_Entries)
-                if (PathKey(entry.File) == PathKey(file))
+                if (CacheStorage::PathKey(entry.File) == CacheStorage::PathKey(file))
                 {
                     entry.State = EntryState::Indexing;
                     entry.Error.clear();
@@ -953,21 +953,21 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
         cacheDirectory = m_CacheDirectory;
         fingerprint = m_IndexOptions.Fingerprint();
     }
-    CacheHeader header;
+    CacheStorage::CacheHeader header;
     std::uint64_t cacheBytes = 0;
     const bool haveHeader = state == EntryState::Indexed &&
-        ReadCacheFile(CacheFile(cacheDirectory, file), file, nullptr, &header, fingerprint);
+        CacheStorage::ReadCacheFile(CacheStorage::CacheFile(cacheDirectory, file), file, nullptr, &header, fingerprint);
     if (haveHeader)
     {
         std::error_code ec;
-        cacheBytes = std::filesystem::file_size(CacheFile(cacheDirectory, file), ec);
+        cacheBytes = std::filesystem::file_size(CacheStorage::CacheFile(cacheDirectory, file), ec);
         if (ec) cacheBytes = 0;
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
     ++m_CatalogGeneration;
     m_NetworkDiagnosticsDirty = true;
     for (auto &entry : m_Entries)
-        if (PathKey(entry.File) == PathKey(file))
+        if (CacheStorage::PathKey(entry.File) == CacheStorage::PathKey(file))
         {
             entry.State = state;
             entry.EventCount = eventCount;
@@ -980,7 +980,7 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
             {
                 std::error_code ec;
                 entry.Size = std::filesystem::file_size(file, ec);
-                try { entry.Modified = ModifiedTime(file); } catch (...) {}
+                try { entry.Modified = CacheStorage::ModifiedTime(file); } catch (...) {}
             }
             break;
         }
@@ -1062,7 +1062,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     const auto textNeedle = Lower(filters.Text);
     DemoTimeline::TextMatcher textMatcher(textNeedle);
     const auto demoNeedle = Lower(filters.Demo);
-    const auto sourceRootKey = filters.SourceRoot.empty() ? std::string() : PathKey(filters.SourceRoot);
+    const auto sourceRootKey = filters.SourceRoot.empty() ? std::string() : CacheStorage::PathKey(filters.SourceRoot);
     const auto mapNeedle = Lower(filters.Map);
     const auto eventNeedle = Lower(filters.Event);
     const auto playerNeedle = Lower(filters.Player);
@@ -1121,7 +1121,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             continue;
         // Scope by the exact canonical configured root, never by a folder-name
         // substring (for example, TF2 must not match TF2C).
-        if (!sourceRootKey.empty() && PathKey(entry.SourceRoot) != sourceRootKey)
+        if (!sourceRootKey.empty() && CacheStorage::PathKey(entry.SourceRoot) != sourceRootKey)
             continue;
 
         std::uintmax_t sourceSize = 0;
@@ -1130,7 +1130,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         try
         {
             sourceSize = std::filesystem::file_size(entry.File);
-            sourceModified = ModifiedTime(entry.File);
+            sourceModified = CacheStorage::ModifiedTime(entry.File);
             if (entryIndex == cursor.EntryIndex && reusableIndex &&
                 sourceSize == reusableSize && sourceModified == reusableModified)
             {
@@ -1149,7 +1149,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     continue;
                 }
             }
-            if (sourceSize != std::filesystem::file_size(entry.File) || sourceModified != ModifiedTime(entry.File))
+            if (sourceSize != std::filesystem::file_size(entry.File) || sourceModified != CacheStorage::ModifiedTime(entry.File))
             {
                 UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
                             "The demo changed while its event index was being searched.");
@@ -1371,16 +1371,16 @@ bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index 
         directory = m_CacheDirectory;
     }
     const auto fingerprint = GetIndexOptions().Fingerprint();
-    CacheHeader header;
-    const auto cacheFile = CacheFile(directory, file);
-    if (!ReadCacheFile(cacheFile, file, &out, &header, fingerprint))
+    CacheStorage::CacheHeader header;
+    const auto cacheFile = CacheStorage::CacheFile(directory, file);
+    if (!CacheStorage::ReadCacheFile(cacheFile, file, &out, &header, fingerprint))
         return false;
     // Versions 20 through 25 remain readable when their index fingerprint still
     // matches. Rewrite a compatible cache in the current format without reparsing.
     if (header.Version < CacheVersion)
     {
         std::string ignoredFailure;
-        WriteCacheFile(cacheFile, out, &ignoredFailure);
+        CacheStorage::WriteCacheFile(cacheFile, out, &ignoredFailure);
     }
     return true;
 }
@@ -1392,7 +1392,7 @@ bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureR
         std::lock_guard<std::mutex> lock(m_Mutex);
         directory = m_CacheDirectory;
     }
-    return WriteCacheFile(CacheFile(directory, index.File), index, failureReason);
+    return CacheStorage::WriteCacheFile(CacheStorage::CacheFile(directory, index.File), index, failureReason);
 }
 
 std::filesystem::path Library::CacheDirectory() const
