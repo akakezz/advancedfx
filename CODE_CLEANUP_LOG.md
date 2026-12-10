@@ -201,3 +201,11 @@ The user requested that all remaining cleanup be completed before any merge, and
 - The standalone build exposed that `CameraOverlay.cpp` also calls `DemoLibraryEventAutocomplete` and `DemoLibraryStringAutocomplete` for the Sequencer's event filters. Both were added to the module API without a context parameter because they are pure UI/input helpers.
 - Re-audited all functions defined by the former `.inl` against references from `CameraOverlay.cpp`. The remaining cross-translation-unit functions are now declared in `CameraOverlayDemoLibrary.h`: library accessor/initializer, seven context-aware UI entry points, and the two context-free autocomplete helpers.
 - Run #335 passed after these API additions. Windows run #181 is currently executing the full Staging build and focused storage tests on the module-extraction source tree.
+
+
+### Continuation B1: separate-TU headless harness implementation (validation pending)
+
+- Added `tests/cinematic/overlay_test_hooks.h` declaring the existing ImGui tracking wrappers with matching signatures/defaults. Their definitions remain in the generated CameraOverlay fixture.
+- Changed `test_overlay.py` so it no longer appends `CameraOverlayDemoLibrary.cpp` to the generated CameraOverlay translation unit. It now creates an instrumented copy of the production module source, includes the hook declarations, and compiles that copy as a separate source file in the same compiler invocation.
+- The generated CameraOverlay fixture continues to own the fake engine/overlay state and constructs the real `DemoLibraryOverlayContext`; the module receives it through the production API. This now tests the actual separate-TU API/link boundary while retaining the same UI tracking hooks.
+- The existing camera workflow already watches all of `tests/cinematic/**`, so the new hook header is covered without an additional path-filter change. Linux validation is pending on the new test architecture.
