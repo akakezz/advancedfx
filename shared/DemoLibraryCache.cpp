@@ -28,7 +28,6 @@ constexpr std::uint32_t FrontCodedDictionaryCacheVersion = 22;
 constexpr std::uint32_t NativeParseTimingCacheVersion = 24;
 constexpr std::uint32_t CacheWriteTimingCacheVersion = 25;
 constexpr std::uint32_t DeathsCategoryCacheVersion = 26;
-constexpr std::uint32_t CacheVersion = DeathsCategoryCacheVersion; // Separates Deaths from Combat in the stored category layout.
 
 bool IsDeathsCategoryEventName(const std::string &eventName)
 {
@@ -136,22 +135,6 @@ std::filesystem::path CacheFile(const std::filesystem::path &cacheDirectory,
     std::snprintf(name, sizeof(name), "%016llx.didx",
                   static_cast<unsigned long long>(HashPath(source)));
     return cacheDirectory / name;
-}
-
-template <typename T>
-bool WriteValue(std::ostream &stream, const T &value)
-{
-    static_assert(std::is_trivially_copyable<T>::value, "Cache values must be trivially copyable");
-    stream.write(reinterpret_cast<const char *>(&value), sizeof(value));
-    return bool(stream);
-}
-
-template <typename T>
-bool ReadValue(std::istream &stream, T &value)
-{
-    static_assert(std::is_trivially_copyable<T>::value, "Cache values must be trivially copyable");
-    stream.read(reinterpret_cast<char *>(&value), sizeof(value));
-    return bool(stream);
 }
 
 bool WriteVarUInt(std::ostream &stream, std::uint32_t value)
