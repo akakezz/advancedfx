@@ -284,6 +284,10 @@ void TestCollections(const std::filesystem::path &root)
               "Relinking clears source-specific map and duration metadata");
         Check(!InspectFile(*relinked).Changed,
               "The relinked reference records the replacement source fingerprint");
+        std::filesystem::remove(demoB);
+        const auto missingSource = InspectFile(*relinked);
+        Check(!missingSource.Exists && missingSource.Message == "Missing source demo",
+              "A deleted source demo is reported as missing without discarding its curated reference");
 
         Check(store.UpdateCollection(favorites, "Favorites", "Updated description", "Local tests", &error),
               "Collection metadata and display source label can be updated");
