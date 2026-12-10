@@ -8,6 +8,10 @@ parser.add_argument("--sanitize",action="store_true")
 args=parser.parse_args()
 root=Path(__file__).resolve().parents[2];imgui=args.imgui_dir.resolve();out=args.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
 s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace AfxHookSource\s*\{\s*namespace CameraOverlay\s*\{',s).start():]
+# Inline the isolated Demo Library section before instrumenting ImGui calls.
+# Production includes this file in the same translation unit; the headless test
+# expands it here so its widget-tracking substitutions cover the extracted code too.
+s=s.replace('#include "CameraOverlayDemoLibrary.inl"', (root/'AfxHookSource/CameraOverlayDemoLibrary.inl').read_text())
 native=(root/'AfxHookSource/MirvCommands.cpp').read_text()
 fix_api=native[native.index('// TF2 demo interpolation controls.'):native.index('// End TF2 demo interpolation controls.')]
 repair_api=native[native.index('// TF2 manual player repair.'):native.index('// End TF2 manual player repair.')]
