@@ -225,3 +225,19 @@ The user requested that all remaining cleanup be completed before any merge, and
 - Audited all source-region extraction in `test_overlay.py` after B1. The remaining copied production areas are the whole CameraOverlay namespace body, selected TF2 command/control blocks from `MirvCommands.cpp`, preview/attachment/collision stages from `RenderView.cpp`, label layout from `CampathDrawer.cpp`, optional collision code from `MirvCalcs.h/.cpp`, the collision command from `MirvCam.cpp`, render-cache manager from `Gui.cpp`, and command-marker update logic from `main.cpp`. NeoSequencer is instrumented to expose label/span data.
 - Recorded the inventory, dependency problem, priorities, acceptance criteria, and guardrails in `OVERLAY_TEST_ARCHITECTURE.md`.
 - First B2 priority is the remaining Sequencer indexing/seek/marker boundary in `CameraOverlay.cpp`, because the new Demo Library module already has an explicit context for the shared Sequencer state. Avoid a second owner of `SequencerTimeline` and do not capture context references in worker threads.
+
+
+### Continuation B2.1 — Sequencer state and indexing extraction
+
+- Added `CameraOverlaySequencer.cpp/.h` as the owner and API for the Sequencer timeline singleton and non-UI operations: asynchronous index lifecycle/cancellation, persistent cache load/save, automatic indexing of the active demo, playback/index identity matching, event filtering, and event seek lead-in calculation.
+- Removed the Sequencer-owned `g_SequencerTimeline` definition from `CameraOverlay.cpp`. The remaining overlay and Demo Library UI use `GetSequencerTimeline()` / the existing `DemoLibraryOverlayContext`; the singleton has one definition in the Sequencer module.
+- The indexing worker captures only the demo path and shared cancellation/progress state. It does not retain the overlay context or references to UI state.
+- The headless overlay compiler already linked `CameraOverlaySequencer.cpp` as a separate source, but its fixture still referenced the former file-local `g_SequencerTimeline` and called `AutoIndexRequestedDemo()` without the now-required context. Camera regression run #345 failed at that stale test boundary; the storage, extraction-helper, and project/transition checks passed.
+- Commit `9bfb6efa57d81854e640848de49d16c132dfe5a4` updated the fixture to acquire state through `GetSequencerTimeline()` and pass `MakeDemoLibraryOverlayContext()` to all four automatic-indexing test calls. No production algorithm or assertion was changed.
+- Camera regression run #346 (`48670236936`) passed both Ubuntu jobs on commit `9bfb6efa`. The storage regression CTest and source-extraction helper test passed, the project/transition job passed, and the headless overlay reported `48,923 headless Paper overlay checks passed`.
+- Windows run #186 (`48656976570`) passed the Sequencer module verification on parent commit `e2a7b0a1`; the commits after that point through the fixture repair changed tests/documentation only, not the production Sequencer module.
+- Updated `CODE_CLEANUP_PLAN.md`, `OVERLAY_TEST_ARCHITECTURE.md`, and `tests/cinematic/README.md` to reflect the completed Sequencer extraction and the remaining generated-source boundaries.
+
+### Next B2 priority — world-label layout helper
+
+The next candidate is the CPU-only world-position label allocator currently embedded in `CampathDrawer.cpp` (`g_WorldLabelCells` and `PlaceWorldLabel`). `test_overlay.py` still copies this block into its generated fixture and directly manipulates its static map. Extract it into a small production helper with a reset/placement API, retain D3D drawing and projection in `CampathDrawer.cpp`, and test the real helper translation unit independently and through the headless harness. Preserve current placement behavior; this is a structural extraction, not a layout redesign.
