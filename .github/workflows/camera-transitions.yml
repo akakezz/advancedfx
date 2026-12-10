@@ -9,6 +9,7 @@ on:
       - 'AfxHookSource/MirvCam.cpp'
       - 'AfxHookSource/CameraOverlay.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.inl'
+      - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'AfxHookSource/CameraOverlay.h'
       - 'AfxHookSource/CampathDrawer.cpp'
       - 'AfxHookSource/MirvCam.h'
