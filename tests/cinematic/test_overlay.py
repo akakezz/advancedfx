@@ -1548,7 +1548,8 @@ mode_class=mode_class[:marker_at(mode_class,'\tSOURCESDK::TF2::IClientTools * Ge
 angle_info=braced_region(mode_class,'bool GetAnglesInfo(','attachment angle info method')
 angle_info_start=marker_at(mode_class,'bool GetAnglesInfo(','attachment angle info replacement')
 angle_info_body=marker_at(mode_class,'{','attachment angle info replacement body',angle_info_start)
-mode_class=mode_class[:angle_info_start]+angle_info[:len('bool GetAnglesInfo(')]+ '{ return false; }' + mode_class[angle_info_start+len(angle_info):]
+angle_info_prefix=mode_class[angle_info_start:angle_info_body]
+mode_class=mode_class[:angle_info_start]+angle_info_prefix+'{ return false; }'+mode_class[angle_info_start+len(angle_info):]
 mode_math=source_region(mode_source,'static void Mirv_AngleMatrix3(','class CMirvVecAngTf2EntityIndexCalc','attachment angle math helpers')
 mode_preamble=r"""
 namespace AttachmentModeTest {
