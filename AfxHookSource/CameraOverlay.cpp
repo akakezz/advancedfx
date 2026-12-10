@@ -3,6 +3,7 @@
 #include "MirvCam.h"
 #include "CameraOverlay.h"
 #include "CameraOverlayDemoLibrary.h"
+#include "CameraOverlaySequencer.h"
 #include "RecordingResolution.h"
 #include "Tf2RenderPass.h"
 #include "CampathDrawer.h"
@@ -2074,6 +2075,36 @@ static bool SequencerPathVisible(size_t index)
 // Persisted overlay paths in imgui.ini
 
 static OverlayPathsSettings g_OverlayPaths;
+static bool DemoLibraryIsPlayingDemo()
+{
+	return g_VEngineClient && g_VEngineClient->IsPlayingDemo();
+}
+static int DemoLibraryPlayingDemoTotalTicks()
+{
+	if (!DemoLibraryIsPlayingDemo())
+		return -1;
+	auto *demo = g_VEngineClient->GetDemoInfoEx();
+	return demo ? demo->GetDemoPlaybackTotalTicks() : -1;
+}
+static const char *DemoLibraryGameDirectory()
+{
+	return g_VEngineClient ? g_VEngineClient->GetGameDirectory() : nullptr;
+}
+static const char *DemoLibraryPlayingDemoLevelName()
+{
+	return g_VEngineClient ? g_VEngineClient->GetLevelName() : nullptr;
+}
+static DemoLibraryOverlayContext MakeDemoLibraryOverlayContext()
+{
+	return DemoLibraryOverlayContext{
+		g_OverlayPaths, GetSequencerTimeline(), g_LockKeyTimes,
+		&DemoLibraryIsPlayingDemo, &DemoLibraryPlayingDemoTotalTicks,
+		&DemoLibraryGameDirectory, &DemoLibraryPlayingDemoLevelName,
+		&SaveOverlayPreferences, &Afx_ExecClientCmd, &Afx_GotoDemoTick,
+		&Afx_TryGotoDemoTick, &ScenePreviewTick
+	};
+}
+
 
 
 static bool OverlayPaths_ReadDemoLibraryLine(OverlayPathsSettings *settings,
@@ -5162,48 +5193,18 @@ static void DrawCurveEditor()
 	ImGui::End();
 }
 // Demo events and command-marker details share the existing sequencer renderer.
-static SequencerTimeline g_SequencerTimeline;
 
 
 static void CancelCommandMarkerDrag()
 {
-	if (!g_SequencerTimeline.DragCommand)
+	if (!GetSequencerTimeline().DragCommand)
 		return;
-	g_SequencerTimeline.DragCommand = 0;
+	GetSequencerTimeline().DragCommand = 0;
 	if (ImGui::GetCurrentContext())
 		ImGui::ClearActiveID();
 }
 
 
-static void StartTimelineIndex(const std::filesystem::path &file)
-{
-	auto &state = g_SequencerTimeline;
-	if (state.Worker.valid())
-	{
-		state.Pending = file;
-		state.Cancel->store(true);
-		return;
-	}
-	state.Index = {};
-	state.Index.File = file;
-	state.Filtered.clear();
-	state.SelectedTick = -1;
-	state.FilterDirty = true;
-	state.Cancel = std::make_shared<std::atomic_bool>(false);
-	state.Progress = std::make_shared<std::atomic<float>>(0.0f);
-	auto cancel = state.Cancel;
-	auto progress = state.Progress;
-	try
-	{
-		state.Worker = std::async(std::launch::async, [file, cancel, progress]() {
-			return advancedfx::DemoTimeline::Read(file, *cancel, *progress);
-		});
-	}
-	catch (const std::exception &e)
-	{
-		state.Index.Error = e.what();
-	}
-}
 void NotifyDemoPlaybackFile(const char *file)
 {
 	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
@@ -5225,214 +5226,14 @@ void NotifyDemoPlaybackFile(const char *file)
 		g_ScenePlayerFilter = false;
 		g_ScenePlayers.clear();
 		g_ScenePoseStatus = "New demo: record scene history to capture the enabled categories.";
-		g_SequencerTimeline.RequestedDemo = file;
-		g_SequencerTimeline.PlaybackFile.clear();
+		GetSequencerTimeline().RequestedDemo = file;
+		GetSequencerTimeline().PlaybackFile.clear();
 	}
-}
-static void AutoIndexRequestedDemo()
-{
-	auto &state = g_SequencerTimeline;
-	if (state.RequestedDemo.empty())
-		return;
-	auto name = std::move(state.RequestedDemo);
-	state.RequestedDemo.clear();
-	if (!g_VEngineClient)
-		return;
-	try
-	{
-		std::filesystem::path file(name);
-		if (!file.has_extension())
-			file += ".dem";
-		if (file.is_relative())
-		{
-			const char *directory = g_VEngineClient->GetGameDirectory();
-			if (!directory || !*directory)
-				return;
-			file = file.lexically_normal();
-			auto game = std::filesystem::absolute(directory).lexically_normal();
-			while (game.filename().empty() && game.parent_path() != game)
-				game = game.parent_path();
-			std::vector<std::filesystem::path> candidates{game / file};
-			// Source/UI may report tf/name.dem instead of name.dem. Avoid tf/tf.
-			if (_stricmp(file.begin()->string().c_str(), game.filename().string().c_str()) == 0)
-				candidates.insert(candidates.begin(), game.parent_path() / file);
-			candidates.push_back(std::filesystem::absolute(file));
-			std::error_code error;
-			auto found = std::find_if(candidates.begin(), candidates.end(), [&](const auto &candidate) {
-				error.clear();
-				return std::filesystem::is_regular_file(candidate, error);
-			});
-			if (found == candidates.end())
-			{
-				state.Status = "Automatic event indexing could not find " + name +
-					" in the game directory: " + game.string() + ". Use Open demo... to select it.";
-				return;
-			}
-			file = *found;
-		}
-		file = std::filesystem::weakly_canonical(file);
-		state.PlaybackFile = file;
-		if (!state.AutoIndex)
-			return;
-		if (state.Worker.valid() && state.Index.File == file && !state.Cancel->load())
-		{
-			state.Pending.clear();
-			return;
-		}
-		if (!state.Worker.valid() && state.Index.File == file && state.Index.Error.empty() &&
-		    std::filesystem::last_write_time(file) == state.IndexedStamp)
-			return;
-        EnsureDemoLibrary();
-        if (!state.Worker.valid())
-        {
-            advancedfx::DemoTimeline::Index cached;
-            if (GetDemoLibrary().LoadCached(file, cached))
-            {
-                state.Index = std::move(cached);
-                state.Filtered.clear();
-                state.SelectedTick = -1;
-                state.FilterDirty = true;
-                state.Status = "Loaded event index from persistent cache.";
-                state.IndexedStamp = std::filesystem::last_write_time(file);
-                return;
-            }
-        }
-		StartTimelineIndex(file);
-	}
-	catch (const std::exception &e)
-	{
-		state.Status = std::string("Automatic event indexing: ") + e.what();
-	}
-}
-static void PollTimelineIndex()
-{
-	auto &state = g_SequencerTimeline;
-	if (state.Worker.valid() && state.Worker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
-	{
-		try
-		{
-			state.Index = state.Worker.get();
-		}
-		catch (const std::exception &e)
-		{
-			state.Index.Error = e.what();
-		}
-		state.FilterDirty = true;
-		if (state.Index.Error.empty())
-		{
-            EnsureDemoLibrary();
-            if (!GetDemoLibrary().SaveCached(state.Index))
-                state.Status = "Event index completed, but its persistent cache could not be written.";
-            else
-                state.Status.clear();
-			std::error_code error;
-			state.IndexedStamp = std::filesystem::last_write_time(state.Index.File, error);
-		}
-		if (!state.Pending.empty())
-		{
-			auto next = state.Pending;
-			state.Pending.clear();
-			StartTimelineIndex(next);
-		}
-	}
-}
-static bool TimelineMatchesDemo()
-{
-	const auto &state = g_SequencerTimeline;
-	const auto &index = state.Index;
-	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo())
-		return false;
-	auto demo = g_VEngineClient->GetDemoInfoEx();
-	if (!demo || index.File.empty() || !index.Error.empty())
-		return false;
-	// A matching canonical playback path is the strongest identity signal.
-	// Some custom-map POV demos expose a differently normalized engine level
-	// name, so do not reject the exact file solely because its map strings differ.
-	// Keep the tick-count check even for path matches to guard against stale state.
-	bool samePlaybackFile = false;
-	if (!state.PlaybackFile.empty())
-	{
-		std::error_code playbackError, indexError;
-		const auto playback = std::filesystem::weakly_canonical(state.PlaybackFile, playbackError);
-		const auto indexed = std::filesystem::weakly_canonical(index.File, indexError);
-		if (playbackError || indexError || playback != indexed)
-			return false;
-		samePlaybackFile = true;
-	}
-	if (demo->GetDemoPlaybackTotalTicks() != index.TotalTicks)
-		return false;
-	if (samePlaybackFile)
-		return true;
-	const char *level = g_VEngineClient->GetLevelName();
-	return level && advancedfx::DemoTimeline::SameMap(level, index.Map);
 }
 
-static void FilterTimelineEvents()
-{
-	auto &state = g_SequencerTimeline;
-	if (!state.FilterDirty)
-		return;
-	state.Filtered.clear();
-	std::string search = state.Search;
-	for (auto &c : search)
-		if ('A' <= c && c <= 'Z')
-			c = char(c - 'A' + 'a');
-	advancedfx::DemoTimeline::TextMatcher textMatcher(search);
-	auto lower = [](std::string value) {
-		for (auto &c : value)
-			if ('A' <= c && c <= 'Z')
-				c = char(c - 'A' + 'a');
-		return value;
-	};
-	const auto playerName = lower(state.EventPlayerName);
-	const auto attackerName = lower(state.EventAttackerName);
-	const auto victimName = lower(state.EventVictimName);
-	const auto assisterName = lower(state.EventAssisterName);
-	auto fieldContains = [&](const advancedfx::DemoTimeline::Event &event, const char *field,
-	                         const std::string &needle) {
-		if (needle.empty()) return true;
-		const auto *found = advancedfx::DemoTimeline::GetField(event, field);
-		return found && lower(*found).find(needle) != std::string::npos;
-	};
-	for (size_t i = 0; i < state.Index.Events.size(); ++i)
-	{
-		const auto &event = state.Index.Events[i];
-		if (!state.Categories[int(event.Kind)] || (state.RecorderOnly && !event.RecorderDeath))
-			continue;
-		if (!textMatcher.Matches(event))
-			continue;
-		if (!fieldContains(event, "player_name", playerName) ||
-			!fieldContains(event, "attacker_name", attackerName) ||
-			!fieldContains(event, "victim_name", victimName) ||
-			!fieldContains(event, "assister_name", assisterName))
-			continue;
-		if (!advancedfx::DemoTimeline::MatchesRoleStateFilters(event, state.Index, "player",
-			g_DemoClassValues[state.EventPlayerClass], g_DemoTeamValues[state.EventPlayerTeam]) ||
-			!advancedfx::DemoTimeline::MatchesRoleStateFilters(event, state.Index, "attacker",
-			g_DemoClassValues[state.EventAttackerClass], g_DemoTeamValues[state.EventAttackerTeam]) ||
-			!advancedfx::DemoTimeline::MatchesRoleStateFilters(event, state.Index, "victim",
-			g_DemoClassValues[state.EventVictimClass], g_DemoTeamValues[state.EventVictimTeam]) ||
-			!advancedfx::DemoTimeline::MatchesRoleStateFilters(event, state.Index, "assister",
-			g_DemoClassValues[state.EventAssisterClass], g_DemoTeamValues[state.EventAssisterTeam]) ||
-			!advancedfx::DemoTimeline::MatchesSpecialKill(event,
-			    g_DemoSpecialKillValues[state.EventSpecialKill]) ||
-			!advancedfx::DemoTimeline::MatchesDeathType(event, g_DemoDeathCauseValues[state.EventDeathCause]) ||
-			!advancedfx::DemoTimeline::MatchesDeathCritical(event, g_DemoDeathCriticalValues[state.EventDeathCritical]) ||
-			!advancedfx::DemoTimeline::MatchesCondition(event, state.EventCondition) ||
-			!advancedfx::DemoTimeline::MatchesMoment(event, g_DemoMomentValues[state.EventMoment]) ||
-			(state.EventAirshotsOnly && !advancedfx::DemoTimeline::MatchesMoment(event, "airshot")) ||
-			(state.EventMedigunType > 0 &&
-			    (!advancedfx::DemoTimeline::MatchesMoment(event, "medigun_charge_drop") ||
-			     !advancedfx::DemoTimeline::MatchesMedigunType(event,
-			        g_DemoMedigunTypeValues[state.EventMedigunType]))))
-			continue;
-		state.Filtered.push_back(i);
-	}
-	state.FilterDirty = false;
-}
 static void DrawSequencerDemoEventsTrack(int visibleStart, int visibleEnd)
 {
-    auto &state = g_SequencerTimeline;
+    auto &state = GetSequencerTimeline();
     if (ImGui::BeginNeoTimelineEx("Demo events", nullptr, ImGuiNeoTimelineFlags_None))
     {
         ImGui::FrameIndexType mouseTick = 0;
@@ -5494,7 +5295,7 @@ static void DrawSequencerDemoEventsTrack(int visibleStart, int visibleEnd)
 
 static void DrawSequencerExtraTracks(int visibleStart, int visibleEnd)
 {
-	auto &state = g_SequencerTimeline;
+	auto &state = GetSequencerTimeline();
 	ImGui::FrameIndexType mouseTick = 0;
 	const bool haveMouseTick = ImGui::GetNeoSequencerMouseFrame(
 		&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
@@ -5572,13 +5373,9 @@ static void DrawSequencerExtraTracks(int visibleStart, int visibleEnd)
 	}
 
 }
-static int EventSeekTick(int tick)
-{
-	return (std::max)(0, tick - (std::max)(0, g_SequencerTimeline.EventLeadTicks));
-}
 static void DrawSequencerSeekContext(bool keyframeContextOpened)
 {
-	auto &state = g_SequencerTimeline;
+	auto &state = GetSequencerTimeline();
 	ImGui::FrameIndexType tick;
 	if (!keyframeContextOpened && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
 	    ImGui::GetNeoSequencerMouseFrame(&tick))
@@ -5595,7 +5392,7 @@ static void DrawSequencerSeekContext(bool keyframeContextOpened)
 	{
 		ImGui::Text("Tick %d", state.ContextTick);
 		ImGui::BeginDisabled(!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() ||
-		                     (state.ContextEvent && !TimelineMatchesDemo()));
+		                     (state.ContextEvent && !TimelineMatchesDemo(MakeDemoLibraryOverlayContext())));
 		if (ImGui::MenuItem("Go to"))
 		{
 			if (SceneCachePreviewActive()) ScenePreviewTick(state.ContextTick);
@@ -5881,8 +5678,8 @@ static void DrawPlayerAngleDiagnostic(int playhead)
 	ImGui::InputInt("Diagnostic last tick", &last);
 	if (ImGui::Button("Record original angle diagnostic"))
 	{
-		if (!MirvFix_PlayerRepairHasDemo() && TimelineMatchesDemo())
-			MirvFix_PlayerRepairBindPlayingDemo(g_SequencerTimeline.Index.File.string().c_str());
+		if (!MirvFix_PlayerRepairHasDemo() && TimelineMatchesDemo(MakeDemoLibraryOverlayContext()))
+			MirvFix_PlayerRepairBindPlayingDemo(GetSequencerTimeline().Index.File.string().c_str());
 		if (MirvFix_PlayerAngleTraceBegin(g_RepairEditor.Entity, first, last))
 		{
 			int mode = MirvCampathPreview_GetSeekMode();
@@ -5979,8 +5776,8 @@ static void DrawPlayerRepairEditor(int playhead, bool restoreSelected = false)
 	ImGui::BeginDisabled(!validPlayer);
 	if (ImGui::Button("Start new player collection"))
 	{
-		if (!MirvFix_PlayerRepairHasDemo() && TimelineMatchesDemo())
-			MirvFix_PlayerRepairBindPlayingDemo(g_SequencerTimeline.Index.File.string().c_str());
+		if (!MirvFix_PlayerRepairHasDemo() && TimelineMatchesDemo(MakeDemoLibraryOverlayContext()))
+			MirvFix_PlayerRepairBindPlayingDemo(GetSequencerTimeline().Index.File.string().c_str());
 		if (MirvFix_PlayerRepairHasDemo())
 		{
 			ui.Status.clear();
@@ -6784,7 +6581,7 @@ static void DrawCinematicBakeControls(const std::string &source)
 }
 static void DrawCommandFiles()
 {
-	auto &state = g_SequencerTimeline;
+	auto &state = GetSequencerTimeline();
 	static ImGui::FileBrowser loadDialog(ImGuiFileBrowserFlags_CloseOnEsc |
 	                                     ImGuiFileBrowserFlags_EditPathString);
 	static ImGui::FileBrowser saveDialog(
@@ -6840,34 +6637,13 @@ static void DrawCameraClipsPanel();
 // The Demo Library panel remains in this translation unit for now because it
 // shares private overlay state and Sequencer actions. Its persistence, search,
 // bookmarks, and collection UI are isolated here as a first decomposition step.
-static bool DemoLibraryIsPlayingDemo()
-{
-	return g_VEngineClient && g_VEngineClient->IsPlayingDemo();
-}
-static int DemoLibraryPlayingDemoTotalTicks()
-{
-	if (!DemoLibraryIsPlayingDemo())
-		return 0;
-	auto *demo = g_VEngineClient->GetDemoInfoEx();
-	return demo ? demo->GetDemoPlaybackTotalTicks() : 0;
-}
-static DemoLibraryOverlayContext MakeDemoLibraryOverlayContext()
-{
-	return DemoLibraryOverlayContext{
-		g_OverlayPaths, g_SequencerTimeline, g_LockKeyTimes,
-		&DemoLibraryIsPlayingDemo, &DemoLibraryPlayingDemoTotalTicks,
-		&SaveOverlayPreferences, &Afx_ExecClientCmd, &Afx_GotoDemoTick,
-		&Afx_TryGotoDemoTick, &ScenePreviewTick, &StartTimelineIndex,
-		&TimelineMatchesDemo, &EventSeekTick
-	};
-}
 
 // Demo Library implementation is compiled in CameraOverlayDemoLibrary.cpp.
 
 static void DrawSequencerDetails(int playhead)
 {
 	ApplyDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
-	auto &state = g_SequencerTimeline;
+	auto &state = GetSequencerTimeline();
 	static ImGui::FileBrowser indexDialog(ImGuiFileBrowserFlags_CloseOnEsc |
 										  ImGuiFileBrowserFlags_EditPathString);
 	if (!ImGui::BeginTabBar("Sequencer details"))
@@ -7078,7 +6854,7 @@ static void DrawSequencerDetails(int playhead)
 		if (!state.Status.empty())
 			ImGui::TextWrapped("%s", state.Status.c_str());
         std::filesystem::path bookmarkFile = state.Index.File;
-        bool bookmarkPlaybackActive = TimelineMatchesDemo();
+        bool bookmarkPlaybackActive = TimelineMatchesDemo(MakeDemoLibraryOverlayContext());
         if (g_VEngineClient && g_VEngineClient->IsPlayingDemo() && !state.PlaybackFile.empty())
         {
             bookmarkFile = state.PlaybackFile;
@@ -7186,11 +6962,11 @@ static void DrawSequencerDetails(int playhead)
 					break;
 				}
 		ImGui::SameLine();
-		ImGui::BeginDisabled(state.SelectedTick < 0 || !TimelineMatchesDemo());
+		ImGui::BeginDisabled(state.SelectedTick < 0 || !TimelineMatchesDemo(MakeDemoLibraryOverlayContext()));
 		if (ImGui::Button("Seek to event"))
 			Afx_GotoDemoTick(EventSeekTick(state.SelectedTick));
 		ImGui::EndDisabled();
-		if (!state.Index.File.empty() && !TimelineMatchesDemo())
+		if (!state.Index.File.empty() && !TimelineMatchesDemo(MakeDemoLibraryOverlayContext()))
 			DrawOverlayHint("Seeking requires a playing demo with the indexed map and tick count.");
 		if (state.SelectedTick >= 0)
 		{
@@ -9642,7 +9418,7 @@ void Draw()
 	g_CameraFrustumsPublished.store(g_CameraFrustums);
 	DrawPreviewHud();
 	PollTimelineIndex();
-	AutoIndexRequestedDemo();
+	AutoIndexRequestedDemo(MakeDemoLibraryOverlayContext());
     PollDemoLibraryPendingSeek(MakeDemoLibraryOverlayContext());
 	if (!g_Open)
 		return;
@@ -10771,7 +10547,7 @@ void Draw()
      if (std::any_of(modifiersForView.begin(), modifiersForView.end(), [&](const auto &m){return m.Track == track;})) ++adjustmentRows;
    if (g_AdjustmentDuplicateDrag && adjustmentRows > 0 && adjustmentRows < advancedfx::SequenceModifierClip::MaxTracks) ++adjustmentRows;
             const bool showEventsTrack = SequencerTrackVisible(5,
-                !g_SequencerTimeline.Index.Events.empty());
+                !GetSequencerTimeline().Index.Events.empty());
 			const float rows =
 				float(1 + adjustmentRows + modifierRows + (pathRows > 1 ? 1 + (g_SequencerPathsOpen ? pathRows : 0) : pathRows) +
 					  int(SequencerTrackVisible(1, haveAuthoredPaths)) +
@@ -10802,7 +10578,7 @@ void Draw()
 				{
 					bool keyframeContextOpened = false;
 					ImGui::GetNeoSequencerView(&visibleStart, &visibleEnd);
-                    g_SequencerTimeline.MarkerContext = false;
+                    GetSequencerTimeline().MarkerContext = false;
                     DrawSequencerBookmarkRuler(MakeDemoLibraryOverlayContext(), visibleStart, visibleEnd);
                     if (showEventsTrack)
                         DrawSequencerDemoEventsTrack(visibleStart, visibleEnd);
@@ -11431,21 +11207,21 @@ void Draw()
 				OpenDemoPicker();
 			ImGui::SameLine();
 			ImGui::SetNextItemWidth(140);
-			bool go = ImGui::InputInt("Go to tick", &g_SequencerTimeline.GoToTick, 1, 100,
+			bool go = ImGui::InputInt("Go to tick", &GetSequencerTimeline().GoToTick, 1, 100,
 			                          ImGuiInputTextFlags_EnterReturnsTrue);
 			ImGui::SameLine();
 			go |= ImGui::Button("Go");
 			if (go)
 			{
-				if (SceneCachePreviewActive()) s_seqFrame=(std::max)(0,g_SequencerTimeline.GoToTick);
+				if (SceneCachePreviewActive()) s_seqFrame=(std::max)(0,GetSequencerTimeline().GoToTick);
 				else if (MirvCam_SequencePreviewActive())
 				{
 					double client;
-					if (CinematicClock((std::max)(0, g_SequencerTimeline.GoToTick) * SceneTickInterval(),
+					if (CinematicClock((std::max)(0, GetSequencerTimeline().GoToTick) * SceneTickInterval(),
 									   false, client, false))
 						MirvCam_SetSequencePreviewTime(client);
 				}
-				else Afx_GotoDemoTick((std::max)(0,g_SequencerTimeline.GoToTick));
+				else Afx_GotoDemoTick((std::max)(0,GetSequencerTimeline().GoToTick));
 			}
 			DrawSequencerDetails(int(s_seqFrame));
 
