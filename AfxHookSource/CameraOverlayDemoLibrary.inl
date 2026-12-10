@@ -8,6 +8,17 @@
 // Keep user preference keys, bookmark synchronization, collection storage,
 // and search semantics stable when editing this file.
 
+static unsigned long long DemoLibrarySettingsStringHash(const std::string &value)
+{
+	unsigned long long hash = 14695981039346656037ull;
+	for (unsigned char byte : value)
+	{
+		hash ^= byte;
+		hash *= 1099511628211ull;
+	}
+	return hash;
+}
+
 static advancedfx::DemoLibrary::Library g_DemoLibrary;
 
 struct DemoBookmarkListEntry
