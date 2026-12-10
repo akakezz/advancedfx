@@ -16,8 +16,6 @@
 #include <string>
 #include <vector>
 
-class WrpVEngineClient;
-
 namespace AfxHookSource
 {
 namespace CameraOverlay
@@ -124,7 +122,8 @@ struct DemoLibraryOverlayContext
 	OverlayPathsSettings &OverlayPaths;
 	SequencerTimeline &Sequencer;
 	bool &LockKeyTimes;
-	WrpVEngineClient *EngineClient = nullptr;
+	bool (*IsPlayingDemo)() = nullptr;
+	int (*PlayingDemoTotalTicks)() = nullptr;
 
 	void (*SaveOverlayPreferences)() = nullptr;
 	void (*ExecuteClientCommand)(const char *) = nullptr;
