@@ -5,6 +5,9 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <istream>
+#include <ostream>
+#include <type_traits>
 #include <string>
 #include <vector>
 
@@ -14,6 +17,26 @@ namespace DemoLibrary
 {
 namespace Internal
 {
+inline constexpr std::uint32_t CacheVersion = 26;
+
+template <typename T>
+bool WriteValue(std::ostream &stream, const T &value)
+{
+    static_assert(std::is_trivially_copyable<T>::value, "Cache values must be trivially copyable");
+    stream.write(reinterpret_cast<const char *>(&value), sizeof(value));
+    return bool(stream);
+}
+
+template <typename T>
+bool ReadValue(std::istream &stream, T &value)
+{
+    static_assert(std::is_trivially_copyable<T>::value, "Cache values must be trivially copyable");
+    stream.read(reinterpret_cast<char *>(&value), sizeof(value));
+    return bool(stream);
+}
+
+bool WriteString(std::ostream &stream, const std::string &value);
+bool ReadString(std::istream &stream, std::string &value);
 // Metadata read from a .didx header. Kept separate from Library so cache I/O
 // can be tested and maintained without coupling it to folder/index workers.
 struct CacheHeader
