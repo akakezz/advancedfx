@@ -2,6 +2,7 @@
 // MIT license; see shared/overlay/PORTING.md for provenance and scope.
 #include "MirvCam.h"
 #include "CameraOverlay.h"
+#include "CameraOverlayDemoLibraryContext.h"
 #include "RecordingResolution.h"
 #include "Tf2RenderPass.h"
 #include "CampathDrawer.h"
@@ -938,6 +939,8 @@ static double g_RecoveryNextSave = 0;
 static std::vector<std::filesystem::path> g_RecoveryCandidates;
 static std::string g_DocumentStatus;
 static void UpdateRecovery(bool force);
+static SequencerTimeline g_SequencerTimeline;
+
 static void CancelCommandMarkerDrag();
 static void SaveOverlayPreferences();
 
@@ -2081,58 +2084,7 @@ static unsigned long long DemoLibrarySettingsStringHash(const std::string &value
 	}
 	return hash;
 }
-struct DemoLibraryOverlaySettings
-{
-	std::string Query, DemoFilter, MapFilter, EventFilter, ConditionFilter;
-	std::string PlayerFilter, WeaponFilter, AttackerNameFilter, VictimNameFilter, AssisterNameFilter;
-	std::string SearchSourceRoot, BookmarkQuery, BookmarkSourceRoot;
-	std::string BookmarkDemoFile, BookmarkSelectedLabel, BookmarkSelectedRecordedAt;
-	std::string CollectionSourceFilter;
-	std::string SelectedResultFile, SelectedResultSourceRoot, SelectedResultName;
-	std::string SequencerEventSearch, SequencerEventCondition, SequencerEventPlayerName;
-	std::string SequencerEventAttackerName, SequencerEventVictimName, SequencerEventAssisterName;
-	unsigned long long SelectedCollectionId = 0, SelectedReferenceId = 0;
-	unsigned long long SelectedResultSummaryHash = 0;
-	unsigned long long SequencerEventCategoriesMask = 0x3f7ull;
-	unsigned long long BookmarkSelectedJsonEventIndex = ~0ull;
-	int BookmarkSelectedTick = -1;
-	int SelectedResultTick = -1;
-	int SequencerDetailsTab = 0;
-	int SequencerEventAttackerClass = 0, SequencerEventVictimClass = 0, SequencerEventAssisterClass = 0;
-	int SequencerEventAttackerTeam = 0, SequencerEventVictimTeam = 0, SequencerEventAssisterTeam = 0;
-	int SequencerEventSpecialKill = 0, SequencerEventMoment = 0, SequencerEventDeathCause = 0;
-	int SequencerEventDeathCritical = 0, SequencerEventMedigunType = 0;
-	int SequencerEventPlayerClass = 0, SequencerEventPlayerTeam = 0;
-	int NewMomentEndTick = -1;
-	bool SourceFoldersOpen = true;
-	bool NetworkDiagnosticsOpen = true;
-	bool IndexingOptionsOpen = true;
-	bool AdvancedFiltersOpen = true;
-	bool EventBrowseOpen = false;
-	bool BookmarksOpen = true;
-	bool CollectionsOpen = true;
-	bool IndexBreakdownOpen = false;
-	bool MostCommonDerivedEventsOpen = false;
-	bool UninterpretedPropertiesOpen = false;
-	bool EventsTabAdvancedFiltersOpen = false;
-	bool SequencerEventAirshotsOnly = false, SequencerEventRecorderOnly = false;
-	std::map<std::string, bool> SourceFolderOpen;
-	std::map<std::string, bool> BookmarkEditorOpen;
-	int AttackerClassFilter = 0, VictimClassFilter = 0, AssisterClassFilter = 0;
-	int AttackerTeamFilter = 0, VictimTeamFilter = 0, AssisterTeamFilter = 0;
-	int SpecialKillFilter = 0, MomentFilter = 0, DeathCauseFilter = 0, DeathCriticalFilter = 0;
-	int MedigunTypeFilter = 0, PlayerClassFilter = 0, PlayerTeamFilter = 0;
-	int MinTick = -1, MaxTick = -1, EventLeadTicks = 132, EventBrowseCategory = 0;
-	unsigned long long CategoriesMask = (1ull << (advancedfx::DemoTimeline::CategoryCount - 1)) - 1ull;
-	bool AirshotsOnly = false, RecorderDeathsOnly = false;
-	bool AutoIndexOpenedDemos = true;
-	bool BookmarkSeekWithLeadIn = false;
-};
-struct OverlayPathsSettings
-{
-	std::string campathDir, recordBrowseDir, demoDir;
-	DemoLibraryOverlaySettings demoLibrary;
-};
+
 static OverlayPathsSettings g_OverlayPaths;
 
 static bool OverlayPaths_ReadDemoLibraryLine(OverlayPathsSettings *settings,
@@ -5296,68 +5248,7 @@ static void StartTimelineIndex(const std::filesystem::path &file)
 	try
 	{
 		state.Worker = std::async(std::launch::async, [file, cancel, progress]() {
-			return advancedfx::DemoTimeline::Read(file, *cancel, *progress);
-		});
-	}
-	catch (const std::exception &e)
-	{
-		state.Index.Error = e.what();
-	}
-}
-void NotifyDemoPlaybackFile(const char *file)
-{
-	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
-	if (file && *file)
-	{
-		CancelCommandMarkerDrag();
-		if (g_WorkTransport != WorkTransport::Idle)
-			StopWorkTransport(false, "Range cleared: new demo.");
-		g_WorkIn = g_WorkOut = -1;
-		g_WorkLoop = false;
-		g_WorkStatus.clear();
-		SceneClearHistory();
-		if (g_SceneRangeEnabled)
-			g_SceneRecord = false;
-		g_SceneRangeEnabled = false;
-		g_ScenePreview = false;
-		if (g_ScenePlayerFilter)
-			g_ScenePlayerModels = false;
-		g_ScenePlayerFilter = false;
-		g_ScenePlayers.clear();
-		g_ScenePoseStatus = "New demo: record scene history to capture the enabled categories.";
-		g_SequencerTimeline.RequestedDemo = file;
-		g_SequencerTimeline.PlaybackFile.clear();
-	}
-}
-static void AutoIndexRequestedDemo()
-{
-	auto &state = g_SequencerTimeline;
-	if (state.RequestedDemo.empty())
-		return;
-	auto name = std::move(state.RequestedDemo);
-	state.RequestedDemo.clear();
-	if (!g_VEngineClient)
-		return;
-	try
-	{
-		std::filesystem::path file(name);
-		if (!file.has_extension())
-			file += ".dem";
-		if (file.is_relative())
-		{
-			const char *directory = g_VEngineClient->GetGameDirectory();
-			if (!directory || !*directory)
-				return;
-			file = file.lexically_normal();
-			auto game = std::filesystem::absolute(directory).lexically_normal();
-			while (game.filename().empty() && game.parent_path() != game)
-				game = game.parent_path();
-			std::vector<std::filesystem::path> candidates{game / file};
-			// Source/UI may report tf/name.dem instead of name.dem. Avoid tf/tf.
-			if (_stricmp(file.begin()->string().c_str(), game.filename().string().c_str()) == 0)
-				candidates.insert(candidates.begin(), game.parent_path() / file);
-			candidates.push_back(std::filesystem::absolute(file));
-			std::error_code error;
+			return advancedfx::DemoTimeline::Read(file, *cancel, *progress		std::error_code error;
 			auto found = std::find_if(candidates.begin(), candidates.end(), [&](const auto &candidate) {
 				error.clear();
 				return std::filesystem::is_regular_file(candidate, error);
