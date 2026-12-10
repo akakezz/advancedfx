@@ -158,6 +158,18 @@ void TestBookmarks(const std::filesystem::path &root)
     Check(Save(recovered, &error), "Saving recovered bookmarks creates the missing per-demo JSON file");
     Check(std::filesystem::exists(folder / "recovered.json"),
           "The recovery save materializes a per-demo JSON bookmark file");
+
+    std::vector<FolderBookmark> folderBookmarks;
+    Check(ListFolderBookmarks(folder, folderBookmarks, &error),
+          "The folder-wide native bookmark browser can merge master and per-demo JSON data");
+    Check(folderBookmarks.size() == 3,
+          "Folder bookmark enumeration includes the master list and JSON-only demo records without duplicates");
+    Check(std::count_if(folderBookmarks.begin(), folderBookmarks.end(),
+              [&](const FolderBookmark &item) { return item.DemoFile == demo && item.Tick == 10; }) == 1,
+          "A bookmark present in both native files appears only once in the folder listing");
+    Check(std::any_of(folderBookmarks.begin(), folderBookmarks.end(),
+              [&](const FolderBookmark &item) { return item.DemoFile.filename() == "another-demo.dem"; }),
+          "The folder listing preserves master records for demos that are not currently indexed");
 }
 
 advancedfx::DemoCollections::Reference MakeMoment(
