@@ -479,6 +479,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(library.LoadCached(demo, loaded) && loaded.Events[0].Summary == "Changed summary",
               "A cache replacement becomes visible after a successful write");
 
+        auto incompatibleOptions = options;
+        incompatibleOptions.IncludeRoutineDamage = !incompatibleOptions.IncludeRoutineDamage;
+        library.SetIndexOptions(incompatibleOptions);
+        Check(!library.LoadCached(demo, loaded),
+              "A cache generated with a different indexing profile is not reused");
+        library.SetIndexOptions(options);
+        Check(library.LoadCached(demo, loaded),
+              "Restoring the original indexing profile makes its compatible cache available again");
+
         const auto reopenedOptionsPath = cacheDirectory / "library.index-options";
         Check(std::filesystem::exists(reopenedOptionsPath),
               "The library persists its indexing options separately from per-demo caches");
