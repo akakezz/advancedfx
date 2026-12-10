@@ -15,6 +15,11 @@ on:
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'AfxHookSource/CameraOverlaySequencer.cpp'
       - 'AfxHookSource/CameraOverlaySequencer.h'
+      - 'AfxHookSource/CampathDrawer.cpp'
+      - 'AfxHookSource/CampathLabelLayout.cpp'
+      - 'AfxHookSource/CampathLabelLayout.h'
+      - 'tests/cinematic/CMakeLists.txt'
+      - 'tests/cinematic/test_campath_label_layout.cpp'
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
@@ -46,11 +51,11 @@ jobs:
         working-directory: "${{github.workspace}}"
         run: cmake -DAFX_MULTIBUILD_STAGING=ON -P cmake/MultiBuild.cmake
 
-      - name: Configure focused Demo Library storage tests
+      - name: Configure focused Demo Library and camera helper tests
         run: cmake -S tests/cinematic -B build-demo-storage-tests -A x64
 
-      - name: Build focused Demo Library storage tests
-        run: cmake --build build-demo-storage-tests --config Release --target demo_storage_tests
+      - name: Build focused persistence and camera helper tests
+        run: cmake --build build-demo-storage-tests --config Release --target demo_storage_tests campath_label_layout_tests
 
-      - name: Run focused Demo Library storage tests
-        run: ctest --test-dir build-demo-storage-tests -C Release -R demo_storage_regressions --output-on-failure
+      - name: Run focused persistence and camera helper tests
+        run: ctest --test-dir build-demo-storage-tests -C Release -R 'demo_storage_regressions|campath_label_layout_regressions' --output-on-failure
