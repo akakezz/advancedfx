@@ -7,28 +7,41 @@ parser.add_argument("--build-dir",type=Path,default=Path(tempfile.gettempdir())/
 parser.add_argument("--sanitize",action="store_true")
 args=parser.parse_args()
 root=Path(__file__).resolve().parents[2];imgui=args.imgui_dir.resolve();out=args.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
+def marker_at(source, marker, label, start_at=0):
+    position = source.find(marker, start_at)
+    if position < 0:
+        raise RuntimeError(f"Overlay test could not find production marker for {label}: {marker!r}")
+    return position
+
+def source_region(source, start_marker, end_marker, label, start_at=0):
+    start = marker_at(source, start_marker, label + " start", start_at)
+    end = marker_at(source, end_marker, label + " end", start + len(start_marker))
+    if end <= start:
+        raise RuntimeError(f"Overlay test found an invalid production source range for {label}.")
+    return source[start:end]
+
 s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace AfxHookSource\s*\{\s*namespace CameraOverlay\s*\{',s).start():]
 # Inline the isolated Demo Library section before instrumenting ImGui calls.
 # Production includes this file in the same translation unit; the headless test
 # expands it here so its widget-tracking substitutions cover the extracted code too.
 s=s.replace('#include "CameraOverlayDemoLibrary.inl"', (root/'AfxHookSource/CameraOverlayDemoLibrary.inl').read_text())
 native=(root/'AfxHookSource/MirvCommands.cpp').read_text()
-fix_api=native[native.index('// TF2 demo interpolation controls.'):native.index('// End TF2 demo interpolation controls.')]
-repair_api=native[native.index('// TF2 manual player repair.'):native.index('// End TF2 manual player repair.')]
-pov_api=native[native.index('// TF2 POV deathcam control.'):native.index('// End TF2 POV deathcam control.')]
-cache_at=native.index('CON_COMMAND(mirv_cache,');cache_body=native[native.index('{',cache_at):native.index('CON_COMMAND(mirv_campath,',cache_at)];cache_native_command='void TestNativeCacheCommand(advancedfx::ICommandArgs *args)'+cache_body+'\n'
-pov_command=native[native.index('// TF2 POV deathcam command.'):native.index('// End TF2 POV deathcam command.')]
-fix_command=native[native.index('// TF2 interpolation command.'):native.index('// End TF2 interpolation command.')]
-repair_command=native[native.index('// TF2 player repair command.'):native.index('// End TF2 player repair command.')]
+fix_api=source_region(native, '// TF2 demo interpolation controls.', '// End TF2 demo interpolation controls.', 'TF2 demo interpolation controls')
+repair_api=source_region(native, '// TF2 manual player repair.', '// End TF2 manual player repair.', 'TF2 manual player repair')
+pov_api=source_region(native, '// TF2 POV deathcam control.', '// End TF2 POV deathcam control.', 'TF2 POV deathcam control')
+cache_at=marker_at(native,'CON_COMMAND(mirv_cache,','native demo cache command');cache_open=marker_at(native,'{','native demo cache command body',cache_at);cache_end=marker_at(native,'CON_COMMAND(mirv_campath,','native demo cache command end',cache_open);cache_body=native[cache_open:cache_end];cache_native_command='void TestNativeCacheCommand(advancedfx::ICommandArgs *args)'+cache_body+'\n'
+pov_command=source_region(native, '// TF2 POV deathcam command.', '// End TF2 POV deathcam command.', 'TF2 POV deathcam command')
+fix_command=source_region(native, '// TF2 interpolation command.', '// End TF2 interpolation command.', 'TF2 interpolation command')
+repair_command=source_region(native, '// TF2 player repair command.', '// End TF2 player repair command.', 'TF2 player repair command')
 fix_command='void callFix(std::initializer_list<const char*> words){struct Args{std::vector<const char*> V;int ArgC(){return (int)V.size();}const char*ArgV(int i){return V[i];}} data;data.V=words;auto *args=&data;int argc=args->ArgC();const char *cmd1=args->ArgV(1);'+repair_command+pov_command+fix_command+'}\n'
-demo_time=native[native.index('bool GetCurrentDemoTime(double &outDemoTime)'):native.index('bool GetDemoTickFromClientTime(')].replace('GetCurrentDemoTime(', 'ActualGetCurrentDemoTime(',1)
-marker_observer=native[native.index('// Observe the native demo_gototick'):native.index('void MirvCampath_ObserveDemoSeeks')]
+demo_time=source_region(native, 'bool GetCurrentDemoTime(double &outDemoTime)', 'bool GetDemoTickFromClientTime(', 'current demo time helper').replace('GetCurrentDemoTime(', 'ActualGetCurrentDemoTime(',1)
+marker_observer=source_region(native, '// Observe the native demo_gototick', 'void MirvCampath_ObserveDemoSeeks', 'native demo seek observer')
 main_source=(root/'AfxHookSource/main.cpp').read_text();clock_at=main_source.index('g_CommandSystem.UpdateTickMarkers');clock_start=main_source.rfind('\t\tif (g_VEngineClient)',0,clock_at);clock_end=main_source.index('g_CommandSystem.OnExecuteCommands();',clock_at)+len('g_CommandSystem.OnExecuteCommands();');marker_clock='void MarkerEngineFrame(){'+main_source[clock_start:clock_end]+'}\n'
-native=native[native.index('// Campath preview uses'):native.index('CON_COMMAND(mirv_cache,')]
-view=(root/'AfxHookSource/RenderView.cpp').read_text();view=view[view.index('case Override_Input:'):view.index('case Override_Aim:')];view=view.replace('case Override_Input:','').replace('break;','')
+native=source_region(native, '// Campath preview uses', 'CON_COMMAND(mirv_cache,', 'campath preview native controls')
+view=(root/'AfxHookSource/RenderView.cpp').read_text();view=source_region(view,'case Override_Input:','case Override_Aim:','preview view override stage');view=view.replace('case Override_Input:','').replace('break;','')
 view='void applyPreviewView(float&Tx,float&Ty,float&Tz,float&Rx,float&Ry,float&Rz,float&Fov){auto*m_MirvInput=&input;float m_LastFrameTime=0.016f;bool originOrAnglesOverriden=false;auto&m_CamPath=g_Hook_VClient_RenderView.m_CamPath;bool collisionFree=false;const void*attachedIdentity=nullptr;float collisionInputX=Tx,collisionInputY=Ty,collisionInputZ=Tz;const CamPath*collisionPath=nullptr;double collisionTime=0;'+view+'}\n'
-preview_api=(root/'AfxHookSource/RenderView.h').read_text().split('// Shared campath preview controls')[1].split('// Hook_VClient_RenderView')[0]
-preview_api='// Shared campath preview controls'+preview_api
+preview_marker='// Shared campath preview controls';preview_api=source_region((root/'AfxHookSource/RenderView.h').read_text(),preview_marker,'// Hook_VClient_RenderView','shared campath preview declarations')[len(preview_marker):]
+preview_api=preview_marker+preview_api
 preamble=r'''
 #include "shared/CamPath.h"
 #include "AfxHookSource/Tf2RenderPass.h"
@@ -361,18 +374,18 @@ s=s.replace('!paths.SaveAll(g_RecoveryFile.wstring().c_str(), true)', '!(++recov
 s=s.replace('static void DrawSpeedProfile(', 'static std::vector<double> drawnSpeedKeyProgress;\nstatic void DrawSpeedProfile(').replace('const auto keyProgress = path.GetSpeedKeyProgress();', 'const auto keyProgress = path.GetSpeedKeyProgress(); drawnSpeedKeyProgress=keyProgress;')
 s=s.replace('// Background + border', 'graphRect = {p0,p1};\n// Background + border')
 drawer=(root/'AfxHookSource/CampathDrawer.cpp').read_text()
-layout=drawer[drawer.index('// World-position-aware label slots'):drawer.index('// CCampathDrawer //////////////////')]
+layout=source_region(drawer,'// World-position-aware label slots','// CCampathDrawer //////////////////','world-position-aware campath labels')
 # Exercise the actual CPU/render queue with a fake D3D device that rejects producer-thread calls.
 collision_header=(root/'AfxHookSource/MirvCalcs.h').read_text()
-collision_header=collision_header[collision_header.index('// Optional TF2 camera collision.'):collision_header.index('// End optional TF2 camera collision.')]
+collision_header=source_region(collision_header,'// Optional TF2 camera collision.','// End optional TF2 camera collision.','TF2 camera collision declarations')
 collision_source=(root/'AfxHookSource/MirvCalcs.cpp').read_text()
-collision_abi=collision_source[collision_source.index('struct alignas(16) MirvTf2Ray_t'):collision_source.index('bool Mirv_Tf2_TraceEntity(')]
-collision_core=collision_source[collision_source.index('// Optional camera collision implementation.'):collision_source.index('// End optional camera collision implementation.')]
+collision_abi=source_region(collision_source,'struct alignas(16) MirvTf2Ray_t','bool Mirv_Tf2_TraceEntity(','TF2 collision ABI types')
+collision_core=source_region(collision_source,'// Optional camera collision implementation.','// End optional camera collision implementation.','camera collision implementation')
 # Low-level traces explicitly supply sample times; emulate an unavailable native demo clock.
 collision_core=collision_core.replace('GetCurrentDemoTime', 'CollisionDemoTime')
 collision_core='bool CollisionDemoTime(double&){return false;}\n'+collision_core
 collision_command=(root/'AfxHookSource/MirvCam.cpp').read_text()
-collision_command=collision_command[collision_command.index('// Camera collision console command.'):collision_command.index('// End camera collision console command.')]
+collision_command=source_region(collision_command,'// Camera collision console command.','// End camera collision console command.','camera collision console command')
 collision_stub=r"""
 #include <mutex>
 std::vector<std::pair<void*,const char*>> collisionClasses;
@@ -418,7 +431,7 @@ void collisionCommand(std::initializer_list<const char*>v){struct Args:IWrpComma
 """
 collision_code=collision_header+collision_stub+collision_abi+collision_core+collision_command+collision_fake
 collision_stage=(root/'AfxHookSource/RenderView.cpp').read_text()
-collision_stage=collision_stage[collision_stage.index('// Collision correction is the last position stage'):collision_stage.index('// End collision correction stage.')]
+collision_stage=source_region(collision_stage,'// Collision correction is the last position stage','// End collision correction stage.','camera collision correction stage')
 collision_code+='void CollisionView(bool collisionFree,const CamPath*collisionPath,double curTime,double collisionTime,const double*LastCameraOrigin,float&Tx,float&Ty,float&Tz,const double*inputOrigin=nullptr){auto*m_MirvInput=&input;float collisionInputX=inputOrigin?inputOrigin[0]:Tx,collisionInputY=inputOrigin?inputOrigin[1]:Ty,collisionInputZ=inputOrigin?inputOrigin[2]:Tz;'+collision_stage+'}\n'
 
 attached_view_prefix=r"""
@@ -433,12 +446,12 @@ void AttachedView(const void*identity,void*entity,const double*pivot,const doubl
  float&Rx=outAngles[0];float&Ry=outAngles[1];float&Rz=outAngles[2];
 """
 attached_stage=(root/'AfxHookSource/RenderView.cpp').read_text()
-attached_stage=attached_stage[attached_stage.index('// Attached camera follow and framing.'):attached_stage.index('// End attached camera follow and framing.')]
+attached_stage=source_region(attached_stage,'// Attached camera follow and framing.','// End attached camera follow and framing.','attached camera follow stage')
 collision_code+=attached_view_prefix+attached_stage+'}\n'
 
 
 renderer=(root/'AfxHookSource/Gui.cpp').read_text()
-renderer=renderer[renderer.index('class CImGuiRenderCacheManager'):renderer.index('} m_ImGuiRernderCacheManager;')+1]+';'
+renderer=source_region(renderer,'class CImGuiRenderCacheManager','} m_ImGuiRernderCacheManager;','ImGui render cache manager')+';'
 constants=sorted(set(re.findall(r'\bD3D[A-Z_0-9]+\b',renderer))-{'D3DVIEWPORT9','D3DMATRIX','D3DSURFACE_DESC'})
 render_preamble=r"""
 #include <thread>
@@ -484,13 +497,13 @@ static void*g_FontTexture=nullptr;
 render_code=render_preamble+'\n'.join('constexpr int '+name+'='+str(i+1)+';' for i,name in enumerate(constants))+'\n'+renderer+'\n}\n'
 # Real ownership/cursor hooks, with fake Win32 state. Hot callbacks must not query Source.
 gui_source=(root/'AfxHookSource/Gui.cpp').read_text()
-a=gui_source.index('bool g_OverlayWindowFocused')
-owner=gui_source[a:gui_source.index('} // namespace',a)]
-a=gui_source.index('bool OnSetCursorPos(')
-hooks=gui_source[a:gui_source.index('bool GetWorldGlyph',a)]
+a=marker_at(gui_source,'bool g_OverlayWindowFocused','overlay window ownership state')
+owner=gui_source[a:marker_at(gui_source,'} // namespace','overlay window ownership namespace end',a)]
+a=marker_at(gui_source,'bool OnSetCursorPos(','overlay cursor position hook')
+hooks=gui_source[a:marker_at(gui_source,'bool GetWorldGlyph','overlay cursor hook end',a)]
 hooks=re.sub(r'\b__(?:in_opt|in|out)\b','',hooks)
-a=gui_source.index('// WM_SETCURSOR is a hot/reentrant')
-message=gui_source[a:gui_source.index('if (msg == WM_KILLFOCUS',a)]
+a=marker_at(gui_source,'// WM_SETCURSOR is a hot/reentrant','overlay cursor window message handler')
+message=gui_source[a:marker_at(gui_source,'if (msg == WM_KILLFOCUS','overlay focus message handler boundary',a)]
 cursor_preamble=r"""
 namespace CursorInputTest {
 using HCURSOR=void*;using HWND=void*;using BOOL=bool;
