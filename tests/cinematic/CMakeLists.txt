@@ -52,6 +52,7 @@ add_test(NAME demo_storage_regressions COMMAND demo_storage_tests)
 
 if(UNIX)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME overlay_source_extract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_overlay_source_extract.py")
     add_test(NAME camera_project_transitions COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_camera_project.py" --build-dir "${CMAKE_CURRENT_BINARY_DIR}/camera-project-transitions")
     add_test(NAME tf2_native_render COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_tf2_native_render.py" --sanitize --build-dir "${CMAKE_CURRENT_BINARY_DIR}/tf2-native-render")
     add_test(NAME recording_outputs COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_recording_outputs.py" --sanitize --build-dir "${CMAKE_CURRENT_BINARY_DIR}/recording-outputs")
