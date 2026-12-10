@@ -15,6 +15,10 @@ on:
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'AfxHookSource/CameraOverlay.h'
       - 'AfxHookSource/CampathDrawer.cpp'
+      - 'AfxHookSource/CampathLabelLayout.cpp'
+      - 'AfxHookSource/CampathLabelLayout.h'
+      - 'tests/cinematic/CMakeLists.txt'
+      - 'tests/cinematic/test_campath_label_layout.cpp'
       - 'AfxHookSource/MirvCam.h'
       - 'AfxHookSource/CinematicProject.inl'
       - 'shared/CameraRig.h'
@@ -77,11 +81,11 @@ jobs:
         run: python3 tests/cinematic/test_musical_timeline.py
       - name: Check independent clip gestures and fade styling
         run: python3 tests/cinematic/test_clip_gestures.py
-      - name: Check Demo Library, bookmark, and collection persistence
+      - name: Check storage and campath label layout regressions
         run: |
           cmake -S tests/cinematic -B /tmp/hlae-demo-storage-tests -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/hlae-demo-storage-tests --target demo_storage_tests --parallel 2
-          ctest --test-dir /tmp/hlae-demo-storage-tests -R demo_storage_regressions --output-on-failure
+          cmake --build /tmp/hlae-demo-storage-tests --target demo_storage_tests campath_label_layout_tests --parallel 2
+          ctest --test-dir /tmp/hlae-demo-storage-tests -R 'demo_storage_regressions|campath_label_layout_regressions' --output-on-failure
       - name: Check overlay source extraction helpers
         run: python3 tests/cinematic/test_overlay_source_extract.py
       - name: Fetch pinned Dear ImGui used by the cinematic overlay
