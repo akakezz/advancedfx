@@ -78,3 +78,44 @@ This branch is intentionally isolated from the feature branch. The first user-fa
 - Avoid combining formatting-only changes with functional edits.
 - After each structural move, compare the moved implementation with its original behavior and run the narrowest relevant regression tests.
 - Keep this plan and the cleanup log updated as work progresses.
+
+
+## Extended cleanup continuation (after initial handoff)
+
+The initial six-stage cleanup and the user's local zero-regression runtime check are complete. The branch remains isolated and must not be merged until this continuation is complete.
+
+### Continuation A — Independently compiled CameraOverlay Demo Library module
+
+- Replace the same-translation-unit `CameraOverlayDemoLibrary.inl` boundary with a real `.cpp` implementation and a narrow internal context interface.
+- Keep the Demo Library, bookmark, and collection UI state private to the new module.
+- Pass shared Sequencer and overlay preference state explicitly; expose only the engine/seek/command/preference operations the UI actually needs.
+- Preserve all ImGui identifiers, preference keys/defaults, bookmark behavior, collection behavior, search semantics, and worker cancellation/lifetime.
+- Acceptance: production Staging builds pass; existing overlay interaction coverage runs against the actual compiled implementation; no extraction-based source assembly is required for this UI.
+
+### Continuation B — Overlay regression test modernization
+
+- Replace generated source-region extraction with tests that link the actual production translation units and provide explicit fake dependencies at the module boundary.
+- Preserve or exceed the existing camera, Sequencer, input, and UI interaction assertions before removing the old harness.
+- Keep parser/network reconstruction limitations explicit rather than hiding them behind permissive stubs.
+- Acceptance: tests compile the production implementation and exercise the same user-facing interactions; source extraction helpers are removed only when no longer needed by any remaining tests.
+
+### Continuation C — Demo Library implementation organization
+
+- Audit `DemoLibrary.cpp` responsibilities after the cache split.
+- Extract persistence/manifests, indexing orchestration, and search/catalog responsibilities only where dependencies and ownership become clearer.
+- Preserve cache version 26 and all source-root, indexing-option, and search-scope behavior.
+- Acceptance: focused tests cover each extracted seam; no format or behavioral changes are introduced without explicit need.
+
+### Continuation D — Parser-backed regression coverage
+
+- Add tests that execute the actual Source demo parsing and network reconstruction path rather than stubbing `EnrichEntityState` and `EnrichNetworkEventContext`.
+- Prefer small, deterministic fixtures covering packet/entity reconstruction and representative TF2 events.
+- Include airshots/self-damage distinction, projectile deflections, Medic Über drops, headshots/backstabs, shield/stomp actions, and native/reconstructed event deduplication where fixture data permits.
+- Acceptance: tests invoke production parser/reconstruction code and fail on incorrect event interpretation; fixture provenance and untested cases are documented.
+
+### Continuation E — Final maintainability audit and verification
+
+- Review ownership, worker cancellation, error paths, include dependencies, duplicated helpers, and public/internal API boundaries across touched modules.
+- Avoid unrelated repository-wide cleanup.
+- Run Linux regression workflows, Windows focused tests, full Windows Staging build, and final diff audit.
+- Acceptance: all changes documented, all automated gates green, then user performs a final local runtime pass. Merge only after that pass.
