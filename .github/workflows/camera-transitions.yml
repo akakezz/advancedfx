@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/cinematic-campath
+      - feature/code-cleanup
     paths:
       - 'AfxHookSource/MirvCam.cpp'
       - 'AfxHookSource/CameraOverlay.cpp'
@@ -26,6 +27,19 @@ on:
       - 'AfxHookSource/MirvTime.h'
       - 'shared/CinematicTimescale.h'
       - 'shared/CinematicTimeBuilds.h'
+      - 'shared/DemoTimeline.cpp'
+      - 'shared/DemoTimeline.h'
+      - 'shared/DemoTimelineAnalysis.cpp'
+      - 'shared/DemoEntityState.cpp'
+      - 'shared/DemoLibrary.cpp'
+      - 'shared/DemoLibrary.h'
+      - 'shared/DemoBookmarks.cpp'
+      - 'shared/DemoBookmarks.h'
+      - 'shared/DemoCollections.cpp'
+      - 'shared/DemoCollections.h'
+      - 'tests/cinematic/CMakeLists.txt'
+      - 'tests/cinematic/test_demo_storage.cpp'
+      - 'AfxHookSource/CMakeLists.txt'
       - 'tests/cinematic/**'
       - '.github/workflows/camera-transitions.yml'
   workflow_dispatch:
@@ -56,6 +70,11 @@ jobs:
         run: python3 tests/cinematic/test_musical_timeline.py
       - name: Check independent clip gestures and fade styling
         run: python3 tests/cinematic/test_clip_gestures.py
+      - name: Check Demo Library, bookmark, and collection persistence
+        run: |
+          cmake -S tests/cinematic -B /tmp/hlae-demo-storage-tests -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/hlae-demo-storage-tests --target demo_storage_tests --parallel 2
+          ctest --test-dir /tmp/hlae-demo-storage-tests -R demo_storage_regressions --output-on-failure
       - name: Fetch pinned Dear ImGui used by the cinematic overlay
         run: git clone --depth 1 --branch v1.89.9-docking https://github.com/ocornut/imgui.git /tmp/imgui-docking
       - name: Compile and exercise headless sequencer/Bezier overlay
