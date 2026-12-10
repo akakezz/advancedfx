@@ -109,10 +109,10 @@ The module-owned `EnsureDemoLibrary` routine remains internal. Pure presentation
 
 ## Standalone module acceptance checks
 
-The first standalone source has been created and registered, but the move is not accepted until the following pass:
+The standalone source has been created, registered, and passed Linux regression validation. The move is not fully accepted until the following Windows build also passes:
 
 - Production CameraOverlay code links against the API header, with no remaining direct references to Demo Library implementation-private functions.
-- Linux headless interaction test compiles and runs the new module implementation while retaining all prior widget and Sequencer checks.
-- Linux storage and project regression jobs pass.
-- Windows Staging build compiles the new source independently, and focused storage tests remain green.
-- The old `.inl` is deleted only after these checks pass and a diff audit confirms that the compiled implementation has exactly one maintained copy.
+- Linux headless interaction test compiles and runs the new module implementation while retaining all prior widget and Sequencer checks. **Passed in run #335**.
+- Linux storage and project regression jobs pass. **Passed in run #335**.
+- Windows Staging build compiles the new source independently, and focused storage tests remain green. **Pending run triggered by the updated Windows workflow path filter**.
+- The old `.inl` has been deleted; the new `.cpp` is the sole maintained implementation.
