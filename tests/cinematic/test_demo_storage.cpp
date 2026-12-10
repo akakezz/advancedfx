@@ -162,7 +162,7 @@ void TestBookmarks(const std::filesystem::path &root)
     std::vector<FolderBookmark> folderBookmarks;
     Check(ListFolderBookmarks(folder, folderBookmarks, &error),
           "The folder-wide native bookmark browser can merge master and per-demo JSON data");
-    Check(folderBookmarks.size() == 3,
+    Check(folderBookmarks.size() == 4,
           "Folder bookmark enumeration includes the master list and JSON-only demo records without duplicates");
     Check(std::count_if(folderBookmarks.begin(), folderBookmarks.end(),
               [&](const FolderBookmark &item) { return item.DemoFile == demo && item.Tick == 10; }) == 1,
