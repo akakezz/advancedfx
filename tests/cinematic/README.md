@@ -29,6 +29,15 @@ ctest --test-dir build/cinematic-tests -C Release -R demo_storage_regressions --
 
 The storage test intentionally does not link the external Source network-entity parser. Its parser-backed enrichment stubs throw if called, so this suite validates persistence and library behavior rather than claiming network reconstruction coverage.
 
+## Overlay source-extraction helper test
+
+The bounded C++ source-extraction helpers have a small independent test covering nested braces, escaped strings, raw strings, comments, and missing or unterminated markers:
+
+```sh
+python3 tests/cinematic/test_overlay_source_extract.py
+ctest --test-dir build/cinematic-tests -R overlay_source_extract --output-on-failure
+```
+
 ## Headless overlay interaction tests
 
 `test_overlay.py` exercises the actual Sequencer and overlay interaction code with Dear ImGui and fake engine services. It currently extracts a bounded set of production source regions and assembles a test translation unit. Extraction helpers validate each marker and C++ brace range, and the Demo Library `.inl` is expanded before UI instrumentation so controls in that section remain covered.
