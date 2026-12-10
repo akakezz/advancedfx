@@ -20,6 +20,12 @@ def source_region(source, start_marker, end_marker, label, start_at=0):
         raise RuntimeError(f"Overlay test found an invalid production source range for {label}.")
     return source[start:end]
 
+def marker_before(source, marker, label, before_at):
+    position = source.rfind(marker, 0, before_at)
+    if position < 0:
+        raise RuntimeError(f"Overlay test could not find the preceding production marker for {label}: {marker!r}")
+    return position
+
 s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace AfxHookSource\s*\{\s*namespace CameraOverlay\s*\{',s).start():]
 # Inline the isolated Demo Library section before instrumenting ImGui calls.
 # Production includes this file in the same translation unit; the headless test
@@ -36,7 +42,9 @@ repair_command=source_region(native, '// TF2 player repair command.', '// End TF
 fix_command='void callFix(std::initializer_list<const char*> words){struct Args{std::vector<const char*> V;int ArgC(){return (int)V.size();}const char*ArgV(int i){return V[i];}} data;data.V=words;auto *args=&data;int argc=args->ArgC();const char *cmd1=args->ArgV(1);'+repair_command+pov_command+fix_command+'}\n'
 demo_time=source_region(native, 'bool GetCurrentDemoTime(double &outDemoTime)', 'bool GetDemoTickFromClientTime(', 'current demo time helper').replace('GetCurrentDemoTime(', 'ActualGetCurrentDemoTime(',1)
 marker_observer=source_region(native, '// Observe the native demo_gototick', 'void MirvCampath_ObserveDemoSeeks', 'native demo seek observer')
-main_source=(root/'AfxHookSource/main.cpp').read_text();clock_at=main_source.index('g_CommandSystem.UpdateTickMarkers');clock_start=main_source.rfind('\t\tif (g_VEngineClient)',0,clock_at);clock_end=main_source.index('g_CommandSystem.OnExecuteCommands();',clock_at)+len('g_CommandSystem.OnExecuteCommands();');marker_clock='void MarkerEngineFrame(){'+main_source[clock_start:clock_end]+'}\n'
+main_source=(root/'AfxHookSource/main.cpp').read_text();clock_at=marker_at(main_source,'g_CommandSystem.UpdateTickMarkers','command marker update');clock_start=marker_before(main_source,'\t\tif (g_VEngineClient)','engine frame guard',clock_at);clock_end=marker_at(main_source,'g_CommandSystem.OnExecuteCommands();','command marker execution end',clock_at)+len('g_CommandSystem.OnExecuteCommands();')
+if clock_end <= clock_start: raise RuntimeError('Overlay test found an invalid engine marker update range.')
+marker_clock='void MarkerEngineFrame(){'+main_source[clock_start:clock_end]+'}\n'
 native=source_region(native, '// Campath preview uses', 'CON_COMMAND(mirv_cache,', 'campath preview native controls')
 view=(root/'AfxHookSource/RenderView.cpp').read_text();view=source_region(view,'case Override_Input:','case Override_Aim:','preview view override stage');view=view.replace('case Override_Input:','').replace('break;','')
 view='void applyPreviewView(float&Tx,float&Ty,float&Tz,float&Rx,float&Ry,float&Rz,float&Fov){auto*m_MirvInput=&input;float m_LastFrameTime=0.016f;bool originOrAnglesOverriden=false;auto&m_CamPath=g_Hook_VClient_RenderView.m_CamPath;bool collisionFree=false;const void*attachedIdentity=nullptr;float collisionInputX=Tx,collisionInputY=Ty,collisionInputZ=Tz;const CamPath*collisionPath=nullptr;double collisionTime=0;'+view+'}\n'
@@ -1227,7 +1235,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
 '''
 # Compile the actual identity-checked field reader against a tiny public-tools fixture.
 reader=(root/'AfxHookSource/MirvCalcs.cpp').read_text()
-a=reader.index('void Mirv_Tf2_ReadDiagnosticFields(');b=reader.index('{',a);depth=1;end=b+1
+a=marker_at(reader,'void Mirv_Tf2_ReadDiagnosticFields(','TF2 diagnostic field helper');b=marker_at(reader,'{','TF2 diagnostic field helper body',a);depth=1;end=b+1
 while depth:
  if reader[end]=='{':depth+=1
  elif reader[end]=='}':depth-=1
@@ -1248,7 +1256,7 @@ void Tests(){
 test=test.replace('int main(){try{',reader_fixture+'int main(){try{AngleFieldReaderTest::Tests();')
 
 def cpp_function(text, signature):
- start=text.index(signature);body=text.index('{',start);end=body+1;depth=1
+ start=marker_at(text,signature,'extracted diagnostic function');body=marker_at(text,'{','extracted diagnostic function body',start);end=body+1;depth=1
  while depth:
   if text[end]=='{':depth+=1
   elif text[end]=='}':depth-=1
@@ -1289,8 +1297,8 @@ void Tests(){
 }
 }
 """
-bone_start=reader.index('namespace\n{\nstruct DiagnosticBoneObserver')
-bone_end=reader.index('static bool Mirv_IsUsableBound',bone_start)
+bone_start=marker_at(reader,'namespace\n{\nstruct DiagnosticBoneObserver','diagnostic bone observer namespace')
+bone_end=marker_at(reader,'static bool Mirv_IsUsableBound','diagnostic bone observer end',bone_start)
 deep_fixture=deep_fixture.replace('ANIMATION_READER',cpp_function(reader,'void Mirv_Tf2_ReadAnimationDiagnostic(')).replace('BONE_OBSERVER',reader[bone_start:bone_end])
 test=test.replace('int main(){try{',deep_fixture+'int main(){try{DeepAnimationDiagnosticTest::Tests();')
 collision_tests=r"""
@@ -1521,10 +1529,10 @@ void AttachedFollowTests(){
 
 # Exercise the actual attachment orientation/capture code with deterministic entity poses.
 mode_source=(root/'AfxHookSource/MirvCalcs.cpp').read_text()
-mode_class=mode_source[mode_source.index('class CMirvVecAngTf2EntityIndexCalc'):mode_source.index('#ifndef _WIN64\nclass CMirvVecAngHandleAttachmentCalc')]
+mode_class=source_region(mode_source,'class CMirvVecAngTf2EntityIndexCalc','#ifndef _WIN64\nclass CMirvVecAngHandleAttachmentCalc','TF2 entity attachment calculator')
 mode_class=mode_class.replace('private:', 'public:')
 mode_class=mode_class.replace('Mirv_Tf2_GetBoneNames(m_EntityIndex, names)', 'TestBoneNames(m_EntityIndex, names)')
-mode_class=mode_class[:mode_class.index('\tSOURCESDK::TF2::IClientTools * GetTools(')]+r"""
+mode_class=mode_class[:marker_at(mode_class,'\tSOURCESDK::TF2::IClientTools * GetTools(','TF2 entity attachment tools accessor')]+r"""
  SOURCESDK::TF2::IClientTools*GetTools(){return &tools;}
  bool GetBase(SOURCESDK::TF2::IClientTools*,SOURCESDK::Vector&pos,float base[3][3],SOURCESDK::QAngle&raw,SOURCESDK::QAngle&facing,bool&ok){
   if((m_EntityIndex>=2048&&!Matches(&tools,(void*)1))||!poseValid||!BindModel((void*)2,poseModel))return false;pos=modelBonePositions.empty()||m_BoneIndex<0?pose:modelBonePositions.at(m_BoneIndex);raw=m_BoneIndex<0?entityAngles:boneAngles;facing=entityAngles;ok=true;
@@ -1533,11 +1541,11 @@ mode_class=mode_class[:mode_class.index('\tSOURCESDK::TF2::IClientTools * GetToo
  }
 };
 """
-start=mode_class.index('bool GetAnglesInfo(');body=mode_class.index('{',start);depth=1;end=body+1
+start=marker_at(mode_class,'bool GetAnglesInfo(','attachment angle info method');body=marker_at(mode_class,'{','attachment angle info body',start);depth=1;end=body+1
 while depth:
  depth+=(mode_class[end]=='{')-(mode_class[end]=='}');end+=1
 mode_class=mode_class[:body]+'{ return false; }'+mode_class[end:]
-mode_math=mode_source[mode_source.index('static void Mirv_AngleMatrix3('):mode_source.index('class CMirvVecAngTf2EntityIndexCalc')]
+mode_math=source_region(mode_source,'static void Mirv_AngleMatrix3(','class CMirvVecAngTf2EntityIndexCalc','attachment angle math helpers')
 mode_preamble=r"""
 namespace AttachmentModeTest {
 namespace SOURCESDK {struct Vector{float x=0,y=0,z=0;};using QAngle=Vector;namespace TF2{using IClientTools=::SOURCESDK::TF2::IClientTools;using EntitySearchResult=void*;}}
@@ -1551,9 +1559,9 @@ std::vector<SOURCESDK::Vector> modelBonePositions;
 int TestBoneNames(int,MirvTf2BoneName_t*out){for(size_t i=0;i<boneNames.size();++i)snprintf(out[i].name,64,"%s",boneNames[i].c_str());return int(boneNames.size());}
 SOURCESDK::Vector pose{0,0,72};SOURCESDK::QAngle boneAngles{80,170,20},entityAngles{0,90,0};bool poseValid=true;
 """
-mode_constants=(root/'AfxHookSource/MirvCalcs.h').read_text();mode_constants=mode_constants[mode_constants.index('#define MIRV_TF2_BONEMODE_BONE'):mode_constants.index('struct MirvTf2Bone_t')]
+mode_constants=(root/'AfxHookSource/MirvCalcs.h').read_text();mode_constants=source_region(mode_constants,'#define MIRV_TF2_BONEMODE_BONE','struct MirvTf2Bone_t','TF2 attachment mode constants')
 offset_source=(root/'AfxHookSource/MirvCam.cpp').read_text()
-start=offset_source.index('bool CMirvCam::ApplyOffset(');body=offset_source.index('{',start);depth=1;end=body+1
+start=marker_at(offset_source,'bool CMirvCam::ApplyOffset(','camera offset application method');body=marker_at(offset_source,'{','camera offset application body',start);depth=1;end=body+1
 while depth:
  depth+=(offset_source[end]=='{')-(offset_source[end]=='}');end+=1
 mode_offset='struct Offset {float m_OffsetForwad=-60,m_OffsetLeft=0,m_OffsetUp=8,m_OffsetForwardRot=0,m_OffseLeftRot=0,m_OffsetUpRot=0;'+offset_source[start:end].replace('CMirvCam::ApplyOffset','ApplyOffset')+'};\n'
