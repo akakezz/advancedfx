@@ -9,6 +9,7 @@ on:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - '.github/workflows/ci.yml'
+      - 'CODE_CLEANUP_LOG.md'
   merge_group:
   pull_request:
     branches: [main, feature/cinematic-campath]
