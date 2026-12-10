@@ -94,7 +94,7 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 
 ### Continuation B — Overlay regression test modernization
 
-- **B1: compile the Demo Library UI module as a separate test translation unit.** Move ImGui tracking hooks into a small test-only header, generate an instrumented copy of the production module without extracting its source regions, compile it separately, and link it with the existing fake CameraOverlay/engine test fixture. Preserve the existing 48,923 interaction assertions.
+- **B1: compile the Demo Library UI module as a separate test translation unit.** [Implementation in progress] ImGui tracking hooks now have a test-only header, the harness generates an instrumented copy of the production module without extracting its source regions, compiles it separately, and links it with the existing fake CameraOverlay/engine test fixture. Preserve the existing 48,923 interaction assertions.
 - **B2: reduce the remaining CameraOverlay source extraction.** Introduce testable production seams for camera/Sequencer state and adapters, then replace generated source-region extraction where the real implementation can be compiled safely. Keep source extraction only for isolated legacy components until equivalent seams exist.
 - Preserve or exceed the existing camera, Sequencer, input, and UI interaction assertions before removing the old harness.
 - Keep parser/network reconstruction limitations explicit rather than hiding them behind permissive stubs.
