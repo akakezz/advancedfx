@@ -8,6 +8,11 @@ on:
       # or this workflow changes, not on every source-only or documentation commit.
       - 'CMakeLists.txt'
       - 'cmake/**'
+      - 'AfxHookSource/CMakeLists.txt'
+      - 'AfxHookSource/CameraOverlay.cpp'
+      - 'AfxHookSource/CameraOverlayDemoLibrary.cpp'
+      - 'AfxHookSource/CameraOverlayDemoLibrary.h'
+      - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
