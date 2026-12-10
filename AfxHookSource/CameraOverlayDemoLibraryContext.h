@@ -117,6 +117,7 @@ struct SequencerTimeline
 		if (Cancel)
 			Cancel->store(true);
 	}
+};
 
 struct DemoLibraryOverlayContext
 {
