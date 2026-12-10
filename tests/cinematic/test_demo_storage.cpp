@@ -426,6 +426,34 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(saved, ("A valid synthetic timeline index can be written to the persistent cache: " + error).c_str());
         DemoTimeline::Index loaded;
         Check(library.LoadCached(demo, loaded), "The persistent cache can be loaded for an unchanged source demo");
+
+        auto nestedIndex = original;
+        nestedIndex.File = nestedDemo;
+        nestedIndex.Events[0].Summary = "TF2C nested moment";
+        Check(library.SaveCached(nestedIndex, &error),
+              "A second source root can retain its own event index");
+        library.Refresh();
+
+        DemoLibrary::SearchFilters parentSearch;
+        parentSearch.Text = "Scout eliminated Soldier";
+        parentSearch.SourceRoot = sourceDirectory;
+        const auto parentResults = library.SearchNext(parentSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(parentResults.Results.size() == 1 &&
+              parentResults.Results.front().SourceRoot == std::filesystem::weakly_canonical(sourceDirectory),
+              "Event search scoped to a parent TF2 root returns only that root's indexed event");
+
+        DemoLibrary::SearchFilters nestedSearch;
+        nestedSearch.Text = "Scout eliminated Soldier";
+        nestedSearch.SourceRoot = nestedSourceDirectory;
+        const auto nestedMismatch = library.SearchNext(nestedSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(nestedMismatch.Results.empty(),
+              "An event in a parent TF2 root cannot leak into a nested TF2C source filter");
+        nestedSearch.Text = "TF2C nested moment";
+        const auto nestedResults = library.SearchNext(nestedSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(nestedResults.Results.size() == 1 &&
+              nestedResults.Results.front().SourceRoot == std::filesystem::weakly_canonical(nestedSourceDirectory),
+              "Event search returns the nested TF2C source only when that root is selected");
+
         Check(loaded.Map == original.Map && loaded.Recorder == original.Recorder &&
               loaded.TotalTicks == original.TotalTicks && loaded.OptionsFingerprint == options.Fingerprint(),
               "Cache round trips preserve the demo header and indexing profile fingerprint");
