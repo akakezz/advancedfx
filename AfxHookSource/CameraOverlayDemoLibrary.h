@@ -15,6 +15,10 @@ void EnsureDemoLibrary();
 
 // Entry points consumed by the camera overlay and Sequencer UI.
 void PollDemoLibraryPendingSeek(const DemoLibraryOverlayContext &context);
+bool DemoLibraryEventAutocomplete(const char *label, char *buffer, std::size_t bufferSize,
+    const std::vector<advancedfx::DemoTimeline::EventTypeInfo> &catalog, const char *popupId);
+bool DemoLibraryStringAutocomplete(const char *label, char *buffer, std::size_t bufferSize,
+    const std::vector<std::string> &catalog, const char *popupId, bool weaponSuggestions = false);
 bool DrawDemoLibraryPersistentTreeNode(const DemoLibraryOverlayContext &context,
     const char *label, bool &savedOpen, int flags = 0);
 void DrawDemoBookmarkEditor(const DemoLibraryOverlayContext &context,
