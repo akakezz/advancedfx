@@ -328,7 +328,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
     const auto cacheDirectory = root / "demo-cache";
 
     DemoTimeline::IndexOptions options;
-    options.EnableNetworkReconstruction = false;
+    options.EnableNetworkReconstruction = true;
     options.IncludeFrequentEvents = true;
     options.Categories[static_cast<std::size_t>(DemoTimeline::Category::StatusEffects)] = false;
 
@@ -339,7 +339,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
     original.TotalTicks = 1200;
     original.Interval = 1.0 / 66.0;
     original.OptionsFingerprint = options.Fingerprint();
-    original.EntityStateError = DemoTimeline::NetworkReconstructionDisabledMessage;
+    original.EntityStateParsed = true;
+    original.EntityServerClassCount = 1;
+    original.EntityChangeCount = 1;
+    original.EntityPlayerCount = 1;
     original.ReadProcessingMilliseconds = 12;
     original.NativeParseMilliseconds = 8;
 
@@ -418,7 +421,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         DemoLibrary::Library reopened;
         reopened.Initialize(cacheDirectory);
         const auto restored = reopened.GetIndexOptions();
-        Check(!restored.EnableNetworkReconstruction && restored.IncludeFrequentEvents &&
+        Check(restored.EnableNetworkReconstruction && restored.IncludeFrequentEvents &&
               !restored.Categories[static_cast<std::size_t>(DemoTimeline::Category::StatusEffects)],
               "Indexing options survive library reinitialization");
     }
