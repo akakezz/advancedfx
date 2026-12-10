@@ -81,7 +81,7 @@ struct SequencerTimeline
 	std::shared_ptr<std::atomic<float>> Progress;
 	std::filesystem::path Pending;
 	advancedfx::DemoTimeline::Index Index;
-	std::vector<size_t> Filtered;
+	std::vector<std::size_t> Filtered;
 	bool Categories[advancedfx::DemoTimeline::CategoryCount] = {true, true, true, false, true, true, true, true, true, true, false}, RecorderOnly = false, FilterDirty = true;
 	char Search[128] = {};
 	int EventAttackerClass = 0, EventVictimClass = 0, EventAssisterClass = 0;
@@ -164,15 +164,14 @@ struct DemoLibraryOverlayContext
 	bool &LockKeyTimes;
 	bool (*IsPlayingDemo)() = nullptr;
 	int (*PlayingDemoTotalTicks)() = nullptr;
+	const char *(*GameDirectory)() = nullptr;
+	const char *(*PlayingDemoLevelName)() = nullptr;
 
 	void (*SaveOverlayPreferences)() = nullptr;
 	void (*ExecuteClientCommand)(const char *) = nullptr;
 	void (*GoToDemoTick)(int) = nullptr;
 	bool (*TryGoToDemoTick)(int) = nullptr;
 	void (*PreviewSeekTick)(int) = nullptr;
-	void (*StartTimelineIndex)(const std::filesystem::path &) = nullptr;
-	bool (*TimelineMatchesDemo)() = nullptr;
-	int (*EventSeekTick)(int) = nullptr;
 };
 
 } // namespace CameraOverlay
