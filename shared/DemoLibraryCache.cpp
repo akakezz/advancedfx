@@ -20,7 +20,7 @@ namespace advancedfx
 {
 namespace DemoLibrary
 {
-namespace Internal
+namespace CacheStorage
 {
 constexpr std::uint32_t LegacyCacheVersion = 20;
 constexpr std::uint32_t CompactEventsCacheVersion = 21;
@@ -860,6 +860,6 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
     return true;
 }
 
-} // namespace Internal
+} // namespace CacheStorage
 } // namespace DemoLibrary
 } // namespace advancedfx
