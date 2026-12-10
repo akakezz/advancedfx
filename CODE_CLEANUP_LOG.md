@@ -218,3 +218,10 @@ The user requested that all remaining cleanup be completed before any merge, and
 - The same `48,923 headless Paper overlay checks passed`; the storage regression CTest and overlay source-extraction helper tests also passed.
 - The first attempt exposed missing Linux test declarations for `INT_PTR`, `SW_SHOWNORMAL`, and `ShellExecuteW`. These were added to the test-only hook header under `#ifndef _WIN32`; no production code was changed for that failure.
 - B1 is complete. B2 remains: the broader CameraOverlay test fixture still extracts bounded source regions, and those should be replaced incrementally with proper production seams without losing existing coverage.
+
+
+### Continuation B2: source-extraction inventory
+
+- Audited all source-region extraction in `test_overlay.py` after B1. The remaining copied production areas are the whole CameraOverlay namespace body, selected TF2 command/control blocks from `MirvCommands.cpp`, preview/attachment/collision stages from `RenderView.cpp`, label layout from `CampathDrawer.cpp`, optional collision code from `MirvCalcs.h/.cpp`, the collision command from `MirvCam.cpp`, render-cache manager from `Gui.cpp`, and command-marker update logic from `main.cpp`. NeoSequencer is instrumented to expose label/span data.
+- Recorded the inventory, dependency problem, priorities, acceptance criteria, and guardrails in `OVERLAY_TEST_ARCHITECTURE.md`.
+- First B2 priority is the remaining Sequencer indexing/seek/marker boundary in `CameraOverlay.cpp`, because the new Demo Library module already has an explicit context for the shared Sequencer state. Avoid a second owner of `SequencerTimeline` and do not capture context references in worker threads.
