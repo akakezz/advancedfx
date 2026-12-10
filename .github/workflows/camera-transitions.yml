@@ -10,6 +10,8 @@ on:
       - 'AfxHookSource/CameraOverlay.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.h'
+      - 'AfxHookSource/CameraOverlaySequencer.cpp'
+      - 'AfxHookSource/CameraOverlaySequencer.h'
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'AfxHookSource/CameraOverlay.h'
       - 'AfxHookSource/CampathDrawer.cpp'
