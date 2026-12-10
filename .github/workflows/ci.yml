@@ -13,6 +13,8 @@ on:
       - 'AfxHookSource/CameraOverlayDemoLibrary.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.h'
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
+      - 'AfxHookSource/CameraOverlaySequencer.cpp'
+      - 'AfxHookSource/CameraOverlaySequencer.h'
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
