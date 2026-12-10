@@ -54,7 +54,6 @@ const char *MirvTime_Tf2CinematicStatus(){return "Unavailable in headless overla
 #include <locale>
 #include "AfxHookSource/CameraOverlay.h"
 #include "AfxHookSource/CameraOverlayDemoLibraryContext.h"
-namespace AfxHookSource { namespace CameraOverlay { OverlayPathsSettings g_OverlayPaths; SequencerTimeline g_SequencerTimeline; } }
 #include "shared/PlayerRepair.h"
 void MirvFix_PlayerRepairNewDemo(const char*);
 void MirvFix_PlayerAngleTraceEnd();
