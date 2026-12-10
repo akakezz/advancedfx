@@ -451,7 +451,7 @@ collision_code+=attached_view_prefix+attached_stage+'}\n'
 
 
 renderer=(root/'AfxHookSource/Gui.cpp').read_text()
-renderer=source_region(renderer,'class CImGuiRenderCacheManager','} m_ImGuiRernderCacheManager;','ImGui render cache manager')+';'
+renderer=source_region(renderer,'class CImGuiRenderCacheManager','} m_ImGuiRernderCacheManager;','ImGui render cache manager')+'};'
 constants=sorted(set(re.findall(r'\bD3D[A-Z_0-9]+\b',renderer))-{'D3DVIEWPORT9','D3DMATRIX','D3DSURFACE_DESC'})
 render_preamble=r"""
 #include <thread>
