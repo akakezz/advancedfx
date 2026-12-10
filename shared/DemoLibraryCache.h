@@ -1,0 +1,71 @@
+#pragma once
+
+#include "DemoTimeline.h"
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace advancedfx
+{
+namespace DemoLibrary
+{
+namespace Internal
+{
+// Metadata read from a .didx header. Kept separate from Library so cache I/O
+// can be tested and maintained without coupling it to folder/index workers.
+struct CacheHeader
+{
+    std::uint32_t Version = 0;
+    std::uint64_t SourceSize = 0;
+    std::int64_t SourceModified = 0;
+    std::uint64_t OptionsFingerprint = 0;
+    std::string SourcePath, Map, Recorder;
+    int TotalTicks = 0;
+    double Interval = 1.0 / 66.0;
+    std::uint32_t EventCount = 0;
+    std::array<std::uint32_t, DemoTimeline::CategoryCount> CategoryCounts{};
+    std::vector<DemoTimeline::EventTypeInfo> EventTypes;
+    bool EntityStateParsed = false;
+    std::uint32_t EntityServerClassCount = 0;
+    std::uint32_t EntityChangeCount = 0;
+    std::uint32_t EntityPlayerCount = 0;
+    std::uint32_t EntityTempEntityCount = 0;
+    std::uint32_t EntitySoundCount = 0;
+    std::uint32_t EntityDerivedEventCount = 0;
+    std::uint32_t EntityDerivedEventMerged = 0;
+    std::uint32_t EntityDerivedEventDropped = 0;
+    std::uint32_t EntitySubdecodeErrors = 0;
+    std::uint32_t EntityUnmappedPropertyChanges = 0;
+    std::uint64_t ReadProcessingMilliseconds = 0;
+    std::uint64_t CacheWriteMilliseconds = 0;
+    std::uint64_t NativeParseMilliseconds = 0;
+    std::uint64_t EntityParseMilliseconds = 0;
+    std::uint64_t EntityFinalizeMilliseconds = 0;
+    std::vector<DemoTimeline::EntityPropertyStat> EntityUnmappedProperties;
+    std::string EntityStateError;
+    std::vector<DemoTimeline::PlayerStateSnapshot> PlayerStates;
+    std::vector<std::string> PlayerNames, WeaponValues, ConditionValues;
+};
+
+std::string PathText(const std::filesystem::path &path);
+std::filesystem::path Canonical(const std::filesystem::path &path);
+std::string PathKey(const std::filesystem::path &path);
+bool IsPathWithin(const std::filesystem::path &root, const std::filesystem::path &file);
+std::filesystem::path BestMatchingRoot(const std::vector<std::filesystem::path> &roots,
+                                       const std::filesystem::path &file);
+std::int64_t ModifiedTime(const std::filesystem::path &path);
+std::filesystem::path CacheFile(const std::filesystem::path &cacheDirectory,
+                                const std::filesystem::path &source);
+
+bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                   DemoTimeline::Index *index, CacheHeader *metadata,
+                   std::uint64_t expectedOptionsFingerprint = 0);
+bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
+                    std::string *failureReason);
+
+} // namespace Internal
+} // namespace DemoLibrary
+} // namespace advancedfx
