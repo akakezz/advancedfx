@@ -340,8 +340,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
     const auto sourceDirectory = root / "library-source";
+    const auto nestedSourceDirectory = sourceDirectory / "tf2c";
     const auto demo = sourceDirectory / "cache-source.dem";
+    const auto nestedDemo = nestedSourceDirectory / "nested-cache-source.dem";
     WriteText(demo, "synthetic demo source for cache identity");
+    WriteText(nestedDemo, "synthetic TF2C demo source for root identity");
     const auto cacheDirectory = root / "demo-cache";
 
     DemoTimeline::IndexOptions options;
@@ -402,12 +405,22 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         std::string error;
         Check(library.AddFolder(sourceDirectory, &error),
               "A demo source folder can be added to the persistent library manifest");
+        Check(library.AddFolder(nestedSourceDirectory, &error),
+              "A nested game folder can be registered as an independent source root");
         library.Refresh();
         auto discovered = library.Entries();
         auto discoveredDemo = std::find_if(discovered.begin(), discovered.end(),
             [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); });
         Check(discoveredDemo != discovered.end() && discoveredDemo->SourceRoot == std::filesystem::weakly_canonical(sourceDirectory),
-              "Folder refresh records the source-root identity for each discovered demo");
+              "Folder refresh retains the parent source-root identity for its own demos");
+        auto discoveredNested = std::find_if(discovered.begin(), discovered.end(),
+            [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(nestedDemo); });
+        Check(discoveredNested != discovered.end() &&
+              discoveredNested->SourceRoot == std::filesystem::weakly_canonical(nestedSourceDirectory),
+              "Overlapping roots assign nested TF2C demos to the deepest configured source root");
+        Check(std::count_if(discovered.begin(), discovered.end(),
+              [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(nestedDemo); }) == 1,
+              "Overlapping source roots do not duplicate a demo in the library listing");
         library.SetEntryIndexEnabled(demo, false);
         const bool saved = library.SaveCached(original, &error);
         Check(saved, ("A valid synthetic timeline index can be written to the persistent cache: " + error).c_str());
@@ -451,7 +464,9 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               !restored.Categories[static_cast<std::size_t>(DemoTimeline::Category::StatusEffects)],
               "Indexing options survive library reinitialization");
         const auto restoredRoots = reopened.Roots();
-        Check(restoredRoots.size() == 1 && restoredRoots.front() == std::filesystem::weakly_canonical(sourceDirectory),
+        Check(restoredRoots.size() == 2 &&
+              std::find(restoredRoots.begin(), restoredRoots.end(), std::filesystem::weakly_canonical(sourceDirectory)) != restoredRoots.end() &&
+              std::find(restoredRoots.begin(), restoredRoots.end(), std::filesystem::weakly_canonical(nestedSourceDirectory)) != restoredRoots.end(),
               "Configured source folders survive library reinitialization");
         reopened.Refresh();
         const auto restoredEntries = reopened.Entries();
@@ -459,6 +474,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); });
         Check(restoredDemo != restoredEntries.end() && !restoredDemo->IndexEnabled,
               "Per-demo index selection survives library reinitialization and folder refresh");
+        auto restoredNested = std::find_if(restoredEntries.begin(), restoredEntries.end(),
+            [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(nestedDemo); });
+        Check(restoredNested != restoredEntries.end() &&
+              restoredNested->SourceRoot == std::filesystem::weakly_canonical(nestedSourceDirectory),
+              "The deepest source-root identity survives library restart and refresh");
     }
 
     std::filesystem::path cacheFile;
