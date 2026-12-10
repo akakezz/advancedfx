@@ -121,6 +121,6 @@ The standalone source has been created, registered, and passed Linux regression 
 
 ## Test architecture follow-up
 
-The first standalone module CI run currently uses the production `CameraOverlayDemoLibrary.cpp` source appended to the generated headless test translation unit so the existing ImGui instrumentation can still see every widget. This verifies the implementation and preserves the existing interaction assertions, but it does not yet test the separate-TU link boundary in the headless harness. Windows Staging verifies the real production target compiles the module independently.
+Continuation B1 is now complete: the headless build compiles an instrumented copy of `CameraOverlayDemoLibrary.cpp` as its own object, exposes the existing `track*` hooks through `overlay_test_hooks.h`, and links it against the generated CameraOverlay fixture. Run #339 passed all 48,923 existing UI interaction checks with this separate-TU arrangement.
 
-Continuation B should first split the headless build: compile an instrumented copy of `CameraOverlayDemoLibrary.cpp` as its own object, expose the existing `track*` hooks through a test-only header, and link it against the existing generated CameraOverlay fixture. Only after that should the broader CameraOverlay source-extraction harness be reduced. Do not discard interaction assertions or replace production code with a test-only reimplementation.
+B2 remains: reduce the broader CameraOverlay source-extraction harness by introducing testable production seams for camera/Sequencer state and adapters. Do not discard interaction assertions or replace production code with a test-only reimplementation.
