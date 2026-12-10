@@ -809,11 +809,11 @@ static void PollDemoLibraryPendingSeek(const DemoLibraryOverlayContext &context)
             return;
         }
     }
-    else if (!context.EngineClient || !context.EngineClient->IsPlayingDemo())
+    else if (!context.IsPlayingDemo || !context.IsPlayingDemo())
         return;
 
     if (ui.PendingSeekRequiresIndex ? context.TimelineMatchesDemo() :
-        (context.EngineClient && context.EngineClient->IsPlayingDemo()))
+        (context.IsPlayingDemo && context.IsPlayingDemo()))
     {
         const int targetTick = ui.PendingSeekLeadIn
             ? (std::max)(0, ui.PendingTick - (std::max)(0, timeline.EventLeadTicks))
@@ -967,7 +967,7 @@ static void ActivateDemoBookmark(const DemoLibraryOverlayContext &context, const
         ? std::filesystem::path()
         : std::filesystem::weakly_canonical(timeline.PlaybackFile, playbackError);
     if (!playbackError && !timeline.PlaybackFile.empty() && activePlayback == canonicalFile &&
-        context.EngineClient && context.EngineClient->IsPlayingDemo())
+        context.IsPlayingDemo && context.IsPlayingDemo())
     {
         const int targetTick = withLeadIn
             ? (std::max)(0, tick - (std::max)(0, timeline.EventLeadTicks))
@@ -1009,7 +1009,7 @@ static void ActivateDemoBookmark(const DemoLibraryOverlayContext &context, const
 static bool IsDemoPlaybackActive(const DemoLibraryOverlayContext &context, const std::filesystem::path &file)
 {
     auto &timeline = context.Sequencer;
-    if (!context.EngineClient || !context.EngineClient->IsPlayingDemo() ||
+    if (!context.IsPlayingDemo || !context.IsPlayingDemo() ||
         file.empty() || timeline.PlaybackFile.empty())
         return false;
     std::error_code error;
@@ -1211,7 +1211,7 @@ static std::filesystem::path SequencerBookmarkFile(const DemoLibraryOverlayConte
 {
     auto &timeline = context.Sequencer;
     std::filesystem::path file = timeline.Index.File;
-    if (context.EngineClient && context.EngineClient->IsPlayingDemo() && !timeline.PlaybackFile.empty())
+    if (context.IsPlayingDemo && context.IsPlayingDemo() && !timeline.PlaybackFile.empty())
         file = timeline.PlaybackFile;
     return file;
 }
@@ -1278,11 +1278,11 @@ static void DrawSequencerBookmarkRuler(const DemoLibraryOverlayContext &context,
         else if (haveMapping && ImGui::IsMouseDown(ImGuiMouseButton_Left))
         {
             int maxTick = INT_MAX;
-            if (context.EngineClient && context.EngineClient->IsPlayingDemo())
+            if (context.IsPlayingDemo && context.IsPlayingDemo())
             {
-                if (auto *demo = context.EngineClient->GetDemoInfoEx())
-                    if (demo->GetDemoPlaybackTotalTicks() > 0)
-                        maxTick = demo->GetDemoPlaybackTotalTicks();
+                const int totalTicks = context.PlayingDemoTotalTicks ? context.PlayingDemoTotalTicks() : 0;
+                if (totalTicks > 0)
+                    maxTick = totalTicks;
             }
             else if (!timeline.Index.File.empty())
             {
@@ -1986,7 +1986,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                 return entry.Map;
         return std::string();
     };
-    const bool havePlayingDemo = context.EngineClient && context.EngineClient->IsPlayingDemo() &&
+    const bool havePlayingDemo = context.IsPlayingDemo && context.IsPlayingDemo() &&
         !context.Sequencer.PlaybackFile.empty();
     int activePlayheadTick = -1;
     const bool haveActivePlayheadTick = havePlayingDemo && GetCurrentDemoTick(activePlayheadTick) &&
