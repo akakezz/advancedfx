@@ -202,7 +202,8 @@ target_sources(AfxHookSource PRIVATE
     D3D9ImageBuffer.h
     CameraOverlay.cpp
     CameraOverlay.h
-    CameraOverlayDemoLibrary.inl
+    CameraOverlayDemoLibrary.cpp
+    CameraOverlayDemoLibrary.h
     CameraOverlayDemoLibraryContext.h
     ../shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp
     ../shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_internal.cpp
