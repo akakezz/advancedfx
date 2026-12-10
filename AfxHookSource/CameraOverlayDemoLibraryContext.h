@@ -117,6 +117,46 @@ struct SequencerTimeline
 	}
 };
 
+inline constexpr const char *const g_DemoClassLabels[] = {
+	"Any", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer"
+};
+inline constexpr const char *const g_DemoClassValues[] = {
+	"", "scout", "sniper", "soldier", "demoman", "medic", "heavy", "pyro", "spy", "engineer"
+};
+inline constexpr const char *const g_DemoTeamLabels[] = {"Any", "Unassigned", "Spectator", "Red", "Blue"};
+inline constexpr const char *const g_DemoTeamValues[] = {"", "unassigned", "spectator", "red", "blue"};
+inline constexpr const char *const g_DemoSpecialKillLabels[] = {
+	"Any", "Headshot", "Backstab", "Decapitation", "Taunt kill", "Telefrag",
+	"Shield charge kill", "Deflection kill", "Other special kill"
+};
+inline constexpr const char *const g_DemoSpecialKillValues[] = {
+	"", "headshot", "backstab", "decapitation", "taunt", "telefrag",
+	"shield_charge", "deflection_kill", "other"
+};
+inline constexpr const char *const g_DemoMomentLabels[] = {
+	"Any", "Medigun charge drop", "Direct hit", "Projectile deflection", "Shield charge impact"
+};
+inline constexpr const char *const g_DemoMomentValues[] = {
+	"", "medigun_charge_drop", "direct_hit", "deflection", "shield_charge"
+};
+inline constexpr const char *const g_DemoMedigunTypeLabels[] = {
+	"Any type", "Standard Medigun", "Kritzkrieg", "Quick-Fix", "Vaccinator", "Unknown type"
+};
+inline constexpr const char *const g_DemoMedigunTypeValues[] = {
+	"", "medigun", "kritzkrieg", "quick-fix", "vaccinator", "unknown"
+};
+inline constexpr const char *const g_DemoDeathCauseLabels[] = {
+	"Any", "Projectile / explosive", "Hitscan / bullets", "Melee", "Sentry",
+	"Fire / afterburn", "Fall damage", "Bleeding", "Self-inflicted / suicide",
+	"World / environmental", "Unknown source"
+};
+inline constexpr const char *const g_DemoDeathCauseValues[] = {
+	"", "projectile", "hitscan", "melee", "sentry", "burning", "fall", "bleeding",
+	"suicide", "environment", "unknown"
+};
+inline constexpr const char *const g_DemoDeathCriticalLabels[] = {"Any", "Critical hit", "Mini-crit", "Not critical", "Unknown"};
+inline constexpr const char *const g_DemoDeathCriticalValues[] = {"", "full", "mini", "none", "unknown"};
+
 struct DemoLibraryOverlayContext
 {
 	OverlayPathsSettings &OverlayPaths;
