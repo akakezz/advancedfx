@@ -28,6 +28,53 @@
 - [ ] Stage 5 — Remaining maintenance.
 - [ ] Stage 6 — Final verification and handoff.
 
+## Stage 1 — Testing foundation (implementation)
+
+Added `tests/cinematic/test_demo_storage.cpp` and the `demo_storage_tests` CMake/CTest target. Coverage exercises:
+
+- Native TF2 bookmark loading/saving, preservation of unrelated JSON/master-list records, conflict detection, and missing per-demo JSON recovery.
+- Collection creation/edit/delete, multiple and duplicate references, ordering, persistence/reopen, changed-source detection, relinking, interrupted-save backup recovery, and corrupt-store rejection.
+- Demo Library `.didx` round-trip, cached event and player-state data, autocomplete values, replacement writes, persisted index options, and truncated-cache rejection.
+
+The parser-backed network reconstruction entry points deliberately throw if called from this storage-only suite. This makes the test boundary explicit rather than implying that network parsing has been tested.
+
+The initial CI run #270 passed both the storage suite and the headless overlay suite before the subsequent cache-module extraction. The cache split is being revalidated separately; see the current validation notes below.
+
+## Stage 2 — Overlay test architecture (implementation)
+
+- `test_overlay.py` now inlines `CameraOverlayDemoLibrary.inl` before applying its widget instrumentation, so the extracted code remains covered by the same UI interaction test.
+- Added named marker helpers with descriptive errors and consolidated the C++ brace-matching extractors into a bounds-checked helper.
+- Direct source `.index()` slicing has been removed from the test body; remaining source boundaries go through the validation helpers.
+
+The harness still assembles a generated C++ translation unit from production source ranges. This is an incremental hardening step, not a complete replacement of source extraction.
+
+## Stage 3 — CameraOverlay decomposition (first extraction)
+
+Extracted the Demo Library, bookmark, and collections implementation block from `CameraOverlay.cpp` into `CameraOverlayDemoLibrary.inl`. It is included at the same location in the original translation unit, preserving the existing private state and linkage. The previous UI CI run (#270) passed with the extracted include expanded by the test harness.
+
+This reduces the main overlay source file by approximately 4,100 lines, but does not yet create a separately compiled `.cpp` module. A deeper interface/state refactor is still needed before that can be done safely.
+
+## Stage 4 — Demo data layer cleanup (in progress)
+
+- Introduced `DemoLibraryCache.h/.cpp` to separate persistent `.didx` cache serialization from folder/index/search orchestration in `DemoLibrary.cpp`.
+- The current cache format version remains 26. A compile-time assertion keeps the header's current version aligned with the distinct Deaths category layout version.
+- Cache extraction currently has an outstanding cross-translation-unit linkage problem. CI is being used to inspect the emitted cache-object symbols and settle the module boundary before proceeding.
+
+Bookmarks and collections remain separate production modules. Their persistence behavior now has independent regression coverage.
+
+## Stage 5 — Remaining maintenance (initial pass)
+
+Removed cache-only and otherwise unused includes from `DemoLibrary.cpp` after extracting cache serialization. Broader include/dependency and documentation review remains.
+
+## Stage 6 — Final verification and handoff
+
+Not started. The branch must not be handed to the user for testing until the remaining refactoring and Linux/Windows verification are complete.
+
 ## Validation record
 
-No new validation has been run on this branch yet. Add commit-specific CI results and exact build/test scope here.
+- Baseline camera regression run #263 on base commit `58f5ed41`: both jobs passed (Ubuntu); this is not a full Windows application build.
+- Cleanup run #270 on `f3b882dbe36a4c04f51b956eb09e4b29aac26842`: both Ubuntu jobs passed, including the new storage suite and the extracted Demo Library UI harness. This was before the cache serialization split.
+- Run #279 on `c3a6e356f2ab1e51998853b79d6eb6cec9896011`: storage test linked unsuccessfully after the cache split due to unresolved internal cache/path API symbols. The source-level split is under correction.
+- A follow-up workflow run includes an `nm -C` inspection step so the exported symbol set can be checked even when the storage target fails to link.
+- The Windows Staging build and focused storage tests have been added to the cleanup branch workflow; no successful final Windows result has yet been recorded.
+
