@@ -6889,10 +6889,22 @@ static void DrawCameraClipsPanel();
 // The Demo Library panel remains in this translation unit for now because it
 // shares private overlay state and Sequencer actions. Its persistence, search,
 // bookmarks, and collection UI are isolated here as a first decomposition step.
+static bool DemoLibraryIsPlayingDemo()
+{
+	return g_VEngineClient && g_VEngineClient->IsPlayingDemo();
+}
+static int DemoLibraryPlayingDemoTotalTicks()
+{
+	if (!DemoLibraryIsPlayingDemo())
+		return 0;
+	auto *demo = g_VEngineClient->GetDemoInfoEx();
+	return demo ? demo->GetDemoPlaybackTotalTicks() : 0;
+}
 static DemoLibraryOverlayContext MakeDemoLibraryOverlayContext()
 {
 	return DemoLibraryOverlayContext{
-		g_OverlayPaths, g_SequencerTimeline, g_LockKeyTimes, g_VEngineClient,
+		g_OverlayPaths, g_SequencerTimeline, g_LockKeyTimes,
+		&DemoLibraryIsPlayingDemo, &DemoLibraryPlayingDemoTotalTicks,
 		&SaveOverlayPreferences, &Afx_ExecClientCmd, &Afx_GotoDemoTick,
 		&Afx_TryGotoDemoTick, &ScenePreviewTick, &StartTimelineIndex,
 		&TimelineMatchesDemo, &EventSeekTick
