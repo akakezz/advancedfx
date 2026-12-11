@@ -41,6 +41,18 @@ python3 tests/cinematic/test_overlay_source_extract.py
 ctest --test-dir build/cinematic-tests -R overlay_source_extract --output-on-failure
 ```
 
+## Demo playback clock tests
+
+`DemoPlaybackClock.cpp` contains the pure client/demo time conversion math used by the engine-facing adapters in `MirvCommands.cpp`. The focused test covers tick-to-time conversion, interpolation, client/demo clock offsets, nearest-tick rounding, and composition of the conversion steps:
+
+```sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cinematic-tests --target demo_playback_clock_tests --parallel
+ctest --test-dir build/cinematic-tests -R demo_playback_clock_regressions --output-on-failure
+```
+
+The headless overlay test links the same production helper and calls it through the extracted engine-facing current-demo-time wrapper. This keeps the clock calculation shared rather than reproducing it in the test.
+
 ## Campath world-label layout tests
 
 `CampathLabelLayout.cpp` contains the CPU-only world-space label slot allocator used by `CampathDrawer.cpp`. Its focused regression test compiles the production helper directly and checks stacked labels, adjacent-cell occupancy, separated positions, base offsets, invalid inputs, reset behavior, and exhaustion of all 64 three-row slots:
