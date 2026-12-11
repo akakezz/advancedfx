@@ -22,6 +22,7 @@ on:
       - 'AfxHookSource/CampathLabelLayout.h'
       - 'tests/cinematic/CMakeLists.txt'
       - 'tests/cinematic/test_campath_label_layout.cpp'
+      - 'tests/cinematic/test_demo_storage.cpp'
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
