@@ -15,6 +15,7 @@ on:
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'shared/DemoLibrary.cpp'
       - 'shared/DemoLibrarySearch.cpp'
+      - 'shared/DemoLibraryCatalog.cpp'
       - 'shared/DemoLibraryInternal.h'
       - 'shared/DemoLibraryCache.cpp'
       - 'shared/DemoLibraryCache.h'
