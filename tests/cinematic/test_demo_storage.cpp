@@ -578,6 +578,29 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
                   "A completed search advances through remaining entries without duplicates");
         }
 
+        const auto eventCatalog = library.EventCatalog(sourceDirectory);
+        Check(std::any_of(eventCatalog.begin(), eventCatalog.end(), [](const DemoTimeline::EventTypeInfo &item) {
+                  return item.Name == "player_death";
+              }),
+              "The source-scoped event catalog aggregates event types from indexed caches");
+
+        const auto suggestions = library.AutocompleteCatalog(sourceDirectory);
+        auto hasSuggestion = [](const std::vector<std::string> &values, const std::string &expected) {
+            return std::find(values.begin(), values.end(), expected) != values.end();
+        };
+        Check(hasSuggestion(suggestions.Players, "Scout") &&
+              hasSuggestion(suggestions.Players, "Soldier") &&
+              hasSuggestion(suggestions.Weapons, "Rocket Launcher") &&
+              hasSuggestion(suggestions.Conditions, "Afterburn"),
+              "The source-scoped autocomplete catalog exposes validated player, weapon and condition values");
+        Check(!hasSuggestion(suggestions.Weapons, "Deflect Rocket"),
+              "Autocomplete excludes deflection kill-icon text from the weapon catalog");
+
+        const auto diagnostics = library.NetworkDiagnostics();
+        Check(diagnostics.IndexedDemos >= 2 && diagnostics.ParsedDemos >= 1 &&
+              diagnostics.ServerClasses >= 1 && diagnostics.EntityChanges >= 1,
+              "Aggregate network diagnostics read parser statistics from indexed cache headers");
+
         Check(loaded.Map == original.Map && loaded.Recorder == original.Recorder &&
               loaded.TotalTicks == original.TotalTicks && loaded.OptionsFingerprint == options.Fingerprint(),
               "Cache round trips preserve the demo header and indexing profile fingerprint");
