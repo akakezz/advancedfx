@@ -644,7 +644,7 @@ void CCampathDrawer::OnPostRenderAllTools_EngineThread() {
 	if (!m_Draw && !sceneDrawing && !cameraDrawing)
 		return;
 
-	g_WorldLabelCells.clear();
+	AfxHookSource::CampathLabelLayout::Reset();
 	auto &paths = g_Hook_VClient_RenderView.m_CamPaths;
 	if ((sceneDrawing || cameraDrawing) && (!m_Draw || !paths.IsVisible(paths.GetActive())))
 	{
