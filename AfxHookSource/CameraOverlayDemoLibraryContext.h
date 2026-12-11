@@ -76,10 +76,10 @@ struct OverlayPathsSettings
 
 struct SequencerTimeline
 {
-    // The async lambda captures only its file and shared tokens by value,
-    // never this object. The future is declared first (destroyed last), so the
-    // destructor can request cancellation before its future joins the worker.
-    std::future<advancedfx::DemoTimeline::Index> Worker;
+	// The async lambda captures only its file and shared tokens by value,
+	// never this object. The future is declared first (destroyed last), so the
+	// destructor can request cancellation before its future joins the worker.
+	std::future<advancedfx::DemoTimeline::Index> Worker;
 	std::shared_ptr<std::atomic_bool> Cancel;
 	std::shared_ptr<std::atomic<float>> Progress;
 	std::filesystem::path Pending;
