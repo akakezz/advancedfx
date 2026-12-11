@@ -599,9 +599,25 @@ int main()
                 }
             }
             if (!drop)
+            {
                 std::cerr << "Medigun fixture produced " << medigunIndex.Events.size()
                           << " events; player snapshots=" << medigunIndex.PlayerStates.size()
                           << " entity changes=" << medigunIndex.EntityChangeCount << "\\n";
+                for (const auto &event : medigunIndex.Events)
+                {
+                    const auto *type = advancedfx::DemoTimeline::GetField(event, "medigun_type");
+                    const auto *owner = advancedfx::DemoTimeline::GetField(event, "medic_name");
+                    const auto *alive = advancedfx::DemoTimeline::GetField(event, "player_alive");
+                    std::cerr << "MEDIGUN EVENT: tick=" << event.Tick << " name=" << event.Name
+                              << " summary=" << event.Summary
+                              << " type=" << (type ? *type : "<none>")
+                              << " owner=" << (owner ? *owner : "<none>")
+                              << " alive=" << (alive ? *alive : "<none>") << "\\n";
+                }
+                for (const auto &state : medigunIndex.PlayerStates)
+                    std::cerr << "MEDIGUN STATE: tick=" << state.Tick << " userid=" << state.UserId
+                              << " class=" << state.Class << " alive=" << state.Alive << "\\n";
+            }
             Check(drop != nullptr,
                   "The production collector reconstructs a Medic full-charge death from player and Medigun entities");
             if (drop)
