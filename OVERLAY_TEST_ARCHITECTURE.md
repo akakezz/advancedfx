@@ -38,9 +38,11 @@ The world-position label slot allocator has been moved from `CampathDrawer.cpp` 
 
 The next candidates are attached-camera framing/collision math and reusable interpolation/pose calculations copied from `RenderView.cpp` or `MirvCalcs.cpp`. Extract only CPU algorithms with explicit inputs/outputs, leaving Source/D3D adapters at their existing boundary.
 
-### B2.3 — Command and engine adapters
+### B2.3 — Command and engine adapters — in progress
 
-Separate command registration/parsing from reusable demo-time, seek, preview, and player-repair operations. Prefer passing explicit callbacks or narrow interfaces rather than copying command bodies into tests.
+The first production seam is `shared/DemoPlaybackClock.cpp/.h`: pure client-time/demo-time/tick conversion arithmetic now receives explicit scalar inputs and has a focused unit target. `MirvCommands.cpp` retains the Source-engine/demo-info lookups and availability checks, then delegates only the arithmetic. The headless fixture compiles the same helper separately and exercises it through the extracted current-demo-time wrapper. Linux/Windows validation is pending.
+
+Next, audit the seek observer, preview clock and player-repair command adapters. Keep engine registration and interface acquisition at the Source boundary; only move state transitions or calculations that can receive narrow explicit inputs/callbacks.
 
 ### B2.4 — Render cache and remaining legacy blocks
 
