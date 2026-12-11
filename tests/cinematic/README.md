@@ -93,6 +93,28 @@ ctest --test-dir build/cinematic-tests -R campath_label_layout_regressions --out
 
 The headless overlay harness also links `CampathLabelLayout.cpp` as a separate production source file, so its world-label interaction checks exercise the same implementation used by the renderer.
 
+## Scene Cache, pose capture and frame-stage tests
+
+`scene_cache_tests` builds the production `shared/SceneCache.h` implementation against `AfxMath.cpp`; CTest registers it as `scene_cache_core`. It covers bounded payload accounting and oldest-frame eviction, immutable model/pose sharing, stable entity/owner identity, missing/gapped samples, backward-seek reset, time/transform interpolation, invalid pose rejection and cached drawing geometry.
+
+On Unix, CTest also registers two Source-adapter checks. `scene_pose_native` (`test_scene_pose.py`) compiles the actual TF2 pose-capture and render-submission source regions against fake engine interfaces. It covers copied bone/model data, model/brush metadata, transform preparation, queued render resource ownership and retirement, queue bounds, and failure cleanup. `scene_capture_stage` (`test_scene_capture_stage.py`) compiles the actual TF2 frame-stage hook for x86 and x64 fixtures and verifies that capture occurs after natural engine rendering, not before Source has prepared its bone poses. Related camera tests cover sampling cached camera frames during evaluation and preview.
+
+Run the CPU cache test on Linux/macOS or Windows:
+
+```sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cinematic-tests --target scene_cache_tests --parallel
+ctest --test-dir build/cinematic-tests -R scene_cache_core --output-on-failure
+```
+
+Run all three focused Scene Cache tests on Unix:
+
+```sh
+ctest --test-dir build/cinematic-tests -R "scene_cache_core|scene_pose_native|scene_capture_stage" --output-on-failure
+```
+
+`scene_cache_core` validates the CPU history/cache; `scene_pose_native` and `scene_capture_stage` validate separate Source integration boundaries. They are complementary and do not claim live in-game TF2/TF2C runtime coverage.
+
 ## Headless overlay interaction tests
 
 `test_overlay.py` exercises the actual Sequencer and overlay interaction code with Dear ImGui and fake engine services. It still extracts bounded legacy camera/engine source regions to assemble a generated CameraOverlay fixture, but it compiles instrumented copies of both `CameraOverlayDemoLibrary.cpp` and `CameraOverlaySequencer.cpp` as separate source files and links them with that fixture. The fixture uses `GetSequencerTimeline()` and passes the normal `DemoLibraryOverlayContext` to automatic indexing. It also compiles the production `CampathLabelLayout.cpp` helper separately instead of copying the old layout block from `CampathDrawer.cpp`.

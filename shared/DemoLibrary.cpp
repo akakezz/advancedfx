@@ -1,6 +1,5 @@
 #include "DemoLibrary.h"
 #include "DemoLibraryCache.h"
-#include "DemoLibraryInternal.h"
 
 #include <algorithm>
 #include <array>
@@ -11,14 +10,6 @@ namespace advancedfx
 {
 namespace DemoLibrary
 {
-namespace
-{
-using Internal::Lower;
-
-
-
-} // namespace
-
 const char *StateName(EntryState state)
 {
     switch (state)

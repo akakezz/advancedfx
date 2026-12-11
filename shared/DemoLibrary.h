@@ -221,6 +221,10 @@ private:
     std::uint64_t m_SearchSessionFilterFingerprint = 0;
     std::uintmax_t m_SearchSessionSourceSize = 0;
     std::int64_t m_SearchSessionSourceModified = 0;
+    // StartIndexing, Cancel, Poll and Progress are controlled by the owning
+    // UI thread. The worker consumes immutable inputs and communicates through
+    // the shared cancellation/progress atomics and m_Mutex; do not call these
+    // lifecycle methods concurrently from arbitrary threads.
     std::future<void> m_Worker;
     std::shared_ptr<std::atomic_bool> m_Cancel;
     std::shared_ptr<std::atomic<float>> m_Progress;

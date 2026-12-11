@@ -21,7 +21,6 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -65,6 +64,8 @@ static unsigned long long DemoLibrarySettingsStringHash(const std::string &value
 	return hash;
 }
 
+// Must outlive g_DemoLibraryUi below: its SearchWorker future can still be
+// running with a pointer to this Library during static destruction.
 static advancedfx::DemoLibrary::Library g_DemoLibrary;
 
 struct DemoBookmarkListEntry
