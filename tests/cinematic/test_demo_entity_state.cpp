@@ -15,7 +15,6 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
-#include <sstream>
 #include <vector>
 #include <utility>
 
@@ -92,57 +91,6 @@ tfdemo::CreateStringTableMessage InstanceBaselinesForClasses(
     }
     return synthetic::string_table_of("instancebaseline", 1024, entries);
 }
-
-class MedigunWireTrace final : public tfdemo::DemoHandler
-{
-public:
-    std::vector<std::string> Entities;
-
-    void on_entity(const tfdemo::ParserState &state, const tfdemo::Entity &entity,
-                   const tfdemo::EntityChange &change) override
-    {
-        if (!entity.server_class)
-            return;
-        if (entity.server_class->name != "CTFPlayer" && entity.server_class->name != "CWeaponMedigun")
-            return;
-        std::ostringstream row;
-        row << "tick=" << state.demo_tick()
-            << " class=" << entity.server_class->name
-            << " index=" << entity.index
-            << " serial=" << entity.serial
-            << " handle=" << entity.handle()
-            << " change=" << static_cast<int>(change.kind);
-        if (entity.server_class->name == "CTFPlayer")
-        {
-            const auto *playerClass = entity.find("DT_TFPlayerClassShared", "m_iClass");
-            const auto *life = entity.find("DT_BasePlayer", "m_lifeState");
-            row << " userinfo=";
-            const auto info = state.player_by_entity(entity.index);
-            row << (info ? info->user_id : -1);
-            row << " classProp=" << (playerClass && playerClass->is_int() ? playerClass->as_int() : -999);
-            row << " life=" << (life && life->is_int() ? life->as_int() : -999);
-        }
-        else
-        {
-            const auto *owner = entity.find("DT_BaseCombatWeapon", "m_hOwner");
-            const auto *charge = entity.find("DT_TFWeaponMedigunDataNonLocal", "m_flChargeLevel");
-            const auto *item = entity.find("DT_EconEntity", "m_iItemDefinitionIndex");
-            row << " owner=" << (owner && owner->is_int() ? owner->as_int() : -999)
-                << " charge=" << (charge && charge->is_float() ? charge->as_float() : -999.0f)
-                << " item=" << (item && item->is_int() ? item->as_int() : -999);
-            if (owner && owner->is_int())
-            {
-                const auto handle = static_cast<std::uint32_t>(owner->as_int());
-                const auto *resolved = state.entity(tfdemo::handle_to_index(handle));
-                row << " resolved=" << (resolved ? resolved->handle() : 0)
-                    << " ownerInfo=";
-                const auto info = state.player_by_entity(tfdemo::handle_to_index(handle));
-                row << (info ? info->user_id : -1);
-            }
-        }
-        Entities.push_back(row.str());
-    }
-};
 
 class PlayerEntityTrace final : public tfdemo::DemoHandler
 {
@@ -572,13 +520,6 @@ int main()
 
         medigunFile = WriteMedigunDropDemo();
         {
-            MedigunWireTrace wireTrace;
-            tfdemo::DemoParser wireParser(tfdemo::DemoFile::open(medigunFile.string()));
-            wireParser.run(wireTrace);
-            for (const auto &row : wireTrace.Entities)
-                std::cerr << "MEDIGUN WIRE: " << row << "\\n";
-        }
-        {
             advancedfx::DemoTimeline::Index medigunIndex;
             medigunIndex.File = medigunFile;
             medigunIndex.Map = "cp_test";
@@ -592,42 +533,23 @@ int main()
             const advancedfx::DemoTimeline::Event *drop = nullptr;
             for (const auto &event : medigunIndex.Events)
             {
-                if (event.Name == "medic_uber_drop")
+                if (event.Name == "derived_medic_uber_drop")
                 {
                     drop = &event;
                     break;
                 }
             }
-            if (!drop)
-            {
-                std::cerr << "Medigun fixture produced " << medigunIndex.Events.size()
-                          << " events; player snapshots=" << medigunIndex.PlayerStates.size()
-                          << " entity changes=" << medigunIndex.EntityChangeCount << "\\n";
-                for (const auto &event : medigunIndex.Events)
-                {
-                    const auto *type = advancedfx::DemoTimeline::GetField(event, "medigun_type");
-                    const auto *owner = advancedfx::DemoTimeline::GetField(event, "medic_name");
-                    const auto *alive = advancedfx::DemoTimeline::GetField(event, "player_alive");
-                    std::cerr << "MEDIGUN EVENT: tick=" << event.Tick << " name=" << event.Name
-                              << " summary=" << event.Summary
-                              << " type=" << (type ? *type : "<none>")
-                              << " owner=" << (owner ? *owner : "<none>")
-                              << " alive=" << (alive ? *alive : "<none>") << "\\n";
-                }
-                for (const auto &state : medigunIndex.PlayerStates)
-                    std::cerr << "MEDIGUN STATE: tick=" << state.Tick << " userid=" << state.UserId
-                              << " class=" << state.Class << " alive=" << state.Alive << "\\n";
-            }
             Check(drop != nullptr,
                   "The production collector reconstructs a Medic full-charge death from player and Medigun entities");
             if (drop)
             {
-                const auto *medic = advancedfx::DemoTimeline::GetField(*drop, "medic_name");
+                const auto *medic = advancedfx::DemoTimeline::GetField(*drop, "player_name");
                 const auto *charge = advancedfx::DemoTimeline::GetField(*drop, "charge_level_at_death");
                 const auto *medigunType = advancedfx::DemoTimeline::GetField(*drop, "medigun_type");
                 const auto *itemDefinition = advancedfx::DemoTimeline::GetField(*drop, "medigun_item_definition_index");
                 const auto *uberDrop = advancedfx::DemoTimeline::GetField(*drop, "uber_drop");
                 const auto *evidence = advancedfx::DemoTimeline::GetField(*drop, "evidence_confidence");
+                const auto *alias = advancedfx::DemoTimeline::GetField(*drop, "event_alias");
                 Check(drop->Tick == 2 && drop->Kind == advancedfx::DemoTimeline::Category::Deaths,
                       "The derived Über drop retains the player-death tick and death category");
                 Check(medic && *medic == "Medic",
@@ -636,8 +558,9 @@ int main()
                       itemDefinition && *itemDefinition == "29",
                       "The drop preserves full charge level and standard Medigun item metadata");
                 Check(uberDrop && *uberDrop == "1" && evidence &&
-                      *evidence == "medigun_item_and_full_charge_observed_at_death",
-                      "The drop carries the standard Über moment flag and its explicit network evidence");
+                      *evidence == "medigun_item_and_full_charge_observed_at_death" &&
+                      alias && *alias == "medic_death",
+                      "The derived drop carries the standard Über moment flag, common death alias, and explicit network evidence");
             }
         }
     }
