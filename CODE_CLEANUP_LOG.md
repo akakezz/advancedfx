@@ -296,7 +296,7 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Linux and Windows verification of this Settings/Search/Catalog module layout is pending.
 
 
-### Continuation B2.3 — pure demo playback clock helper (verification pending)
+### Continuation B2.3 — pure demo playback clock and seek-state helpers (verified)
 
 - Added `shared/DemoPlaybackClock.cpp/.h` with explicit-input calculations for current interpolated demo time, client-time to demo-time mapping, and demo-time to nearest tick conversion.
 - Updated `MirvCommands.cpp` to call the helper from its existing engine-facing wrappers. The wrappers still acquire `WrpVEngineClientDemoInfoEx` / `WrpGlobals`, preserve their previous missing-interface checks and return behavior, and compose the client-time conversion in the same order.
@@ -356,7 +356,7 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Registered the source/header in the production AfxHookSource target, the focused test target, the manually assembled overlay compiler command, and Linux/Windows workflow path filters, build targets and CTest filters.
 - Completed the B2.4 render-cache audit. `CImGuiRenderCacheManager` remains in `Gui.cpp`: its D3D9 buffer ownership, font texture, presentation sizing and render-thread lifecycle do not form a safer independent module boundary. The real source region is already compiled by the headless harness against a fake D3D9 device, including queue concurrency, CPU snapshot ownership, target checks, state restoration, failure, reset and recreation coverage. The `main.cpp` marker integration and test-only NeoSequencer instrumentation also remain bounded.
 - Updated the cleanup plan, overlay test architecture and fork-wide architecture audit to record the decisions and remaining boundaries.
-- Verification at commit preparation: no local compile/CTest or Windows Staging build has been run in this environment. The corresponding Linux and Windows workflows are configured to include the new helper; results must be checked before treating the change as verified.
+- Linux camera regression run #404 (`48781815187`) passed both Ubuntu jobs on commit `5d235aa12e4bea84cce2a60841ac322553b064a8`, including the extracted seek-state CTest and the headless overlay harness. Windows Release run #219 (`48781815208`) passed on the same commit: the full CMake Staging build and all focused persistence/camera helper tests succeeded. These runs verify B2.3/B2.4; they predate the later D2 parser-backed gameplay-moment work.
 
 ### Continuation D2 — parser-backed gameplay moments and native/network reconciliation (implementation added; CI pending)
 

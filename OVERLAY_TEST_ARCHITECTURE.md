@@ -38,7 +38,7 @@ The generated fixture also compiles shared production sources such as DemoTimeli
 - **B1 — separate Demo Library UI translation unit: complete.** The UI module is independently compiled in the headless harness, preserving the existing 48,923 interaction checks.
 - **B2.1 — Sequencer state/indexing boundary: complete.** The timeline singleton has one owner in `CameraOverlaySequencer.cpp`; automatic indexing receives an explicit context, and workers retain only the values needed for their lifetime.
 - **B2.2 — pure camera layout helper: complete.** `CampathLabelLayout.cpp` owns the CPU-only allocator. `CampathDrawer.cpp` retains projection, D3D and text drawing.
-- **B2.3 — command/engine adapters: complete for the safe pure seams.** `DemoPlaybackClock` and `DemoSeekState` are separate, directly tested production helpers. Keep native callback/detour handling and Source-facing PlayerRepair integration in `MirvCommands.cpp`; they do not have an independent owner boundary.
+- **B2.3 — command/engine adapters: complete and CI-verified.** `DemoPlaybackClock` and `DemoSeekState` are separate, directly tested production helpers; Linux run #404 and Windows run #219 passed on commit `5d235aa`. Keep native callback/detour handling and Source-facing PlayerRepair integration in `MirvCommands.cpp`; they do not have an independent owner boundary.
 - **B2.4 — render cache and remaining blocks: audit complete; no production split.** The fake-D3D test exercises the actual manager region. D3D resource ownership, font-texture access and presentation integration stay in `Gui.cpp`. Retain the `main.cpp` marker block as engine-frame integration and keep NeoSequencer instrumentation test-only.
 
 ## Parser-backed Demo Library regression boundary
