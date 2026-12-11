@@ -104,6 +104,7 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 
 ### Continuation C — Demo Library implementation organization
 
+- **Search/pagination implementation split.** [~] Moved `Library::Search`, `Library::SearchNext`, and their filter fingerprint into `DemoLibrarySearch.cpp`; shared private string/weapon helpers live in `DemoLibraryInternal.h`. `Library` remains the single owner of search-session and cache state. Added cache-backed filter/pagination coverage; Linux and Windows verification pending.
 - Audit `DemoLibrary.cpp` responsibilities after the cache split.
 - Extract persistence/manifests, indexing orchestration, and search/catalog responsibilities only where dependencies and ownership become clearer.
 - Preserve cache version 26 and all source-root, indexing-option, and search-scope behavior.
