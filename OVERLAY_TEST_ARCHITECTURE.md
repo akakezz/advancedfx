@@ -14,6 +14,7 @@ The goal is to replace source extraction only when a narrow production interface
 | `CameraOverlaySequencer.cpp/.h` | Sequencer timeline owner, indexing lifecycle/cancellation, cache integration, active-demo identity, filtering and seek lead-in | Compiled as a separate production source. The worker does not capture overlay context or UI references. |
 | `CampathLabelLayout.cpp/.h` | CPU-only world-position label cell/slot allocation | The drawer and focused tests compile the same production helper; the old copied allocator was removed. |
 | `shared/DemoPlaybackClock.cpp/.h` | Pure client/demo time and tick conversion calculations | Focused unit target and headless wrapper integration use the same production helper. |
+| `shared/DemoSeekState.cpp/.h` | Pure campath seek progression and terminal-state decisions | Focused state-machine CTest and headless Source-adapter integration use the same production helper. |
 
 ## Remaining generated fixture regions
 
@@ -22,11 +23,11 @@ The remaining extraction is an inventory, not a requirement that every row becom
 | Production source | Extracted region / purpose | Current review |
 |---|---|---|
 | `CameraOverlay.cpp` | Remaining CameraOverlay namespace implementation: camera UI/state and private engine-facing helpers | Still the largest remaining overlay fixture boundary. Audit by cohesive camera-editor responsibilities; avoid splitting UI panels without a clean state/context owner. |
-| `MirvCommands.cpp` | Selected demo interpolation, player repair, POV/deathcam, seek observer, campath preview and current-demo-time command paths | `DemoPlaybackClock` is already extracted. Seek/preview and player-repair state transitions remain B2.3 candidates. Leave command registration and Source interface acquisition at the engine boundary. |
+| `MirvCommands.cpp` | Selected demo interpolation, player repair, POV/deathcam, native seek observer, campath preview and current-demo-time command paths | `DemoPlaybackClock` and pure campath seek progression are extracted. Keep native callback/detour handling, Source interface acquisition, collision reset, tick-marker coordination and PlayerRepair engine hooks here. |
 | `RenderView.cpp` | Preview view override, collision correction, attached-camera follow/framing | Candidate pure calculations or narrow state transitions only; retain render-pipeline and Source callbacks. |
 | `MirvCalcs.h/.cpp` | TF2 collision declarations/ABI types and related camera calculations | Mixed with inherited calculations. Audit only the fork-owned camera/collision blocks and retain ABI-sensitive code at the adapter boundary. |
 | `MirvCam.cpp` | Camera collision command parsing/configuration | Consider only if the command state transition can be tested without duplicating command registration or controller ownership. |
-| `Gui.cpp` | ImGui render-cache manager | B2.4 candidate: first establish a narrow queue/device contract and preserve D3D render-thread ownership. Separate compilation is conditional on that boundary being safe. |
+| `Gui.cpp` | ImGui render-cache manager | Audited and intentionally retained. The manager directly owns D3D9 buffers and render-thread lifecycle, uses GUI font texture and presentation sizing, and has extensive fake-D3D coverage in the headless harness; no independent interface improves ownership. |
 | `main.cpp` | Engine command-marker update block | Reassess whether a small input-driven helper exists. Keep the extracted test region if production extraction would add no useful owner. |
 | `imgui_neo_sequencer.cpp` | Instrumentation to expose labels/span tooltips to the fixture | Third-party dependency; retain test-only instrumentation unless a supported upstream interface already exists. Do not refactor vendor code as part of fork cleanup. |
 
@@ -37,8 +38,8 @@ The generated fixture also compiles shared production sources such as DemoTimeli
 - **B1 — separate Demo Library UI translation unit: complete.** The UI module is independently compiled in the headless harness, preserving the existing 48,923 interaction checks.
 - **B2.1 — Sequencer state/indexing boundary: complete.** The timeline singleton has one owner in `CameraOverlaySequencer.cpp`; automatic indexing receives an explicit context, and workers retain only the values needed for their lifetime.
 - **B2.2 — pure camera layout helper: complete.** `CampathLabelLayout.cpp` owns the CPU-only allocator. `CampathDrawer.cpp` retains projection, D3D and text drawing.
-- **B2.3 — command/engine adapters: partial.** `DemoPlaybackClock` is complete and verified. Seek-observer, preview-clock and player-repair adapters still need review.
-- **B2.4 — render cache and remaining blocks: pending audit.** Do not assume the render-cache manager must be extracted; first prove that its queue/device and render-thread ownership can be expressed through a narrow interface. Reassess the marker update and third-party instrumentation separately.
+- **B2.3 — command/engine adapters: complete for the safe pure seams.** `DemoPlaybackClock` and `DemoSeekState` are separate, directly tested production helpers. Keep native callback/detour handling and Source-facing PlayerRepair integration in `MirvCommands.cpp`; they do not have an independent owner boundary.
+- **B2.4 — render cache and remaining blocks: audit complete; no production split.** The fake-D3D test exercises the actual manager region. D3D resource ownership, font-texture access and presentation integration stay in `Gui.cpp`. Retain the `main.cpp` marker block as engine-frame integration and keep NeoSequencer instrumentation test-only.
 
 ## Parser-backed Demo Library regression boundary
 

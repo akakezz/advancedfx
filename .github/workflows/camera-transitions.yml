@@ -18,7 +18,9 @@ on:
       - 'shared/DemoLibraryCatalog.cpp'
       - 'shared/DemoLibrarySettings.cpp'
       - 'shared/DemoPlaybackClock.cpp'
-      - 'shared/DemoPlaybackClock.h'
+      - 'shared/DemoPlaybackClock.h'      - 'shared/DemoSeekState.cpp'
+      - 'shared/DemoSeekState.h'
+      - 'tests/cinematic/test_demo_seek_state.cpp'
       - 'tests/cinematic/test_demo_playback_clock.cpp'
       - 'tests/cinematic/test_demo_entity_state.cpp'
       - 'shared/DemoLibraryInternal.h'
@@ -95,8 +97,8 @@ jobs:
       - name: Check storage and campath label layout regressions
         run: |
           cmake -S tests/cinematic -B /tmp/hlae-demo-storage-tests -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/hlae-demo-storage-tests --target demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_entity_state_parser_tests --parallel 2
-          ctest --test-dir /tmp/hlae-demo-storage-tests -R 'demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_entity_state_parser_regressions' --output-on-failure
+          cmake --build /tmp/hlae-demo-storage-tests --target demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests demo_entity_state_parser_tests --parallel 2
+          ctest --test-dir /tmp/hlae-demo-storage-tests -R 'demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_seek_state_regressions|demo_entity_state_parser_regressions' --output-on-failure
       - name: Check overlay source extraction helpers
         run: python3 tests/cinematic/test_overlay_source_extract.py
       - name: Fetch pinned Dear ImGui used by the cinematic overlay

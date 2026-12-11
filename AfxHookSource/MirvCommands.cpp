@@ -12,6 +12,7 @@ extern SOURCESDK::CreateInterfaceFn g_AppSystemFactory;
 #include "MirvTime.h"
 #include "../shared/CinematicTimescale.h"
 #include "../shared/DemoPlaybackClock.h"
+#include "../shared/DemoSeekState.h"
 
 #include "WrpVEngineClient.h"
 #include "WrpConsole.h"
@@ -1656,84 +1657,57 @@ static void CampathPreview_UpdateCachedNavigation()
 		AfxHookSource::CameraOverlay::SceneCacheScrubKey(key.Key, milliseconds * .001);
 	}
 }
-static int g_CampathSeekMode = 0, g_CampathSeekTarget = -1, g_CampathSeekFrom = 0,
-		   g_CampathSeekPendingMode = 0;
-static double g_CampathSeekScale = 0, g_CampathSeekPendingScale = 0;
-static DWORD g_CampathSeekStarted = 0;
-bool MirvCampathPreview_IsSeeking() { return g_CampathSeekTarget >= 0; }
-int MirvCampathPreview_GetSeekMode()
+static int g_CampathSeekMode = 0;
+static double g_CampathSeekScale = 0.0;
+static advancedfx::DemoSeekState::PendingSeek g_CampathSeekState;
+bool MirvCampathPreview_IsSeeking(){return g_CampathSeekState.IsActive();}
+int MirvCampathPreview_GetSeekMode(){return g_CampathSeekMode;}
+double MirvCampathPreview_GetSeekScale(){return g_CampathSeekScale;}
+bool MirvCampathPreview_SetSeekOptions(int mode,double scale)
 {
-	return g_CampathSeekMode;
-}
-double MirvCampathPreview_GetSeekScale()
-{
-	return g_CampathSeekScale;
-}
-bool MirvCampathPreview_SetSeekOptions(int mode, double scale)
-{
-	if (mode < 0 || mode > 2 || !std::isfinite(scale) || scale < 0 || scale > 100)
-		return false;
-	g_CampathSeekMode = mode;
-	g_CampathSeekScale = scale;
-	return true;
+ if(mode<0||mode>2||!std::isfinite(scale)||scale<0||scale>100)return false;
+ g_CampathSeekMode=mode;g_CampathSeekScale=scale;return true;
 }
 bool MirvCampathPreview_SeekTick(int tick)
 {
-	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() || tick < 0 ||
-		!GetCurrentDemoTick(g_CampathSeekFrom))
-		return false;
-	if (auto *demo = g_VEngineClient->GetDemoInfoEx())
-		if (demo->GetDemoPlaybackTotalTicks() > 0)
-			tick = (std::min)(tick, demo->GetDemoPlaybackTotalTicks() - 1);
-	MirvCameraCollisionReset();
-	g_CommandSystem.BeginTickMarkerSeek();
-	g_CampathSeekTarget = tick;
-	g_CampathSeekPendingMode = g_CampathSeekMode;
-	g_CampathSeekPendingScale = g_CampathSeekScale;
-	g_CampathSeekStarted = GetTickCount();
-	std::ostringstream command;
-	command << "demo_timescale 1;demo_resume;demo_gototick " << tick << " 0 1";
-	g_VEngineClient->ClientCmd_Unrestricted(command.str().c_str());
-	return true;
+ int fromTick=-1;
+ if(!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||tick<0||!GetCurrentDemoTick(fromTick))return false;
+ if(auto *demo=g_VEngineClient->GetDemoInfoEx())
+  if(demo->GetDemoPlaybackTotalTicks()>0)tick=(std::min)(tick,demo->GetDemoPlaybackTotalTicks()-1);
+ MirvCameraCollisionReset();
+ g_CommandSystem.BeginTickMarkerSeek();
+ advancedfx::DemoSeekState::Begin(g_CampathSeekState,fromTick,tick,g_CampathSeekMode,g_CampathSeekScale,GetTickCount());
+ std::ostringstream command;command<<"demo_timescale 1;demo_resume;demo_gototick "<<tick<<" 0 1";
+ g_VEngineClient->ClientCmd_Unrestricted(command.str().c_str());return true;
 }
 static void CampathPreview_FinishSeek()
 {
-	if (g_CampathSeekTarget < 0 || !g_VEngineClient)
-		return;
-	int tick;
-	if (!g_VEngineClient->IsPlayingDemo())
-	{
-		g_CampathSeekTarget = -1;
-		g_CommandSystem.CancelTickMarkerSeek();
-		Tier0_Warning("Camera seek did not complete; after-seek behavior was not applied.\n");
-		return;
-	}
-	if (!GetCurrentDemoTick(tick))
-		return;
-	const bool arrived = g_CampathSeekFrom <= g_CampathSeekTarget
-							 ? tick >= g_CampathSeekTarget
-							 : tick < g_CampathSeekFrom && tick >= g_CampathSeekTarget - 1;
-	if (!arrived)
-	{
-		if (GetTickCount() - g_CampathSeekStarted > 120000)
-		{
-			g_CampathSeekTarget = -1;
-			g_CommandSystem.CancelTickMarkerSeek();
-			Tier0_Warning("Camera seek timed out before reaching its target.\n");
-		}
-		return;
-	}
-	std::ostringstream command;
-	if (g_CampathSeekPendingMode == 1)
-		command << "demo_timescale 1;demo_pause";
-	else
-		command << "demo_timescale " << (g_CampathSeekPendingMode == 2 ? 1 : g_CampathSeekPendingScale)
-				<< ";demo_resume";
-	g_CampathSeekTarget = -1;
-	g_CommandSystem.EndTickMarkerSeek(tick);
-	g_VEngineClient->ClientCmd_Unrestricted(command.str().c_str());
+ using advancedfx::DemoSeekState::UpdateResult;
+ if(!g_CampathSeekState.IsActive()||!g_VEngineClient)return;
+ const bool demoPlaying=g_VEngineClient->IsPlayingDemo();
+ int tick=-1; bool hasTick=false; std::uint32_t nowMs=0;
+ if(demoPlaying){hasTick=GetCurrentDemoTick(tick);if(!hasTick)return;nowMs=GetTickCount();}
+ int completedTick=-1;
+ const UpdateResult update=advancedfx::DemoSeekState::Evaluate(g_CampathSeekState,demoPlaying,hasTick,tick,nowMs,completedTick);
+ if(update==UpdateResult::Pending||update==UpdateResult::Inactive)return;
+ if(update==UpdateResult::Cancelled)
+ {
+  advancedfx::DemoSeekState::Reset(g_CampathSeekState);g_CommandSystem.CancelTickMarkerSeek();
+  Tier0_Warning("Camera seek did not complete; after-seek behavior was not applied.\n");return;
+ }
+ if(update==UpdateResult::TimedOut)
+ {
+  advancedfx::DemoSeekState::Reset(g_CampathSeekState);g_CommandSystem.CancelTickMarkerSeek();
+  Tier0_Warning("Camera seek timed out before reaching its target.\n");return;
+ }
+ const int mode=g_CampathSeekState.AfterSeekMode;const double scale=g_CampathSeekState.AfterSeekScale;
+ std::ostringstream command;
+ if(mode==1)command<<"demo_timescale 1;demo_pause";
+ else command<<"demo_timescale "<<(mode==2?1:scale)<<";demo_resume";
+ advancedfx::DemoSeekState::Reset(g_CampathSeekState);
+ g_CommandSystem.EndTickMarkerSeek(completedTick);
+ g_VEngineClient->ClientCmd_Unrestricted(command.str().c_str());
 }
-
 static void CampathPreview_StopTravel()
 {
 	g_CampathPreviewForward = false;

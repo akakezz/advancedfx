@@ -53,6 +53,20 @@ ctest --test-dir build/cinematic-tests -R demo_playback_clock_regressions --outp
 
 The headless overlay test links the same production helper and calls it through the extracted engine-facing current-demo-time wrapper. This keeps the clock calculation shared rather than reproducing it in the test.
 
+## Campath demo seek state tests
+
+`DemoSeekState.cpp` contains the pure progression logic for asynchronous campath demo seeking. It records the starting and target ticks plus the post-seek policy, then evaluates whether a seek is pending, completed, cancelled, or timed out. Source-engine interfaces, collision reset, native seek observation, tick-marker lifecycle, and console command execution remain in `MirvCommands.cpp`.
+
+The focused test covers forward/backward arrival, the existing backward one-tick tolerance, interrupted playback, temporarily unavailable ticks, timeout boundaries, millisecond-counter wrap-around, and state reset:
+
+```sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cinematic-tests --target demo_seek_state_tests --parallel
+ctest --test-dir build/cinematic-tests -R demo_seek_state_regressions --output-on-failure
+```
+
+The headless overlay harness also compiles `DemoSeekState.cpp` and exercises the helper through the real extracted campath-seek adapter.
+
 ## Parser-backed TF2 Demo EntityState test
 
 `test_demo_entity_state.cpp` generates tiny Source demos in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. It calls the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` path and currently covers three network-reconstruction cases: a `CTFPlayer` state/TF2 condition bit 17 transition (shield-charge event), a rocket projectile deflection-counter transition (`derived_projectile_deflected`), and a Medic dying with a full-charge standard Medigun (`derived_medic_uber_drop`). The assertions check derived event names, ticks/categories, player identity, the relevant condition/projectile/Medigun fields, and evidence metadata. The Medigun fixture includes both server classes and their static instance baselines; none of these events are prebuilt test records.

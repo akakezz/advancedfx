@@ -116,6 +116,14 @@ add_executable(demo_playback_clock_tests
 target_include_directories(demo_playback_clock_tests PRIVATE ../.. ../../AfxHookSource)
 add_test(NAME demo_playback_clock_regressions COMMAND demo_playback_clock_tests)
 
+# Pure campath demo-seek progression used by the engine-facing MirvCommands adapter.
+add_executable(demo_seek_state_tests
+    test_demo_seek_state.cpp
+    ../../shared/DemoSeekState.cpp
+)
+target_include_directories(demo_seek_state_tests PRIVATE ../..)
+add_test(NAME demo_seek_state_regressions COMMAND demo_seek_state_tests)
+
 if(UNIX)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME overlay_source_extract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_overlay_source_extract.py")

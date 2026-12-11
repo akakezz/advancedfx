@@ -33,14 +33,14 @@ The following sizes are useful navigation aids, not a ranking of what must be re
 - `CinematicProject.inl` is about 26 KB / 698 lines. It contains versioned project serialization/recovery as well as sequence/path-related operations. Project persistence is a promising audit candidate, but its dependency on overlay-owned state needs to be mapped before extracting it.
 - `MirvCommands.cpp` (about 248 KB) and `MirvCalcs.cpp` (about 357 KB) contain a mixture of inherited HLAE behavior and fork-specific extensions. Only the fork-owned commands/calculations and their narrow adapters belong in this cleanup.
 - `AfxStreams.cpp` is about 325 KB / 10,718 lines, but much of it is the existing shared recording pipeline. It is specifically **not** a target for wholesale refactoring. Touch only a demonstrated interface required by the fork's capture additions.
-- `Gui.cpp` contains the ImGui render-cache manager near its beginning. Its queue/device boundary remains the B2.4 candidate; the proposed extraction is conditional on being able to preserve render-thread/device ownership cleanly.
+- `Gui.cpp` contains the ImGui render-cache manager near its beginning. The B2.4 audit is complete: retain it in the GUI/device translation unit because it owns D3D9 resources and render-thread operations, uses GUI/presentation state, and its actual source region is already exercised by a fake-D3D headless test.
 
 ## Current cleanup work that remains
 
 The existing cleanup continuation still has concrete unfinished work:
 
-1. **B2.3 — command/engine adapters:** `DemoPlaybackClock.cpp/.h` is complete and verified. Seek-observer, preview-clock and player-repair command boundaries still need review. Keep command registration and engine-interface acquisition at the Source boundary.
-2. **B2.4 — render-cache and remaining harness seams:** review the ImGui render-cache manager's queue/device contract. Reassess the `main.cpp` command-marker block and NeoSequencer instrumentation. A source region may remain in the test harness when a production seam would expose unrelated state or add risk.
+1. **B2.3 — command/engine adapters:** the pure playback-clock and campath seek-state helpers are now separate production modules; native seek callback detours and Source-facing PlayerRepair integration remain engine-owned in `MirvCommands.cpp`.
+2. **B2.4 — render-cache and remaining harness seams:** audit complete with no production split. The render-cache manager remains in `Gui.cpp` because D3D9/font/presentation ownership is inseparable there and already has fake-D3D regression coverage. The `main.cpp` marker block and test-only NeoSequencer instrumentation remain bounded integration seams.
 3. **D — parser-backed event coverage:** add deterministic cases for airborne/landing inputs and airshot-versus-self-damage interpretation, headshots/backstabs, shield/stomp classification, and native/reconstructed event reconciliation. These interpretations are not currently verified.
 4. **E — final audit and verification:** review ownership, worker cancellation, error handling, synchronization, include/API boundaries and persistence compatibility across the production changes actually made. Run the full relevant Linux and Windows checks, review the complete diff, then complete the user's TF2/TF2C runtime pass before merging.
 
