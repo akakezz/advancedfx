@@ -53,6 +53,20 @@ ctest --test-dir build/cinematic-tests -R demo_playback_clock_regressions --outp
 
 The headless overlay test links the same production helper and calls it through the extracted engine-facing current-demo-time wrapper. This keeps the clock calculation shared rather than reproducing it in the test.
 
+## Parser-backed TF2 Demo EntityState test
+
+`test_demo_entity_state.cpp` generates a tiny Source demo in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. The fixture contains a `CTFPlayer` send table, instance baseline, userinfo identity, player entity creation and a PacketEntities update for TF2 condition bit 17. It calls the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` path and verifies player-state reconstruction and the derived shield-charge event.
+
+The target deliberately links the real parser; it does not use the enrichment stubs from `test_demo_storage.cpp`. To run it alone:
+
+```sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cinematic-tests --target demo_entity_state_parser_tests --parallel
+ctest --test-dir build/cinematic-tests -R demo_entity_state_parser_regressions --output-on-failure
+```
+
+This is the first deterministic network reconstruction fixture, not a claim that all special-moment interpretations are covered. Additional cases for projectile deflections, Über drops, airshots/self-damage distinctions, and native/reconstructed event reconciliation remain separate follow-up work.
+
 ## Campath world-label layout tests
 
 `CampathLabelLayout.cpp` contains the CPU-only world-space label slot allocator used by `CampathDrawer.cpp`. Its focused regression test compiles the production helper directly and checks stacked labels, adjacent-cell occupancy, separated positions, base offsets, invalid inputs, reset behavior, and exhaustion of all 64 three-row slots:
