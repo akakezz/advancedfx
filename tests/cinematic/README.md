@@ -93,6 +93,19 @@ ctest --test-dir build/cinematic-tests -R campath_label_layout_regressions --out
 
 The headless overlay harness also links `CampathLabelLayout.cpp` as a separate production source file, so its world-label interaction checks exercise the same implementation used by the renderer.
 
+## Cinematic project persistence and baking tests
+
+\`camera_project_transitions\` runs \`test_camera_project.py\`, which includes the exact production \`AfxHookSource/CinematicProject.inl\` in an isolated Source/overlay fixture. It tests version-11 round-trip, legacy version-10 and version-9 loading, persisted camera/path/clip/modifier/tick-marker/timebase data, malformed and truncated-file rejection without partial live-state replacement, refusal to overwrite an existing project when a custom aim source cannot be serialized, and individual-camera/campath/whole-sequence baking. It also checks preview/evaluation state restoration and mixed camera/path transitions. The test deliberately supplies fake engine services at the edges; project serialization, validation, commit and bake implementation are the production inl.
+
+Run it on Linux/macOS:
+
+\`\`\`sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+ctest --test-dir build/cinematic-tests -R camera_project_transitions --output-on-failure
+\`\`\`
+
+The test is registered on Unix. The Windows Staging build compiles \`CinematicProject.inl\` as part of \`MirvCam.cpp\`, but does not run the Python fixture.
+
 ## Scene Cache, pose capture and frame-stage tests
 
 `scene_cache_tests` builds the production `shared/SceneCache.h` implementation against `AfxMath.cpp`; CTest registers it as `scene_cache_core`. It covers bounded payload accounting and oldest-frame eviction, immutable model/pose sharing, stable entity/owner identity, missing/gapped samples, backward-seek reset, time/transform interpolation, invalid pose rejection and cached drawing geometry.
