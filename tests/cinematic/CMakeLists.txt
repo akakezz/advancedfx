@@ -61,6 +61,14 @@ add_executable(campath_label_layout_tests
 target_include_directories(campath_label_layout_tests PRIVATE ../.. ../../AfxHookSource)
 add_test(NAME campath_label_layout_regressions COMMAND campath_label_layout_tests)
 
+# Pure demo/client time conversion used by the engine-facing MirvCommands adapters.
+add_executable(demo_playback_clock_tests
+    test_demo_playback_clock.cpp
+    ../../shared/DemoPlaybackClock.cpp
+)
+target_include_directories(demo_playback_clock_tests PRIVATE ../.. ../../AfxHookSource)
+add_test(NAME demo_playback_clock_regressions COMMAND demo_playback_clock_tests)
+
 if(UNIX)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME overlay_source_extract COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_overlay_source_extract.py")
