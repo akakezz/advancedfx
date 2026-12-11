@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,44 @@ void Check(bool condition, const char *message)
 tfdemo::ChangedProp IntProp(int index, std::int64_t value)
 {
     return {index, tfdemo::PropValue(value)};
+}
+
+tfdemo::ChangedProp FloatProp(int index, float value)
+{
+    return {index, tfdemo::PropValue(value)};
+}
+
+std::pair<tfdemo::Packet, tfdemo::SendTableRegistry> DataTablesOfClasses(
+    const std::vector<tfdemo::SendTable> &tables,
+    const std::vector<tfdemo::ServerClass> &classes)
+{
+    check::BitWriter writer;
+    for (const auto &table : tables)
+    {
+        writer.flag(true).flag(table.needs_decoder).string(table.name).bits(table.props.size(), 10);
+        for (const auto &definition : table.props)
+        {
+            writer.bits(static_cast<unsigned>(definition.type), 5)
+                .string(definition.name).bits(definition.flags, 16);
+            if (definition.type == tfdemo::SendPropType::DataTable)
+            {
+                writer.string(definition.table_name);
+                continue;
+            }
+            writer.f32(definition.low_value).f32(definition.high_value).bits(definition.bit_count, 7);
+        }
+    }
+    writer.flag(false).u16(static_cast<unsigned>(classes.size()));
+    for (const auto &serverClass : classes)
+        writer.u16(serverClass.id).string(serverClass.name).string(serverClass.table_name);
+
+    tfdemo::SendTableRegistry registry;
+    registry.load(tables, classes);
+    return {
+        tfdemo::Packet{tfdemo::PacketType::DataTables, 0,
+            tfdemo::DataTablesPacket{writer.stream()}},
+        std::move(registry)
+    };
 }
 
 class PlayerEntityTrace final : public tfdemo::DemoHandler
@@ -136,6 +175,143 @@ std::filesystem::path WritePlayerConditionDemo()
     return file;
 }
 
+std::filesystem::path WriteMedigunDropDemo()
+{
+    using namespace tfdemo;
+
+    // Two real server classes are needed: the collector resolves the Medigun's
+    // owner handle back to a CTFPlayer userinfo identity before observing death.
+    std::vector<SendTable> tables;
+    tables.push_back(SendTable{"DT_TFPlayerClassShared", false, {
+        synthetic::prop(SendPropType::Int, "m_iClass", SendPropFlag::Unsigned),
+        synthetic::data_table_prop("baseentity", "DT_BaseEntity"),
+        synthetic::data_table_prop("baseplayer", "DT_BasePlayer")
+    }});
+    tables.push_back(synthetic::int_table("DT_BaseEntity", {"m_iTeamNum"}));
+    tables.push_back(synthetic::int_table("DT_BasePlayer", {"m_lifeState", "m_fFlags"}));
+    tables.push_back(SendTable{"DT_WeaponMedigun", false, {
+        synthetic::data_table_prop("basecombatweapon", "DT_BaseCombatWeapon"),
+        synthetic::data_table_prop("medigundata", "DT_TFWeaponMedigunDataNonLocal"),
+        synthetic::data_table_prop("econentity", "DT_EconEntity"),
+        synthetic::prop(SendPropType::Int, "m_nChargeResistType", SendPropFlag::Unsigned)
+    }});
+    tables.push_back(synthetic::int_table("DT_BaseCombatWeapon", {"m_hOwner"}));
+    tables.push_back(SendTable{"DT_TFWeaponMedigunDataNonLocal", false, {
+        synthetic::prop(SendPropType::Float, "m_flChargeLevel", SendPropFlag::NoScale, 32)
+    }});
+    tables.push_back(synthetic::int_table("DT_EconEntity", {"m_iItemDefinitionIndex"}));
+
+    ServerClass playerClass;
+    playerClass.id = 0;
+    playerClass.name = "CTFPlayer";
+    playerClass.table_name = "DT_TFPlayerClassShared";
+    ServerClass medigunClass;
+    medigunClass.id = 1;
+    medigunClass.name = "CWeaponMedigun";
+    medigunClass.table_name = "DT_WeaponMedigun";
+    auto [dataTables, registry] = DataTablesOfClasses(tables, {playerClass, medigunClass});
+
+    DemoHeader header = synthetic::header();
+    header.server_name = "Synthetic Medigun drop test server";
+    header.client_name = "Synthetic Medigun drop test client";
+    header.map_name = "cp_test";
+    header.game_directory = "tf";
+    header.playback_time = 0.05f;
+    header.playback_ticks = 4;
+    header.playback_frames = 4;
+
+    DemoWriter writer(header);
+    writer.write(dataTables);
+
+    PlayerInfo player;
+    player.entity_index = 1;
+    player.user_id = 42;
+    player.name = "Medic";
+    player.guid = "[U:1:1000042]";
+    writer.write(synthetic::messages_frame(PacketType::Signon, 0, {
+        synthetic::instance_baselines(registry),
+        synthetic::userinfo_of(player)
+    }));
+    writer.write(Packet{PacketType::SyncTick, 0, SyncTickPacket{}});
+
+    const auto &playerServerClass = registry.server_class(0);
+    const auto &medigunServerClass = registry.server_class(1);
+    auto propertyIndex = [](const ServerClass &serverClass, const char *table, const char *name) {
+        const auto index = serverClass.find_prop(table, name);
+        if (!index)
+            throw std::runtime_error(std::string("Missing synthetic property ") + table + "." + name);
+        return *index;
+    };
+    auto sortProps = [](EntityUpdate &update) {
+        std::sort(update.props.begin(), update.props.end(),
+            [](const ChangedProp &a, const ChangedProp &b) { return a.index < b.index; });
+    };
+
+    PacketEntitiesContent entering;
+    entering.max_entries = 3;
+    EntityUpdate playerEnter;
+    playerEnter.kind = EntityUpdate::Kind::Enter;
+    playerEnter.index = 1;
+    playerEnter.class_id = 0;
+    playerEnter.serial = 1;
+    playerEnter.props = {
+        IntProp(propertyIndex(playerServerClass, "DT_TFPlayerClassShared", "m_iClass"), 5),
+        IntProp(propertyIndex(playerServerClass, "DT_BaseEntity", "m_iTeamNum"), 2),
+        IntProp(propertyIndex(playerServerClass, "DT_BasePlayer", "m_lifeState"), 0),
+        IntProp(propertyIndex(playerServerClass, "DT_BasePlayer", "m_fFlags"), 1)
+    };
+    sortProps(playerEnter);
+
+    EntityUpdate medigunEnter;
+    medigunEnter.kind = EntityUpdate::Kind::Enter;
+    medigunEnter.index = 2;
+    medigunEnter.class_id = 1;
+    medigunEnter.serial = 1;
+    const std::int64_t ownerHandle = (std::int64_t(1) << kEntityIndexBits) | 1;
+    medigunEnter.props = {
+        IntProp(propertyIndex(medigunServerClass, "DT_BaseCombatWeapon", "m_hOwner"), ownerHandle),
+        FloatProp(propertyIndex(medigunServerClass, "DT_TFWeaponMedigunDataNonLocal", "m_flChargeLevel"), 1.0f),
+        IntProp(propertyIndex(medigunServerClass, "DT_EconEntity", "m_iItemDefinitionIndex"), 29),
+        IntProp(propertyIndex(medigunServerClass, "DT_WeaponMedigun", "m_nChargeResistType"), 0)
+    };
+    sortProps(medigunEnter);
+    entering.updates.push_back(std::move(playerEnter));
+    entering.updates.push_back(std::move(medigunEnter));
+    writer.write(synthetic::messages_frame(PacketType::Packet, 1, {
+        encode_packet_entities(registry, entering)
+    }));
+
+    // The Medic then dies while the collector still has a full standard
+    // Medigun associated with the resolved userid.
+    PacketEntitiesContent death;
+    death.max_entries = 3;
+    death.delta_from = 1;
+    EntityUpdate playerDeath;
+    playerDeath.kind = EntityUpdate::Kind::Delta;
+    playerDeath.index = 1;
+    playerDeath.class_id = 0;
+    playerDeath.props = {
+        IntProp(propertyIndex(playerServerClass, "DT_BasePlayer", "m_lifeState"), 1)
+    };
+    death.updates.push_back(std::move(playerDeath));
+    writer.write(synthetic::messages_frame(PacketType::Packet, 2, {
+        encode_packet_entities(registry, death)
+    }));
+    writer.write(Packet{PacketType::Stop, 3, StopPacket{}});
+
+    const auto bytes = writer.take_bytes();
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto file = std::filesystem::temp_directory_path() /
+        ("hlae-medigun-drop-fixture-" + std::to_string(nonce) + ".dem");
+    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    if (!stream)
+        throw std::runtime_error("Cannot create synthetic Medigun drop demo");
+    stream.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!stream)
+        throw std::runtime_error("Cannot write synthetic Medigun drop demo");
+    return file;
+}
+
 std::filesystem::path WriteProjectileDeflectionDemo()
 {
     using namespace tfdemo;
@@ -199,6 +375,8 @@ std::filesystem::path WriteProjectileDeflectionDemo()
 int main()
 {
     std::filesystem::path file;
+    std::filesystem::path projectileFile;
+    std::filesystem::path medigunFile;
     try
     {
         file = WritePlayerConditionDemo();
@@ -278,7 +456,7 @@ int main()
 
         // A second fixture exercises HLAE's projectile deflection decoder
         // from a real parser callback rather than a synthetic Event instance.
-        const auto projectileFile = WriteProjectileDeflectionDemo();
+        projectileFile = WriteProjectileDeflectionDemo();
         {
             advancedfx::DemoTimeline::Index projectileIndex;
             projectileIndex.File = projectileFile;
@@ -320,15 +498,60 @@ int main()
                       "The deflection event records its evidence source and counter transition");
             }
         }
+
+        medigunFile = WriteMedigunDropDemo();
+        {
+            advancedfx::DemoTimeline::Index medigunIndex;
+            medigunIndex.File = medigunFile;
+            medigunIndex.Map = "cp_test";
+            medigunIndex.TotalTicks = 4;
+            advancedfx::DemoTimeline::EnrichEntityState(
+                medigunFile, medigunIndex, cancel, progress, false);
+            Check(medigunIndex.EntityStateParsed,
+                  medigunIndex.EntityStateError.empty() ? "Medigun entity-state pass completes" :
+                  medigunIndex.EntityStateError.c_str());
+
+            const advancedfx::DemoTimeline::Event *drop = nullptr;
+            for (const auto &event : medigunIndex.Events)
+            {
+                if (event.Name == "medic_uber_drop")
+                {
+                    drop = &event;
+                    break;
+                }
+            }
+            Check(drop != nullptr,
+                  "The production collector reconstructs a Medic full-charge death from player and Medigun entities");
+            if (drop)
+            {
+                const auto *medic = advancedfx::DemoTimeline::GetField(*drop, "medic_name");
+                const auto *charge = advancedfx::DemoTimeline::GetField(*drop, "charge_level_at_death");
+                const auto *medigunType = advancedfx::DemoTimeline::GetField(*drop, "medigun_type");
+                const auto *itemDefinition = advancedfx::DemoTimeline::GetField(*drop, "medigun_item_definition_index");
+                const auto *uberDrop = advancedfx::DemoTimeline::GetField(*drop, "uber_drop");
+                const auto *evidence = advancedfx::DemoTimeline::GetField(*drop, "evidence_confidence");
+                Check(drop->Tick == 2 && drop->Kind == advancedfx::DemoTimeline::Category::Deaths,
+                      "The derived Über drop retains the player-death tick and death category");
+                Check(medic && *medic == "Medic",
+                      "The Medigun owner handle resolves through userinfo to the Medic identity");
+                Check(charge && *charge == "1.000000" && medigunType && *medigunType == "Medigun" &&
+                      itemDefinition && *itemDefinition == "29",
+                      "The drop preserves full charge level and standard Medigun item metadata");
+                Check(uberDrop && *uberDrop == "1" && evidence &&
+                      *evidence == "medigun_item_and_full_charge_observed_at_death",
+                      "The drop carries the standard Über moment flag and its explicit network evidence");
+            }
+        }
     }
     catch (const std::exception &error)
     {
         Check(false, error.what());
     }
-    if (!file.empty())
     {
         std::error_code ignored;
-        std::filesystem::remove(file, ignored);
+        if (!file.empty()) std::filesystem::remove(file, ignored);
+        if (!projectileFile.empty()) std::filesystem::remove(projectileFile, ignored);
+        if (!medigunFile.empty()) std::filesystem::remove(medigunFile, ignored);
     }
 
     if (failures)
