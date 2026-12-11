@@ -181,7 +181,7 @@ std::filesystem::path WritePlayerAirborneDemo()
     attacker.guid = "[U:1:1000084]";
 
     writer.write(synthetic::messages_frame(PacketType::Signon, 0, {
-        InstanceBaselinesForClasses(registry),
+        synthetic::instance_baselines(registry),
         UserInfoForPlayers({victim, attacker}),
         TestGameEventListMessage(descriptors)
     }));
