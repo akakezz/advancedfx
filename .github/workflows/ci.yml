@@ -30,6 +30,8 @@ on:
       - 'shared/DemoLibrarySearch.cpp'
       - 'shared/DemoLibraryCatalog.cpp'
       - 'shared/DemoLibrarySettings.cpp'
+      - 'shared/DemoPlaybackClock.cpp'
+      - 'shared/DemoPlaybackClock.h'
       - 'shared/DemoLibraryInternal.h'
       - 'AfxHookSource/CampathDrawer.cpp'
       - 'AfxHookSource/CampathLabelLayout.cpp'
@@ -37,6 +39,7 @@ on:
       - 'tests/cinematic/CMakeLists.txt'
       - 'tests/cinematic/test_campath_label_layout.cpp'
       - 'tests/cinematic/test_demo_storage.cpp'
+      - 'tests/cinematic/test_demo_playback_clock.cpp'
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
@@ -72,7 +75,7 @@ jobs:
         run: cmake -S tests/cinematic -B build-demo-storage-tests -A x64
 
       - name: Build focused persistence and camera helper tests
-        run: cmake --build build-demo-storage-tests --config Release --target demo_storage_tests campath_label_layout_tests
+        run: cmake --build build-demo-storage-tests --config Release --target demo_storage_tests campath_label_layout_tests demo_playback_clock_tests
 
       - name: Run focused persistence and camera helper tests
-        run: ctest --test-dir build-demo-storage-tests -C Release -R 'demo_storage_regressions|campath_label_layout_regressions' --output-on-failure
+        run: ctest --test-dir build-demo-storage-tests -C Release -R 'demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions' --output-on-failure
