@@ -192,7 +192,7 @@ int main()
         const advancedfx::DemoTimeline::Event *condition = nullptr;
         for (const auto &event : index.Events)
         {
-            if (event.Name == "player_condition_changed")
+            if (event.Name == "derived_player_condition_changed")
             {
                 condition = &event;
                 break;
