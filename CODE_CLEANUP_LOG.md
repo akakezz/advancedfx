@@ -319,3 +319,17 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Camera regression run #392 (`48710194377`) passed both Ubuntu jobs on commit `5c855342`. The new parser-backed CTest passed alongside storage, Campath label and playback-clock tests (`100% tests passed out of 4`); the headless overlay reported `48,923 headless Paper overlay checks passed`.
 - Windows run #209 (`48710194398`) is executing the full Staging build on the same test revision; focused MSVC parser/persistence/helper tests are queued after Staging. No Windows success is claimed yet.
 - This first fixture covers one deterministic network reconstruction path; projectile deflections, Medic charge drops, airshots/self-damage distinction, and native/reconstructed event reconciliation are not yet claimed covered.
+
+### Continuation D1 — parser-backed TF2 EntityState fixture expansion (verified)
+
+- Expanded `tests/cinematic/test_demo_entity_state.cpp` using the pinned production `tfdemo::DemoParser` and the actual HLAE `EnrichEntityState` / `EntityStateCollector` implementation.
+- The parser-backed target now generates and exercises three deterministic network reconstruction cases:
+  - `CTFPlayer` player state plus TF2 condition bit 17, asserting the derived shield-charge condition event.
+  - A rocket projectile's networked deflection counter transition, asserting exactly one `derived_projectile_deflected` event, its common `object_deflected` alias, tick/category, and counter evidence.
+  - A `CTFPlayer` with an owned `CWeaponMedigun`, full standard Medigun charge (item definition 29), and subsequent death, asserting `derived_medic_uber_drop`, tick/category, player identity, charge/item metadata, `uber_drop`, `medic_death` alias and evidence source.
+- The Medigun fixture required send tables for two server classes and a static instance baseline for each. A parser callback trace verified the wire values and owner handle independently. The final assertion uses the actual reconstructed namespace (`derived_medic_uber_drop`) and context field (`player_name`), rather than the native event name/field.
+- Linux camera run #399 (`48740078878`) passed on commit `4a452fb3dc92e48c88146e9e949305b8ee752d10`: all four focused CTests passed, overlay source-extraction tests passed, the headless interaction executable reported `48,923 headless Paper overlay checks passed`, and the project/transition job passed.
+- Windows run #216 (`48740078875`) passed on the same commit: full CMake Staging build succeeded, focused persistence/parser/Campath/playback-clock targets configured and built, and CTest reported `100% tests passed, 0 tests failed out of 4`.
+- The intermediate Medigun fixture attempts failed because of a missing class baseline and then a test lookup using the native rather than derived event name. Both were corrected; the final Linux and Windows runs above are the acceptance results.
+- Still not covered by deterministic parser fixtures: airborne/landing-to-airshot interpretation, self-damage exclusion, headshots/backstabs, shield/stomp classification, and native/reconstructed event reconciliation. Do not treat these as verified.
+
