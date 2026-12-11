@@ -40,7 +40,7 @@ The next candidates are attached-camera framing/collision math and reusable inte
 
 ### B2.3 — Command and engine adapters — in progress
 
-The first production seam is `shared/DemoPlaybackClock.cpp/.h`: pure client-time/demo-time/tick conversion arithmetic now receives explicit scalar inputs and has a focused unit target. `MirvCommands.cpp` retains the Source-engine/demo-info lookups and availability checks, then delegates only the arithmetic. The headless fixture compiles the same helper separately and exercises it through the extracted current-demo-time wrapper. Linux/Windows validation is pending.
+The first production seam is `shared/DemoPlaybackClock.cpp/.h`: pure client-time/demo-time/tick conversion arithmetic now receives explicit scalar inputs and has a focused unit target. `MirvCommands.cpp` retains the Source-engine/demo-info lookups and availability checks, then delegates only the arithmetic. The headless fixture compiles the same helper separately and exercises it through the extracted current-demo-time wrapper. Linux run #385 passed the three focused CTests and all 48,923 headless overlay checks; Windows Staging/MSVC validation remains pending.
 
 Next, audit the seek observer, preview clock and player-repair command adapters. Keep engine registration and interface acquisition at the Source boundary; only move state transitions or calculations that can receive narrow explicit inputs/callbacks.
 
