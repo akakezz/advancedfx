@@ -39,6 +39,7 @@ add_executable(demo_storage_tests
     ../../shared/DemoBookmarks.cpp
     ../../shared/DemoCollections.cpp
     ../../shared/DemoLibrary.cpp
+    ../../shared/DemoLibrarySearch.cpp
     ../../shared/DemoLibraryCache.cpp
     ../../shared/DemoTimeline.cpp
     ../../shared/DemoTimelineAnalysis.cpp
