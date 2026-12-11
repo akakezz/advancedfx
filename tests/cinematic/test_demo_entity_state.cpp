@@ -248,7 +248,7 @@ std::filesystem::path WriteMedigunDropDemo()
     player.name = "Medic";
     player.guid = "[U:1:1000042]";
     writer.write(synthetic::messages_frame(PacketType::Signon, 0, {
-        synthetic::instance_baselines(registry),
+        InstanceBaselinesForClasses(registry),
         synthetic::userinfo_of(player)
     }));
     writer.write(Packet{PacketType::SyncTick, 0, SyncTickPacket{}});
