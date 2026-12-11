@@ -116,7 +116,8 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 
 ### Continuation D — Parser-backed regression coverage
 
-- Add tests that execute the actual Source demo parsing and network reconstruction path rather than stubbing `EnrichEntityState` and `EnrichNetworkEventContext`.
+- **D1: generated network-state fixture.** [~] Added `demo_entity_state_parser_tests`, which builds a minimal valid Source demo with the pinned production `tfdemo::DemoParser`, real send tables, instance baseline, userinfo and PacketEntities messages. It calls the actual HLAE `EnrichEntityState` / `EntityStateCollector` and asserts player-state plus shield-charge condition reconstruction. Linux/Windows verification pending.
+- Add further parser-backed cases for projectile deflections, Medic charge drops, airborne transitions and native/reconstructed reconciliation. Do not claim these are covered by the first fixture.
 - Prefer small, deterministic fixtures covering packet/entity reconstruction and representative TF2 events.
 - Include airshots/self-damage distinction, projectile deflections, Medic Über drops, headshots/backstabs, shield/stomp actions, and native/reconstructed event deduplication where fixture data permits.
 - Acceptance: tests invoke production parser/reconstruction code and fail on incorrect event interpretation; fixture provenance and untested cases are documented.
