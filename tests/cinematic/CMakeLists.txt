@@ -1,5 +1,32 @@
 cmake_minimum_required(VERSION 3.24)
 project(tf2_camera_tests LANGUAGES CXX)
+
+# Use the exact parser revision used by the production AfxHookSource target.
+include(FetchContent)
+set(TFDEMO_BUILD_C_API OFF CACHE BOOL "" FORCE)
+set(TFDEMO_BUILD_NET OFF CACHE BOOL "" FORCE)
+set(TFDEMO_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(TFDEMO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TFDEMO_BUILD_FUZZERS OFF CACHE BOOL "" FORCE)
+set(TFDEMO_INSTALL OFF CACHE BOOL "" FORCE)
+if(DEFINED BUILD_SHARED_LIBS)
+    set(_AFX_TEST_RESTORE_BUILD_SHARED_LIBS "${BUILD_SHARED_LIBS}")
+    set(_AFX_TEST_RESTORE_BUILD_SHARED_LIBS_DEFINED TRUE)
+endif()
+set(BUILD_SHARED_LIBS OFF)
+FetchContent_Declare(tf_demo_parser_cpp
+    GIT_REPOSITORY https://github.com/davenonymous/tf-demo-parser-cpp.git
+    GIT_TAG b2195ca9ded8ab3b8d16c8b09775857d8418e2fb
+    GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(tf_demo_parser_cpp)
+if(_AFX_TEST_RESTORE_BUILD_SHARED_LIBS_DEFINED)
+    set(BUILD_SHARED_LIBS "${_AFX_TEST_RESTORE_BUILD_SHARED_LIBS}")
+else()
+    unset(BUILD_SHARED_LIBS)
+endif()
+unset(_AFX_TEST_RESTORE_BUILD_SHARED_LIBS)
+unset(_AFX_TEST_RESTORE_BUILD_SHARED_LIBS_DEFINED)
 set(CMAKE_CXX_STANDARD 17)
 enable_testing()
 add_executable(cinematic_tests test_cinematic.cpp ../../shared/CamPath.cpp ../../shared/AfxMath.cpp ../../shared/MirvCampath.cpp)
@@ -52,6 +79,26 @@ if(NOT MSVC)
     target_compile_options(demo_storage_tests PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/msvc_crt_compat.h)
 endif()
 add_test(NAME demo_storage_regressions COMMAND demo_storage_tests)
+
+# Parser-backed network reconstruction regression. Unlike the persistence
+# target above, this links the real tfdemo parser and production EntityState pass.
+add_executable(demo_entity_state_parser_tests
+    test_demo_entity_state.cpp
+    ../../shared/DemoEntityState.cpp
+    ../../shared/DemoTimeline.cpp
+    ../../shared/DemoTimelineAnalysis.cpp
+)
+target_include_directories(demo_entity_state_parser_tests PRIVATE
+    ../..
+    ../../AfxHookSource
+    "${tf_demo_parser_cpp_SOURCE_DIR}/tests"
+)
+target_link_libraries(demo_entity_state_parser_tests PRIVATE tfdemo::tfdemo)
+if(NOT MSVC)
+    target_compile_definitions(demo_entity_state_parser_tests PRIVATE abstract=)
+    target_compile_options(demo_entity_state_parser_tests PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/msvc_crt_compat.h)
+endif()
+add_test(NAME demo_entity_state_parser_regressions COMMAND demo_entity_state_parser_tests)
 
 # CPU-only world-space label slot allocator used by CampathDrawer.
 add_executable(campath_label_layout_tests
