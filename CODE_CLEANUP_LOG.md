@@ -294,3 +294,14 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Registered the settings implementation in production AfxHookSource CMake, the focused storage-test target, and the generated headless overlay compiler source list. Updated the Windows and Linux workflow path filters.
 - Existing tests already cover roots-manifest persistence, nested-root identity across restarts, per-demo indexing enabled/disabled persistence, indexing-option persistence, and compatibility/fingerprint rejection. The split intentionally adds no new storage format.
 - Linux and Windows verification of this Settings/Search/Catalog module layout is pending.
+
+
+### Continuation B2.3 — pure demo playback clock helper (verification pending)
+
+- Added `shared/DemoPlaybackClock.cpp/.h` with explicit-input calculations for current interpolated demo time, client-time to demo-time mapping, and demo-time to nearest tick conversion.
+- Updated `MirvCommands.cpp` to call the helper from its existing engine-facing wrappers. The wrappers still acquire `WrpVEngineClientDemoInfoEx` / `WrpGlobals`, preserve their previous missing-interface checks and return behavior, and compose the client-time conversion in the same order.
+- The extracted formulas preserve the original arithmetic, including `std::round` behavior for positive and negative half-tick values. This is a dependency seam, not a timing-policy change.
+- Added `demo_playback_clock_tests` / `demo_playback_clock_regressions` for exact-tick conversion, interpolation, client/demo clock offsets, positive and negative rounding boundaries, and composition of the helper calls.
+- The headless overlay harness now links `DemoPlaybackClock.cpp` as a separate production source and includes its header. The existing extracted `GetCurrentDemoTime` engine wrapper uses the shared helper, retaining tests for missing demo information/globals and valid-engine behavior.
+- Registered the helper in production AfxHookSource CMake, focused test CMake, Linux and Windows regression commands/path filters, and the manual headless compiler list.
+- Linux and Windows verification is pending on the new revision. Remaining adapter candidates (seek observer, preview timing, POV/player-repair command boundaries) are still under review; no command registration or engine interface was moved.
