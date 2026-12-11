@@ -390,6 +390,8 @@ target_sources(AfxHookSource PRIVATE
     ../shared/DemoLibraryInternal.h
     ../shared/DemoLibraryCache.cpp
     ../shared/DemoLibraryCache.h
+    ../shared/DemoPlaybackClock.cpp
+    ../shared/DemoPlaybackClock.h
     ../shared/DemoBookmarks.cpp
     ../shared/DemoBookmarks.h
     ../shared/DemoCollections.cpp
