@@ -273,3 +273,14 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Added `DemoLibrarySearch.cpp` and its internal helper header to the production AfxHookSource target, the focused storage-test target, and the manually assembled headless overlay compiler source list. Updated Linux and Windows workflow filters.
 - Expanded `test_demo_storage.cpp` with a cache-backed synthetic demo covering ordered results, search-page continuation, text/event/player/attacker/victim/weapon/numeric-weapon/category/tick filters, and the existing deflection kill-icon exclusion. These tests exercise the public `Library` API with the actual new search translation unit.
 - Linux and Windows CI verification for this refactor is pending. The preceding Campath reset fix is also awaiting the fresh run results on commit `fda84c34`; the prior Windows run had failed only on the stale `g_WorldLabelCells.clear()` reference at the render-pass reset call, now replaced by `CampathLabelLayout::Reset()`.
+
+
+### Continuation C — cached catalogs and network diagnostics extraction (verification pending)
+
+- Moved `Library::EventCatalog`, `Library::AutocompleteCatalog`, and `Library::NetworkDiagnostics` from `shared/DemoLibrary.cpp` into `shared/DemoLibraryCatalog.cpp`.
+- Preserved their current behavior and ownership: all methods still use the same `Library` mutex, catalog generation, per-root event/autocomplete caches, global network-diagnostic cache, cache directory, and index-option fingerprint. No state was copied into the new translation unit.
+- The shared private normalization and deflection-kill-icon helper is defined once in `DemoLibraryInternal.h` and used by both the Search and Catalog modules.
+- Added the catalog implementation to production AfxHookSource CMake, the focused storage-test target, and the manually assembled overlay compiler list. Both Linux and Windows workflow path filters watch the new file.
+- Expanded the storage fixture to exercise source-scoped event catalog aggregation, player/weapon/condition autocomplete values, exclusion of the `Deflect Rocket` kill-icon token, and aggregate network diagnostics read from cache headers.
+- The Search implementation's convenience `Search(query)` overload also now has an explicit regression assertion. The new tests still compile and invoke the same public `Library` API.
+- Linux and Windows verification for this combined Catalog/Search module layout is pending.
