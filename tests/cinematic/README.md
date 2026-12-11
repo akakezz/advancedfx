@@ -12,6 +12,7 @@ The `demo_storage_tests` target tests the persistent data layer independently of
 - Cache-backed event search across configured source roots, including text/event/player/attacker/victim/weapon/category/tick filters and paginated continuation.
 - Source-scoped event catalogs, autocomplete catalog validation and network-diagnostic aggregation from cache headers.
 - Parent/nested source-root identity and root-scoped event searches to prevent results from one configured game folder leaking into another.
+- Persistent roots manifest, per-file indexing selection, and versioned indexing-option settings across library restarts.
 
 Linux / macOS:
 
