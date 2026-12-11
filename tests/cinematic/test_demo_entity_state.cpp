@@ -6,6 +6,7 @@
 
 #include "synthetic.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -32,6 +33,23 @@ tfdemo::ChangedProp IntProp(int index, std::int64_t value)
 {
     return {index, tfdemo::PropValue(value)};
 }
+
+class PlayerEntityTrace final : public tfdemo::DemoHandler
+{
+public:
+    std::vector<std::int64_t> ConditionWords;
+    std::vector<std::vector<int>> ChangedProperties;
+
+    void on_entity(const tfdemo::ParserState &, const tfdemo::Entity &entity,
+                   const tfdemo::EntityChange &change) override
+    {
+        if (!entity.server_class || entity.server_class->name != "CTFPlayer")
+            return;
+        const auto *condition = entity.find("m_nPlayerCond");
+        ConditionWords.push_back(condition && condition->is_int() ? condition->as_int() : -1);
+        ChangedProperties.push_back(change.changed_props);
+    }
+};
 
 std::filesystem::path WritePlayerConditionDemo()
 {
@@ -125,6 +143,21 @@ int main()
     try
     {
         file = WritePlayerConditionDemo();
+        // Verify the generated wire fixture independently before asking the
+        // HLAE collector to interpret it. This localizes encoding vs. collector
+        // failures and makes the asserted condition delta explicit.
+        PlayerEntityTrace trace;
+        tfdemo::DemoParser wireParser(tfdemo::DemoFile::open(file.string()));
+        wireParser.run(trace);
+        Check(trace.ConditionWords.size() >= 2 &&
+              trace.ConditionWords.front() == 0 &&
+              trace.ConditionWords.back() == (std::int64_t(1) << 17),
+              "The real tfdemo parser decodes the shield-charge condition word transition");
+        Check(!trace.ChangedProperties.empty() &&
+              std::find(trace.ChangedProperties.back().begin(), trace.ChangedProperties.back().end(), 4) !=
+                  trace.ChangedProperties.back().end(),
+              "The real tfdemo parser reports m_nPlayerCond as the changed entity property");
+
         advancedfx::DemoTimeline::Index index;
         index.File = file;
         index.Map = "cp_test";
