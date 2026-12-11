@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace
 {
@@ -73,6 +74,24 @@ std::pair<tfdemo::Packet, tfdemo::SendTableRegistry> DataTablesOfClasses(
     };
 }
 
+tfdemo::CreateStringTableMessage InstanceBaselinesForClasses(
+    const tfdemo::SendTableRegistry &registry)
+{
+    std::vector<tfdemo::StringTableUpdateEntry> entries;
+    entries.reserve(registry.classes().size());
+    for (const auto &serverClass : registry.classes())
+    {
+        tfdemo::StringTableUpdateEntry entry;
+        entry.index = serverClass.id;
+        entry.text = tfdemo::StringTableSentText{false, 0, 0, std::to_string(serverClass.id)};
+        tfdemo::BitWriter baseline;
+        tfdemo::encode_props(baseline, serverClass, {});
+        entry.user_data = baseline.take_bytes();
+        entries.push_back(std::move(entry));
+    }
+    return synthetic::string_table_of("instancebaseline", 1024, entries);
+}
+
 class PlayerEntityTrace final : public tfdemo::DemoHandler
 {
 public:
@@ -127,7 +146,7 @@ std::filesystem::path WritePlayerConditionDemo()
     player.name = "Medic";
     player.guid = "[U:1:1000042]";
     writer.write(synthetic::messages_frame(PacketType::Signon, 0, {
-        synthetic::instance_baselines(registry),
+        InstanceBaselinesForClasses(registry),
         synthetic::userinfo_of(player)
     }));
 
