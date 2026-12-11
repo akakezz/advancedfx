@@ -10,6 +10,7 @@ The `demo_storage_tests` target tests the persistent data layer independently of
 - Collection persistence, reference identity and ordering, duplicate handling, missing/changed source files, relinking, backup recovery, and corrupt-store handling.
 - `.didx` cache serialization, event/player-state round trips, cache replacement, corrupted-cache rejection, indexing-profile compatibility, and persistent library preferences.
 - Cache-backed event search across configured source roots, including text/event/player/attacker/victim/weapon/category/tick filters and paginated continuation.
+- Source-scoped event catalogs, autocomplete catalog validation and network-diagnostic aggregation from cache headers.
 - Parent/nested source-root identity and root-scoped event searches to prevent results from one configured game folder leaking into another.
 
 Linux / macOS:
