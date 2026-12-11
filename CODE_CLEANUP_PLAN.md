@@ -6,9 +6,23 @@
 - Working branch: `feature/code-cleanup`
 - Base branch: `feature/cinematic-campath`
 - Base commit: `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7`
-- Scope: maintainability and regression safety for the cinematic camera, Demo Library, bookmarks, collections, and their tests.
+- Scope: maintainability and regression safety for this fork's own cinematic-camera, Sequencer, Scene Cache, TF2 recording/capture and Demo Library features, plus the narrow inherited-code interfaces those features require. This is not a general HLAE cleanup.
 
 This branch is intentionally isolated from the feature branch. The first user-facing test handoff should happen only after the stages below have been implemented and verified to the extent available in CI and build environments.
+
+## Independent fork direction and cleanup boundary
+
+The intended long-term direction is an independently maintained derivative based on a fixed HLAE foundation. Routine upstream synchronization is not a project requirement. Upstream HLAE may still be used as a historical/technical reference, but new upstream changes are not automatically adopted.
+
+Accordingly:
+
+- Prioritize code introduced or substantially extended by this fork: cinematic camera/Sequencer/project work, Scene Cache, Demo Library/bookmarks/collections, and fork-specific TF2 recording/capture/render behavior.
+- Touch inherited HLAE code only where a narrow integration boundary is needed by one of those features.
+- Do not refactor unrelated HLAE systems, third-party libraries, other game hooks or generic recording infrastructure solely because they are large.
+- Prefer a cohesive owner and explicit interface over splitting code by file size or panel name.
+- Preserve upstream attribution, credits, dependency licenses and provenance. Independent maintenance does not imply original authorship.
+
+A possible 1.0 release is a long-term motivation, not an assertion that this cleanup branch is release-ready. The initial fork-wide reconnaissance and later release checklist are recorded in [FORK_FEATURE_ARCHITECTURE_AUDIT.md](FORK_FEATURE_ARCHITECTURE_AUDIT.md).
 
 ## Non-negotiable compatibility rules
 
@@ -97,7 +111,7 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 - **B2.1: extract the Sequencer state/indexing boundary.** [x] `CameraOverlaySequencer.cpp/.h` now own the timeline singleton, indexing lifecycle, cache integration, demo identity matching, event filtering, and lead-in calculation. `CameraOverlay.cpp` uses the module API; the test fixture accesses state through `GetSequencerTimeline()` and passes the same explicit overlay context to automatic indexing. Camera regression run #346 passed both Ubuntu jobs on commit `9bfb6efa`, including all 48,923 headless overlay checks.
 - **B2.2: extract pure camera math/layout helpers.** [x] The world-position label slot allocator now lives in `CampathLabelLayout.cpp/.h`; CampathDrawer and the headless fixture compile and use the same production implementation. Its focused tests cover placement, adjacent cells, invalid inputs, reset, and exhaustion. Linux run #393 and Windows run #210 passed the focused target; Windows also passed the full Staging build.
 - **B2.3: isolate command and engine adapters.** [~] The first seam, `shared/DemoPlaybackClock.cpp/.h`, is complete and verified: Source-facing wrappers retain interface acquisition and availability checks, while the arithmetic is a pure helper tested directly and through the headless harness. Linux run #393 and Windows run #210 passed. Further seek/preview and player-repair adapters remain to be audited; do not move command registration or engine acquisition just to reduce source size.
-- **B2.4: isolate render-cache ownership and reassess legacy blocks.** [ ] Give the ImGui render-cache manager an explicit queue/device boundary and compile it as a separate test object. Reassess the remaining `main.cpp` marker-update and NeoSequencer instrumentation blocks; retain extraction only where a safe production seam is not worthwhile.
+- **B2.4: audit render-cache ownership and remaining harness seams.** [ ] Review whether the ImGui render-cache manager can expose a narrow queue/device boundary without violating render-thread or D3D-device ownership; compile it separately only if that boundary is genuinely safer and testable. Reassess the `main.cpp` marker-update block and NeoSequencer instrumentation; retaining bounded test extraction is acceptable when a production seam would expose unrelated state or create risk.
 - Preserve all existing camera, Sequencer, input, and UI interaction assertions; add equivalent tests before removing any generated source region.
 - Keep parser/network reconstruction limitations explicit rather than hiding them behind permissive stubs.
 - Acceptance: each extracted helper is compiled from its real production source, existing coverage is preserved, and remaining source extraction is reduced only when the alternative seam is safe and useful.
@@ -118,6 +132,23 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 - Prefer small synthetic Source demos with explicit send tables, baselines, userinfo and PacketEntities updates; keep the storage test's throwing parser stubs separate.
 - Acceptance: tests invoke the production parser/reconstruction code, assert meaningful fields/ticks/categories/evidence, and document fixture provenance and remaining untested interpretations.
 
+### Continuation F — Fork-wide feature architecture review (initial reconnaissance recorded)
+
+The first-pass inventory and candidate queue live in [FORK_FEATURE_ARCHITECTURE_AUDIT.md](FORK_FEATURE_ARCHITECTURE_AUDIT.md). This is a planning/audit workstream, not blanket approval to split every listed file.
+
+After the current B2 and D work is complete, review the fork-owned systems beyond the Demo Library:
+
+- **F1 — Scene Cache:** trace model/pose/frame ownership, capture-to-preview lifecycle, device/thread boundaries and invalidation. Decide whether a data/algorithm/adapter split improves the design; preserve the existing direct tests.
+- **F2 — Cinematic project persistence:** audit the coupling of `CinematicProject.inl` to overlay state, camera/path/clip state, command markers and recovery. Consider an explicit project-state boundary while preserving all existing project versions and recovery semantics.
+- **F3 — Camera evaluation and engine adapters:** inspect only fork-specific attachment, follow/orbit/framing, collision, preview and seek behavior inside the inherited calculation/command/render files. Move pure calculations or state transitions only when an explicit contract exists.
+- **F4 — Recording/capture integration:** review fork-specific recording-resolution, preview-fit, GPU-capture and TF2-pass integration. Do not rewrite the inherited stream pipeline wholesale; retain device/resource/thread ownership and pass-time alignment.
+- **F5 — Game-specific compatibility:** inventory fork-owned ABI/build-specific hooks and the TF2/TF2C/game/architecture combinations actually verified. Do not infer TF2C or other-game compatibility from TF2-only tests.
+
+For every candidate, document the current owner, dependencies, lifecycle/thread constraints, tests, proposed boundary and reason to split or keep together before making structural changes. Add focused regression coverage for any extracted production code. The TF2 POV visibility research document remains a separate feature/research proposal, not a cleanup task.
+
+### Release preparation remains a later, separate gate
+
+Before a public 1.0, separately record the exact HLAE foundation and dependency revisions, check attribution/licenses, define only tested game/build support, verify clean installation and upgrade behavior for persisted user data, document known limitations, and validate release packaging/build inputs. These are not claimed complete by the code-cleanup work.
 ### Continuation E — Final maintainability audit and verification
 
 - Review ownership, worker cancellation, error paths, include dependencies, duplicated helpers, and public/internal API boundaries across touched modules.
