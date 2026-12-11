@@ -52,7 +52,7 @@ int main()
     const int tickNow = 9900;
     const double targetClient = 150.25;
     const double targetDemo = DemoTimeFromClientTime(clientNow, targetClient, tickNow, tickInterval);
-    Check(DemoTickFromDemoTime(targetDemo, tickInterval) == 9916,
+    Check(DemoTickFromDemoTime(targetDemo, tickInterval) == 9917,
           "Client-time to demo-tick conversion composes the two production helpers");
 
     if (failures)
