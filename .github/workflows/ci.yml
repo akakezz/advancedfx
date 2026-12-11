@@ -17,6 +17,7 @@ on:
       - 'AfxHookSource/CameraOverlaySequencer.h'
       - 'shared/DemoLibrarySearch.cpp'
       - 'shared/DemoLibraryCatalog.cpp'
+      - 'shared/DemoLibrarySettings.cpp'
       - 'shared/DemoLibraryInternal.h'
       - 'AfxHookSource/CampathDrawer.cpp'
       - 'AfxHookSource/CampathLabelLayout.cpp'
