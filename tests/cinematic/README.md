@@ -55,7 +55,7 @@ The headless overlay test links the same production helper and calls it through 
 
 ## Parser-backed TF2 Demo EntityState test
 
-`test_demo_entity_state.cpp` generates a tiny Source demo in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. The fixture contains a `CTFPlayer` send table, instance baseline, userinfo identity, player entity creation and a PacketEntities update for TF2 condition bit 17. It calls the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` path and verifies player-state reconstruction and the derived shield-charge event.
+`test_demo_entity_state.cpp` generates tiny Source demos in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. It calls the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` path and currently covers three network-reconstruction cases: a `CTFPlayer` state/TF2 condition bit 17 transition (shield-charge event), a rocket projectile deflection-counter transition (`derived_projectile_deflected`), and a Medic dying with a full-charge standard Medigun (`derived_medic_uber_drop`). The assertions check derived event names, ticks/categories, player identity, the relevant condition/projectile/Medigun fields, and evidence metadata. The Medigun fixture includes both server classes and their static instance baselines; none of these events are prebuilt test records.
 
 The target deliberately links the real parser; it does not use the enrichment stubs from `test_demo_storage.cpp`. To run it alone:
 
@@ -65,7 +65,7 @@ cmake --build build/cinematic-tests --target demo_entity_state_parser_tests --pa
 ctest --test-dir build/cinematic-tests -R demo_entity_state_parser_regressions --output-on-failure
 ```
 
-This is the first deterministic network reconstruction fixture, not a claim that all special-moment interpretations are covered. Additional cases for projectile deflections, Über drops, airshots/self-damage distinctions, and native/reconstructed event reconciliation remain separate follow-up work.
+These fixtures provide deterministic coverage for three representative network paths, not all special-moment interpretations. Airborne/landing-to-airshot interpretation, self-damage exclusion, headshots/backstabs, shield/stomp classification, and native/reconstructed event reconciliation remain separate follow-up work.
 
 ## Campath world-label layout tests
 
