@@ -48,6 +48,10 @@ Next, audit the seek observer, preview clock and player-repair command adapters.
 
 Give the ImGui render cache manager an explicit queue/device interface and compile it as a separate test object. Reassess the remaining `main.cpp` marker update and NeoSequencer instrumentation blocks; retain extraction only where the dependency itself has no safe production seam.
 
+## Parser-backed Demo Library regression
+
+The storage target keeps its throwing stubs for `EnrichEntityState` and `EnrichNetworkEventContext`; it validates persistence and fails if those hooks are unexpectedly used. A separate `demo_entity_state_parser_tests` executable links the exact pinned `tf-demo-parser-cpp` dependency and the production `DemoEntityState.cpp`, `DemoTimeline.cpp`, and analysis source. It generates a small valid demo with the parser's synthetic send-table/string-table/PacketEntities helpers and invokes the actual HLAE enrichment entry point. Its first assertion set covers player identity, class/team/alive/airborne snapshots and TF2 shield-charge condition decoding. Other gameplay interpretations remain explicit follow-up cases.
+
 ## Guardrails
 
 - Preserve all existing test assertions and add equivalent tests before removing an extracted block.
