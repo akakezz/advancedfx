@@ -1,5 +1,6 @@
 #include "DemoLibrary.h"
 #include "DemoLibraryCache.h"
+#include "DemoLibraryInternal.h"
 
 #include <algorithm>
 #include <array>
@@ -268,7 +269,7 @@ void Library::Refresh()
                 error.clear();
                 continue;
             }
-            auto extension = Lower(it->path().extension().string());
+            auto extension = Internal::Lower(it->path().extension().string());
             if (extension != ".dem")
                 continue;
             Entry entry;
