@@ -9,6 +9,7 @@ The `demo_storage_tests` target tests the persistent data layer independently of
 - Native TF2 bookmark JSON and folder-wide `_events.txt` reconciliation, save/load, preservation of unrelated records, conflict detection, and fallback recovery.
 - Collection persistence, reference identity and ordering, duplicate handling, missing/changed source files, relinking, backup recovery, and corrupt-store handling.
 - `.didx` cache serialization, event/player-state round trips, cache replacement, corrupted-cache rejection, indexing-profile compatibility, and persistent library preferences.
+- Cache-backed event search across configured source roots, including text/event/player/attacker/victim/weapon/category/tick filters and paginated continuation.
 - Parent/nested source-root identity and root-scoped event searches to prevent results from one configured game folder leaking into another.
 
 Linux / macOS:
