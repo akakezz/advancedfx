@@ -307,3 +307,13 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Camera regression run #385 (`48707714346`) passed both Ubuntu jobs on commit `d8fea35c`. The focused storage, Campath-label, and demo-playback-clock CTests reported `100% tests passed out of 3`; the headless overlay reported `48,923 headless Paper overlay checks passed`. The project/transition regression job also passed.
 - Windows run #205 (`48707721007`) is still executing the full Staging build; focused MSVC persistence, Campath-label, and demo-playback-clock tests are queued after it. No Windows success is claimed yet.
 - Remaining adapter candidates (seek observer, preview timing, POV/player-repair command boundaries) are still under review; no command registration or engine interface was moved.
+
+
+### Continuation D1 — generated parser-backed TF2 entity-state fixture (verification pending)
+
+- Confirmed the HLAE repository has no checked-in `.dem` fixtures. The pinned parser dependency (`davenonymous/tf-demo-parser-cpp`, commit `b2195ca9ded8ab3b8d16c8b09775857d8418e2fb`) already provides small synthetic demo helpers for send tables, string tables, player userinfo and PacketEntities.
+- Added `tests/cinematic/test_demo_entity_state.cpp`. It generates a small valid Source demo in the temporary directory with a `CTFPlayer`, a RED Medic userinfo identity, player-state properties, and a subsequent update of TF2 condition bit 17 (shield charge).
+- The test invokes the actual `DemoTimeline::EnrichEntityState` entry point, which opens the generated file through `tfdemo::DemoParser` and executes HLAE's real `EntityStateCollector`. It asserts parser diagnostics, player identity, class/team/alive/grounded snapshots, and the derived shield-charge condition event.
+- Added the dedicated `demo_entity_state_parser_tests` CMake/CTest target. It links the pinned parser library and production `DemoEntityState.cpp`, `DemoTimeline.cpp`, and analysis implementation. It is deliberately separate from `demo_storage_tests`, whose throwing enrichment stubs remain intact.
+- Updated the Linux and Windows workflows to build and run the new parser-backed target. The parser source revision and build options match the production AfxHookSource CMake configuration.
+- Linux and Windows verification is pending. This first fixture covers one deterministic network reconstruction path; projectile deflections, Medic charge drops, airshots/self-damage distinction, and native/reconstructed event reconciliation are not yet claimed covered.
