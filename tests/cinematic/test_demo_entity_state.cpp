@@ -135,6 +135,65 @@ std::filesystem::path WritePlayerConditionDemo()
         throw std::runtime_error("Cannot write synthetic TF2 network-state fixture");
     return file;
 }
+
+std::filesystem::path WriteProjectileDeflectionDemo()
+{
+    using namespace tfdemo;
+
+    // tfdemo recognizes projectile classes through this send-table path.
+    // HLAE additionally reads m_iDeflected to detect a reflect counter edge.
+    const auto table = synthetic::int_table(
+        "DT_BaseProjectile", {"m_hOriginalLauncher", "m_iDeflected"});
+    const auto [dataTables, registry] =
+        synthetic::data_tables_of(table, "CTFProjectile_Rocket");
+
+    DemoHeader header = synthetic::header();
+    header.server_name = "Synthetic projectile test server";
+    header.client_name = "Synthetic projectile test client";
+    header.map_name = "cp_test";
+    header.game_directory = "tf";
+    header.playback_time = 0.05f;
+    header.playback_ticks = 3;
+    header.playback_frames = 3;
+
+    DemoWriter writer(header);
+    writer.write(dataTables);
+    writer.write(synthetic::messages_frame(PacketType::Signon, 0, {
+        synthetic::instance_baselines(registry)
+    }));
+    writer.write(Packet{PacketType::SyncTick, 0, SyncTickPacket{}});
+    writer.write(synthetic::entering_frame(registry, 1, 1, {
+        IntProp(0, 0), // no original launcher
+        IntProp(1, 0)  // no reflections yet
+    }));
+
+    PacketEntitiesContent update;
+    update.max_entries = 2;
+    update.delta_from = 1;
+    EntityUpdate delta;
+    delta.kind = EntityUpdate::Kind::Delta;
+    delta.index = 1;
+    delta.class_id = 0;
+    delta.props = {IntProp(1, 1)};
+    update.updates.push_back(std::move(delta));
+    writer.write(synthetic::messages_frame(PacketType::Packet, 2, {
+        encode_packet_entities(registry, update)
+    }));
+    writer.write(Packet{PacketType::Stop, 3, StopPacket{}});
+
+    const auto bytes = writer.take_bytes();
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto file = std::filesystem::temp_directory_path() /
+        ("hlae-projectile-deflection-fixture-" + std::to_string(nonce) + ".dem");
+    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    if (!stream)
+        throw std::runtime_error("Cannot create synthetic projectile demo");
+    stream.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!stream)
+        throw std::runtime_error("Cannot write synthetic projectile demo");
+    return file;
+}
+
 }
 
 int main()
@@ -215,6 +274,51 @@ int main()
                   "TF2 condition bit 17 is interpreted as a shield-charge start");
             Check(conditionId && *conditionId == "17" && state && *state == "active",
                   "The condition event retains its source bit and active state");
+        }
+
+        // A second fixture exercises HLAE's projectile deflection decoder
+        // from a real parser callback rather than a synthetic Event instance.
+        const auto projectileFile = WriteProjectileDeflectionDemo();
+        {
+            advancedfx::DemoTimeline::Index projectileIndex;
+            projectileIndex.File = projectileFile;
+            projectileIndex.Map = "cp_test";
+            projectileIndex.TotalTicks = 3;
+            advancedfx::DemoTimeline::EnrichEntityState(
+                projectileFile, projectileIndex, cancel, progress, false);
+            Check(projectileIndex.EntityStateParsed,
+                  projectileIndex.EntityStateError.empty() ? "Projectile entity-state pass completes" :
+                  projectileIndex.EntityStateError.c_str());
+            Check(projectileIndex.EntityChangeCount >= 2,
+                  "The parser reports projectile creation and deflection update");
+            Check(projectileIndex.EntityDerivedEventCount == 1,
+                  "A single deflection counter increase emits exactly one derived event");
+
+            const advancedfx::DemoTimeline::Event *deflection = nullptr;
+            for (const auto &event : projectileIndex.Events)
+            {
+                if (event.Name == "derived_projectile_deflected")
+                {
+                    deflection = &event;
+                    break;
+                }
+            }
+            Check(deflection != nullptr,
+                  "The production collector reconstructs a projectile deflection from PacketEntities");
+            if (deflection)
+            {
+                const auto *alias = advancedfx::DemoTimeline::GetField(*deflection, "event_alias");
+                const auto *evidence = advancedfx::DemoTimeline::GetField(*deflection, "evidence_type");
+                const auto *previous = advancedfx::DemoTimeline::GetField(*deflection, "previous_deflected_count");
+                const auto *current = advancedfx::DemoTimeline::GetField(*deflection, "deflected_count");
+                Check(deflection->Tick == 2 && deflection->Kind == advancedfx::DemoTimeline::Category::Combat,
+                      "The reflected projectile event retains its packet tick and combat category");
+                Check(alias && *alias == "object_deflected",
+                      "The networked projectile event exposes the common object_deflected alias");
+                Check(evidence && *evidence == "networked_deflection_counter" &&
+                      previous && *previous == "0" && current && *current == "1",
+                      "The deflection event records its evidence source and counter transition");
+            }
         }
     }
     catch (const std::exception &error)
