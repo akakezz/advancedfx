@@ -384,6 +384,8 @@ target_sources(AfxHookSource PRIVATE
     ../shared/DemoTimeline.h
     ../shared/DemoLibrary.cpp
     ../shared/DemoLibrary.h
+    ../shared/DemoLibrarySearch.cpp
+    ../shared/DemoLibraryInternal.h
     ../shared/DemoLibraryCache.cpp
     ../shared/DemoLibraryCache.h
     ../shared/DemoBookmarks.cpp
