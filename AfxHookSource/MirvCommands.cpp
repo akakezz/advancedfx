@@ -11,6 +11,7 @@ extern SOURCESDK::CreateInterfaceFn g_AppSystemFactory;
 #include "RenderView.h"
 #include "MirvTime.h"
 #include "../shared/CinematicTimescale.h"
+#include "../shared/DemoPlaybackClock.h"
 
 #include "WrpVEngineClient.h"
 #include "WrpConsole.h"
@@ -1337,7 +1338,7 @@ bool GetDemoTimeFromClientTime(double curTime, double clientTime, double &outDem
 	{
 		int current_tick = di->GetDemoPlaybackTick();
 		double tick_interval = gl->interval_per_tick_get();
-		outDemoTime = clientTime - (curTime - current_tick * tick_interval);
+		outDemoTime = advancedfx::DemoPlaybackClock::DemoTimeFromClientTime(curTime, clientTime, current_tick, tick_interval);
 		return true;
 	}
 	return false;
@@ -1352,7 +1353,7 @@ bool GetDemoTickFromDemoTime(double curTime, double demoTime, int& outTick)
 	if (di && gl)
 	{
 		double tick_interval = gl->interval_per_tick_get();
-		outTick = (int)round(demoTime / tick_interval);
+		outTick = advancedfx::DemoPlaybackClock::DemoTickFromDemoTime(demoTime, tick_interval);
 
 		return true;
 	}
@@ -1373,7 +1374,7 @@ bool GetCurrentDemoTime(double &outDemoTime)
 
 		double interpolation_amount = gl->interpolation_amount_get();
 
-		double demoTime = (client_current_tick +interpolation_amount) * tick_interval;
+		double demoTime = advancedfx::DemoPlaybackClock::CurrentDemoTime(client_current_tick, interpolation_amount, tick_interval);
 
 		outDemoTime = demoTime;
 
