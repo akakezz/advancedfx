@@ -493,6 +493,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             {"player_name", "Pyro"}, {"weapon", "Deflect Rocket"}, {"weaponid", "8"}
         };
         searchIndex.Events.push_back(searchDeflect);
+        searchIndex.WeaponValues = {"Rocket Launcher", "Deflect Rocket"};
         Check(library.SaveCached(searchIndex, &error),
               "A synthetic three-event index can be saved for search regressions");
         library.Refresh();
@@ -506,6 +507,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               allSearchResults[1].EventValue.Tick == 200 &&
               allSearchResults[2].EventValue.Tick == 300,
               "Search returns every matching event in stable tick order");
+
+        const auto convenienceResults = library.Search("Pyro reflects a rocket", 16);
+        Check(convenienceResults.size() == 1 && convenienceResults.front().EventValue.Tick == 300,
+              "The text-query convenience overload uses the same production search implementation");
 
         auto oneFilter = [&](DemoLibrary::SearchFilters filters) {
             filters.Demo = searchDemo.filename().u8string();
