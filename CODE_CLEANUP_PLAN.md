@@ -107,6 +107,7 @@ The initial six-stage cleanup and the user's local zero-regression runtime check
 - **Search/pagination implementation split.** [~] Moved `Library::Search`, `Library::SearchNext`, and their filter fingerprint into `DemoLibrarySearch.cpp`; shared private string/weapon helpers live in `DemoLibraryInternal.h`. `Library` remains the single owner of search-session and cache state. Cache-backed filter and pagination tests are in place.
 - **Catalog/diagnostics implementation split.** [~] Moved `EventCatalog`, `AutocompleteCatalog`, and `NetworkDiagnostics` into `DemoLibraryCatalog.cpp`. Generation counters, cached values, and invalidation remain on `Library`; tests now exercise scoped catalogs, suggestion exclusions, and diagnostics from cache headers.
 - Linux and Windows verification for both splits is pending.
+- **Settings/manifest persistence split.** [~] Moved initialization, roots manifest, per-file index selection, indexing options and their getters/setters into `DemoLibrarySettings.cpp`. The same `Library` mutex and persisted formats remain in use; storage tests already cover restart and option compatibility. Source/test linkage and CI verification pending.
 - Audit `DemoLibrary.cpp` responsibilities after the cache split.
 - Extract persistence/manifests, indexing orchestration, and search/catalog responsibilities only where dependencies and ownership become clearer.
 - Preserve cache version 26 and all source-root, indexing-option, and search-scope behavior.
