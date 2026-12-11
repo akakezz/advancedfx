@@ -44,7 +44,7 @@ The existing cleanup continuation still has concrete unfinished work:
 3. **D — parser-backed event coverage:** add deterministic cases for airborne/landing inputs and airshot-versus-self-damage interpretation, headshots/backstabs, shield/stomp classification, and native/reconstructed event reconciliation. These interpretations are not currently verified.
 4. **E — final audit and verification:** review ownership, worker cancellation, error handling, synchronization, include/API boundaries and persistence compatibility across the production changes actually made. Run the full relevant Linux and Windows checks, review the complete diff, then complete the user's TF2/TF2C runtime pass before merging.
 
-The latest recorded Linux run #399 and Windows run #216 passed the four focused CTests on code commit `4a452fb3dc92e48c88146e9e949305b8ee752d10`; Windows also passed the full Staging build. The current cleanup-branch HEAD listed above adds documentation only after that tested code commit. These focused checks are not equivalent to every test in `tests/cinematic` or a live in-game test.
+The latest recorded Linux run #399 and Windows run #216 passed the four focused CTests on code commit `4a452fb3dc92e48c88146e9e949305b8ee752d10`; Windows also passed the full Staging build. The source-inventory baseline above is later than that tested production commit. The audit and subsequent commits on this branch are documentation-only, with no intervening production-code changes. These focused checks are not equivalent to every test in `tests/cinematic` or a live in-game test.
 
 ## Follow-on architecture reviews
 
