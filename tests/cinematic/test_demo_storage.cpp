@@ -457,6 +457,127 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               nestedResults.Results.front().SourceRoot == std::filesystem::weakly_canonical(nestedSourceDirectory),
               "Event search returns the nested TF2C source only when that root is selected");
 
+        // A separate synthetic demo exercises the filter and pagination surface
+        // against real cache-backed Library::Search/SearchNext implementations.
+        const auto searchDemo = sourceDirectory / "zz-search-fixture.dem";
+        WriteText(searchDemo, "synthetic demo for paginated search tests");
+        DemoTimeline::Index searchIndex = original;
+        searchIndex.File = searchDemo;
+        searchIndex.Events.clear();
+
+        DemoTimeline::Event searchDeath;
+        searchDeath.Tick = 100;
+        searchDeath.Kind = DemoTimeline::Category::Deaths;
+        searchDeath.Name = "player_death";
+        searchDeath.Summary = "Scout wins first duel";
+        searchDeath.Fields = {
+            {"attacker_name", "Scout"}, {"victim_name", "Soldier"},
+            {"weapon", "Rocket Launcher"}, {"weaponid", "42"}
+        };
+        searchIndex.Events.push_back(searchDeath);
+
+        DemoTimeline::Event searchIgnite;
+        searchIgnite.Tick = 200;
+        searchIgnite.Kind = DemoTimeline::Category::StatusEffects;
+        searchIgnite.Name = "player_ignited";
+        searchIgnite.Summary = "Medic catches fire";
+        searchIgnite.Fields = {{"player_name", "Medic"}, {"condition", "Afterburn"}};
+        searchIndex.Events.push_back(searchIgnite);
+
+        DemoTimeline::Event searchDeflect;
+        searchDeflect.Tick = 300;
+        searchDeflect.Kind = DemoTimeline::Category::Combat;
+        searchDeflect.Name = "object_deflected";
+        searchDeflect.Summary = "Pyro reflects a rocket";
+        searchDeflect.Fields = {
+            {"player_name", "Pyro"}, {"weapon", "Deflect Rocket"}, {"weaponid", "8"}
+        };
+        searchIndex.Events.push_back(searchDeflect);
+        Check(library.SaveCached(searchIndex, &error),
+              "A synthetic three-event index can be saved for search regressions");
+        library.Refresh();
+
+        DemoLibrary::SearchFilters scopedSearch;
+        scopedSearch.Demo = searchDemo.filename().u8string();
+        scopedSearch.SourceRoot = sourceDirectory;
+        const auto allSearchResults = library.Search(scopedSearch, 16);
+        Check(allSearchResults.size() == 3 &&
+              allSearchResults[0].EventValue.Tick == 100 &&
+              allSearchResults[1].EventValue.Tick == 200 &&
+              allSearchResults[2].EventValue.Tick == 300,
+              "Search returns every matching event in stable tick order");
+
+        auto oneFilter = [&](DemoLibrary::SearchFilters filters) {
+            filters.Demo = searchDemo.filename().u8string();
+            filters.SourceRoot = sourceDirectory;
+            return library.Search(filters, 16);
+        };
+        DemoLibrary::SearchFilters textFilter;
+        textFilter.Text = "Scout wins first duel";
+        Check(oneFilter(textFilter).size() == 1,
+              "Text matching filters indexed event summaries");
+        DemoLibrary::SearchFilters eventFilter;
+        eventFilter.Event = "object_deflected";
+        const auto deflectResults = oneFilter(eventFilter);
+        Check(deflectResults.size() == 1 && deflectResults.front().EventValue.Tick == 300,
+              "Event-name filters match native event names");
+        DemoLibrary::SearchFilters playerFilter;
+        playerFilter.Player = "Pyro";
+        Check(oneFilter(playerFilter).size() == 1,
+              "Player filters match validated player-name fields");
+        DemoLibrary::SearchFilters attackerFilter;
+        attackerFilter.Attacker = "Scout";
+        Check(oneFilter(attackerFilter).size() == 1,
+              "Attacker filters match the named attacker");
+        DemoLibrary::SearchFilters victimFilter;
+        victimFilter.Victim = "Soldier";
+        Check(oneFilter(victimFilter).size() == 1,
+              "Victim filters match the named victim");
+        DemoLibrary::SearchFilters weaponFilter;
+        weaponFilter.Weapon = "Rocket Launcher";
+        Check(oneFilter(weaponFilter).size() == 1,
+              "Human-readable weapon filters match weapon fields");
+        DemoLibrary::SearchFilters numericWeaponFilter;
+        numericWeaponFilter.Weapon = "#42";
+        Check(oneFilter(numericWeaponFilter).size() == 1,
+              "Prefixed numeric weapon filters match the complete raw identifier");
+        DemoLibrary::SearchFilters killIconFilter;
+        killIconFilter.Weapon = "Deflect Rocket";
+        Check(oneFilter(killIconFilter).empty(),
+              "Kill-icon deflection labels are not treated as human-readable weapon names");
+        DemoLibrary::SearchFilters categoryFilter;
+        categoryFilter.Categories[static_cast<std::size_t>(DemoTimeline::Category::Deaths)] = true;
+        for (std::size_t i = 0; i < DemoTimeline::CategoryCount; ++i)
+            if (i != static_cast<std::size_t>(DemoTimeline::Category::Deaths))
+                categoryFilter.Categories[i] = false;
+        const auto deathOnly = oneFilter(categoryFilter);
+        Check(deathOnly.size() == 1 && deathOnly.front().EventValue.Tick == 100,
+              "Category filters isolate the selected event category");
+        DemoLibrary::SearchFilters tickFilter;
+        tickFilter.MinTick = 200;
+        tickFilter.MaxTick = 200;
+        const auto tickMatch = oneFilter(tickFilter);
+        Check(tickMatch.size() == 1 && tickMatch.front().EventValue.Tick == 200,
+              "Inclusive min/max tick filters select the matching event");
+
+        auto page = library.SearchNext(scopedSearch, DemoLibrary::SearchCursor{}, 1);
+        Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 100 &&
+              page.Next.EventIndex == 1 && !page.Next.Complete,
+              "The first paginated search call returns one event and a continuation cursor");
+        page = library.SearchNext(scopedSearch, page.Next, 1);
+        Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 200 &&
+              page.Next.EventIndex == 2,
+              "The search cursor resumes at the next event without rescanning the first page");
+        page = library.SearchNext(scopedSearch, page.Next, 1);
+        Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 300,
+              "The final matching event is returned on the third search page");
+        if (!page.Next.Complete)
+        {
+            page = library.SearchNext(scopedSearch, page.Next, 1);
+            Check(page.Results.empty() && page.Next.Complete,
+                  "A completed search advances through remaining entries without duplicates");
+        }
+
         Check(loaded.Map == original.Map && loaded.Recorder == original.Recorder &&
               loaded.TotalTicks == original.TotalTicks && loaded.OptionsFingerprint == options.Fingerprint(),
               "Cache round trips preserve the demo header and indexing profile fingerprint");
