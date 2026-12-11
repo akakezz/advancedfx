@@ -1641,7 +1641,8 @@ public:
 			AddField(event, "event_alias", "player_hurt");
 			AddField(event, "moment_direct_hit", "1");
 			AddField(event, "evidence_confidence", "geometry_inferred");
-			if (hit.victim_user_id > 0)
+			if (hit.victim_user_id > 0 && hit.attacker_user_id > 0 &&
+				hit.attacker_user_id != hit.victim_user_id)
 			{
 				const PlayerStateSnapshot *victim = SnapshotAt(index.PlayerStates, hit.victim_user_id, static_cast<int>(hit.tick));
 				if (victim && victim->Airborne == 1)
@@ -1829,6 +1830,32 @@ void EnrichNetworkEventContext(Index &index)
 		if (victim->Airborne != 255) add(event, "victim_airborne", victim->Airborne ? "1" : "0");
 		if (victim->Class != 255) add(event, "victim_class", ClassName(victim->Class));
 		if (victim->Team != 255) add(event, "victim_team", TeamName(victim->Team));
+
+		// Native player_hurt carries TF_CUSTOM_ROCKET_DIRECTHIT, while the
+		// entity pass supplies the victim's authoritative airborne state.
+		// EnrichEvents runs before network reconstruction, so promote the
+		// airshot only after both pieces of evidence are available. A self-hit
+		// is still a direct hit, but must never be classified as an airshot.
+		if (event.Name == "player_hurt" && victim->Airborne == 1)
+		{
+			const auto custom = event.Fields.find("custom");
+			const auto attacker = event.Fields.find("attacker");
+			if (custom != event.Fields.end() && attacker != event.Fields.end())
+			{
+				char *customEnd = nullptr;
+				const long customKill = std::strtol(custom->second.c_str(), &customEnd, 10);
+				char *attackerEnd = nullptr;
+				const long attackerUserId = std::strtol(attacker->second.c_str(), &attackerEnd, 10);
+				if (customEnd != custom->second.c_str() && *customEnd == '\0' && customKill == 28 &&
+					attackerEnd != attacker->second.c_str() && *attackerEnd == '\0' &&
+					attackerUserId > 0 && attackerUserId != victimUserId)
+				{
+					add(event, "airshot", "1");
+					add(event, "moment_airshot", "1");
+					add(event, "airshot_evidence", "player_hurt_direct_hit_and_network_airborne");
+				}
+			}
+		}
 	}
 }
 

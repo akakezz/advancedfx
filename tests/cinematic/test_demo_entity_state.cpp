@@ -1,6 +1,7 @@
 #include "shared/DemoTimeline.h"
 
 #include <tfdemo/encoder.hpp>
+#include <tfdemo/gameevent.hpp>
 #include <tfdemo/parser.hpp>
 #include <tfdemo/writer.hpp>
 
@@ -39,6 +40,228 @@ tfdemo::ChangedProp IntProp(int index, std::int64_t value)
 tfdemo::ChangedProp FloatProp(int index, float value)
 {
     return {index, tfdemo::PropValue(value)};
+}
+
+
+std::vector<tfdemo::GameEventDescriptor> TestGameEventDescriptors()
+{
+    using Type = tfdemo::GameEventValueType;
+    return {
+        {1, "player_hurt", {
+            {"userid", Type::Long}, {"attacker", Type::Long},
+            {"custom", Type::Long}, {"damageamount", Type::Long}
+        }},
+        {2, "player_death", {
+            {"userid", Type::Long}, {"attacker", Type::Long},
+            {"customkill", Type::Long}, {"damagebits", Type::Long},
+            {"weapon_logclassname", Type::String}, {"crit_type", Type::Long}
+        }},
+        {3, "object_deflected", {
+            {"userid", Type::Long}, {"object_entindex", Type::Long},
+            {"ownerid", Type::Long}, {"weaponid", Type::Long}
+        }},
+        {4, "medic_death", {
+            {"userid", Type::Long}, {"charged", Type::Bool}
+        }}
+    };
+}
+
+const tfdemo::GameEventDescriptor &TestGameEventDescriptor(
+    const std::vector<tfdemo::GameEventDescriptor> &descriptors, const std::string &name)
+{
+    const auto found = std::find_if(descriptors.begin(), descriptors.end(),
+        [&](const tfdemo::GameEventDescriptor &descriptor) { return descriptor.name == name; });
+    if (found == descriptors.end())
+        throw std::runtime_error("Missing synthetic game-event descriptor " + name);
+    return *found;
+}
+
+tfdemo::Message TestGameEventListMessage(
+    const std::vector<tfdemo::GameEventDescriptor> &descriptors)
+{
+    tfdemo::BitWriter data;
+    for (const auto &descriptor : descriptors)
+    {
+        data.write_checked_bits(descriptor.id, 9, "synthetic game-event id");
+        data.write_string(descriptor.name);
+        for (const auto &key : descriptor.keys)
+        {
+            data.write_bits(static_cast<std::uint32_t>(key.type), 3);
+            data.write_string(key.name);
+        }
+        data.write_bits(0, 3);
+    }
+
+    tfdemo::GameEventListMessage message;
+    message.event_count = static_cast<int>(descriptors.size());
+    message.data = data.stream();
+    return message;
+}
+
+tfdemo::Message TestGameEventMessage(
+    const tfdemo::GameEventDescriptor &descriptor,
+    std::vector<tfdemo::GameEventValue> values)
+{
+    tfdemo::GameEvent event;
+    event.descriptor = &descriptor;
+    event.values = std::move(values);
+    tfdemo::BitWriter data;
+    tfdemo::write_game_event(data, event);
+    tfdemo::GameEventMessage message;
+    message.data = data.stream();
+    return message;
+}
+
+tfdemo::CreateStringTableMessage UserInfoForPlayers(const std::vector<tfdemo::PlayerInfo> &players)
+{
+    int maximumIndex = 0;
+    for (const auto &player : players)
+    {
+        if (player.entity_index <= 0)
+            throw std::runtime_error("Synthetic player entity index must be positive");
+        maximumIndex = (std::max)(maximumIndex, player.entity_index);
+    }
+    std::vector<tfdemo::StringTableUpdateEntry> entries(static_cast<std::size_t>(maximumIndex));
+    for (int index = 0; index < maximumIndex; ++index)
+    {
+        entries[static_cast<std::size_t>(index)].index = index;
+        entries[static_cast<std::size_t>(index)].text =
+            tfdemo::StringTableSentText{false, 0, 0, std::to_string(index)};
+    }
+    for (const auto &player : players)
+    {
+        auto &entry = entries[static_cast<std::size_t>(player.entity_index - 1)];
+        entry.user_data = tfdemo::write_player_info(player, {});
+    }
+    return synthetic::string_table_of("userinfo", 256, entries);
+}
+
+class NativeGameEventTrace final : public tfdemo::DemoHandler
+{
+public:
+    std::vector<std::string> Names;
+
+    void on_game_event(const tfdemo::ParserState &, const tfdemo::GameEvent &event) override
+    {
+        Names.push_back(event.name());
+    }
+};
+
+std::filesystem::path WritePlayerAirborneDemo()
+{
+    using namespace tfdemo;
+
+    const auto descriptors = TestGameEventDescriptors();
+    const auto [dataTables, registry] = synthetic::data_tables_of(
+        synthetic::int_table("DT_TFPlayerClassShared",
+            {"m_iClass", "m_iTeamNum", "m_lifeState", "m_fFlags"}),
+        "CTFPlayer");
+
+    DemoHeader header = synthetic::header();
+    header.server_name = "Synthetic airborne-hit test server";
+    header.client_name = "Synthetic airborne-hit test client";
+    header.map_name = "cp_test";
+    header.game_directory = "tf";
+    header.playback_time = 0.1f;
+    header.playback_ticks = 5;
+    header.playback_frames = 5;
+
+    DemoWriter writer(header);
+    writer.write(dataTables);
+
+    PlayerInfo victim;
+    victim.entity_index = 1;
+    victim.user_id = 42;
+    victim.name = "Soldier";
+    victim.guid = "[U:1:1000042]";
+    PlayerInfo attacker;
+    attacker.entity_index = 2;
+    attacker.user_id = 84;
+    attacker.name = "Pyro";
+    attacker.guid = "[U:1:1000084]";
+
+    writer.write(synthetic::messages_frame(PacketType::Signon, 0, {
+        InstanceBaselinesForClasses(registry),
+        UserInfoForPlayers({victim, attacker}),
+        TestGameEventListMessage(descriptors)
+    }));
+    writer.write(Packet{PacketType::SyncTick, 0, SyncTickPacket{}});
+
+    PacketEntitiesContent entering;
+    entering.max_entries = 3;
+    EntityUpdate victimEnter;
+    victimEnter.kind = EntityUpdate::Kind::Enter;
+    victimEnter.index = 1;
+    victimEnter.class_id = 0;
+    victimEnter.serial = 1;
+    victimEnter.props = {IntProp(0, 3), IntProp(1, 2), IntProp(2, 0), IntProp(3, 1)};
+    EntityUpdate attackerEnter;
+    attackerEnter.kind = EntityUpdate::Kind::Enter;
+    attackerEnter.index = 2;
+    attackerEnter.class_id = 0;
+    attackerEnter.serial = 1;
+    attackerEnter.props = {IntProp(0, 7), IntProp(1, 3), IntProp(2, 0), IntProp(3, 1)};
+    entering.updates.push_back(std::move(victimEnter));
+    entering.updates.push_back(std::move(attackerEnter));
+    writer.write(synthetic::messages_frame(PacketType::Packet, 1, {
+        encode_packet_entities(registry, entering)
+    }));
+
+    PacketEntitiesContent airborne;
+    airborne.max_entries = 3;
+    airborne.delta_from = 1;
+    EntityUpdate takeoff;
+    takeoff.kind = EntityUpdate::Kind::Delta;
+    takeoff.index = 1;
+    takeoff.class_id = 0;
+    takeoff.props = {IntProp(3, 0)}; // FL_ONGROUND cleared: victim is airborne.
+    airborne.updates.push_back(std::move(takeoff));
+    writer.write(synthetic::messages_frame(PacketType::Packet, 2, {
+        encode_packet_entities(registry, airborne),
+        TestGameEventMessage(TestGameEventDescriptor(descriptors, "player_hurt"),
+            {std::int32_t(42), std::int32_t(84), std::int32_t(28), std::int32_t(90)}),
+        TestGameEventMessage(TestGameEventDescriptor(descriptors, "player_hurt"),
+            {std::int32_t(42), std::int32_t(42), std::int32_t(28), std::int32_t(20)})
+    }));
+
+    PacketEntitiesContent landed;
+    landed.max_entries = 3;
+    landed.delta_from = 2;
+    EntityUpdate touchDown;
+    touchDown.kind = EntityUpdate::Kind::Delta;
+    touchDown.index = 1;
+    touchDown.class_id = 0;
+    touchDown.props = {IntProp(3, 1)}; // FL_ONGROUND set again.
+    landed.updates.push_back(std::move(touchDown));
+    writer.write(synthetic::messages_frame(PacketType::Packet, 3, {
+        encode_packet_entities(registry, landed),
+        TestGameEventMessage(TestGameEventDescriptor(descriptors, "player_hurt"),
+            {std::int32_t(42), std::int32_t(84), std::int32_t(28), std::int32_t(90)})
+    }));
+
+    // One native player_death record per custom-kill code. These are decoded
+    // from SVC_GameEvent and interpreted by the production analysis pass.
+    for (const std::int32_t customKill : {1, 2, 23, 45, 54})
+    {
+        writer.write(synthetic::messages_frame(PacketType::Packet, 4, {
+            TestGameEventMessage(TestGameEventDescriptor(descriptors, "player_death"),
+                {std::int32_t(42), std::int32_t(84), customKill, std::int32_t(0),
+                 std::string("tf_weapon_test"), std::int32_t(2)})
+        }));
+    }
+
+    writer.write(Packet{PacketType::Stop, 5, StopPacket{}});
+    const auto bytes = writer.take_bytes();
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto file = std::filesystem::temp_directory_path() /
+        ("hlae-airborne-hit-fixture-" + std::to_string(nonce) + ".dem");
+    std::ofstream stream(file, std::ios::binary | std::ios::trunc);
+    if (!stream)
+        throw std::runtime_error("Cannot create synthetic airborne-hit demo");
+    stream.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    if (!stream)
+        throw std::runtime_error("Cannot write synthetic airborne-hit demo");
+    return file;
 }
 
 std::pair<tfdemo::Packet, tfdemo::SendTableRegistry> DataTablesOfClasses(
@@ -197,6 +420,7 @@ std::filesystem::path WritePlayerConditionDemo()
 std::filesystem::path WriteMedigunDropDemo()
 {
     using namespace tfdemo;
+    const auto descriptors = TestGameEventDescriptors();
 
     // Two real server classes are needed: the collector resolves the Medigun's
     // owner handle back to a CTFPlayer userinfo identity before observing death.
@@ -249,7 +473,8 @@ std::filesystem::path WriteMedigunDropDemo()
     player.guid = "[U:1:1000042]";
     writer.write(synthetic::messages_frame(PacketType::Signon, 0, {
         InstanceBaselinesForClasses(registry),
-        synthetic::userinfo_of(player)
+        synthetic::userinfo_of(player),
+        TestGameEventListMessage(descriptors)
     }));
     writer.write(Packet{PacketType::SyncTick, 0, SyncTickPacket{}});
 
@@ -314,7 +539,9 @@ std::filesystem::path WriteMedigunDropDemo()
     };
     death.updates.push_back(std::move(playerDeath));
     writer.write(synthetic::messages_frame(PacketType::Packet, 2, {
-        encode_packet_entities(registry, death)
+        encode_packet_entities(registry, death),
+        TestGameEventMessage(TestGameEventDescriptor(descriptors, "medic_death"),
+            {std::int32_t(42), true})
     }));
     writer.write(Packet{PacketType::Stop, 3, StopPacket{}});
 
@@ -334,6 +561,7 @@ std::filesystem::path WriteMedigunDropDemo()
 std::filesystem::path WriteProjectileDeflectionDemo()
 {
     using namespace tfdemo;
+    const auto descriptors = TestGameEventDescriptors();
 
     // tfdemo recognizes projectile classes through this send-table path.
     // HLAE additionally reads m_iDeflected to detect a reflect counter edge.
@@ -354,7 +582,8 @@ std::filesystem::path WriteProjectileDeflectionDemo()
     DemoWriter writer(header);
     writer.write(dataTables);
     writer.write(synthetic::messages_frame(PacketType::Signon, 0, {
-        synthetic::instance_baselines(registry)
+        synthetic::instance_baselines(registry),
+        TestGameEventListMessage(descriptors)
     }));
     writer.write(Packet{PacketType::SyncTick, 0, SyncTickPacket{}});
     writer.write(synthetic::entering_frame(registry, 1, 1, {
@@ -372,7 +601,9 @@ std::filesystem::path WriteProjectileDeflectionDemo()
     delta.props = {IntProp(1, 1)};
     update.updates.push_back(std::move(delta));
     writer.write(synthetic::messages_frame(PacketType::Packet, 2, {
-        encode_packet_entities(registry, update)
+        encode_packet_entities(registry, update),
+        TestGameEventMessage(TestGameEventDescriptor(descriptors, "object_deflected"),
+            {std::int32_t(84), std::int32_t(1), std::int32_t(42), std::int32_t(1)})
     }));
     writer.write(Packet{PacketType::Stop, 3, StopPacket{}});
 
@@ -518,6 +749,134 @@ int main()
             }
         }
 
+
+        // Full native-event + network-state indexing verifies that airborne
+        // classification uses the reconstructed state at the event tick.
+        const auto airborneFile = WritePlayerAirborneDemo();
+        {
+            struct ScopedDemoFile
+            {
+                std::filesystem::path Path;
+                ~ScopedDemoFile()
+                {
+                    std::error_code ignored;
+                    std::filesystem::remove(Path, ignored);
+                }
+            } cleanup{airborneFile};
+
+            NativeGameEventTrace nativeTrace;
+            tfdemo::DemoParser nativeParser(tfdemo::DemoFile::open(airborneFile.string()));
+            nativeParser.run(nativeTrace);
+            Check(std::count(nativeTrace.Names.begin(), nativeTrace.Names.end(), "player_hurt") == 3,
+                  "The pinned parser decodes all three native player_hurt events");
+            Check(std::count(nativeTrace.Names.begin(), nativeTrace.Names.end(), "player_death") == 5,
+                  "The pinned parser decodes all five native player_death custom-kill cases");
+
+            advancedfx::DemoTimeline::Index airborneIndex =
+                advancedfx::DemoTimeline::Read(airborneFile, cancel, progress);
+            Check(airborneIndex.Error.empty(),
+                  airborneIndex.Error.empty() ? "Full DemoTimeline read succeeds" : airborneIndex.Error.c_str());
+            Check(airborneIndex.EntityStateParsed,
+                  airborneIndex.EntityStateError.empty() ? "Airborne fixture network pass succeeds" :
+                  airborneIndex.EntityStateError.c_str());
+
+            auto findHurt = [&](int attackerUserId, int damage, int tick)
+                -> const advancedfx::DemoTimeline::Event * {
+                for (const auto &event : airborneIndex.Events)
+                    if (event.Name == "player_hurt" && event.Tick == tick &&
+                        advancedfx::DemoTimeline::GetField(event, "attacker") &&
+                        *advancedfx::DemoTimeline::GetField(event, "attacker") == std::to_string(attackerUserId) &&
+                        advancedfx::DemoTimeline::GetField(event, "damageamount") &&
+                        *advancedfx::DemoTimeline::GetField(event, "damageamount") == std::to_string(damage))
+                        return &event;
+                return nullptr;
+            };
+            const auto *airborneHit = findHurt(84, 90, 2);
+            const auto *selfHit = findHurt(42, 20, 2);
+            const auto *groundedHit = findHurt(84, 90, 3);
+            Check(airborneHit != nullptr, "The native enemy rocket direct-hit record is retained");
+            Check(selfHit != nullptr, "The native self-damage record is retained");
+            Check(groundedHit != nullptr, "The native direct-hit record after landing is retained");
+
+            if (airborneHit)
+            {
+                const auto *victimAirborne = advancedfx::DemoTimeline::GetField(*airborneHit, "victim_airborne");
+                Check(victimAirborne && *victimAirborne == "1",
+                      "The airborne native hit receives the victim's PacketEntities state");
+                Check(advancedfx::DemoTimeline::MatchesMoment(*airborneHit, "airshot"),
+                      "A distinct enemy rocket direct hit against an airborne victim is an airshot");
+            }
+            if (selfHit)
+            {
+                const auto *victimAirborne = advancedfx::DemoTimeline::GetField(*selfHit, "victim_airborne");
+                Check(victimAirborne && *victimAirborne == "1",
+                      "Self-damage still retains the victim's airborne context");
+                Check(!advancedfx::DemoTimeline::MatchesMoment(*selfHit, "airshot"),
+                      "Self-damage is never promoted to an airshot");
+            }
+            if (groundedHit)
+            {
+                const auto *victimAirborne = advancedfx::DemoTimeline::GetField(*groundedHit, "victim_airborne");
+                Check(victimAirborne && *victimAirborne == "0",
+                      "The post-landing hit receives grounded network state");
+                Check(!advancedfx::DemoTimeline::MatchesMoment(*groundedHit, "airshot"),
+                      "A direct hit after landing is not classified as an airshot");
+            }
+
+            auto findDeath = [&](int customKill) -> const advancedfx::DemoTimeline::Event * {
+                for (const auto &event : airborneIndex.Events)
+                    if (event.Name == "player_death" &&
+                        advancedfx::DemoTimeline::GetField(event, "customkill") &&
+                        *advancedfx::DemoTimeline::GetField(event, "customkill") == std::to_string(customKill))
+                        return &event;
+                return nullptr;
+            };
+            const auto *headshot = findDeath(1);
+            const auto *backstab = findDeath(2);
+            const auto *shieldImpact = findDeath(23);
+            const auto *stomp = findDeath(45);
+            const auto *cleaver = findDeath(54);
+            Check(headshot && advancedfx::DemoTimeline::MatchesSpecialKill(*headshot, "headshot"),
+                  "Native custom-kill 1 is classified as a headshot");
+            Check(backstab && advancedfx::DemoTimeline::MatchesSpecialKill(*backstab, "backstab"),
+                  "Native custom-kill 2 is classified as a backstab");
+            Check(shieldImpact &&
+                  advancedfx::DemoTimeline::MatchesSpecialKill(*shieldImpact, "shield_charge") &&
+                  advancedfx::DemoTimeline::MatchesMoment(*shieldImpact, "shield_charge"),
+                  "Native shield-charge impact is recognized as a special kill and shield moment");
+            Check(stomp && advancedfx::DemoTimeline::MatchesSpecialKill(*stomp, "boots_stomp"),
+                  "Native Boots stomp is classified as a kill method");
+            Check(cleaver && !advancedfx::DemoTimeline::MatchesSpecialKill(*cleaver, "*") &&
+                  !advancedfx::DemoTimeline::MatchesSpecialKill(*cleaver, "other"),
+                  "Cleaver damage is not incorrectly promoted into the special-kill filter");
+        }
+
+
+        {
+            advancedfx::DemoTimeline::Index reconciled =
+                advancedfx::DemoTimeline::Read(projectileFile, cancel, progress);
+            Check(reconciled.EntityStateParsed, "Full projectile fixture indexing succeeds");
+            Check(reconciled.EntityDerivedEventMerged == 1,
+                  "Native object_deflected is reconciled with its network counter transition");
+            int deflectionCount = 0;
+            for (const auto &event : reconciled.Events)
+                if (event.Name == "object_deflected")
+                {
+                    ++deflectionCount;
+                    const auto *networkName =
+                        advancedfx::DemoTimeline::GetField(event, "network_reconstructed_event");
+                    const auto *corroborated =
+                        advancedfx::DemoTimeline::GetField(event, "network_reconstruction_corroborated");
+                    Check(networkName && *networkName == "derived_projectile_deflected" &&
+                          corroborated && *corroborated == "1",
+                          "The retained native deflection has reconstructed-event evidence attached");
+                    Check(advancedfx::DemoTimeline::MatchesMoment(event, "deflection"),
+                          "The corroborated native projectile reflect remains searchable as a deflection moment");
+                }
+            Check(deflectionCount == 1,
+                  "Native and network projectile-reflect evidence produces one visible event");
+        }
+
         medigunFile = WriteMedigunDropDemo();
         {
             advancedfx::DemoTimeline::Index medigunIndex;
@@ -562,6 +921,28 @@ int main()
                       alias && *alias == "medic_death",
                       "The derived drop carries the standard Über moment flag, common death alias, and explicit network evidence");
             }
+
+            advancedfx::DemoTimeline::Index reconciled =
+                advancedfx::DemoTimeline::Read(medigunFile, cancel, progress);
+            Check(reconciled.EntityStateParsed, "Full Medic fixture indexing succeeds");
+            Check(reconciled.EntityDerivedEventMerged == 1,
+                  "Native medic_death is reconciled with the full-charge Medigun observation");
+            int medicDeathCount = 0;
+            for (const auto &event : reconciled.Events)
+                if (event.Name == "medic_death")
+                {
+                    ++medicDeathCount;
+                    const auto *medigunType = advancedfx::DemoTimeline::GetField(event, "medigun_type");
+                    const auto *networkName =
+                        advancedfx::DemoTimeline::GetField(event, "network_reconstructed_event");
+                    Check(medigunType && *medigunType == "Medigun" &&
+                          networkName && *networkName == "derived_medic_uber_drop",
+                          "The native Medic death retains standard-Medigun reconstruction context");
+                    Check(advancedfx::DemoTimeline::MatchesMoment(event, "uber_drop"),
+                          "The reconciled native Medic death remains searchable as a standard Über drop");
+                }
+            Check(medicDeathCount == 1,
+                  "Native and network full-charge Medic death evidence produces one visible event");
         }
     }
     catch (const std::exception &error)

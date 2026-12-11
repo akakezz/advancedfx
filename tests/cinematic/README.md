@@ -69,7 +69,7 @@ The headless overlay harness also compiles `DemoSeekState.cpp` and exercises the
 
 ## Parser-backed TF2 Demo EntityState test
 
-`test_demo_entity_state.cpp` generates tiny Source demos in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. It calls the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` path and currently covers three network-reconstruction cases: a `CTFPlayer` state/TF2 condition bit 17 transition (shield-charge event), a rocket projectile deflection-counter transition (`derived_projectile_deflected`), and a Medic dying with a full-charge standard Medigun (`derived_medic_uber_drop`). The assertions check derived event names, ticks/categories, player identity, the relevant condition/projectile/Medigun fields, and evidence metadata. The Medigun fixture includes both server classes and their static instance baselines; none of these events are prebuilt test records.
+`test_demo_entity_state.cpp` generates tiny Source demos in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. It exercises both the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` pass and the complete `DemoTimeline::Read` pipeline. Network fixtures cover a `CTFPlayer` condition-bit transition (shield charge), a projectile deflection-counter transition, and a Medic dying with a full-charge standard Medigun. A further two-player fixture emits real `SVC_GameEventList` / `SVC_GameEvent` messages alongside PacketEntities updates for grounded → airborne → landed player state. It verifies airshot classification for a distinct enemy rocket direct hit, exclusion of self-damage and a hit after landing, plus headshot/backstab/shield-charge/Boots-stomp death classification and Cleaver exclusion from special kills. Full-read cases also assert that `object_deflected` and `medic_death` each remain one native result with their corroborating network reconstruction fields attached. The Medigun fixture includes both server classes and their static instance baselines; the tests do not use prebuilt `Event` records for these paths.
 
 The target deliberately links the real parser; it does not use the enrichment stubs from `test_demo_storage.cpp`. To run it alone:
 
@@ -79,7 +79,7 @@ cmake --build build/cinematic-tests --target demo_entity_state_parser_tests --pa
 ctest --test-dir build/cinematic-tests -R demo_entity_state_parser_regressions --output-on-failure
 ```
 
-These fixtures provide deterministic coverage for three representative network paths, not all special-moment interpretations. Airborne/landing-to-airshot interpretation, self-damage exclusion, headshots/backstabs, shield/stomp classification, and native/reconstructed event reconciliation remain separate follow-up work.
+These fixtures cover the listed synthetic cases, not every TF2 weapon, custom-kill code, game build, or server send-table variation. Geometry-derived direct-hit airshots are also guarded against missing/self attacker identity; the synthetic native-event case verifies the corresponding enemy/self/grounded distinction. Live TF2/TF2C recordings are still needed to validate real-world coverage and unusual demo layouts.
 
 ## Campath world-label layout tests
 
