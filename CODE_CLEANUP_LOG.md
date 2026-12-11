@@ -284,3 +284,13 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Expanded the storage fixture to exercise source-scoped event catalog aggregation, player/weapon/condition autocomplete values, exclusion of the `Deflect Rocket` kill-icon token, and aggregate network diagnostics read from cache headers.
 - The Search implementation's convenience `Search(query)` overload also now has an explicit regression assertion. The new tests still compile and invoke the same public `Library` API.
 - Linux and Windows verification for this combined Catalog/Search module layout is pending.
+
+
+### Continuation C — settings and manifest persistence extraction (verification pending)
+
+- Moved `Library::Initialize`, root manifest load/save, per-file index-selection load/save, indexing-option load/save, and the index-option getter/setter into `shared/DemoLibrarySettings.cpp`.
+- Kept the existing binary formats and compatibility logic byte-for-byte. The manifest/selection magic values now live in the settings translation unit; index-options file version and category migration logic were moved without changing their field order, defaults, or supported versions.
+- The existing `Library` instance remains the sole owner of the cache directory, roots, disabled-file set, index options, mutex, and catalog/search generation state. The moved member functions use that same state and retain the previous locking/order of operations.
+- Registered the settings implementation in production AfxHookSource CMake, the focused storage-test target, and the generated headless overlay compiler source list. Updated the Windows and Linux workflow path filters.
+- Existing tests already cover roots-manifest persistence, nested-root identity across restarts, per-demo indexing enabled/disabled persistence, indexing-option persistence, and compatibility/fingerprint rejection. The split intentionally adds no new storage format.
+- Linux and Windows verification of this Settings/Search/Catalog module layout is pending.
