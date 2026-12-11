@@ -7,8 +7,6 @@
 #include <chrono>
 #include <cstring>
 #include <fstream>
-#include <limits>
-#include <map>
 #include <system_error>
 
 namespace advancedfx
