@@ -50,7 +50,7 @@ Give the ImGui render cache manager an explicit queue/device interface and compi
 
 ## Parser-backed Demo Library regression
 
-The storage target keeps its throwing stubs for `EnrichEntityState` and `EnrichNetworkEventContext`; it validates persistence and fails if those hooks are unexpectedly used. A separate `demo_entity_state_parser_tests` executable links the exact pinned `tf-demo-parser-cpp` dependency and the production `DemoEntityState.cpp`, `DemoTimeline.cpp`, and analysis source. It generates a small valid demo with the parser's synthetic send-table/string-table/PacketEntities helpers and invokes the actual HLAE enrichment entry point. Its first assertion set covers player identity, class/team/alive/airborne snapshots and TF2 shield-charge condition decoding. Other gameplay interpretations remain explicit follow-up cases.
+The storage target keeps its throwing stubs for `EnrichEntityState` and `EnrichNetworkEventContext`; it validates persistence and fails if those hooks are unexpectedly used. A separate `demo_entity_state_parser_tests` executable links the exact pinned `tf-demo-parser-cpp` dependency and the production `DemoEntityState.cpp`, `DemoTimeline.cpp`, and analysis source. It generates a small valid demo with the parser's synthetic send-table/string-table/PacketEntities helpers and invokes the actual HLAE enrichment entry point. Its first assertion set covers player identity, class/team/alive/airborne snapshots and TF2 shield-charge condition decoding. Linux run #392 passed the parser-backed CTest along with the three focused persistence/helper tests (4/4 total) and 48,923 headless overlay checks. Windows Staging/MSVC validation remains pending. Other gameplay interpretations remain explicit follow-up cases.
 
 ## Guardrails
 
