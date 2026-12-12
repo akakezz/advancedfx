@@ -13,9 +13,11 @@ The fork is maintained independently from its HLAE foundation; routine upstream 
 
 The first architecture pass is complete for Scene Cache, cinematic project persistence, camera evaluation, recording/capture, and TF2/TF2 Classified compatibility. The Demo Library and Sequencer also have separate production owners and parser-backed regression coverage. The reviewed boundaries and reasons for retaining engine-facing code are recorded below.
 
-The recording log and profile editor UI have now been extracted to `AfxHookSource/CameraOverlayRecording.cpp/.h`. The extracted profile editor receives capture FPS as an explicit value and continues to use the existing live recording-profile registry. The headless harness compiles this module as a separate translation unit and exercises its log/profile controls. CI acceptance is pending on the latest Linux overlay run and the Windows Staging run.
+The recording log/profile editor is extracted in `AfxHookSource/CameraOverlayRecording.cpp/.h`; capture FPS is passed explicitly and profile access remains through the live registry. The headless harness compiles and exercises the production module. Linux run #437 passed the camera regression jobs, and Windows run #235 passed the Win32/x64 Staging builds and portable C++ tests for the same production source revision.
 
-The next candidate is the PlayerRepair timeline track and readiness/status calculation. The broader PlayerRepair editor, file picker, and playback-comparison flow still have several engine/Sequencer dependencies and existing tests that inspect its private state. Audit those seams before deciding whether to extract more than the track component.
+The PlayerRepair timeline row is now extracted in `AfxHookSource/CameraOverlayPlayerRepairTrack.cpp/.h`. It owns drag-gesture state and cached per-range readiness reports. The selected range/tick remain in the CameraOverlay editor, and the collection, file-picker, comparison, and Source receive-interception flows remain with their existing owners. The headless harness now compiles the new row module as a separate production translation unit and exercises the existing row interactions. Linux run #438 and Windows run #236 are validating this revision.
+
+The next audit returns to the remaining camera-editor and Scene Cache integration responsibilities. The wider PlayerRepair editor is not a candidate for wholesale extraction; preserve its Source/Sequencer integration boundaries unless a smaller independently testable contract emerges.
 
 ## Feature ownership overview
 
@@ -24,6 +26,7 @@ The next candidate is the PlayerRepair timeline track and readiness/status calcu
 | Demo Library UI and curation | `CameraOverlayDemoLibrary.cpp` | Separate module with explicit context for shared overlay/Sequencer operations. |
 | Sequencer timeline and indexing | `CameraOverlaySequencer.cpp` | Separate owner for timeline state, indexing lifecycle, filtering, and seek lead-in. |
 | Recording diagnostics and profile editor UI | `CameraOverlayRecording.cpp/.h` | Separate UI module; profile access goes through the existing registry API and capture FPS is passed explicitly. |
+| PlayerRepair timeline row | `CameraOverlayPlayerRepairTrack.cpp/.h` | Separate UI module for drag selection and cached readiness reports; selected edit range/tick remain owned by the PlayerRepair editor. |
 | Demo persistence/search/catalog/settings | `shared/DemoLibrary*.cpp`, `DemoBookmarks.cpp`, `DemoCollections.cpp` | Split by responsibility; the remaining indexing/cache lifecycle stays with the Library owner. |
 | Scene Cache | `shared/SceneCache.h` plus Source/overlay adapters | CPU-owned history and sampling are separated from capture, render submission, and device lifecycle. |
 | Camera project persistence and baking | `CinematicProject.inl` included by `MirvCam.cpp` | Retained beside camera state/evaluation because serialization and bake operations share live owners and transaction boundaries. |
@@ -339,3 +342,12 @@ independent correctness program. It is now registered as sampler_core and includ
 in both platform test matrices, complementing the Python production sampler backend
 equivalence test.
 
+
+
+### F6 — PlayerRepair timeline row — extracted; retain the broader editor and engine workflow
+
+`CameraOverlayPlayerRepairTrack.cpp/.h` owns the Sequencer row's drag gesture and cached readiness/status presentation. The module receives a const `PlayerRepair` model plus references to the selected first/last ticks, inspected tick, and follow-playhead flag. It uses the model's revision and maximum bridge-tick setting to invalidate its readiness cache, then draws the existing NeoSequencer sample points, exclusion ranges, protected cuts, and drag selection.
+
+The wider `RepairEditor` remains in `CameraOverlay.cpp`: player selection, sample collection, demo binding/file picker, load/save dialogs, manual edit controls, comparison seeks, and angle diagnostics share editor state and depend on Source/Sequencer services. The timeline module does not own or duplicate that state. Native receive interception, demo identity validation, and frame/seek lifecycle remain in `MirvCommands.cpp` and the existing PlayerRepair Source adapter.
+
+The headless overlay harness compiles the production timeline module separately. Existing interaction checks exercise original-sample drawing, exact tick-range drag selection, blocked/ready report text, and report-cache invalidation when sample revision or `MaxBridgeTicks` changes. This is a real module boundary without widening the shared PlayerRepair model API or moving engine-facing work into the overlay.

@@ -12,9 +12,11 @@ The fork is maintained independently from its HLAE foundation; routine upstream 
 
 The first cleanup pass is complete. It established dedicated persistence and parser-backed regression coverage, extracted the Demo Library UI and Sequencer ownership into separate production modules, separated several reusable camera/playback helpers, reviewed the major fork-owned architecture boundaries, expanded CI, and completed the available build and runtime verification.
 
-The current second pass is auditing the remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp`. The recording log and recording-profile editor have been extracted into `CameraOverlayRecording.cpp/.h`; the overlay supplies capture FPS through an explicit parameter, and the headless harness now compiles and exercises that module separately. This extraction is committed, but its final acceptance is pending the headless-overlay and Windows build/test gates for the current revision.
+The second pass is auditing the remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp`. The recording log/profile editor is extracted in `CameraOverlayRecording.cpp/.h`; its profile editor receives capture FPS explicitly and uses the existing recording registry. The headless harness compiles that production module separately. Linux regression run #437 passed, and Windows Staging run #235 passed the Win32/x64 builds and portable C++ tests for the same production source revision.
 
-The next candidate is the PlayerRepair timeline track and its readiness/status calculation. The full PlayerRepair editor, file picker, and playback-comparison flow have broader engine/Sequencer dependencies; do not extract those wholesale unless a narrow context preserves their existing tests and ownership.
+The PlayerRepair timeline row is now extracted in `CameraOverlayPlayerRepairTrack.cpp/.h`. It owns the row's drag gesture and cached readiness reports; the editor retains ownership of the selected range/tick, and the wider collection, file-picker, and playback-comparison workflow stays in `CameraOverlay.cpp`. The headless harness compiles the new module separately and retains the drag-selection and readiness-state assertions. Linux run #438 and Windows run #236 are validating this revision.
+
+The next audit returns to the remaining camera-editor and Scene Cache integration responsibilities. Continue to extract only a boundary with independent ownership and production-backed coverage; do not split the broader PlayerRepair editor merely because it is large.
 
 ## Next production-code pass: remaining CameraOverlay
 
@@ -66,9 +68,14 @@ The completed first pass was verified with:
 - Windows Release workflow run #233: full Win32 and x64 Staging builds passed, along with all portable native C++ CTests.
 - User runtime testing on 2026-12-12: TF2/TF2C demo and Demo Library workflows, native bookmark synchronization, real Scene Cache capture/preview, GPU/device behavior, and window-resolution checks behaved as expected.
 
-**Accepted compatibility limitation:** older `.hlae` sequences do not work on `feature/code-cleanup`. No compatibility repair was attempted; `feature/cinematic-campath` remains the fallback for those sequences. Do not describe legacy sequence compatibility as tested or restored.
+**Compatibility report corrected:** the previously reported failure to activate older `.hlae` projects on `feature/code-cleanup` was traced to the associated demo files having been moved from the locations saved in the projects. The user restored the expected demo location, recompiled the cleanup branch, and confirmed that the older projects then worked there. This is a demo-session identity/path mismatch, not an established cleanup-branch compatibility regression. Do not retain it as an accepted branch limitation.
 
-These results are the baseline for the next pass, not a substitute for re-running relevant tests after new production changes.
+These results are the first-pass baseline, not a substitute for re-running relevant tests after new production changes.
+
+### Second-pass validation status
+
+- Recording UI extraction: Linux camera regression run #437 passed both jobs, including the full registered Unix CTest suite and headless overlay interaction harness. Windows Release run #235 passed the Win32 and x64 Staging builds and portable native C++ tests. Its production-source revision includes the recording module; the subsequent commit only adjusted a headless-test render-frame step.
+- PlayerRepair timeline extraction: Linux camera regression run #438 and Windows Release run #236 were triggered for branch commit `dcd29a47b133a501faf613d2a527642b876e1ae8`. Their results are pending; update this section when both gates complete.
 
 ## Change and branch discipline
 

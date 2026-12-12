@@ -13,6 +13,7 @@ The objective is not to eliminate every extracted region at any cost. Prefer a p
 | `CameraOverlayDemoLibrary.cpp/.h` and `CameraOverlayDemoLibraryContext.h` | Demo Library, bookmarks, collections, and curation UI; receives explicit shared overlay/Sequencer dependencies | Compiled as a separate instrumented object and linked with the fixture. Module-owned UI state remains private. |
 | `CameraOverlaySequencer.cpp/.h` | Sequencer timeline owner, indexing lifecycle/cancellation, cache integration, demo identity, event filtering, and seek lead-in | Compiled as a separate production source. Worker requests own their inputs and do not capture overlay context or UI references. |
 | `CameraOverlayRecording.cpp/.h` | Recording log and profile editor UI over the existing recording registry | Compiled as a separate instrumented object; the fixture exercises log display/clear and sampler/custom profile controls. Capture FPS is passed by value from the overlay. |
+| `CameraOverlayPlayerRepairTrack.cpp/.h` | PlayerRepair Sequencer row, drag-selection gesture, and cached range-readiness presentation | Compiled as a separate production source; the fixture exercises sample markers, exact range dragging, blocked/ready statuses, and cache invalidation. The editor retains selected tick/range and all collection/comparison state. |
 | `CampathLabelLayout.cpp/.h` | CPU-only world-position label slot allocation | The production drawer and focused tests compile the same helper. |
 | `shared/DemoPlaybackClock.cpp/.h` | Pure client/demo clock and tick conversion | Focused unit tests and the headless engine-wrapper integration use the same helper. |
 | `shared/DemoSeekState.cpp/.h` | Pure campath seek progression and terminal-state decisions | Focused CTest and headless Source-adapter integration use the same helper. |
@@ -23,7 +24,7 @@ These are reviewed integration seams, not a list of files that must all be extra
 
 | Production source | What the fixture exercises | Current boundary |
 |---|---|---|
-| `CameraOverlay.cpp` | Remaining camera-editor, Scene Cache, and PlayerRepair UI/state and private engine-facing helpers | Recording panels are extracted. The next candidate is the PlayerRepair timeline track; map its state and test dependencies before deciding on a module boundary. |
+| `CameraOverlay.cpp` | Remaining camera-editor, Scene Cache, and broader PlayerRepair editor/state and private engine-facing helpers | Recording panels and the PlayerRepair timeline row are extracted. Keep the collection, demo picker, load/save, comparison, and angle-diagnostic workflow here because it shares editor state and engine/Sequencer services. Continue auditing other narrow boundaries rather than extracting the full editor. |
 | `MirvCommands.cpp` | Selected playback, repair, POV/deathcam, seek, and preview command paths | Keep Source interface acquisition, callback/detour ABI, collision reset, tick-marker lifecycle, and PlayerRepair engine integration at the Source boundary. |
 | `MirvCalcs.cpp`, `MirvCam.cpp`, and `RenderView.cpp` | Camera calculations, controller behavior, and view integration | Retain trace-backed stateful controllers and ordered render/engine callbacks unless a narrow production contract is demonstrated. |
 | `Gui.cpp` | ImGui render-cache manager | Retain with D3D9 resources, font texture, presentation state, and render-thread lifecycle. Its real implementation region is exercised through the fake-D3D fixture. |
@@ -46,11 +47,12 @@ These fixtures exercise the listed deterministic paths, not every weapon, custom
 
 ## Current verification and limitations
 
-- Linux camera regression workflow run #431 (`48966168531`) passed both jobs. The overlay job passed all 30 registered Unix CTests, the extraction-helper tests, and the headless Sequencer/Bezier interaction harness, preserving the original 48,923 overlay interaction checks. The new recording-module interaction assertions are included in the current pending run #435.
-- Windows Release workflow run #233 passed the Win32+x64 Staging build and all portable native C++ CTests. The Python-driven fake-engine fixtures are Unix-only; Windows compiles the production adapters but does not run equivalent Python/g++ harnesses.
-- The user's 2026-12-12 runtime pass covered real TF2/TF2C demo/library workflows, native bookmarks, Scene Cache capture/preview, GPU/device behavior, and window resolution. Older `.hlae` sequence compatibility is a separately accepted limitation documented in `CODE_CLEANUP_PLAN.md`.
+- Linux camera regression run #437 (`48979578886`) passed both jobs for commit `78e7c62`, including the full registered Unix CTest suite, extraction-helper tests, and headless Sequencer/Bezier/recording interaction harness.
+- Windows Release run #235 (`48978817313`) passed the Win32 and x64 Staging builds and portable native C++ CTests for commit `287f960`. The later commit that made up the Linux-tested headless render-frame adjustment changed only the Python test harness; no production source changed after the Windows build.
+- PlayerRepair timeline-row extraction is on branch commit `dcd29a4`. Linux run #438 (`49012897089`) and Windows run #236 (`49012897177`) were triggered for that exact commit; update this record when they finish.
+- User runtime testing on 2026-12-12 covered real TF2/TF2C demo/library workflows, native bookmarks, Scene Cache capture/preview, GPU/device behavior, and window resolution. The previously reported older `.hlae` failure was re-tested: the associated demos had been moved from the saved project locations, and sequence activation worked on the cleanup branch once the demo-location mismatch was corrected.
 
-The recording-module extraction is committed on the current cleanup branch; Linux run #435 is validating the expanded headless harness and full CTest suite. Windows Release run #235 is compiling the new production translation unit as part of the Win32+x64 Staging build and portable test pass. These results should be updated once those runs complete.
+The Linux headless harness compiles the extracted PlayerRepair row as a separate production translation unit while retaining its interaction and readiness-cache assertions. Windows Staging builds the same production module; its Python-driven fake-engine/ImGui interaction harness remains Unix-only.
 
 The harness does not replace real GPU-driver/device-loss tests, live game ABI checks, or user-level TF2/TF2C runtime validation.
 
