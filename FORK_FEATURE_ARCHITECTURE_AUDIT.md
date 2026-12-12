@@ -1,57 +1,44 @@
-# Fork-feature architecture audit
+# Fork-feature architecture and ownership audit
 
-**Audit baseline:** `feature/code-cleanup` at `4d55e7109fad3b02937032da13978618da21fa87` (source-tree inventory; documentation commits may follow).
+**Last consolidated:** 2026-12-12  
+**Scope:** fork-owned features and the narrow inherited HLAE interfaces they require.
 
-This is an initial reconnaissance pass, not a complete function-by-function review. It identifies the fork-owned feature areas that deserve further architectural inspection and records what is already tested. No production-code changes are implied by this document.
+## Purpose and maintenance boundary
 
-## Project direction and scope
+This is the durable decision record for architecture reviews performed during the fork cleanup. It records current owners, important lifecycle/thread/ABI constraints, test seams, and why a responsibility is either separated or deliberately kept together. It is not a chronological work log or a general HLAE refactoring checklist.
 
-The fork is intended to develop independently from the HLAE revision on which it was based. Routine upstream synchronization is not a maintenance requirement. HLAE remains a source of historical context and technical reference, but upstream changes do not automatically become this fork's changes.
+The fork is maintained independently from its HLAE foundation; routine upstream synchronization is not a requirement. Preserve upstream attribution, credits, dependency licenses, and provenance. The cleanup target is code introduced or substantially extended by this fork, plus the inherited interfaces those features need.
 
-The cleanup target is therefore **the features introduced or substantially extended by this fork**, plus the narrow inherited-code interfaces those features need. It is not a general cleanup of HLAE.
+## Current status and next candidate
 
-Independence does not change attribution or licensing obligations. Preserve upstream notices, credits, dependency licenses and source provenance, especially before any public release.
+The first architecture pass is complete for Scene Cache, cinematic project persistence, camera evaluation, recording/capture, and TF2/TF2 Classified compatibility. The Demo Library and Sequencer also have separate production owners and parser-backed regression coverage. The reviewed boundaries and reasons for retaining engine-facing code are recorded below.
 
-## Feature inventory
+The remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp` is the next production-code audit candidate. Its responsibilities have not yet been fully mapped in this second pass. Start with state ownership, callbacks, lifecycle, synchronization, and testability; do not assume that splitting the file is the desired outcome.
 
-| Feature area | Main implementation locations | Existing tests / evidence | Initial assessment |
-|---|---|---|---|
-| Cinematic Camera overlay and Sequencer | `AfxHookSource/CameraOverlay.cpp`, `CameraOverlayDemoLibrary.cpp`, `CameraOverlaySequencer.cpp`, `CinematicProject.inl`, related UI/render hooks | Headless overlay interactions; camera interaction and project-transition tests; Sequencer tests | Demo Library UI and Sequencer indexing already have separate production modules. The remaining overlay is still a large, stateful integration point. Audit cohesive camera-editor, project-persistence and preview boundaries; do not split panels merely to reduce file size. |
-| Camera paths, camera rigs and motion | `shared/CamPath.cpp/.h`, `shared/MirvCampath.cpp`, `AfxHookSource/MirvCam.cpp`, `MirvCalcs.cpp`, `RenderView.cpp`, `CampathDrawer.cpp` | `camera_core`, `campath_visualization`, `camera_interactions`, attachment-sampling and dense-path-drawer tests | `CamPath` is already a standalone domain module and is compiled by focused tests. Its interpolation, tangent/hold editing, modifiers, arc sampling and distance timing are related responsibilities; keep them together unless a real ownership boundary is demonstrated. The engine-facing rig, attachment, collision and preview adapters are stronger candidates for narrow seams. |
-| Scene Cache | `shared/SceneCache.h`, with capture/evaluation/render integration in camera and Source-hook code | `scene_cache_core`, `scene_pose_native`, `scene_capture_stage`, plus related camera/render tests | The data model and CPU operations remain in the approximately 859-line `SceneCache.h`; F1 review confirms this is a cohesive history/cache owner, not an engine adapter. It stores owned immutable models/poses/frames, enforces bounded memory and samples/interpolates snapshots. Source capture/submission stays in `MirvCalcs.cpp`, and focus/device/frame publication/preview stays in `CameraOverlay.cpp` with lifecycle signals from `Gui.cpp` / `main.cpp`. No production extraction was justified. |
-| Recording, GPU capture and TF2 passes | `AfxHookSource/GpuScreenCapture.cpp`, `RecordingResolution.inl`, `Tf2RenderPass.inl`, `Tf2PovSpectate.inl`, selected integrations in `AfxStreams.cpp`, `RenderView.cpp` and `main.cpp`; shared recording/profile/sampler code | GPU-device, recording-fast-path, output, resolution, profile-persistence, matte/holdout, recorder-sound and sampler tests | This is a cross-layer feature: engine/render hooks, D3D device/resource lifetime, pass scheduling, capture buffers and output. Audit the fork-specific additions and their ownership/thread contracts. Do not refactor the whole inherited stream pipeline. Live Windows capture behavior still needs real runtime validation. |
-| TF2 / TF2C-specific camera and playback behavior | TF2 movement interpolation, POV/deathcam behavior, attachment sampling, collision and supported-build tables in the Source-hook/shared code | TF2 attachment-sampling, native-render, recorder-sound, cinematic-timescale/build tests; parser-backed Demo Library fixtures | Keep game-specific ABI/layout discovery and runtime hooks at explicit adapters. Record exactly which game builds/architectures have been verified. TF2C behavior must not be inferred from TF2-only tests. |
-| Demo Library, bookmarks and collections | `shared/DemoLibrary*.cpp/.h`, `DemoTimeline*.cpp/.h`, `DemoEntityState.cpp`, `DemoBookmarks.cpp`, `DemoCollections.cpp`, and the separate overlay module | Dedicated persistence/search tests and parser-backed EntityState tests | Search/catalog/settings and UI ownership have already been separated. Remaining parser-backed cases are listed below; avoid another core split without a concrete lifecycle or test seam. |
+## Feature ownership overview
 
-## Structural observations
+| Area | Main owner(s) | Architectural position |
+|---|---|---|
+| Demo Library UI and curation | `CameraOverlayDemoLibrary.cpp` | Separate module with explicit context for shared overlay/Sequencer operations. |
+| Sequencer timeline and indexing | `CameraOverlaySequencer.cpp` | Separate owner for timeline state, indexing lifecycle, filtering, and seek lead-in. |
+| Demo persistence/search/catalog/settings | `shared/DemoLibrary*.cpp`, `DemoBookmarks.cpp`, `DemoCollections.cpp` | Split by responsibility; the remaining indexing/cache lifecycle stays with the Library owner. |
+| Scene Cache | `shared/SceneCache.h` plus Source/overlay adapters | CPU-owned history and sampling are separated from capture, render submission, and device lifecycle. |
+| Camera project persistence and baking | `CinematicProject.inl` included by `MirvCam.cpp` | Retained beside camera state/evaluation because serialization and bake operations share live owners and transaction boundaries. |
+| Camera follow/attachment/collision | `MirvCalcs.cpp`, `MirvCam.cpp`, `RenderView.cpp` | Stateful Source-trace-backed controller with a deliberately distributed runtime/render pipeline. |
+| Recording and GPU capture | `GpuScreenCapture.cpp`, `RecordingResolution.inl`, `Tf2RenderPass.inl`, `Tf2PovSpectate.inl`, `AfxStreams.cpp` | Preserve device-, thread-, and ABI-sensitive owners; do not refactor the inherited stream coordinator wholesale. |
+| TF2/TF2C compatibility | Feature-specific Source adapters and build gates | Keep per-feature evidence and fail-closed checks; do not infer general compatibility from compilation alone. |
 
-The following sizes are useful navigation aids, not a ranking of what must be refactored:
+## Deliberate non-goals
 
-- `CameraOverlay.cpp` is about 477 KB. The Demo Library and Sequencer indexing have already been moved out, but the remaining camera editor still combines substantial UI state and engine-facing operations.
-- `shared/CamPath.cpp` is about 181 KB / 5,227 lines, with an approximately 26 KB / 882-line header. It is already a coherent shared module with direct test consumers; size alone is not a reason to fragment it.
-- `shared/SceneCache.h` is about 31 KB / 859 lines and is directly exercised by `scene_cache_core`; F1 confirms it should remain a single CPU-owned history/cache module. Engine pose capture and render submission are in tested Source adapters, while immutable-frame publication and device/focus lifecycle are owned by the overlay integration.
-- `CinematicProject.inl` is about 26 KB / 698 lines. It contains versioned project serialization/recovery as well as sequence/path-related operations. Project persistence is a promising audit candidate, but its dependency on overlay-owned state needs to be mapped before extracting it.
-- `MirvCommands.cpp` (about 248 KB) and `MirvCalcs.cpp` (about 357 KB) contain a mixture of inherited HLAE behavior and fork-specific extensions. Only the fork-owned commands/calculations and their narrow adapters belong in this cleanup.
-- `AfxStreams.cpp` is about 325 KB / 10,718 lines, but much of it is the existing shared recording pipeline. It is specifically **not** a target for wholesale refactoring. Touch only a demonstrated interface required by the fork's capture additions.
-- `Gui.cpp` contains the ImGui render-cache manager near its beginning. The B2.4 audit is complete: retain it in the GUI/device translation unit because it owns D3D9 resources and render-thread operations, uses GUI/presentation state, and its actual source region is already exercised by a fake-D3D headless test.
+- No routine HLAE merge/synchronization work.
+- No repository-wide cleanup of inherited HLAE code merely because files are large.
+- No broad rewrite of `AfxStreams.cpp`, `MirvCommands.cpp`, or `MirvCalcs.cpp`.
+- No refactoring of third-party Dear ImGui/NeoSequencer code beyond test-only instrumentation needed to preserve coverage.
+- No blanket promise of compatibility with every TF2 update, TF2C build, or other Source game.
 
-## Current cleanup work that remains
+## Separate release preparation
 
-The existing cleanup continuation still has concrete unfinished work:
-
-1. **B2.3 — command/engine adapters:** the pure playback-clock and campath seek-state helpers are now separate production modules, verified by Linux run #404 and Windows run #219 on `5d235aa`; native seek callback detours and Source-facing PlayerRepair integration remain engine-owned in `MirvCommands.cpp`.
-2. **B2.4 — render-cache and remaining harness seams:** audit complete with no production split. The render-cache manager remains in `Gui.cpp` because D3D9/font/presentation ownership is inseparable there and already has fake-D3D regression coverage. The `main.cpp` marker block and test-only NeoSequencer instrumentation remain bounded integration seams.
-3. **D — parser-backed event coverage:** D1 and D2 cover shield-charge reconstruction, projectile deflection, Medic charge drops, grounded/airborne/landed airshot distinction, self-damage exclusion, headshot/backstab, shield/stomp/Cleaver facets and native/network reconciliation. Linux run #410 (`48811775685`) passed the expanded parser test and headless overlay suite on `79adc87`; Windows Release run #224 (`48810456162`) passed the Win32+x64 Staging build and focused tests on `3f17e1f`. The intervening comparison to `79adc87` is documentation-only.
-4. **F3 — camera evaluation and engine adapters:** complete; Linux run #411 (`48921774450`) passed both attachment-follow/collision/pose-sampling and the overlay-interaction job.
-5. **F4 — recording/capture integration:** complete; Linux camera regression run #416 (`48922907732`) on `8ca0d8dc` passed the six-test recording/GPU/TF2 render-adapter group, including the corrected TF2 render-group fixture, as well as the complete overlay-interaction job.
-6. **F5 — game-specific compatibility:** complete; the per-feature TF2/TF2 Classified, Source SDK interface, architecture and timescale fingerprint matrix is recorded below. No blanket runtime compatibility claim is made.
-7. **E — final audit and verification:** complete for the repository/CI scope. Base-to-candidate diff review covered 46 expected files, with no unrelated subsystem files. Windows run #224 is the current full Win32+x64 Staging evidence; later F3–F5 commits contain only docs, test harnesses and workflow additions. Only live TF2/TF2C and real capture/device/window runtime checks remain for the user's local pass. The branch is intentionally unmerged pending explicit user approval.
-
-The latest recorded Linux run #399 and Windows run #216 passed the four focused CTests on code commit `4a452fb3dc92e48c88146e9e949305b8ee752d10`; Windows also passed the full Staging build. The source-inventory baseline above is later than that tested production commit. The audit and subsequent commits on this branch are documentation-only, with no intervening production-code changes. These focused checks are not equivalent to every test in `tests/cinematic` or a live in-game test.
-
-## Follow-on architecture reviews
-
-These remaining reviews are candidates for later work, not pre-approved extraction tasks:
+A possible public 1.0 release needs a later, independent gate: record the exact HLAE/dependency revisions; verify attribution and licenses; define game/build support from actual evidence; test clean installation and upgrades over existing user data; document installation, recovery, and known limitations; and verify reproducible build inputs and packaging. The cleanup work does not claim these release checks complete.
 
 ### F1 — Scene Cache ownership and lifecycle — complete (retain current boundaries)
 
