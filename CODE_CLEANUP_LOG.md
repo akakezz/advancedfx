@@ -512,3 +512,13 @@ that run; the corrected TF2 render fixture is being rerun.
   correction is still pending; F5 itself is documentation/inventory only.
   Final verification and branch diff review remain in E.
 
+
+
+The latest render fixture run confirmed the POV observer, TF2 pass dispatch,
+recording worker and capture-functor checks all executed successfully. The remaining
+compile failure was in the independent model-grouping fixture at the bottom of the
+same script: its three test calls still used the earlier two-argument grouping API.
+Updated all three assertions to pass the current scene-preview boolean explicitly
+(false), keeping the existing grouping expectations unchanged. The corrected
+workflow is being rerun.
+

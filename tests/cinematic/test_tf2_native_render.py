@@ -424,10 +424,10 @@ int main(){
   {{"models/generic.mdl"},"CGeneric",13,14}, // nested gear resolves independently of list order
   {{"models/generic.mdl"},"CGeneric",14,1}
  };
- std::map<const void*,unsigned>result;Mirv_Tf2_RenderGroups(result,0);assert(result.size()==objects.size());
+ std::map<const void*,unsigned>result;Mirv_Tf2_RenderGroups(result,0,false);assert(result.size()==objects.size());
  for(unsigned i=0;i<objects.size();++i){unsigned expected=i==7||i==8?2:i==9||i==10?0:1;assert(result[&objects[i].Renderable]==expected);}
- Mirv_Tf2_RenderGroups(result,2);assert(result[&objects[1].Renderable]==5&&result[&objects[11].Renderable]==5&&result[&objects[0].Renderable]==1);
- Mirv_Tf2_RenderGroups(result,1);assert(result[&objects[0].Renderable]==5&&result[&objects[7].Renderable]==6&&result[&objects[8].Renderable]==6&&result[&objects[12].Renderable]==5);
+ Mirv_Tf2_RenderGroups(result,2,false);assert(result[&objects[1].Renderable]==5&&result[&objects[11].Renderable]==5&&result[&objects[0].Renderable]==1);
+ Mirv_Tf2_RenderGroups(result,1,false);assert(result[&objects[0].Renderable]==5&&result[&objects[7].Renderable]==6&&result[&objects[8].Renderable]==6&&result[&objects[12].Renderable]==5);
  // Shared fallback keeps cosmetics classified as cosmetics even when they are debris.
  assert(Mirv_Tf2_ModelCategory(&objects[5].Renderable,false)==MIRV_TF2_ENTITY_COSMETIC);
  std::cout<<"Player pass includes loose weapons/cosmetics/ragdolls/gibs; decals and props remain world; viewmodels stay separate\n";
