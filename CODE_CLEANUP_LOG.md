@@ -613,3 +613,13 @@ persisting duplicate joined search text and uses DemoTimeline::TextMatcher over
 event names, summaries and fields. Updated the regression to exercise the actual
 matcher against the resolved attacker-name field while retaining the punctuation
 check on Summary. No production source change was needed.
+
+
+The next full-suite link exposed that sequencer_tests also needed explicit test
+doubles for the two network-enrichment entry points moved into DemoEntityState.cpp.
+Kept this target parser-independent as intended: its indexing fixture now disables
+network reconstruction explicitly, and the two test doubles throw if that boundary
+is crossed unexpectedly. The dedicated demo_entity_state_parser_tests target
+continues to link and exercise the real parser and reconstruction code. This avoids
+silently stubbing the parser-backed regression or pulling the external parser into
+the unrelated Sequencer command/index test.

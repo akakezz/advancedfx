@@ -12,6 +12,23 @@
 #include <locale>
 #include <stdexcept>
 
+namespace advancedfx
+{
+namespace DemoTimeline
+{
+void EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &,
+                       std::atomic<float> &, bool)
+{
+    throw std::runtime_error("The Sequencer test unexpectedly invoked network entity reconstruction.");
+}
+
+void EnrichNetworkEventContext(Index &)
+{
+    throw std::runtime_error("The Sequencer test unexpectedly invoked network event enrichment.");
+}
+}
+}
+
 bool UTF8StringToWideString(const char *text, std::wstring &out)
 {
 	try
@@ -496,6 +513,8 @@ void Indexing(const std::filesystem::path &dir)
 {
 	std::atomic_bool cancel{false};
 	std::atomic<float> progress{0};
+	advancedfx::DemoTimeline::IndexOptions options;
+	options.EnableNetworkReconstruction = false;
 	auto file = dir / "events.dem";
 	auto write = [&](const auto &bytes) {
 		std::ofstream out(file, std::ios::binary);
@@ -504,7 +523,7 @@ void Indexing(const std::filesystem::path &dir)
 	for (unsigned compression : {0u, 1u, 2u})
 	{
 		write(Demo(compression));
-		auto index = advancedfx::DemoTimeline::Read(file, cancel, progress);
+		auto index = advancedfx::DemoTimeline::Read(file, cancel, progress, options);
 		Check(index.Error.empty() && index.Events.size() == 5 && progress.load() == 1,
 		      "Whole-demo indexing supports snapshots, Snappy and LZSS user information");
 		Check(index.Events[0].Tick == 10 && index.Events[1].Tick == 10 && index.Events[2].Tick == 20 &&
@@ -524,16 +543,16 @@ void Indexing(const std::filesystem::path &dir)
 	auto bytes = Demo();
 	bytes.resize(bytes.size() - 8);
 	write(bytes);
-	Check(!advancedfx::DemoTimeline::Read(file, cancel, progress).Error.empty(),
+	Check(!advancedfx::DemoTimeline::Read(file, cancel, progress, options).Error.empty(),
 	      "Truncated demos cannot be presented as complete indexes");
 	bytes = Demo();
 	bytes[8] = 4;
 	write(bytes);
-	Check(!advancedfx::DemoTimeline::Read(file, cancel, progress).Error.empty(),
+	Check(!advancedfx::DemoTimeline::Read(file, cancel, progress, options).Error.empty(),
 	      "Unsupported demo protocols fail explicitly");
 	write(Demo());
 	cancel = true;
-	Check(advancedfx::DemoTimeline::Read(file, cancel, progress).Events.empty(),
+	Check(advancedfx::DemoTimeline::Read(file, cancel, progress, options).Events.empty(),
 	      "Cancelled indexing never publishes partial events");
 }
 } // namespace
@@ -560,7 +579,7 @@ int main(int argc, char **argv)
 		{
 			std::atomic_bool cancel{false};
 			std::atomic<float> progress{0};
-			auto result = advancedfx::DemoTimeline::Read(argv[i], cancel, progress);
+			auto result = advancedfx::DemoTimeline::Read(argv[i], cancel, progress, options);
 			Check(result.Error.empty(), result.Error.c_str());
 			std::cout << argv[i] << ": " << result.Events.size() << " events\n";
 		}
