@@ -114,7 +114,9 @@ The focused regressions cover the important CPU-testable contracts:
   observer code with mocked engine/render services: callback dispatch, pass grouping,
   matte/depth state, nested/queued rendering and observer-field restoration.
 - `scene_capture_stage` checks that the production TF2 frame-stage hook captures
-  after natural rendering, in both x86 and x64 fixture builds.
+  after natural rendering, compiling both non-`_WIN64` and `_WIN64` source branches.
+  This host-compiler fixture exercises preprocessor variants; it is not a native
+  32-bit binary. The Win32 Staging build is the actual 32-bit compilation check.
 - `test_recording_resolution.py` checks the shared custom-mode planner, aspect-fit
   preview geometry and capture/backbuffer dimension validation.
 
@@ -131,6 +133,39 @@ GPU, resolution or TF2 render-adapter paths change. The Windows Staging build co
 the production Source/D3D adapters, but the Linux fakes do not validate real device
 loss, driver-specific shared-texture behavior, pixel output, window-manager behavior
 or a live TF2/TF2C capture. Those remain local runtime checks.
+
+
+## TF2 / TF2 Classified compatibility limits
+
+Do not treat the shared SourceSdkVer_TF2 / SourceSdkVer_TF2Classified routing
+as a blanket support statement. The production adapters make per-interface and
+per-feature checks:
+
+- Native render passes use Source SDK 2013 interfaces and install their client-side
+  pass hook only when the client exports VClient017. Model/render interfaces are
+  separately obtained as VEngineModel016 and VEngineRenderView014.
+- Native POV spectating probes VEngineClient013, 014 and 015; it relies on the
+  expected GetViewAngles slot and observer receive-table properties.
+- Flex/eye hooks rely on VStudioRender025, VEngineModel016 and fixed
+  IStudioRender/IClientRenderable virtual slots. Win32 and x64 use different
+  function-pointer calling conventions.
+- The live-effect cvar guard used during cached-scene preview is specifically
+  _WIN64 + TF2 only; it returns false for TF2 Classified and Win32.
+- TF2 bone capture resolves C_BaseAnimating::RecordBones from the client DLL
+  and hooks it when recording begins. TF2 has separate Win32/x64 signatures;
+  Classified has a separate x64-style signature. A missing signature or failed
+  Detours transaction leaves the optional capture hook inactive and is reported.
+- Global mirv_timescale is narrower still: exact TF2 engine.dll fingerprints
+  only. See doc/CINEMATIC_TIMESCALE.md for the three listed binaries and the
+  requirement to run image verification against the actual DLL. The CI test
+  without Valve binaries checks table consistency only.
+
+The Windows Staging build uses both the Win32 and x64 presets. The Linux
+tf2_native_render harness is x64-shaped; scene_capture_stage compiles both
+preprocessor branches but does not make a native 32-bit executable. Build
+coverage does not establish live game compatibility: no TF2 or TF2 Classified
+runtime matrix is claimed by these tests, and game-version detection/forced
+-afxGame selection does not validate arbitrary engine/client builds.
 
 ## Parser-backed TF2 Demo EntityState test
 

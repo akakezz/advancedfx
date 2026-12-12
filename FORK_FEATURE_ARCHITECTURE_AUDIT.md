@@ -41,10 +41,11 @@ The existing cleanup continuation still has concrete unfinished work:
 
 1. **B2.3 — command/engine adapters:** the pure playback-clock and campath seek-state helpers are now separate production modules, verified by Linux run #404 and Windows run #219 on `5d235aa`; native seek callback detours and Source-facing PlayerRepair integration remain engine-owned in `MirvCommands.cpp`.
 2. **B2.4 — render-cache and remaining harness seams:** audit complete with no production split. The render-cache manager remains in `Gui.cpp` because D3D9/font/presentation ownership is inseparable there and already has fake-D3D regression coverage. The `main.cpp` marker block and test-only NeoSequencer instrumentation remain bounded integration seams.
-3. **D — parser-backed event coverage:** D1 and D2 now cover shield-charge reconstruction, projectile deflection, Medic charge drops, airborne/landing airshot distinction, self-damage exclusion, headshot/backstab, shield/stomp/Cleaver facets, and deflection/Medic native-event reconciliation. Linux run #410 passed the expanded parser test and headless overlay suite on `79adc87`; Windows run #224 passed the Staging build and focused CTests on the latest code commit `3f17e1f`. Live-demo/game-build coverage remains the user runtime task.
-4. **F3 — camera evaluation and engine adapters:** complete; Linux run #411 passed the new attachment-follow/collision/pose-sampling step; the remaining overlay job was still completing at the time of this audit.
-5. **F4 — recording/capture integration:** complete; the existing GPU, sampler, output, TF2 pass/POV and capture-stage tests are now part of the Linux camera workflow.
-6. **E — final audit and verification:** Demo Library worker ownership, Scene Cache and Cinematic Project boundaries, camera controller/engine adapters, and recording/capture ownership have been reviewed. F5 compatibility inventory and the final Linux/Windows verification/diff review remain before the user's TF2/TF2C runtime pass and any merge.
+3. **D — parser-backed event coverage:** D1 and D2 now cover shield-charge reconstruction, projectile deflection, Medic charge drops, airborne/landing airshot distinction, self-damage exclusion, headshot/backstab, shield/stomp/Cleaver facets, and deflection/Medic native-event reconciliation. Linux run #410 passed the expanded parser test and headless overlay suite on `79adc87`; Windows run #224 passed the Staging build and focused CTests on code commit `3f17e1f`. Live-demo/game-build coverage remains the user runtime task.
+4. **F3 — camera evaluation and engine adapters:** complete; Linux run #411 passed both the new attachment-follow/collision/pose-sampling step and the overlay-interaction job.
+5. **F4 — recording/capture integration:** ownership audit complete and all six existing tests are in the Linux camera workflow. The first run exposed stale fixture declarations/signatures; the corrected run on `ed744b5` is pending. Four of six passed on the previous corrected-fixture run, with `scene_capture_stage` fixed; the remaining `tf2_native_render` mock signature has now been aligned with the production scene-preview parameter.
+6. **F5 — game-specific compatibility:** complete; the per-feature TF2/TF2 Classified, Source SDK interface, architecture and timescale fingerprint matrix is recorded below. No blanket runtime compatibility claim is made.
+7. **E — final audit and verification:** Demo Library worker ownership, Scene Cache and Cinematic Project boundaries, camera controller/engine adapters, recording/capture ownership and per-feature game/ABI support have been reviewed. Final CI verification on the final audit commit and a complete diff review remain before the user's TF2/TF2C runtime pass and any merge.
 
 The latest recorded Linux run #399 and Windows run #216 passed the four focused CTests on code commit `4a452fb3dc92e48c88146e9e949305b8ee752d10`; Windows also passed the full Staging build. The source-inventory baseline above is later than that tested production commit. The audit and subsequent commits on this branch are documentation-only, with no intervening production-code changes. These focused checks are not equivalent to every test in `tests/cinematic` or a live in-game test.
 
@@ -251,3 +252,70 @@ window manager, or establish TF2C runtime compatibility. The Windows Staging bui
 compiles the production adapters; the final user runtime pass remains the authority
 for live game/capture behavior.
 
+
+
+
+### F5 — Game-specific compatibility and ABI inventory — complete (scope clarified; no production refactor)
+
+The fork has feature-specific Source SDK gates, not one blanket TF2/TF2C support
+switch. Game identification, interface availability, build fingerprints,
+compilation and live compatibility are separate evidence levels.
+
+#### Game identification and common TF2 adapter gates
+
+SourceSdkVer distinguishes TF2 and TF2Classified. Startup accepts -afxGame tf and
+-afxGame tf2classified; executable-name fallback recognizes tf.exe, tf_win64.exe
+and tf2classified_win64.exe. The Classified executable fallback is specifically
+the Win64 executable. An explicit override selects a code path; it does not verify
+that an arbitrary engine/client DLL has the expected ABI.
+
+For both TF2 and TF2 Classified, setup attempts the TF2 adapter family:
+VEngineModel016, VEngineRenderView014, VStudioRender025, the TF2 IClientTools
+interface and the native POV engine adapter. The render-pass client hook is
+installed only when the discovered client interface is exactly VClient017.
+The adapter also relies on Source SDK 2013 vtable/layout contracts (the pass
+code checks CViewSetup and renderable-pointer offsets). A game being routed
+through SourceSdkVer_TF2Classified is not proof that every requested interface
+was found or every optional hook installed.
+
+#### Per-feature matrix
+
+| Feature | Code gate / ABI assumptions | Automated evidence | Compatibility limit |
+| --- | --- | --- | --- |
+| Native TF2 render passes | TF2 or TF2 Classified; VClient017 plus VEngineModel016 and VEngineRenderView014; model/render vtable slots are Source SDK 2013 contracts. | tf2_native_render compiles the real pass adapter against mocked interfaces and render queues; Windows Staging compiles production code for Win32 and x64. | The Linux render fixture defines _WIN64; it is an x64-shaped mock, not a live game test. A client interface other than VClient017 does not install this pass client hook. |
+| Native POV spectating | TF2 or TF2 Classified; probes VEngineClient013, 014 and 015 and hooks the GetViewAngles vtable slot. Observer fields are discovered by receive-table/property names and restored only while the entity handle/serial still matches. | tf2_native_render exercises production POV observer/field-scope code with fake entities, receive tables and engine angles; Windows Staging compiles both architecture variants. | The automated POV fixture is x64-shaped and synthetic. No live TF2 or TF2 Classified demo has been used as a runtime compatibility test. |
+| Flex and eye-target hooks | TF2 or TF2 Classified; VStudioRender025, VEngineModel016, IStudioRender::DrawModel slot 29, IVModelRender::SetViewTarget slot 2 and IClientRenderable::SetupWeights slot 17. Function-pointer calling conventions differ under _WIN64 and Win32. | Win32 and x64 Windows Staging builds compile the adapter; render mocks cover related model grouping but do not hook a real StudioRender vtable. | These are versioned vtable/structure assumptions, not PE-fingerprint verification. Missing interfaces or a failed hook can leave optional flex/eye features inactive. |
+| TF2 bone/attachment sampling | TF2 or TF2 Classified; Source IClientTools and client C_BaseAnimating::RecordBones signature discovery. TF2 has separate x86/x64 signatures; Classified has a separate x64-style signature. The detour is installed when recording starts and only succeeds if the address was found and Detours commits. | tf2_attachment_sampling checks production sampling with mocked renderable/bone services; scene_capture_stage checks frame-stage ordering. Windows Staging compiles Win32 and x64 adapters. | The attachment fixture is not an end-to-end game recording test. Normal executable detection names tf2classified_win64.exe; do not claim x86 TF2 Classified support from a forced -afxGame override. |
+| Cached-scene live-effect cvar guard | Compiled only under _WIN64 and returns false unless g_SourceSdkVer is TF2. It guards r_shadows, r_drawdecals and r_drawparticles during cached-scene preview. | The pass adapter is compiled by the x64 mock fixture; ordinary pass/render state is covered. | This specific preview cvar guard is x64 TF2-only. It is not enabled for TF2 Classified or Win32; that does not mean the other TF2/TF2C pass hooks share the same restriction. |
+| Global cinematic mirv_timescale | TF2 only; strict match on engine.dll PE timestamp, image size and every expected byte/relocation window. | Table sanity is in cinematic_timebuilds_test. Full PE-image verification runs only when TF2_ENGINE_X64 / TF2_ENGINE_X86 point at actual Valve binaries. | Exactly three entries are listed in doc/CINEMATIC_TIMESCALE.md: TF2 x64 Nov 2026, TF2 x86 Nov 2026 and TF2 x64 Jun 2026. The November entries were derived from DLLs but not in-game validated; the June entry is carried over and not re-verified. CI has no Valve DLLs, so it validates table sanity only. TF2 Classified is not in the patch table. |
+
+#### Architecture and test evidence
+
+The Windows Staging entry point defaults to AFX_MULTIBUILD_STAGING_X64=all.
+Its architecture build function configures and builds both win32-* and x64-*
+presets. Windows Release run #224 passed the full Staging build and focused
+tests on code commit 3f17e1f; this is compile evidence for both Windows
+architectures, not a live TF2/TF2 Classified launch.
+
+The Linux tf2_native_render fixture explicitly defines _WIN64 for its POV and
+render-adapter builds. test_scene_capture_stage.py compiles both the non-_WIN64
+and _WIN64 preprocessor branches using the host compiler; its non-_WIN64 fixture
+is not a native 32-bit executable. The real Win32 compile evidence comes from
+the Windows Staging Win32 preset. Parser-backed Demo Library tests use synthetic
+TF2 demos and the pinned parser; they do not validate the game hook ABI.
+
+The timescale command's own document gives the exact engine fingerprints,
+per-site byte windows and binary-verification procedure; it explicitly states
+that a CI run without Valve DLL environment variables performs table checks
+only. Keep it as the source of truth rather than broadening it into a generic
+Source compatibility promise.
+
+#### F5 decision
+
+No common runtime-version abstraction or additional production extraction is
+justified. The feature paths use narrow SDK-version gates, interface lookups,
+checked address patterns or exact engine fingerprints according to their risk.
+Preserve per-feature gates and fail-closed behavior; new build support requires
+explicit ABI/image evidence and a focused regression fixture. No TF2C runtime
+test, general Source-game compatibility claim or unlisted timescale support is
+implied by this cleanup.

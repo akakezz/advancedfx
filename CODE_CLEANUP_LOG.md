@@ -472,3 +472,43 @@ the production `Mirv_Tf2_RenderGroups` API had gained its scene-preview boolean,
 but the render fixture still supplied the previous two-argument mock. Updated the
 fixture to the current three-argument contract. The other five F4 tests passed in
 that run; the corrected TF2 render fixture is being rerun.
+
+
+### Continuation F5 — TF2 / TF2 Classified compatibility and ABI inventory (audit complete)
+
+- Compared the Source SDK routing and hook setup in main.cpp, the Source SDK
+  version enum, Tf2Flex.cpp, Tf2RenderPass.inl, Tf2PovSpectate.inl,
+  ClientToolsTf2.cpp and the client-DLL address discovery in addresses.cpp.
+- Recorded that both TF2 and TF2 Classified enter the common adapter family, but
+  actual render-pass support additionally requires VClient017 and the expected
+  model/render interfaces. POV spectating probes supported engine-client factories
+  and depends on observer receive-table fields. Flex/eye features use fixed
+  Source SDK 2013 vtable slots and architecture-specific function-pointer types.
+- Recorded the C_BaseAnimating::RecordBones signature discovery and deferred
+  Detours install path: separate TF2 Win32/x64 signatures, a distinct Classified
+  x64-style signature, and an optional-hook warning if resolution or attach fails.
+  Normal executable detection recognizes tf2classified_win64.exe; forced Source
+  SDK selection must not be mistaken for binary validation.
+- Identified the narrower preview cvar branch: Tf2SceneDrawVisibility is
+  _WIN64 + TF2 only, so its cached-scene live-effect cvar scope does not run for
+  TF2 Classified or Win32. This does not impose that restriction on all the
+  other TF2/TF2C pass hooks.
+- Cross-checked MultiBuild.cmake / AfxBuildScript.cmake: the default Windows
+  Staging configuration builds both Win32 and x64 presets. Windows run #224
+  passed the full Staging build; this is compile evidence, not live execution.
+- Corrected the README architecture wording: tf2_native_render explicitly defines
+  _WIN64; scene_capture_stage compiles both non-_WIN64 and _WIN64 preprocessor
+  branches using the host compiler, not a genuine 32-bit executable. The actual
+  Win32 compile check is the Windows Staging Win32 preset.
+- Reconfirmed that doc/CINEMATIC_TIMESCALE.md and shared/CinematicTimeBuilds.h
+  list exactly three TF2 engine images. Without TF2_ENGINE_X64 / TF2_ENGINE_X86,
+  CI skips PE-image validation and checks table sanity only. TF2 Classified is
+  not in that patch table.
+- Decision: no common runtime-version abstraction, blanket support claim or
+  additional production extraction. Preserve per-feature gates and fail-closed
+  behavior; new build support requires explicit ABI/image evidence and a focused
+  regression fixture.
+- F4's corrected Linux camera workflow on the final render-fixture signature
+  correction is still pending; F5 itself is documentation/inventory only.
+  Final verification and branch diff review remain in E.
+
