@@ -8,6 +8,28 @@ on:
     paths:
       - 'AfxHookSource/MirvCam.cpp'
       - 'AfxHookSource/MirvCalcs.cpp'
+      - 'AfxHookSource/GpuScreenCapture.cpp'
+      - 'AfxHookSource/GpuScreenCapture.h'
+      - 'AfxHookSource/RecordingResolution.inl'
+      - 'AfxHookSource/Tf2RenderPass.inl'
+      - 'AfxHookSource/Tf2PovSpectate.inl'
+      - 'AfxHookSource/AfxStreams.h'
+      - 'AfxHookSource/d3d9Hooks.cpp'
+      - 'shared/GpuCaptureFifo.h'
+      - 'shared/GpuSamplerSchedule.h'
+      - 'shared/RecordingTiming.h'
+      - 'shared/EasySampler.cpp'
+      - 'shared/EasySampler.h'
+      - 'shared/PackedVideoFrame.h'
+      - 'shared/AfxOutStreams.cpp'
+      - 'shared/AfxOutStreams.h'
+      - 'tests/cinematic/test_gpu_capture_device.py'
+      - 'tests/cinematic/test_recording_outputs.py'
+      - 'tests/cinematic/test_recording_fastpath.py'
+      - 'tests/cinematic/test_sampler.py'
+      - 'tests/cinematic/test_scene_capture_stage.py'
+      - 'tests/cinematic/test_tf2_native_render.py'
+      - 'tests/cinematic/test_recording_resolution.py'
       - 'AfxHookSource/MirvCalcs.h'
       - 'AfxHookSource/RenderView.cpp'
       - 'shared/CameraCollisionSettings.h'
@@ -96,6 +118,10 @@ jobs:
           cmake -S tests/cinematic -B /tmp/hlae-camera-interaction-tests -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/hlae-camera-interaction-tests --target camera_motion_tests --parallel 2
           ctest --test-dir /tmp/hlae-camera-interaction-tests -R 'camera_interactions|tf2_attachment_sampling|camera_motion_core' --output-on-failure
+      - name: Check recording, GPU capture and TF2 render adapters
+        run: |
+          cmake -S tests/cinematic -B /tmp/hlae-recording-capture-tests -DCMAKE_BUILD_TYPE=Release
+          ctest --test-dir /tmp/hlae-recording-capture-tests -R 'tf2_native_render|recording_outputs|scene_capture_stage|gpu_capture_device|sampler_backend_equivalence|recording_fastpath' --output-on-failure
 
   overlay-interaction:
     runs-on: ubuntu-latest

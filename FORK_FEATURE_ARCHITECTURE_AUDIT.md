@@ -41,9 +41,10 @@ The existing cleanup continuation still has concrete unfinished work:
 
 1. **B2.3 — command/engine adapters:** the pure playback-clock and campath seek-state helpers are now separate production modules, verified by Linux run #404 and Windows run #219 on `5d235aa`; native seek callback detours and Source-facing PlayerRepair integration remain engine-owned in `MirvCommands.cpp`.
 2. **B2.4 — render-cache and remaining harness seams:** audit complete with no production split. The render-cache manager remains in `Gui.cpp` because D3D9/font/presentation ownership is inseparable there and already has fake-D3D regression coverage. The `main.cpp` marker block and test-only NeoSequencer instrumentation remain bounded integration seams.
-3. **D — parser-backed event coverage:** D1 covers the shield-charge condition, projectile deflection and Medic charge-drop network paths. D2 adds real native game-event messages for airborne/landing airshot distinction, headshots/backstabs, shield/stomp and deflection/Medic reconciliation. Linux run #406 passed the expanded parser test and headless overlay suite on `9173af7`; Windows run #221 is still in its full Staging build, with focused tests pending. Broader live-demo/game-build coverage remains a runtime task.
-4. **F3 — camera evaluation and engine adapters:** complete; see the F3 section below. Keep the trace-backed controller and render/command adapters at their existing owners, and run their focused Unix regressions in the camera workflow.
-5. **E — final audit and verification:** Demo Library worker ownership, Scene Cache and Cinematic Project boundaries, and the camera controller/engine adapters have been reviewed. Final Linux/Windows checks and a complete diff review remain pending, followed by the user's TF2/TF2C runtime pass before any merge.
+3. **D — parser-backed event coverage:** D1 and D2 now cover shield-charge reconstruction, projectile deflection, Medic charge drops, airborne/landing airshot distinction, self-damage exclusion, headshot/backstab, shield/stomp/Cleaver facets, and deflection/Medic native-event reconciliation. Linux run #410 passed the expanded parser test and headless overlay suite on `79adc87`; Windows run #224 passed the Staging build and focused CTests on the latest code commit `3f17e1f`. Live-demo/game-build coverage remains the user runtime task.
+4. **F3 — camera evaluation and engine adapters:** complete; Linux run #411 passed the new attachment-follow/collision/pose-sampling step; the remaining overlay job was still completing at the time of this audit.
+5. **F4 — recording/capture integration:** complete; the existing GPU, sampler, output, TF2 pass/POV and capture-stage tests are now part of the Linux camera workflow.
+6. **E — final audit and verification:** Demo Library worker ownership, Scene Cache and Cinematic Project boundaries, camera controller/engine adapters, and recording/capture ownership have been reviewed. F5 compatibility inventory and the final Linux/Windows verification/diff review remain before the user's TF2/TF2C runtime pass and any merge.
 
 The latest recorded Linux run #399 and Windows run #216 passed the four focused CTests on code commit `4a452fb3dc92e48c88146e9e949305b8ee752d10`; Windows also passed the full Staging build. The source-inventory baseline above is later than that tested production commit. The audit and subsequent commits on this branch are documentation-only, with no intervening production-code changes. These focused checks are not equivalent to every test in `tests/cinematic` or a live in-game test.
 
@@ -167,3 +168,86 @@ A possible 1.0 release should have its own gate after the architecture and runti
 - Freeze feature scope for a release-candidate pass and fix release-blocking defects before tagging 1.0.
 
 This list is a planning checklist, not a claim that any of these release gates has already passed.
+
+
+### F4 — Recording/capture integration — complete (retain current ownership boundaries)
+
+The capture path crosses several APIs and threads, so the existing narrow modules
+are more useful than another generic capture interface:
+
+- `shared/RenderResolution.h` owns value-only resolution math: supported sizes,
+  window/client size conversion, aspect-preserving fit, mode comparison/planning and
+  the final requested/backbuffer/capture-size readiness predicate.
+- `RecordingResolution.inl` owns the Windows/TF2 resolution controller. It tracks
+  borrowed GameUI mode identity and restoration, the original window rectangle,
+  requested/native/backbuffer/capture sizes, fitted-preview state and pending
+  confirmations. Its recursive controller mutex protects state transitions; the
+  HUD client-bounds mutex is separate and is not held while calling engine/Win32
+  APIs. Window movement/restoration checks the owning window thread. The engine
+  frame update coordinates the resize/confirmation state machine; the D3D Present
+  hooks publish actual sizes only after a successful present. Recording is blocked
+  until the engine, backbuffer and capture surfaces agree. An unexpected resolution
+  change during recording stops the take rather than silently changing output size.
+- `AfxHookSource/GpuScreenCapture.cpp` owns the experimental D3D9Ex/D3D11 backend.
+  Initialization follows the first tracked render surface, queries that surface's
+  actual owning D3D9 device, confirms D3D9Ex, matches the D3D11 adapter by LUID,
+  then creates the shared input textures, event queries, output staging resources
+  and optional FP32 sampling pipeline. The bounded input/output rings have three
+  slots; GPU query completion is checked separately from FIFO slot ownership.
+  `Capture`, `ProcessOldest`, `DownloadOldest` and `Finish` are drawing-thread
+  operations. Initial capability/resource failure can select the established CPU
+  backend before samples are consumed. Once active, a timeout, device reset, changed
+  target, failed copy/map or CPU allocation failure marks the take incomplete; it
+  does not switch backends mid-take because that would make the sampled timebase and
+  output incomplete/ambiguous. `IAfxD3D9OnRelease` reset notification clears D3D11
+  bindings and releases shared resources.
+- GPU output is deliberately copied into an owned `TImageBuffer` and wrapped by
+  `CpuFrame`. Its reference-counted `LockCpu` surface crosses to the capture output
+  worker; the worker transforms/strips alpha and feeds the existing video stream.
+  It never receives a D3D texture, device or render-target pointer. The ordinary
+  `CCaptureNode` path similarly owns its capture object and uses a queued GPU-release
+  path; the queue retains nodes until render-thread release, and shutdown drains it
+  after the dedicated drawing thread has stopped. `GpuCaptureFifo` is a single
+  drawing-thread ring, not a general concurrent queue. The mutex/condition-variable
+  recording worker owns CPU frame batching and the FFmpeg output lifecycle.
+- `AfxHookSource/Tf2RenderPass.inl` is an ABI-sensitive VClient017 /
+  VEngineModel016 callback adapter. It schedules world/player/viewmodel/HUD/depth
+  passes, keeps nested render views inside their parent pass, groups Source models,
+  and issues render-thread functors for render-target and color/depth/holdout state.
+  `CPassCaptureFunctor` saves/restores the previous color surface, depth surface and
+  viewport around each pass, and records per-pass failures rather than pretending a
+  target was captured. Keep this beside its vtable installation and material-system
+  scheduling in `main.cpp`; extracting it would require exposing Source ABI types,
+  global stream state and render-target bookkeeping.
+- `Tf2PovSpectate.inl` is likewise a native Source observer adapter: it resolves
+  receive-table offsets and entity handles, patches only camera/observer fields for
+  a render-frame scope, then restores them only if the same entity/serial is still
+  present. Its camera cvar guard preserves the prior values and its frame begin/end
+  calls bracket the actual view setup. This is not a generic player-camera algorithm;
+  keep the offset discovery and temporary entity patch at the TF2 ABI boundary.
+- `AfxStreams.cpp` remains the inherited stream coordinator: it schedules captures
+  on the drawing thread, gathers reference-counted CPU buffers on the recording
+  worker, performs stream transforms/output and joins workers during stop. It also
+  coordinates TF2 pass capture and the release queue. The fork-specific GPU backend
+  already has its own `GpuScreenCapture` interface/translation unit; extracting
+  more of the stream coordinator would broaden rather than narrow its dependencies.
+- `shared/GpuSamplerSchedule.h` reuses the same temporal sampling integrator as the
+  established CPU sampler. The schedule is shared while the GPU backend only
+  substitutes per-pixel operations; it is a useful separation already in place.
+
+The focused test coverage now runs in the camera regression workflow:
+`gpu_capture_device` checks the actual initialization probe and COM ownership;
+`sampler_backend_equivalence` compares scalar/SSE2 production sampler output;
+`recording_outputs` checks the production TF2 output policy;
+`recording_fastpath` exercises production FFmpeg packing/writes;
+`tf2_native_render` compiles the production pass/POV adapters with fake engine
+services; `scene_capture_stage` checks the real TF2 frame-stage hook; and
+`test_recording_resolution.py` checks shared resolution planning.
+
+No further production extraction is justified. The remaining limitations are clear:
+the Linux tests do not create a real D3D9Ex/D3D11 shared resource, validate hardware
+pixel output or device-loss behavior under a live driver, exercise the actual Windows
+window manager, or establish TF2C runtime compatibility. The Windows Staging build
+compiles the production adapters; the final user runtime pass remains the authority
+for live game/capture behavior.
+

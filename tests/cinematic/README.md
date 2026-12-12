@@ -95,6 +95,43 @@ The two Python-driven controller/sampler tests are registered only on Unix. They
 fake engine services; they do not replace a live TF2/TF2C attachment and collision
 runtime test. The Windows Staging build compiles the production engine adapters.
 
+## Recording, GPU capture and TF2 render-adapter tests
+
+The recording path intentionally keeps the Source/D3D adapters at the engine boundary.
+The focused regressions cover the important CPU-testable contracts:
+
+- `gpu_capture_device` extracts the production GPU-backend initialization probe and
+  checks render-surface device discovery, D3D9Ex rejection/fallback and COM reference
+  ownership. It does not create a real D3D9Ex/D3D11 device.
+- `recording_outputs` checks the production policy for the complementary base pass,
+  optional reference output, isolated TF2 passes, recording/console gates and reset.
+- `recording_fastpath` checks the production packed-frame conversion and FFmpeg pipe
+  write path, including pending/partial/zero-byte writes.
+- `sampler_backend_equivalence` compares the production CPU sampler's scalar and
+  SSE2 paths and validates the timing-report formatting. The GPU schedule shares the
+  same sampler integration, but this is not a GPU pixel/hardware test.
+- `tf2_native_render` exercises the production TF2 pass adapter and native POV
+  observer code with mocked engine/render services: callback dispatch, pass grouping,
+  matte/depth state, nested/queued rendering and observer-field restoration.
+- `scene_capture_stage` checks that the production TF2 frame-stage hook captures
+  after natural rendering, in both x86 and x64 fixture builds.
+- `test_recording_resolution.py` checks the shared custom-mode planner, aspect-fit
+  preview geometry and capture/backbuffer dimension validation.
+
+On Linux:
+
+```sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+ctest --test-dir build/cinematic-tests -R 'gpu_capture_device|recording_outputs|recording_fastpath|sampler_backend_equivalence|tf2_native_render|scene_capture_stage' --output-on-failure
+python3 tests/cinematic/test_recording_resolution.py
+```
+
+The camera regression workflow runs these focused tests automatically when recording,
+GPU, resolution or TF2 render-adapter paths change. The Windows Staging build compiles
+the production Source/D3D adapters, but the Linux fakes do not validate real device
+loss, driver-specific shared-texture behavior, pixel output, window-manager behavior
+or a live TF2/TF2C capture. Those remain local runtime checks.
+
 ## Parser-backed TF2 Demo EntityState test
 
 `test_demo_entity_state.cpp` generates tiny Source demos in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. It exercises both the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` pass and the complete `DemoTimeline::Read` pipeline. Network fixtures cover a `CTFPlayer` condition-bit transition (shield charge), a projectile deflection-counter transition, and a Medic dying with a full-charge standard Medigun. A further two-player fixture emits real `SVC_GameEventList` / `SVC_GameEvent` messages alongside PacketEntities updates for grounded → airborne → landed player state. It verifies airshot classification for a distinct enemy rocket direct hit, exclusion of self-damage and a hit after landing, plus headshot/backstab/shield-charge/Boots-stomp death classification and Cleaver exclusion from special kills. Full-read cases also assert that `object_deflected` and `medic_death` each remain one native result with their corroborating network reconstruction fields attached. The Medigun fixture includes both server classes and their static instance baselines; the tests do not use prebuilt `Event` records for these paths.

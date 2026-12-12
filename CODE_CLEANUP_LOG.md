@@ -422,3 +422,33 @@ The next candidate is the CPU-only world-position label allocator currently embe
   Staging build compiles the production Source adapters but does not run the two
   Python/g++ fixtures. Live TF2/TF2C camera behavior remains unverified here.
 
+
+
+### Continuation F4 — recording and capture integration (audit complete; CI integration added)
+
+- Traced the fork-specific recording additions across `GpuScreenCapture.cpp/.h`,
+  `GpuCaptureFifo.h`, `GpuSamplerSchedule.h`, `RecordingTiming.h`,
+  `RecordingResolution.inl/.h`, `Tf2RenderPass.inl`, `Tf2PovSpectate.inl`,
+  `AfxStreams.cpp`, `d3d9Hooks.cpp` and the TF2 frame-stage hook in `main.cpp`.
+- Confirmed the pure resolution-planning seam is already in
+  `shared/RenderResolution.h`; the Win32/engine resolution controller, D3D resource
+  backend, TF2 ABI/render pass hooks and inherited stream/worker coordinator have
+  distinct owners and lifecycle contracts. No additional production module split
+  was justified.
+- Documented the D3D9Ex surface-device probe, LUID-matched D3D11 adapter, bounded
+  three-slot rings, query synchronization, reset invalidation, pre-activation CPU
+  fallback vs. post-activation take failure, and reference-counted CPU-only worker
+  handoff. Also documented the ordinary capture-node GPU-release queue and shutdown
+  drain, saved/restored TF2 render targets/depth/viewport, and frame-scoped POV
+  observer field restoration.
+- Added a test guide to `tests/cinematic/README.md` for GPU device probing, sampler
+  scalar/SSE equivalence, output policy, FFmpeg packing/writes, native TF2 pass/POV
+  adapters, scene-capture frame-stage ordering and resolution planning.
+- Added those pre-existing focused tests to the Linux camera regression workflow and
+  added their source/test paths to its triggers. The tests use fake devices/engine
+  services; they do not stand in for real D3D9Ex/D3D11 driver behavior, pixel output,
+  Windows window-manager behavior or live TF2/TF2C runtime.
+- Verification pending on the new workflow commit. The current F3 run #411's
+  project/transition job passed; its overlay/storage job was still running during
+  this F4 audit.
+
