@@ -706,3 +706,12 @@ Production intentionally starts a manual transition from the last rendered view
 a just-rendered outgoing camera. The separate transition test that intentionally
 starts from its preconfigured legacy live view remains unchanged. No production
 transition behavior was modified.
+
+
+The corrected camera-rig fixture now reaches the campath → saved-camera return
+blend. The last stale assertion expected the outgoing campath to continue advancing
+during that transition. Production explicitly freezes the outgoing rendered view
+at command time for manual transitions; the correct midpoint at client time 113 is
+therefore the average of the captured time-112 view and the incoming camera pose,
+not the time-113 campath sample. Updated that single expected value and documented
+the frozen-source invariant. No production code changed.
