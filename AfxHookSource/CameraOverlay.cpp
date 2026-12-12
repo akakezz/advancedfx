@@ -4,6 +4,7 @@
 #include "CameraOverlay.h"
 #include "CameraOverlayDemoLibrary.h"
 #include "CameraOverlaySequencer.h"
+#include "CameraOverlayRecording.h"
 #include "RecordingResolution.h"
 #include "Tf2RenderPass.h"
 #include "CampathDrawer.h"
@@ -44,7 +45,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <shared/AfxConsole.h>
-#include <shared/RecordingLog.h>
+
 #include <shared/overlay/third_party/imgui_filebrowser/imfilebrowser.h>
 #include <shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.h>
 #include <shared/overlay/third_party/imguizmo/ImGuizmo.h>

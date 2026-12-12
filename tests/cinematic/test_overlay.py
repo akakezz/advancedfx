@@ -53,6 +53,7 @@ const char *MirvTime_Tf2CinematicStatus(){return "Unavailable in headless overla
 #include <codecvt>
 #include <locale>
 #include "AfxHookSource/CameraOverlay.h"
+#include "AfxHookSource/CameraOverlayRecording.h"
 #include "shared/DemoPlaybackClock.h"
 #include "shared/DemoSeekState.h"
 #include "AfxHookSource/CameraOverlayDemoLibraryContext.h"
@@ -1291,6 +1292,14 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  advancedfx::RecordingProfileInfo editedProfile;
  check(Recording::GetProfileInfo("overlayTestSampler",editedProfile)&&!editedProfile.Protected,
        "Extracted profile editor applies drafts through the live recording registry");
+ extraUi=[] {
+  ImGui::SetNextWindowPos({900,20},ImGuiCond_Always);
+  ImGui::SetNextWindowSize({700,700},ImGuiCond_Always);
+  ImGui::Begin("Recording module regression");
+  DrawRecordingLog();
+  DrawRecordingProfileEditor("overlayTestSampler","120");
+  ImGui::End();
+ };
  button("Clear log");
  uint64_t readRevision=0;std::vector<advancedfx::RecordingLog::Entry> logEntries;
  advancedfx::RecordingLog::Get().Read(readRevision,logEntries);

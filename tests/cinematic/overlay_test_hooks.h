@@ -15,8 +15,8 @@ void *ShellExecuteW(void *, const wchar_t *, const char *, void *, void *, int);
 #include <shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.h>
 
 // Test-only ImGui tracking hooks. Definitions live in the generated headless
-// CameraOverlay fixture; the production Demo Library module is compiled as a
-// separate object against these declarations.
+// CameraOverlay fixture; extracted overlay modules are compiled as separate
+// objects against these declarations.
 bool trackDouble(const char *label, double *value, double step = 0,
     double fastStep = 0, const char *format = "%.6f", ImGuiInputTextFlags flags = 0);
 bool trackFloat(const char *label, float *value, float step = 0,
