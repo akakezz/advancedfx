@@ -102,7 +102,17 @@ render=r'''
 #include <cstddef>
 #include <functional>
 #include "AfxHookSource/Tf2RenderPass.h"
+#include <cmath>
 #define _WIN64 1
+constexpr int SourceSdkVer_TF2=1;
+int g_SourceSdkVer=SourceSdkVer_TF2;
+struct FakeConVar { float Value=1.0f; float GetFloat() const { return Value; } void SetValue(float value) { Value=value; } };
+struct FakeCVar { FakeConVar *FindVar(const char*) { return nullptr; } };
+namespace SOURCESDK { namespace L4D2 { FakeCVar *g_pCVar=nullptr; } namespace CSS { FakeCVar *g_pCVar=nullptr; } }
+namespace AfxHookSource { namespace CameraOverlay {
+bool SceneCachePreviewActive() { return false; }
+bool SceneCacheView() { return false; }
+} }
 #define __fastcall
 using PVOID=void*;
 bool AfxDetourPtr(PVOID *slot,PVOID replacement,PVOID *original){*original=*slot;*slot=replacement;return true;}

@@ -13,8 +13,9 @@ fixture=r'''
 #define __fastcall
 namespace SOURCESDK {namespace TF2 {enum ClientFrameStage_t {FRAME_START,FRAME_NET_UPDATE_END,FRAME_RENDER_START,FRAME_RENDER_END};}}
 using Stage=SOURCESDK::TF2::ClientFrameStage_t;
-int captures=0,preferences=0,repairs=0,updates=0;
+int captures=0,preferences=0,repairs=0,updates=0,resolutionFrames=0;
 bool naturalBonesReady=false,renderComplete=false,afterRender=false,observing=false;
+namespace RecordingResolution { void Frame(){assert(!naturalBonesReady&&!renderComplete);++resolutionFrames;} }
 void MirvPovSpectate_FrameBegin(){assert(!naturalBonesReady);observing=true;}
 void MirvPovSpectate_FrameEnd(){assert(renderComplete&&observing);observing=false;}
 void MirvFix_Update(){++updates;}
@@ -40,8 +41,8 @@ auto stage=[](Stage s){new_CVClient_FrameStageNotify_TF2(nullptr,
 nullptr,
 #endif
 s);};
-stage(SOURCESDK::TF2::FRAME_START);assert(preferences==1&&updates==1&&captures==0);
-stage(SOURCESDK::TF2::FRAME_NET_UPDATE_END);assert(repairs==1&&captures==0);
+stage(SOURCESDK::TF2::FRAME_START);assert(resolutionFrames==1&&preferences==1&&updates==1&&captures==0);
+stage(SOURCESDK::TF2::FRAME_NET_UPDATE_END);assert(resolutionFrames==1&&repairs==1&&captures==0);
 stage(SOURCESDK::TF2::FRAME_RENDER_START);assert(captures==0); // The live bone cache remains unmodified before drawing.
 naturalBonesReady=true; // The engine renders players using its own interpolated poses.
 stage(SOURCESDK::TF2::FRAME_RENDER_END);assert(captures==1&&afterRender);

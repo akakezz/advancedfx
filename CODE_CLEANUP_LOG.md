@@ -452,3 +452,16 @@ The next candidate is the CPU-only world-position label allocator currently embe
   project/transition job passed; its overlay/storage job was still running during
   this F4 audit.
 
+
+
+### F4 CI fixture correction
+
+The first run of the newly added F4 group exposed two stale test fixtures rather
+than production failures. `tf2_native_render` was compiling the updated
+`Tf2RenderPass.inl` without stubbing the new scene-preview and guarded-cvar
+interfaces; `scene_capture_stage` extracted the live frame hook but did not stub
+the new `RecordingResolution::Frame` call. Added narrow fixture declarations and
+an assertion that resolution publication occurs at FRAME_START, before natural
+rendering. The other four tests in the capture group passed on the initial run.
+The corrected group is being rerun; no production source was changed.
+
