@@ -1300,6 +1300,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
   DrawRecordingProfileEditor("overlayTestSampler","120");
   ImGui::End();
  };
+ frame();frame();
  button("Clear log");
  uint64_t readRevision=0;std::vector<advancedfx::RecordingLog::Entry> logEntries;
  advancedfx::RecordingLog::Get().Read(readRevision,logEntries);
