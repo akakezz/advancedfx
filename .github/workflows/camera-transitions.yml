@@ -140,7 +140,7 @@ jobs:
       - name: Build native targets and run the complete cinematic CTest suite
         run: |
           cmake -S tests/cinematic -B /tmp/hlae-cinematic-full-tests -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/hlae-cinematic-full-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests camera_motion_tests campath_visualization_tests --parallel 2
+          cmake --build /tmp/hlae-cinematic-full-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests sampler_tests camera_motion_tests campath_visualization_tests --parallel 2
           ctest --test-dir /tmp/hlae-cinematic-full-tests --output-on-failure
       - name: Check overlay source extraction helpers
         run: python3 tests/cinematic/test_overlay_source_extract.py

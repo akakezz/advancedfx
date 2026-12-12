@@ -637,3 +637,12 @@ Sequencer target had omitted when that analysis was split out of `DemoTimeline.c
 Added the real analysis translation unit to the Sequencer target. The test still
 uses throwing stubs only for the two network reconstruction entry points and
 explicitly disables that path in its synthetic demo fixture.
+
+
+A final standalone-source scan identified test_sampler.cpp as a separate C++
+correctness program, not merely a helper for test_sampler.py. Added it as the
+sampler_core CTest and included it in Linux and Windows native target/test lists.
+It covers randomized scalar/SIMD kernels, temporal sampling, CPU-vs-GPU schedule
+semantics, FIFO ordering and timing/log behavior; it does not claim actual GPU
+shader or driver execution.
+

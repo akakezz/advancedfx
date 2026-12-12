@@ -314,3 +314,12 @@ The optional `camera_overlay_gui` CTest is available when
 `AFX_IMGUI_SOURCE_DIR` is supplied, while the regular headless overlay harness is
 run directly by the camera regression workflow.
 
+
+
+The full native C++ suite also includes `sampler_core` from
+`test_sampler.cpp`: randomized scalar/SIMD kernel equivalence, temporal sampler
+frame counts over image formats/exposure modes, CPU emulation against the GPU
+sampling schedule, capture FIFO ordering and recording timing/log reporting. This
+is a CPU model of the schedule; it does not execute a GPU shader or validate a
+driver.
+

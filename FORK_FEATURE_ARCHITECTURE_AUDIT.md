@@ -342,3 +342,10 @@ Only the NVENC graph fixture requires FFmpeg/ffprobe (using a CPU substitute), w
 the workflow now installs. The stock XML bake comparison remains fixture-dependent
 because no classic XML test asset is committed.
 
+
+
+The final standalone C++ test-source scan also identified test_sampler.cpp as an
+independent correctness program. It is now registered as sampler_core and included
+in both platform test matrices, complementing the Python production sampler backend
+equivalence test.
+
