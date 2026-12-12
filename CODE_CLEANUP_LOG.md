@@ -680,3 +680,16 @@ The scene-pose dispatcher fixture now links the real `CampathLabelLayout.cpp`
 module referenced by the production render-frame callback, and adds a focused
 assertion for the newer transition-guides-only draw path when normal camera guides
 are disabled/empty.
+
+
+#### Sampler test platform split
+
+The first CTest registration attempt made sampler_tests a native CMake target on
+both platforms. GCC rejected two MSVC-qualified member override declarations in
+EasySampler.h; the established Unix test_sampler.py already applies those two
+syntax-only changes in a temporary copy and compiles the same test_sampler.cpp
+plus production EasySampler.cpp. Kept sampler_backend_equivalence as the Unix
+CTest (it covers scalar/SIMD kernels, temporal sampling, GPU-schedule CPU
+equivalence and FIFO), and made the direct sampler_core target conditional on
+MSVC. Linux no longer tries to compile the unadapted source; Windows continues
+to build/run it with its native compiler.

@@ -149,13 +149,13 @@ if(UNIX)
     add_test(NAME dense_path_drawer COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/test_path_drawer.py")
 endif()
 
-add_executable(sampler_tests test_sampler.cpp ../../shared/EasySampler.cpp)
-target_include_directories(sampler_tests PRIVATE ../.. ../../AfxHookSource)
-if(NOT MSVC)
-    target_compile_definitions(sampler_tests PRIVATE abstract=)
-    target_compile_options(sampler_tests PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/msvc_crt_compat.h)
+if(MSVC)
+    # The source uses MSVC-qualified member overrides; the Unix Python fixture
+    # makes only that syntax adaptation before compiling the same test source.
+    add_executable(sampler_tests test_sampler.cpp ../../shared/EasySampler.cpp)
+    target_include_directories(sampler_tests PRIVATE ../.. ../../AfxHookSource)
+    add_test(NAME sampler_core COMMAND sampler_tests)
 endif()
-add_test(NAME sampler_core COMMAND sampler_tests)
 
 add_executable(camera_motion_tests camera_motion_test.cpp ../../shared/AfxMath.cpp)
 target_include_directories(camera_motion_tests PRIVATE ../.. ../../AfxHookSource)

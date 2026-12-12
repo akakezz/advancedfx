@@ -316,12 +316,14 @@ run directly by the camera regression workflow.
 
 
 
-The full native C++ suite also includes `sampler_core` from
-`test_sampler.cpp`: randomized scalar/SIMD kernel equivalence, temporal sampler
-frame counts over image formats/exposure modes, CPU emulation against the GPU
-sampling schedule, capture FIFO ordering and recording timing/log reporting. This
-is a CPU model of the schedule; it does not execute a GPU shader or validate a
-driver.
+The Unix `sampler_backend_equivalence` CTest invokes `test_sampler.py`, which
+compiles the real `test_sampler.cpp` and `EasySampler.cpp` against copied production
+sampler sources. Its only source adaptation is removing two MSVC-qualified member
+override spellings so GCC can compile them. It compares randomized scalar/SIMD
+kernel output, temporal sampling frame counts across image formats/exposure modes,
+CPU emulation against the GPU schedule, FIFO ordering and recording timing/log
+reporting. The MSVC CMake project builds the same source as native `sampler_core`.
+Neither path executes a GPU shader or validates a real driver.
 
 
 
