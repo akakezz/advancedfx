@@ -674,3 +674,9 @@ boundaries rather than production runtime paths:
 The initial complete run had 25 of 30 CTests pass; the failures above are being
 rerun after the fixture corrections. No production source code was changed.
 
+
+
+The scene-pose dispatcher fixture now links the real `CampathLabelLayout.cpp`
+module referenced by the production render-frame callback, and adds a focused
+assertion for the newer transition-guides-only draw path when normal camera guides
+are disabled/empty.
