@@ -319,3 +319,16 @@ Preserve per-feature gates and fail-closed behavior; new build support requires
 explicit ABI/image evidence and a focused regression fixture. No TF2C runtime
 test, general Source-game compatibility claim or unlisted timescale support is
 implied by this cleanup.
+
+
+### Final coverage audit correction
+
+The previous focused workflows did not execute every CTest registered by
+`tests/cinematic/CMakeLists.txt`. Seven tests were missing from workflow commands:
+`camera_core`, `sequencer_core`, `scene_cache_core`, `scene_pose_native`,
+`overlay_input_native`, `dense_path_drawer` and `campath_visualization`.
+These are now included in the complete Linux CTest run; all portable native C++
+tests are also added to the Windows job. This closes an automation-coverage gap,
+not a known runtime defect. The optional GUI test still requires an explicit
+`AFX_IMGUI_SOURCE_DIR`; the separate headless Sequencer/Bezier harness remains
+the routinely executed overlay integration test.

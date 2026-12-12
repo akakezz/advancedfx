@@ -255,3 +255,31 @@ The standalone C++ executables and Python-driven tests are complementary. A pass
 - Capturing and previewing a real scene in the game.
 
 When adding or restructuring a production module, keep its focused test target independent where practical, and make sure every new translation unit is included in all manually assembled test compiler commands as well as the production and CMake test source lists.
+
+
+## Complete automated CTest suite
+
+The focused CI workflow also runs the whole registered Unix CTest suite, not just
+the feature-specific filters above. This includes the camera math/core, Sequencer
+core, Scene Cache core, Demo Library storage and parser-backed event tests, native
+camera/recording fake-engine tests, Scene Cache pose capture, overlay input,
+dense-path drawing, Campath visualization and the standalone clock/seek/layout
+helpers.
+
+On Linux:
+
+```sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cinematic-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests camera_motion_tests campath_visualization_tests --parallel
+ctest --test-dir build/cinematic-tests --output-on-failure
+```
+
+On Windows, the Staging build is followed by all portable native C++ CTests:
+`camera_core`, `sequencer_core`, `scene_cache_core`, Demo Library storage,
+the parser-backed event test, label layout, playback clock, seek state,
+`camera_motion_core` and Campath visualization. Python-driven fake-engine tests
+are Unix-only; Windows Staging compiles the real production Source adapters.
+The optional `camera_overlay_gui` CTest is available when
+`AFX_IMGUI_SOURCE_DIR` is supplied, while the regular headless overlay harness is
+run directly by the camera regression workflow.
+

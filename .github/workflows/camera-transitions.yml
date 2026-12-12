@@ -133,11 +133,11 @@ jobs:
         run: python3 tests/cinematic/test_musical_timeline.py
       - name: Check independent clip gestures and fade styling
         run: python3 tests/cinematic/test_clip_gestures.py
-      - name: Check storage and campath label layout regressions
+      - name: Build native targets and run the complete cinematic CTest suite
         run: |
-          cmake -S tests/cinematic -B /tmp/hlae-demo-storage-tests -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/hlae-demo-storage-tests --target demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests demo_entity_state_parser_tests --parallel 2
-          ctest --test-dir /tmp/hlae-demo-storage-tests -R 'demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_seek_state_regressions|demo_entity_state_parser_regressions' --output-on-failure
+          cmake -S tests/cinematic -B /tmp/hlae-cinematic-full-tests -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/hlae-cinematic-full-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests camera_motion_tests campath_visualization_tests --parallel 2
+          ctest --test-dir /tmp/hlae-cinematic-full-tests --output-on-failure
       - name: Check overlay source extraction helpers
         run: python3 tests/cinematic/test_overlay_source_extract.py
       - name: Fetch pinned Dear ImGui used by the cinematic overlay

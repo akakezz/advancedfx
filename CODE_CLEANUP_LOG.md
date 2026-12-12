@@ -556,3 +556,30 @@ workflow is being rerun.
 - No merge or merge request was performed. The branch remains isolated until the
   user has completed their runtime pass and explicitly authorizes any merge.
 
+
+
+### Final coverage audit correction — run every registered portable regression before handoff
+
+A second pass compared every `add_test` registration in
+`tests/cinematic/CMakeLists.txt` against every active workflow. It found seven
+registered regressions that were present in CMake/README but not executed by the
+targeted workflows: `camera_core`, `sequencer_core`, `scene_cache_core`,
+`scene_pose_native`, `overlay_input_native`, `dense_path_drawer` and
+`campath_visualization`. They cover important pre-existing math, Sequencer,
+Scene Cache, render-pose, native overlay input, draw-path and Campath behavior.
+This did not indicate a known code defect, but it was an automation gap and made
+the prior "all automated gates" statement too broad.
+
+- Expanded the Linux camera workflow to build every native test executable and
+  run the entire registered Unix CTest suite. This also executes all Unix-only
+  fake-engine, parser, capture and overlay-source tests in one final pass.
+- Expanded Windows CI to build and execute every portable native C++ CTest,
+  including camera/Sequencer/Scene Cache/Campath visualization, in addition to
+  Demo Library persistence and parser-backed event tests.
+- Expanded Windows workflow path filters to include the F3/F4 production adapter
+  sources and the source files used by the portable tests, so future changes to
+  these reviewed areas keep their Windows build/test gate active.
+- Updated the test README with full Linux and Windows commands and explicit
+  platform coverage limitations.
+- The final verification gate has been reopened until the expanded CI runs pass.
+
