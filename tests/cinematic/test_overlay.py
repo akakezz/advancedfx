@@ -386,7 +386,7 @@ def instrument_overlay_module(source):
     )
     for original, replacement in replacements:
         source = source.replace(original, replacement)
-    return '#include "tests/cinematic/overlay_test_hooks.h"\\n' + source
+    return '#include "tests/cinematic/overlay_test_hooks.h"\n' + source
 
 module_source = instrument_overlay_module(module_source)
 recording_module_source = instrument_overlay_module(recording_module_source)
