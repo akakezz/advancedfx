@@ -42,6 +42,8 @@ on:
       - 'AfxHookSource/CameraOverlaySequencer.cpp'
       - 'AfxHookSource/CameraOverlayRecording.cpp'
       - 'AfxHookSource/CameraOverlayRecording.h'
+      - 'AfxHookSource/CameraOverlayPlayerRepairTrack.cpp'
+      - 'AfxHookSource/CameraOverlayPlayerRepairTrack.h'
       - 'AfxHookSource/CameraOverlaySequencer.h'
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'shared/DemoLibrary.cpp'

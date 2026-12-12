@@ -5,6 +5,7 @@
 #include "CameraOverlayDemoLibrary.h"
 #include "CameraOverlaySequencer.h"
 #include "CameraOverlayRecording.h"
+#include "CameraOverlayPlayerRepairTrack.h"
 #include "RecordingResolution.h"
 #include "Tf2RenderPass.h"
 #include "CampathDrawer.h"
@@ -5442,128 +5443,20 @@ static void DrawDemoPicker()
 struct RepairEditor
 {
 	int Entity = -1, Tick = 0, First = 0, Last = 0, Channels = 2;
-	bool Smooth = true, Follow = true, Drag = false, DragMoved = false;
-	float DragMouseX = 0;
-	int DragStart = 0;
-	unsigned long long ReportRevision = ~0ull;
-	int ReportBridge = -1;
-	std::vector<std::string> RangeReports;
-	std::vector<unsigned> RangeReady;
+	bool Smooth = true, Follow = true;
+	PlayerRepairTimelineTrack TimelineTrack;
 	int PendingEntity = -1, PendingUser = 0;
 	std::string Status;
 } g_RepairEditor;
 static void UpdatePlayerRepairReports()
 {
-	auto &model = MirvFix_PlayerRepairModel();
-	auto &ui = g_RepairEditor;
-	if (ui.ReportRevision == model.Revision() && ui.ReportBridge == model.MaxBridgeTicks)
-		return;
-	ui.ReportRevision = model.Revision();
-	ui.ReportBridge = model.MaxBridgeTicks;
-	ui.RangeReports.clear();
-	ui.RangeReady.clear();
-	for (const auto &range : model.GetEdits().Ranges)
-	{
-		std::array<double, 5> values{};
-		std::string reason;
-		unsigned ready = model.Evaluate(range.First, values, &reason) & range.Mask;
-		ui.RangeReady.push_back(ready);
-		if (ready == range.Mask)
-			ui.RangeReports.push_back(
-			    "Ready: reconstruction available. Compare repaired to replay and apply.");
-		else
-			ui.RangeReports.push_back(std::string(ready ? "Partly blocked: " : "Blocked: ") + reason);
-	}
+	g_RepairEditor.TimelineTrack.UpdateReports(MirvFix_PlayerRepairModel());
 }
 static void DrawPlayerRepairTrack(int visibleStart, int visibleEnd)
 {
-	UpdatePlayerRepairReports();
-	auto &model = MirvFix_PlayerRepairModel();
 	auto &ui = g_RepairEditor;
-	std::string label = "Player repair";
-	if (!model.Player.empty())
-		label += ": " + model.Player;
-	if (!ImGui::BeginNeoTimelineEx(label.c_str(), nullptr, ImGuiNeoTimelineFlags_None))
-		return;
-	const ImGuiID dragId = ImGui::GetID("player_repair_range_drag");
-	ImGui::FrameIndexType tick;
-	if (ImGui::GetNeoTimelineMouseFrame(&tick))
-	{
-		if (ImGui::IsMouseClicked(0))
-		{
-			ui.Drag = true;
-			ui.DragMoved = false;
-			ui.DragMouseX = ImGui::GetIO().MousePos.x;
-			ui.DragStart = tick;
-			ui.First = ui.Last = tick;
-			ui.Follow = false;
-		}
-		if (ui.Drag && ImGui::IsMouseDown(0))
-		{
-			ui.DragMoved |= std::abs(ImGui::GetIO().MousePos.x - ui.DragMouseX) > 3;
-			if (ui.DragMoved)
-			{
-				ui.First = (std::min)(ui.DragStart, int(tick));
-				ui.Last = (std::max)(ui.DragStart, int(tick));
-				ui.Tick = tick;
-			}
-			ImGui::NeoCancelSelection();
-		}
-	}
-	if (!ImGui::IsMouseDown(0))
-	{
-		ui.Drag = false;
-		if (ImGui::GetActiveID() == dragId)
-			ImGui::ClearActiveID();
-	}
-	for (size_t i = 0; i < model.GetEdits().Ranges.size(); ++i)
-	{
-		const auto &r = model.GetEdits().Ranges[i];
-		bool ready = ui.RangeReady[i] == r.Mask;
-		ImGui::NeoTimelineSpan(r.First, r.Last,
-		                       ready ? IM_COL32(255, 100, 80, 150) : IM_COL32(255, 190, 50, 190),
-		                       ui.RangeReports[i].c_str());
-	}
-	if (ui.Drag)
-		ImGui::NeoTimelineSpan(ui.First, ui.Last, IM_COL32(255, 220, 80, 140), "Repair selection");
-	for (int cut : model.GetEdits().Cuts)
-		if (cut >= visibleStart && cut <= visibleEnd)
-			ImGui::NeoTimelineSpan(cut, cut, IM_COL32(255, 80, 255, 255),
-			                       "Do not interpolate across this tick");
-	const int width = (std::max)(1, int(ImGui::GetContentRegionAvail().x));
-	for (auto i = model.Samples().lower_bound(visibleStart);
-	     i != model.Samples().end() && i->first <= visibleEnd;)
-	{
-		int pixel =
-		    int((int64_t(i->first) - visibleStart) * width / (int64_t(visibleEnd) - visibleStart + 1));
-		if (ImGui::NeoTimelineSpan(i->first, i->first, IM_COL32(110, 210, 255, 255),
-		                           "Original player sample"))
-		{
-			ui.Drag = true;
-			ui.DragStart = i->first;
-			ui.DragMouseX = ImGui::GetIO().MousePos.x;
-			ui.DragMoved = false;
-			ui.Tick = i->first;
-			ui.First = ui.Last = i->first;
-			ui.Follow = false;
-		}
-		const int64_t span = int64_t(visibleEnd) - visibleStart + 1;
-		const int64_t next = int64_t(visibleStart) + ((int64_t(pixel) + 1) * span + width - 1) / width;
-		const int64_t target = (std::max)(int64_t(i->first) + 1, next);
-		if (target > INT_MAX)
-			break;
-		i = model.Samples().lower_bound(int(target));
-	}
-	if (ui.Drag)
-	{
-		if (ImGui::GetActiveID() != dragId)
-		{
-			ImGui::SetActiveID(dragId, ImGui::GetCurrentWindow());
-			ImGui::FocusWindow(ImGui::GetCurrentWindow());
-		}
-		ImGui::KeepAliveID(dragId);
-	}
-	ImGui::EndNeoTimeLine();
+	ui.TimelineTrack.Draw(MirvFix_PlayerRepairModel(), visibleStart, visibleEnd,
+		ui.First, ui.Last, ui.Tick, ui.Follow);
 }
 static ImGui::FileBrowser g_RepairDemoDialog(ImGuiFileBrowserFlags_CloseOnEsc |
                                              ImGuiFileBrowserFlags_EditPathString);
@@ -5964,7 +5857,7 @@ static void DrawPlayerRepairEditor(int playhead, bool restoreSelected = false)
 			ImGui::PopID();
 			break;
 		}
-		ImGui::TextWrapped("%s", ui.RangeReports[i].c_str());
+		ImGui::TextWrapped("%s", ui.TimelineTrack.RangeReports()[i].c_str());
 		ImGui::PopID();
 	}
 	if (ImGui::CollapsingHeader("Advanced repair boundaries"))
