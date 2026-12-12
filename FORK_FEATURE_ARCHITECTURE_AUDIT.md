@@ -13,7 +13,9 @@ The fork is maintained independently from its HLAE foundation; routine upstream 
 
 The first architecture pass is complete for Scene Cache, cinematic project persistence, camera evaluation, recording/capture, and TF2/TF2 Classified compatibility. The Demo Library and Sequencer also have separate production owners and parser-backed regression coverage. The reviewed boundaries and reasons for retaining engine-facing code are recorded below.
 
-The remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp` is the next production-code audit candidate. Its responsibilities have not yet been fully mapped in this second pass. Start with state ownership, callbacks, lifecycle, synchronization, and testability; do not assume that splitting the file is the desired outcome.
+The recording log and profile editor UI have now been extracted to `AfxHookSource/CameraOverlayRecording.cpp/.h`. The extracted profile editor receives capture FPS as an explicit value and continues to use the existing live recording-profile registry. The headless harness compiles this module as a separate translation unit and exercises its log/profile controls. CI acceptance is pending on the latest Linux overlay run and the Windows Staging run.
+
+The next candidate is the PlayerRepair timeline track and readiness/status calculation. The broader PlayerRepair editor, file picker, and playback-comparison flow still have several engine/Sequencer dependencies and existing tests that inspect its private state. Audit those seams before deciding whether to extract more than the track component.
 
 ## Feature ownership overview
 
@@ -21,6 +23,7 @@ The remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp` 
 |---|---|---|
 | Demo Library UI and curation | `CameraOverlayDemoLibrary.cpp` | Separate module with explicit context for shared overlay/Sequencer operations. |
 | Sequencer timeline and indexing | `CameraOverlaySequencer.cpp` | Separate owner for timeline state, indexing lifecycle, filtering, and seek lead-in. |
+| Recording diagnostics and profile editor UI | `CameraOverlayRecording.cpp/.h` | Separate UI module; profile access goes through the existing registry API and capture FPS is passed explicitly. |
 | Demo persistence/search/catalog/settings | `shared/DemoLibrary*.cpp`, `DemoBookmarks.cpp`, `DemoCollections.cpp` | Split by responsibility; the remaining indexing/cache lifecycle stays with the Library owner. |
 | Scene Cache | `shared/SceneCache.h` plus Source/overlay adapters | CPU-owned history and sampling are separated from capture, render submission, and device lifecycle. |
 | Camera project persistence and baking | `CinematicProject.inl` included by `MirvCam.cpp` | Retained beside camera state/evaluation because serialization and bake operations share live owners and transaction boundaries. |

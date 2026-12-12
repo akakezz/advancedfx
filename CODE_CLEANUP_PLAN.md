@@ -12,7 +12,9 @@ The fork is maintained independently from its HLAE foundation; routine upstream 
 
 The first cleanup pass is complete. It established dedicated persistence and parser-backed regression coverage, extracted the Demo Library UI and Sequencer ownership into separate production modules, separated several reusable camera/playback helpers, reviewed the major fork-owned architecture boundaries, expanded CI, and completed the available build and runtime verification.
 
-The current production-code follow-up is a focused audit of the remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp`. Its purpose is to identify cohesive responsibilities that still have unclear ownership or are difficult to test. This is an audit first, not a commitment to split the file. Any extraction must have a narrow dependency boundary and preserve the existing interaction and behavior coverage.
+The current second pass is auditing the remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp`. The recording log and recording-profile editor have been extracted into `CameraOverlayRecording.cpp/.h`; the overlay supplies capture FPS through an explicit parameter, and the headless harness now compiles and exercises that module separately. This extraction is committed, but its final acceptance is pending the headless-overlay and Windows build/test gates for the current revision.
+
+The next candidate is the PlayerRepair timeline track and its readiness/status calculation. The full PlayerRepair editor, file picker, and playback-comparison flow have broader engine/Sequencer dependencies; do not extract those wholesale unless a narrow context preserves their existing tests and ownership.
 
 ## Next production-code pass: remaining CameraOverlay
 
