@@ -761,3 +761,39 @@ fixture:
 
 These are fixture corrections; no production translation unit changed. The
 third full Linux camera workflow run (#431) is the verification gate for them.
+
+
+### Final automated verification — complete
+
+The expanded Linux camera regression workflow #431 (run ID
+`48966168531`) completed successfully on test-fixture commit
+`7b7923b188ad24049a86806172b1cdaa5f485bf7`. Both jobs passed:
+
+- The project/transition job passed custom-resolution planning, the independent
+  movie-audio clock, supported TF2 build-table checks, project persistence and
+  blend transitions, attachment/follow/collision sampling, recording, GPU
+  capture and TF2 render-adapter checks.
+- The overlay job passed the complete registered Unix CTest suite: **30/30
+  tests passed** in 108.70 seconds. Overlay source-extraction tests passed,
+  the pinned Dear ImGui dependency was fetched, and the headless Sequencer/
+  Bezier overlay harness compiled and exercised successfully.
+
+The full suite includes the corrected `scene_pose_native` fixture. Its sequence
+preview upper bound now reflects the one-second tail beyond the final transition,
+and its overlap case verifies the composed result while two transition envelopes
+are active. The production evaluator and transition rules were not changed for
+these fixture corrections.
+
+Windows Release run #233 is recorded as passing the full Win32+x64 Staging build
+and all portable native C++ CTests. The later commits after production snapshot
+`8ca0d8dc` modify only workflow wiring, test fixtures and documentation; no
+production translation unit changed during the final Linux fixture corrections.
+
+The only remaining checks are runtime validations that require the user's local
+game and hardware environment: opening real TF2/TF2C demos and inspecting indexed
+events, validating native bookmark synchronization against game-produced files,
+and exercising actual GPU/device reset, pixel output and window-resolution
+behavior. These limitations are recorded in the plan and test README.
+
+No pull request or merge was created. The cleanup branch remains isolated pending
+the user's runtime pass and explicit merge authorization.
