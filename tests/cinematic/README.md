@@ -245,18 +245,11 @@ The overlay harness covers UI interactions and selected camera/engine adapters. 
 
 ## Test scope
 
-The old `CameraOverlayDemoLibrary.inl` has been removed; `CameraOverlayDemoLibrary.cpp` is the sole production implementation. `CameraOverlaySequencer.cpp` now owns the timeline singleton and indexing/filter operations. Both modules are compiled separately in the headless harness; the broader CameraOverlay fixture still uses bounded legacy source extraction, which is the remaining B2 work.
+The headless overlay harness still uses bounded source extraction for selected legacy CameraOverlay and engine-integration regions. It also compiles the production `CameraOverlayDemoLibrary.cpp` and `CameraOverlaySequencer.cpp` modules as separate translation units, and links the production `CampathLabelLayout.cpp` helper. This preserves the existing interaction assertions without exposing unrelated private engine state solely for testing.
 
-The standalone C++ executables and Python-driven tests are complementary. A passing headless test suite is not a substitute for:
+Further decomposition of the remaining camera-editor implementation is part of the current architecture follow-up, not unfinished Demo Library extraction work. The reasons for retaining or extracting each fixture boundary are recorded in `OVERLAY_TEST_ARCHITECTURE.md`.
 
-- A full Windows HLAE Staging build.
-- Opening existing TF2 and TF2C demos and checking their indexed data.
-- Validating native bookmark synchronization against real game-produced files.
-- Capturing and previewing a real scene in the game.
-
-When adding or restructuring a production module, keep its focused test target independent where practical, and make sure every new translation unit is included in all manually assembled test compiler commands as well as the production and CMake test source lists.
-
-
+The standalone C++ executables and Python-driven tests are complementary. Automated/headless coverage does not replace a full Windows HLAE Staging build or real TF2/TF2C runtime checks. After production modules are moved or renamed, update CMake source lists, workflow commands/path filters, script imports, and this README together.
 ### Additional self-contained recording regressions
 
 The full Unix CTest suite also runs these previously standalone production-source
