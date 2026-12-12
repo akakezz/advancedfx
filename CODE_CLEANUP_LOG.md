@@ -522,3 +522,37 @@ Updated all three assertions to pass the current scene-preview boolean explicitl
 (false), keeping the existing grouping expectations unchanged. The corrected
 workflow is being rerun.
 
+
+
+### Continuation E — final audit and automated verification (complete; local runtime handoff remains)
+
+- Reviewed the complete compare from base `58f5ed41cdeae40e634d91f3f9a4ee8f1d541ae7`
+  through the final tested candidate `8ca0d8dc0d648d1fa5add3759e6bcabd6d876cd6`.
+  It contains 46 expected files (11,004 additions / 6,484 deletions): Demo Library
+  and overlay module extraction, cache/search/catalog/settings splits, camera/seek
+  helper extraction, parser-backed TF2 event tests, focused workflow wiring and
+  cleanup/architecture/test documentation. No unrelated subsystem files were
+  changed.
+- Verified the final camera regression workflow run #416
+  (`48922907732`) on `8ca0d8dc`: both jobs passed. The project job passed custom
+  resolution planning, movie audio clock, build-table checks, project transitions,
+  F3 attachment/collision/pose-sampling checks and all six F4 recording/GPU/TF2
+  render-adapter tests. The overlay job passed musical timeline, clip gestures,
+  storage/campath label tests, source-extraction helper tests and the complete
+  headless Sequencer/Bezier overlay harness.
+- D2 parser-backed event coverage was already green in Linux run #410
+  (`48811775685`) on `79adc872`; Windows run #224 (`48810456162`) on
+  `3f17e1f` passed the complete Win32+x64 Staging build and focused persistence/
+  camera tests. The Git comparison between `3f17e1f` and `79adc872` contains
+  only four documentation files, so the tested production source is unchanged.
+  Subsequent F3–F5 changes add only workflow, test-fixture and documentation
+  changes; no production translation unit changed after that Windows build.
+- Closed the stale D2 Windows-pending note in the plan, updated F4/F5 verification
+  status, and recorded the exact CI evidence and remaining manual runtime gaps.
+- Remaining user-owned validation: real TF2 demo playback and capture, TF2
+  Classified where available, actual D3D9Ex/D3D11 device reset/pixel behavior and
+  Windows window-resolution changes. The headless/fake-device checks and Windows
+  compilation do not replace these.
+- No merge or merge request was performed. The branch remains isolated until the
+  user has completed their runtime pass and explicitly authorizes any merge.
+
