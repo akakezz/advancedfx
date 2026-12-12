@@ -12,6 +12,7 @@ s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace
 # Append the actual Demo Library implementation source to the generated test TU.
 # Production compiles it independently; the headless harness instruments its ImGui calls.
 module_source = (root/'AfxHookSource/CameraOverlayDemoLibrary.cpp').read_text()
+recording_module_source = (root/'AfxHookSource/CameraOverlayRecording.cpp').read_text()
 native=(root/'AfxHookSource/MirvCommands.cpp').read_text()
 fix_api=source_region(native, '// TF2 demo interpolation controls.', '// End TF2 demo interpolation controls.', 'TF2 demo interpolation controls')
 repair_api=source_region(native, '// TF2 manual player repair.', '// End TF2 manual player repair.', 'TF2 manual player repair')
@@ -311,6 +312,7 @@ bool RemoveProfile(const char*name){initializeProfiles();for(const auto &entry:r
 template<class T> struct CapturedMap : std::map<std::string,T> { T& at(const std::string &key) { auto found=this->find(key);if(found==this->end())throw std::runtime_error("Missing captured control: "+key);return found->second; } };
 struct Rect{ImVec2 Min,Max;};CapturedMap<Rect>widgets;CapturedMap<int>intValues;
 bool trackDouble(const char*l,double*v,double step=0,double fast=0,const char*format="%.6f",ImGuiInputTextFlags flags=0){bool b=ImGui::InputDouble(l,v,step,fast,format,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
+bool trackFloat(const char*l,float*v,float step=0,float fast=0,const char*format="%.3f",ImGuiInputTextFlags flags=0){bool b=ImGui::InputFloat(l,v,step,fast,format,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 bool trackTree(const char*l){bool b=ImGui::TreeNode(l);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 bool trackHeader(const char*l,ImGuiTreeNodeFlags flags=0){bool b=ImGui::CollapsingHeader(l,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 bool trackCheckbox(const char*l,bool*v){bool b=ImGui::Checkbox(l,v);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
@@ -351,17 +353,42 @@ s=s.replace('ImGui::TextUnformatted(text.c_str());','TestRecordHudText(text); Im
 s=s.replace('ImGui::TreeNode("Bounding box filters")','trackTree("Bounding box filters")')
 s=s.replace('ImGui::TreeNode("Trail categories")','trackTree("Trail categories")')
 s=s.replace('ImGui::CollapsingHeader(', 'trackHeader(').replace('ImGui::TreeNode("Player filter (optional)")','trackTree("Player filter (optional)")')
-module_source = module_source.replace('ImGui::InputInt(', 'trackInt(')
-module_source = module_source.replace('ImGui::InputText(', 'trackText(').replace('ImGui::InputTextMultiline(', 'trackMultiline(')
-module_source = module_source.replace('ImGui::InputDouble(', 'trackDouble(').replace('ImGui::Checkbox(', 'trackCheckbox(').replace('ImGui::Button(', 'trackButton(').replace('ImGui::SmallButton(', 'trackButton(').replace('ImGui::BeginTabItem(', 'trackTab(').replace('ImGui::BeginNeoSequencer(', 'trackSequencer(').replace('ImGui::BeginNeoGroup(', 'trackGroup(').replace('ImGui::Selectable(', 'trackSelectable(').replace('ImGui::BeginCombo(', 'trackCombo(').replace('ImGui::InvisibleButton(', 'trackInvisible(').replace('ImGui::Combo(', 'trackArrayCombo(').replace('ImGui::SliderFloat(', 'trackSlider(').replace('ImGui::BeginNeoTimelineEx(', 'trackTimeline(').replace('ImGui::NeoKeyframe(', 'trackKeyframe(')
-module_source = module_source.replace('ImGui::NeoTimelineSpan(', 'trackSpan(')
-module_source = module_source.replace('ImGui::MenuItem("Go to")','trackSeekMenuItem("Go to")').replace('ImGui::MenuItem("Go to with lead-in")','trackSeekMenuItem("Go to with lead-in")')
-module_source = module_source.replace('ImGui::MenuItem("Edit")','trackSeekMenuItem("Edit")').replace('ImGui::MenuItem("Remove")','trackSeekMenuItem("Remove")')
-module_source = module_source.replace('ImGui::TreeNode("Bounding box filters")','trackTree("Bounding box filters")')
-module_source = module_source.replace('ImGui::TreeNode("Trail categories")','trackTree("Trail categories")')
-module_source = module_source.replace('ImGui::TreeNode("Player filter (optional)")','trackTree("Player filter (optional)")')
-module_source = module_source.replace('ImGui::CollapsingHeader(', 'trackHeader(')
-module_source = '#include "tests/cinematic/overlay_test_hooks.h"\n' + module_source
+def instrument_overlay_module(source):
+    replacements = (
+        ('ImGui::InputInt(', 'trackInt('),
+        ('ImGui::InputText(', 'trackText('),
+        ('ImGui::InputTextMultiline(', 'trackMultiline('),
+        ('ImGui::InputDouble(', 'trackDouble('),
+        ('ImGui::InputFloat(', 'trackFloat('),
+        ('ImGui::Checkbox(', 'trackCheckbox('),
+        ('ImGui::Button(', 'trackButton('),
+        ('ImGui::SmallButton(', 'trackButton('),
+        ('ImGui::BeginTabItem(', 'trackTab('),
+        ('ImGui::BeginNeoSequencer(', 'trackSequencer('),
+        ('ImGui::BeginNeoGroup(', 'trackGroup('),
+        ('ImGui::Selectable(', 'trackSelectable('),
+        ('ImGui::BeginCombo(', 'trackCombo('),
+        ('ImGui::InvisibleButton(', 'trackInvisible('),
+        ('ImGui::Combo(', 'trackArrayCombo('),
+        ('ImGui::SliderFloat(', 'trackSlider('),
+        ('ImGui::BeginNeoTimelineEx(', 'trackTimeline('),
+        ('ImGui::NeoKeyframe(', 'trackKeyframe('),
+        ('ImGui::NeoTimelineSpan(', 'trackSpan('),
+        ('ImGui::CollapsingHeader(', 'trackHeader('),
+        ('ImGui::MenuItem("Go to")', 'trackSeekMenuItem("Go to")'),
+        ('ImGui::MenuItem("Go to with lead-in")', 'trackSeekMenuItem("Go to with lead-in")'),
+        ('ImGui::MenuItem("Edit")', 'trackSeekMenuItem("Edit")'),
+        ('ImGui::MenuItem("Remove")', 'trackSeekMenuItem("Remove")'),
+        ('ImGui::TreeNode("Bounding box filters")', 'trackTree("Bounding box filters")'),
+        ('ImGui::TreeNode("Trail categories")', 'trackTree("Trail categories")'),
+        ('ImGui::TreeNode("Player filter (optional)")', 'trackTree("Player filter (optional)")'),
+    )
+    for original, replacement in replacements:
+        source = source.replace(original, replacement)
+    return '#include "tests/cinematic/overlay_test_hooks.h"\\n' + source
+
+module_source = instrument_overlay_module(module_source)
+recording_module_source = instrument_overlay_module(recording_module_source)
 # Exercise MSVC's Windows macro environment after headers, including the
 # cache diagnostics and held-key controls, rather than relying on MinGW defaults.
 s=s.replace('namespace AfxHookSource', '#define min(a,b) (((a)<(b))?(a):(b))\n#define max(a,b) (((a)>(b))?(a):(b))\nnamespace AfxHookSource',1)
@@ -1226,7 +1253,51 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  g_OverlayPreferencesReady=true;g_SavedTrailSeconds=g_SceneDrawing.TrailSeconds;g_OverlayPreferenceStamp=OverlayPreferenceStamp();ImGui::GetCurrentContext()->SettingsDirtyTimer=0;CheckOverlayPreferences();check(ImGui::GetCurrentContext()->SettingsDirtyTimer==0,"Idle preferences do not request repeated writes");g_SceneGibs=true;CheckOverlayPreferences();check(ImGui::GetCurrentContext()->SettingsDirtyTimer>0,"Preferences detect changes even with overlay closed");
  // Save-on-close uses the configured INI immediately instead of waiting for the timer.
  const auto preferenceFile=std::filesystem::temp_directory_path()/"hlae-overlay-preferences-test.ini";std::string preferencePath=preferenceFile.string();ImGui::GetIO().IniFilename=preferencePath.c_str();SetOpen(true);SetOpen(false);std::ifstream preferenceInput(preferenceFile);std::string preferenceContents((std::istreambuf_iterator<char>(preferenceInput)),{});preferenceInput.close();check(preferenceContents.find("CacheGibs=1")!=std::string::npos&&preferenceContents.find("FixRecorderMute=1")!=std::string::npos,"Closing the overlay saves cache and demo fixes immediately");ImGui::GetIO().IniFilename=nullptr;std::filesystem::remove(preferenceFile);g_OverlayPreferencesReady=false;
- ImGui::DestroyContext();std::cout<<checks<<" headless Paper overlay checks passed\n";
+ {
+ // Exercise the recording panels through their extracted production module.
+ testRecording=false;
+ advancedfx::RecordingLog::Get().Clear();
+ const char logText[] = "sample encoder diagnostic";
+ advancedfx::RecordingLog::Get().Append("test encoder", logText, sizeof(logText)-1);
+ extraUi=[] {
+  ImGui::SetNextWindowPos({900,20},ImGuiCond_Always);
+  ImGui::SetNextWindowSize({700,700},ImGuiCond_Always);
+  ImGui::Begin("Recording module regression");
+  DrawRecordingLog();
+  DrawRecordingProfileEditor("afxSampler30","120");
+  ImGui::End();
+ };
+ SetOpen(false);frame();frame();
+ check(widgets.count("Recording log / timings")&&widgets.count("Copy log")&&widgets.count("Clear log"),
+       "Extracted recording log panel displays its snapshot and actions");
+ check(widgets.count("Recording profile details / editor")&&widgets.count("Sampler output FPS")&&
+       widgets.count("Sampling method")&&widgets.count("Exposure (shutter fraction)")&&
+       widgets.count("Cross-frame strength"),
+       "Extracted sampler profile editor displays its existing settings");
+ check(Recording::DuplicateProfile("afxSampler30","overlayTestSampler"),
+       "Recording test registry creates an editable profile for the extracted editor");
+ extraUi=[] {
+  ImGui::SetNextWindowPos({900,20},ImGuiCond_Always);
+  ImGui::SetNextWindowSize({700,700},ImGuiCond_Always);
+  ImGui::Begin("Recording module regression");
+  DrawRecordingProfileEditor("overlayTestSampler","120");
+  ImGui::End();
+ };
+ frame();frame();
+ check(widgets.count("Apply profile changes")&&widgets.count("Revert unsaved edits")&&
+       widgets.count("Duplicate as editable profile")&&widgets.count("Delete custom profile"),
+       "Extracted recording profile editor exposes custom-profile actions");
+ button("Apply profile changes");
+ advancedfx::RecordingProfileInfo editedProfile;
+ check(Recording::GetProfileInfo("overlayTestSampler",editedProfile)&&!editedProfile.Protected,
+       "Extracted profile editor applies drafts through the live recording registry");
+ button("Clear log");
+ uint64_t readRevision=0;std::vector<advancedfx::RecordingLog::Entry> logEntries;
+ advancedfx::RecordingLog::Get().Read(readRevision,logEntries);
+ check(logEntries.empty(),"Recording log clear action refreshes the extracted panel without stale entries");
+ extraUi={};
+ }
+ImGui::DestroyContext();std::cout<<checks<<" headless Paper overlay checks passed\n";
  }catch(const std::exception&e){std::cerr<<"After "<<checks<<" UI checks: "<<e.what()<<"\n";return 1;}}
 '''
 # Compile the actual identity-checked field reader against a tiny public-tools fixture.
@@ -1655,8 +1726,9 @@ neo+='\nnamespace ImGui{void TestSetNeoView(float zoom,int offset){for(auto &ent
 neo += '\nnamespace ImGui{ImVec2 TestNeoPlayheadPoint(double tick){auto&c=sequencerData.at(currentSequencer);return getCurrentFrameBB(tick,c).GetCenter();}double TestNeoDisplayFrame(){return sequencerData.at(currentSequencer).DisplayFrame;}}\n'
 neo_file=out/'neo_labels_test.cpp';neo_file.write_text(neo)
 module_test_source=out/'CameraOverlayDemoLibrary_test.cpp';module_test_source.write_text(module_source)
+recording_module_test_source=out/'CameraOverlayRecording_test.cpp';recording_module_test_source.write_text(recording_module_source)
 source=out/'overlay_test.cpp';source.write_text(preamble+render_code+cursor_code+preview_api+marker_observer+marker_clock+demo_time+fix_api+pov_api+repair_api+fix_command+collision_code+s+cache_native_command+native+view+test)
-cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
+cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(recording_module_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
 if args.sanitize:cmd[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 p=subprocess.run(cmd,capture_output=True,text=True);(out/'build.log').write_text(p.stdout+p.stderr)
 if p.returncode:print(p.stderr[-6500:]);raise SystemExit(p.returncode)

@@ -19,6 +19,8 @@ void *ShellExecuteW(void *, const wchar_t *, const char *, void *, void *, int);
 // separate object against these declarations.
 bool trackDouble(const char *label, double *value, double step = 0,
     double fastStep = 0, const char *format = "%.6f", ImGuiInputTextFlags flags = 0);
+bool trackFloat(const char *label, float *value, float step = 0,
+    float fastStep = 0, const char *format = "%.3f", ImGuiInputTextFlags flags = 0);
 bool trackTree(const char *label);
 bool trackHeader(const char *label, ImGuiTreeNodeFlags flags = 0);
 bool trackCheckbox(const char *label, bool *value);

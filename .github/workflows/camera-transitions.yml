@@ -40,6 +40,8 @@ on:
       - 'AfxHookSource/CameraOverlayDemoLibrary.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.h'
       - 'AfxHookSource/CameraOverlaySequencer.cpp'
+      - 'AfxHookSource/CameraOverlayRecording.cpp'
+      - 'AfxHookSource/CameraOverlayRecording.h'
       - 'AfxHookSource/CameraOverlaySequencer.h'
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'shared/DemoLibrary.cpp'
