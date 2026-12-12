@@ -693,3 +693,16 @@ CTest (it covers scalar/SIMD kernels, temporal sampling, GPU-schedule CPU
 equivalence and FIFO), and made the direct sampler_core target conditional on
 MSVC. Linux no longer tries to compile the unadapted source; Windows continues
 to build/run it with its native compiler.
+
+
+The next full CTest run passed 29/30 tests; the sole remaining failure was in
+`scene_pose_native`'s consolidated camera-rig adapter, not the preceding scene
+capture, entity label, scene-proxy dispatch, overlay input or recording tests.
+The test evaluated a camera pose and immediately issued a manual blend without
+mirroring that result into the fake render-view's LastCameraOrigin/Angles/Fov.
+Production intentionally starts a manual transition from the last rendered view
+(`RigCapture`), not directly from the logical outgoing rig definition. Added
+`FixtureSetRenderedPose` and called it at the transitions where the test models
+a just-rendered outgoing camera. The separate transition test that intentionally
+starts from its preconfigured legacy live view remains unchanged. No production
+transition behavior was modified.
