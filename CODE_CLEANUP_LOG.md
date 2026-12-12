@@ -465,3 +465,10 @@ an assertion that resolution publication occurs at FRAME_START, before natural
 rendering. The other four tests in the capture group passed on the initial run.
 The corrected group is being rerun; no production source was changed.
 
+
+
+The rerun showed that the remaining `tf2_native_render` failure was a link mismatch:
+the production `Mirv_Tf2_RenderGroups` API had gained its scene-preview boolean,
+but the render fixture still supplied the previous two-argument mock. Updated the
+fixture to the current three-argument contract. The other five F4 tests passed in
+that run; the corrected TF2 render fixture is being rerun.
