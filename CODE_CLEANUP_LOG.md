@@ -392,3 +392,33 @@ The next candidate is the CPU-only world-position label allocator currently embe
 - Reviewed \`tests/cinematic/test_camera_project.py\`: it includes the exact production \`.inl\` in an isolated fixture, with only Source/overlay dependencies stubbed at the boundary. Existing tests cover v11 round-trip, v10/v9 backward reads, command markers/modifiers/timebase, unsupported custom aim serialization without overwriting an existing file, malformed/truncated project rejection without partial live state replacement, individual/campath/sequence baking and runtime-state restoration. It is registered as Unix CTest \`camera_project_transitions\`; Windows compiles the production inl through the full \`MirvCam.cpp\` translation unit but does not run this Python fixture.
 - Decision: retain \`CinematicProject.inl\` in \`MirvCam.cpp\`. A useful separate persistence module first needs a value-owned \`CameraProjectState\` contract and explicit adapters for custom aim codecs, marker state, recovery and preview teardown. Simply moving the inl or exporting the anonymous namespace's state would widen coupling and put the existing transaction order at risk. No project format, recovery or production code changed.
 - Updated \`CODE_CLEANUP_PLAN.md\`, \`FORK_FEATURE_ARCHITECTURE_AUDIT.md\` and \`tests/cinematic/README.md\` with the decision, current ownership, transactional invariants and test invocation.
+
+ 
+### Continuation F3 — camera evaluation and engine adapters (audit complete; CI integration added)
+
+- Traced the fork-specific camera path across `MirvCalcs.cpp`, `MirvCam.cpp`,
+  `RenderView.cpp`, `MirvCommands.cpp`, `MirvCalcs.h` and
+  `CameraCollisionSettings.h`. The shared attached controller owns legacy and
+  saved-camera follow/orbit/framing state; Source tracing and swept collision remain
+  part of that same engine-backed controller.
+- Confirmed separate owners for global free/path collision history, legacy attached
+  history, each saved rig's `Follow` state and follow-cache checkpoints, camera
+  definitions/targets/clip modifiers, render-frame override order and native
+  seek/preview command lifecycle.
+- Decision: no additional production extraction. A separate controller would need
+  a new trace-query API plus explicit ownership for Source entity identity, reset
+  generations, render time and saved-rig checkpoints. Extracting a small one-caller
+  interpolation helper or demo-clock adapter would not create a valuable independent
+  module. The pure demo-clock and seek-state seams already extracted in B2.3 remain.
+- Documented the ownership graph, trace/thread boundaries, preserved render order,
+  test coverage and the reason to retain the controller in
+  `FORK_FEATURE_ARCHITECTURE_AUDIT.md`.
+- Added a camera test section to `tests/cinematic/README.md`. The pre-existing
+  `camera_interactions`, `tf2_attachment_sampling` and `camera_motion_core`
+  tests were registered with CTest but were not part of the focused camera workflow.
+  Added them to that Linux workflow so future changes to the attachment/controller
+  sources run the same production-function/fake-engine regressions automatically.
+- Verification pending on this commit. These are headless Unix tests; the Windows
+  Staging build compiles the production Source adapters but does not run the two
+  Python/g++ fixtures. Live TF2/TF2C camera behavior remains unverified here.
+

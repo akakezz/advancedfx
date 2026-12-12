@@ -42,7 +42,8 @@ The existing cleanup continuation still has concrete unfinished work:
 1. **B2.3 — command/engine adapters:** the pure playback-clock and campath seek-state helpers are now separate production modules, verified by Linux run #404 and Windows run #219 on `5d235aa`; native seek callback detours and Source-facing PlayerRepair integration remain engine-owned in `MirvCommands.cpp`.
 2. **B2.4 — render-cache and remaining harness seams:** audit complete with no production split. The render-cache manager remains in `Gui.cpp` because D3D9/font/presentation ownership is inseparable there and already has fake-D3D regression coverage. The `main.cpp` marker block and test-only NeoSequencer instrumentation remain bounded integration seams.
 3. **D — parser-backed event coverage:** D1 covers the shield-charge condition, projectile deflection and Medic charge-drop network paths. D2 adds real native game-event messages for airborne/landing airshot distinction, headshots/backstabs, shield/stomp and deflection/Medic reconciliation. Linux run #406 passed the expanded parser test and headless overlay suite on `9173af7`; Windows run #221 is still in its full Staging build, with focused tests pending. Broader live-demo/game-build coverage remains a runtime task.
-4. **E — final audit and verification:** Demo Library worker ownership and Scene Cache boundaries have been reviewed; only demonstrably unused module-split leftovers were removed. Final Linux/Windows checks and a complete diff review remain pending after these audit edits, followed by the user's TF2/TF2C runtime pass before any merge.
+4. **F3 — camera evaluation and engine adapters:** complete; see the F3 section below. Keep the trace-backed controller and render/command adapters at their existing owners, and run their focused Unix regressions in the camera workflow.
+5. **E — final audit and verification:** Demo Library worker ownership, Scene Cache and Cinematic Project boundaries, and the camera controller/engine adapters have been reviewed. Final Linux/Windows checks and a complete diff review remain pending, followed by the user's TF2/TF2C runtime pass before any merge.
 
 The latest recorded Linux run #399 and Windows run #216 passed the four focused CTests on code commit `4a452fb3dc92e48c88146e9e949305b8ee752d10`; Windows also passed the full Staging build. The source-inventory baseline above is later than that tested production commit. The audit and subsequent commits on this branch are documentation-only, with no intervening production-code changes. These focused checks are not equivalent to every test in `tests/cinematic` or a live in-game test.
 
@@ -74,7 +75,65 @@ Baking is another reason not to extract the whole inl as a standalone persistenc
 
 No useful independent boundary exists without first designing a value-owned \`CameraProjectState\` and narrow adapters for custom aim codecs, command markers, recovery, and preview teardown. That is a larger behavior-sensitive redesign than this cleanup stage requires. Keep the current inl/translation-unit boundary and do not change the project format or state application order as incidental cleanup.
 
-### F3 — Camera evaluation and engine adapters
+### F3 — Camera evaluation and engine adapters — complete (retain current production boundaries)
+
+The fork-specific camera evaluation path is deliberately distributed across a
+small set of owners; the shared controller is not an independent pure-math module:
+
+- `shared/CameraCollisionSettings.h` is the value type used by global legacy/free/path
+  collision and optional per-saved-camera overrides. It validates settings and
+  derives the attachment-only subset; it holds no engine pointers or live history.
+- `AfxHookSource/MirvCalcs.cpp` owns the Source trace adapter and collision/follow
+  controller. `CameraCollisionTrace` acquires `EngineTraceClient003`, consults
+  `IClientTools` for the local player and collision filtering, and issues Source
+  hull/ray traces. `CameraCollisionMove` builds on those observations for bounded
+  recovery, swept movement and sliding. The same translation unit owns freecam/
+  campath collision history, the legacy attached-camera history, reset generations,
+  demo-clock sampling, attachment capture/reframe, and
+  `MirvCameraAttachedEvaluate`.
+- `MirvCameraAttachedEvaluate` is the shared stateful follow/orbit/framing and
+  attached-collision implementation. Its caller supplies the state object, settings,
+  identity/entity handles, pivot/root, scene time and view outputs. It uses Source
+  trace helpers for anchor/subject clearance and swept correction, and uses the
+  shared math layer for spring/quaternion work. The legacy attachment path owns one
+  history instance; each `NamedCameraRig` owns its own `Follow` state and optional
+  `CameraFollowCache` tail/checkpoints. The existing controller is therefore a
+  shared engine-backed service, not a stateless function with a trace-free contract.
+- `AfxHookSource/MirvCam.cpp` owns saved rig definitions, targets/rebinding, per-rig
+  follow state/checkpoints, aim state, collision overrides, modifier application,
+  sequence/clip evaluation, edit transactions and user-facing collision/follow
+  commands. Final modifier displacement calls the shared collision constraint and
+  framing helpers; it does not maintain a second collision implementation.
+- `AfxHookSource/RenderView.cpp` owns the render-frame order: legacy view overrides,
+  campath/preview/input and aim, procedural/saved-rig selection, attached follow and
+  framing, then the final free/path collision correction before view/export. It
+  adjusts free-camera input by the collision correction so the next input frame does
+  not lose the positional change.
+- `AfxHookSource/MirvCommands.cpp` owns native demo-seek callback observation,
+  detour/ABI lifecycle, tick-marker synchronization and campath preview key/input
+  lifecycle. The pure pending/completed/cancelled/timed-out seek progression already
+  lives in `shared/DemoSeekState.cpp/.h`; keep the callback observer and console
+  commands at the Source boundary. Live attachment sample time reuses the existing
+  demo clock (including fractional tick); cached/inspection evaluations use their
+  explicitly supplied scene time and do not query the live demo clock.
+
+No further production module split was justified. Moving the stateful controller
+would require a new trace-query interface and would still need to keep Source entity
+identity, render-frame ownership, reset generations and saved-rig cache ownership
+coherent. Extracting only the small return interpolation or demo-clock adapter would
+create another API for one existing owner without a meaningful reuse boundary.
+Preserve the current order and invariants rather than separating pieces by file size.
+
+The production test boundaries are concrete: `test_camera_interactions.py` compiles
+the actual controller/reframe/return functions with a deterministic obstruction-plane
+trace; `test_tf2_attachment_sampling.py` compiles the actual live sampler against
+mocked client-tools/renderable/bone services; `camera_motion_core` checks rig
+attach/evaluate and collision guide geometry. These tests are registered in the
+Unix-focused CTest suite. They are now also run by the camera regression workflow;
+Windows Staging builds compile the production adapters, but no headless Windows
+equivalent of the two Python/g++ fixtures is claimed. Real TF2/TF2C demos remain the
+runtime gate.
+
 
 Review the fork-specific pieces in `MirvCalcs.cpp`, `MirvCam.cpp`, `RenderView.cpp` and `MirvCommands.cpp`: attachment sampling, follow/orbit/framing, collision, clip modifiers, preview timing and seek behavior. Separate pure calculations/state transitions from Source ABI, tracing and render callbacks where the input/output contract is narrow. The existing camera-interaction audit and tests are the starting point; do not duplicate controller logic.
 

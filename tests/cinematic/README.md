@@ -67,6 +67,34 @@ ctest --test-dir build/cinematic-tests -R demo_seek_state_regressions --output-o
 
 The headless overlay harness also compiles `DemoSeekState.cpp` and exercises the helper through the real extracted campath-seek adapter.
 
+## Camera attachment, follow and collision tests
+
+The attachment controller is shared by legacy attachments and saved camera rigs. The
+focused tests exercise the production source through a fake obstruction plane and a
+mocked client-tools/renderable interface:
+
+- `camera_interactions` checks follow/orbit/framing damping, demo-clock continuity,
+  paused/repeated samples, obstruction/release, collision return, subject clearance,
+  aiming ownership and final modifier safety. It compiles the extracted production
+  controller functions against a deterministic trace fixture.
+- `tf2_attachment_sampling` checks the production attachment sampler's render-root
+  and bone-space inputs, prediction/absolute-origin differences, and safe fallback
+  behavior.
+- `camera_motion_core` checks camera rig attach/evaluate behavior and the collision
+  guide geometry value model.
+
+On Linux:
+
+```sh
+cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cinematic-tests --target camera_motion_tests --parallel
+ctest --test-dir build/cinematic-tests -R 'camera_interactions|tf2_attachment_sampling|camera_motion_core' --output-on-failure
+```
+
+The two Python-driven controller/sampler tests are registered only on Unix. They use
+fake engine services; they do not replace a live TF2/TF2C attachment and collision
+runtime test. The Windows Staging build compiles the production engine adapters.
+
 ## Parser-backed TF2 Demo EntityState test
 
 `test_demo_entity_state.cpp` generates tiny Source demos in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. It exercises both the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` pass and the complete `DemoTimeline::Read` pipeline. Network fixtures cover a `CTFPlayer` condition-bit transition (shield charge), a projectile deflection-counter transition, and a Medic dying with a full-charge standard Medigun. A further two-player fixture emits real `SVC_GameEventList` / `SVC_GameEvent` messages alongside PacketEntities updates for grounded → airborne → landed player state. It verifies airshot classification for a distinct enemy rocket direct hit, exclusion of self-damage and a hit after landing, plus headshot/backstab/shield-charge/Boots-stomp death classification and Cleaver exclusion from special kills. Full-read cases also assert that `object_deflected` and `medic_death` each remain one native result with their corroborating network reconstruction fields attached. The Medigun fixture includes both server classes and their static instance baselines; the tests do not use prebuilt `Event` records for these paths.

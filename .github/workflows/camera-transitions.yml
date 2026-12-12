@@ -7,6 +7,13 @@ on:
       - feature/code-cleanup
     paths:
       - 'AfxHookSource/MirvCam.cpp'
+      - 'AfxHookSource/MirvCalcs.cpp'
+      - 'AfxHookSource/MirvCalcs.h'
+      - 'AfxHookSource/RenderView.cpp'
+      - 'shared/CameraCollisionSettings.h'
+      - 'tests/cinematic/test_camera_interactions.py'
+      - 'tests/cinematic/test_tf2_attachment_sampling.py'
+      - 'tests/cinematic/camera_motion_test.cpp'
       - 'AfxHookSource/CameraOverlay.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.h'
@@ -84,6 +91,11 @@ jobs:
         run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/cinematic_timebuilds_test.cpp -o /tmp/cinematic-build-tests && /tmp/cinematic-build-tests
       - name: Check project persistence, overlapping transitions, Bezier and frozen poses
         run: python3 tests/cinematic/test_camera_project.py --build-dir /tmp/hlae-camera-transition-tests
+      - name: Check attachment follow, collision and TF2 pose sampling
+        run: |
+          cmake -S tests/cinematic -B /tmp/hlae-camera-interaction-tests -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/hlae-camera-interaction-tests --target camera_motion_tests --parallel 2
+          ctest --test-dir /tmp/hlae-camera-interaction-tests -R 'camera_interactions|tf2_attachment_sampling|camera_motion_core' --output-on-failure
 
   overlay-interaction:
     runs-on: ubuntu-latest
