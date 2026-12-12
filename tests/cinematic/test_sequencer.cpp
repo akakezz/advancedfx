@@ -575,6 +575,8 @@ int main(int argc, char **argv)
 		      "Different workshop versions cannot match");
 		Indexing(dir);
 		Repair(dir);
+		advancedfx::DemoTimeline::IndexOptions options;
+		options.EnableNetworkReconstruction = false;
 		for (int i = 1; i < argc; ++i)
 		{
 			std::atomic_bool cancel{false};

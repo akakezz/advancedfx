@@ -623,3 +623,9 @@ is crossed unexpectedly. The dedicated demo_entity_state_parser_tests target
 continues to link and exercise the real parser and reconstruction code. This avoids
 silently stubbing the parser-backed regression or pulling the external parser into
 the unrelated Sequencer command/index test.
+
+
+A follow-up compile caught that the optional command-line demo loop is outside the
+Indexing() helper. Added its own explicit parser-independent IndexOptions in main,
+so it uses the same no-network-reconstruction scope and the throwing test stubs
+remain a guard against accidentally crossing into the network path.
