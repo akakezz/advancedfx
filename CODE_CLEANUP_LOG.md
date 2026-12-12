@@ -629,3 +629,11 @@ A follow-up compile caught that the optional command-line demo loop is outside t
 Indexing() helper. Added its own explicit parser-independent IndexOptions in main,
 so it uses the same no-network-reconstruction scope and the throwing test stubs
 remain a guard against accidentally crossing into the network path.
+
+
+The full-suite link now isolated the last missing parser-independent dependency:
+`EnrichEvents` is implemented in `DemoTimelineAnalysis.cpp`, which the old
+Sequencer target had omitted when that analysis was split out of `DemoTimeline.cpp`.
+Added the real analysis translation unit to the Sequencer target. The test still
+uses throwing stubs only for the two network reconstruction entry points and
+explicitly disables that path in its synthetic demo fixture.
