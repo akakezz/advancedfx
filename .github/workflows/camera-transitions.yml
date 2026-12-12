@@ -133,6 +133,10 @@ jobs:
         run: python3 tests/cinematic/test_musical_timeline.py
       - name: Check independent clip gestures and fade styling
         run: python3 tests/cinematic/test_clip_gestures.py
+      - name: Install FFmpeg tools for recording graph regressions
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg
       - name: Build native targets and run the complete cinematic CTest suite
         run: |
           cmake -S tests/cinematic -B /tmp/hlae-cinematic-full-tests -DCMAKE_BUILD_TYPE=Release

@@ -257,6 +257,37 @@ The standalone C++ executables and Python-driven tests are complementary. A pass
 When adding or restructuring a production module, keep its focused test target independent where practical, and make sure every new translation unit is included in all manually assembled test compiler commands as well as the production and CMake test source lists.
 
 
+### Additional self-contained recording regressions
+
+The full Unix CTest suite also runs these previously standalone production-source
+fixtures:
+
+- `capture_lifetime` checks the production D3D readback pool's COM ownership and
+  surface reuse across repeated takes; it uses fake D3D9 surfaces, not a real device.
+- `ffmpeg_diagnostics` checks FFmpeg shutdown/draining, late stderr/exit-code
+  collection, idempotent close and bounded thread-safe recording-log snapshots.
+- `image_matte` checks production image-matte output for BGR/BGRA inputs, straight
+  alpha edge reconstruction, opaque-green preservation, mismatch rejection and
+  concurrent transform use.
+- `nvenc_color_alpha` checks the production output-graph/routing decisions and
+  verifies frame count/alpha levels through a CPU H.264 substitute. It does not
+  require an NVIDIA GPU or claim NVENC driver validation; CI installs FFmpeg/ffprobe.
+- `player_holdout` exercises production stencil holdout policy, late occluders,
+  alpha-test gaps, glass/depth rules and D3D state restoration through a fake device.
+- `recorder_sound` exercises the production recorder sound-mute hook and factory/
+  vtable resolver against a fake `IEngineSoundClient003` ABI. Supplying
+  `--engine-dir` additionally checks actual installed engine binaries, but CI does
+  not have Valve binaries.
+- `recording_profile_persistence` round-trips the production recording profile
+  registry/default route/selection across fresh processes and checks malformed,
+  missing-reference and cycle rejection.
+
+Run these individually with CTest names or include them in the full CTest run.
+`test_stock_bake.py` is intentionally separate: it requires a caller-supplied
+classic XML bake fixture and a historical HLAE Git ref, neither of which is stored
+in this repository. It is a fixture-dependent compatibility comparison, not an
+omitted self-contained regression gate.
+
 ## Complete automated CTest suite
 
 The focused CI workflow also runs the whole registered Unix CTest suite, not just

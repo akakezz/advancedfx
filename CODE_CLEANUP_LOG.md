@@ -583,3 +583,24 @@ the prior "all automated gates" statement too broad.
   platform coverage limitations.
 - The final verification gate has been reopened until the expanded CI runs pass.
 
+
+
+### Final recording regression inventory correction
+
+The full source-tree test inventory found seven additional self-contained recording
+fixtures that were not registered in CTest: readback-pool lifetime, FFmpeg
+diagnostics, image matte, NVENC color/alpha graph, player holdout, recorder sound
+mute, and recording-profile persistence. These exercise production functions via
+deterministic fake D3D/engine services; only the NVENC graph test additionally uses
+FFmpeg/ffprobe with a CPU encoder substitute. They are now registered as Unix CTests
+and included in the full-suite workflow. CI installs FFmpeg tools explicitly.
+This closes the remaining self-contained recording-test automation gap.
+
+The classic XML stock-bake comparison remains intentionally fixture-driven:
+`test_stock_bake.py` requires an external XML file plus a historical HLAE Git ref,
+and the repository contains no classic-bake XML fixture. It is documented as an
+optional compatibility check rather than silently skipped or treated as a green
+automated gate. Real Valve engine binaries for the recorder-sound resolver are also
+not in CI; its fake-interface resolver test runs, while the optional binary scan
+remains dependent on a local installed engine directory.
+

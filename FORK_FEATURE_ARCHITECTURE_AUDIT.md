@@ -332,3 +332,13 @@ tests are also added to the Windows job. This closes an automation-coverage gap,
 not a known runtime defect. The optional GUI test still requires an explicit
 `AFX_IMGUI_SOURCE_DIR`; the separate headless Sequencer/Bezier harness remains
 the routinely executed overlay integration test.
+
+
+The test-inventory pass also found seven self-contained recording fixtures that were
+not initially wired into CTest: `capture_lifetime`, `ffmpeg_diagnostics`,
+`image_matte`, `nvenc_color_alpha`, `player_holdout`, `recorder_sound` and
+`recording_profile_persistence`. They have been registered in the Unix CTest suite.
+Only the NVENC graph fixture requires FFmpeg/ffprobe (using a CPU substitute), which
+the workflow now installs. The stock XML bake comparison remains fixture-dependent
+because no classic XML test asset is committed.
+
