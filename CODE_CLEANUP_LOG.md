@@ -604,3 +604,12 @@ automated gate. Real Valve engine binaries for the recorder-sound resolver are a
 not in CI; its fake-interface resolver test runs, while the optional binary scan
 remains dependent on a local installed engine directory.
 
+
+
+The first expanded full-suite run compiled most native targets but exposed a stale
+assertion in the previously unbuilt sequencer_tests: it referenced the removed
+Event::Search cache member. The current implementation intentionally avoids
+persisting duplicate joined search text and uses DemoTimeline::TextMatcher over
+event names, summaries and fields. Updated the regression to exercise the actual
+matcher against the resolved attacker-name field while retaining the punctuation
+check on Summary. No production source change was needed.

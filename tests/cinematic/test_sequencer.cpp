@@ -516,9 +516,10 @@ void Indexing(const std::filesystem::path &dir)
 		Check(index.Events.back().Fields.at("attacker_name") == "New name" &&
 		          index.Events[0].Fields.at("attacker_name") == "Soldier",
 		      "Renaming a player preserves historical event names");
-		Check(index.Events[0].Search.find("soldier") != std::string::npos &&
+		advancedfx::DemoTimeline::TextMatcher soldierMatcher("soldier");
+		Check(soldierMatcher.Matches(index.Events[0]) &&
 		          index.Events[0].Summary.find("100%") != std::string::npos,
-		      "Search text is indexed while summaries preserve punctuation");
+		      "Search matches current event fields without storing a duplicate search string");
 	}
 	auto bytes = Demo();
 	bytes.resize(bytes.size() - 8);
