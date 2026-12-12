@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
 project(tf2_camera_tests LANGUAGES CXX)
 
+# Release builds define NDEBUG; regression fixtures rely on assert expressions
+# executing their setup and checks, so explicitly re-enable assertions for tests.
+if(MSVC)
+    add_compile_options(/UNDEBUG)
+else()
+    add_compile_options(-UNDEBUG)
+endif()
+
 # Use the exact parser revision used by the production AfxHookSource target.
 include(FetchContent)
 set(TFDEMO_BUILD_C_API OFF CACHE BOOL "" FORCE)

@@ -20,7 +20,9 @@ fixture = r'''
 struct CImageFormat { enum Pixel { BGR, BGRA }; Pixel Format; };
 namespace ImageFormat { constexpr auto BGRA=CImageFormat::BGRA; }
 template<bool> struct TIOutVideoStream { virtual ~TIOutVideoStream()=default; void AddRef(){} };
-struct COutVideoStreamCreator { virtual TIOutVideoStream<true>* CreateOutVideoStream(const CImageFormat&)=0; };
+class COutVideoStreamCreator;
+struct GpuCaptureSettings { COutVideoStreamCreator *Output=nullptr; };
+struct COutVideoStreamCreator { virtual TIOutVideoStream<true>* CreateOutVideoStream(const CImageFormat&)=0; virtual bool GetGpuCaptureSettings(GpuCaptureSettings&){return false;} };
 template<bool B> struct COutFFMPEGVideoStream:TIOutVideoStream<B> {
  std::wstring Options;
  COutFFMPEGVideoStream(const CImageFormat&,const std::wstring&,const std::wstring&o,float):Options(o){}

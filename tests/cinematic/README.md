@@ -323,3 +323,11 @@ sampling schedule, capture FIFO ordering and recording timing/log reporting. Thi
 is a CPU model of the schedule; it does not execute a GPU shader or validate a
 driver.
 
+
+
+The native CMake test project explicitly undefines `NDEBUG` for test targets in
+both Release and Debug configurations. This is intentional: older focused tests
+use `assert(expression)` for both the assertion and the state-changing operation
+under test. Without `/UNDEBUG` (MSVC) or `-UNDEBUG` (GCC/Clang), a Release CTest
+would compile those operations away and could crash or report a meaningless pass.
+

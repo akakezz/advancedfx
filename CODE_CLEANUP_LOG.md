@@ -646,3 +646,31 @@ It covers randomized scalar/SIMD kernels, temporal sampling, CPU-vs-GPU schedule
 semantics, FIFO ordering and timing/log behavior; it does not claim actual GPU
 shader or driver execution.
 
+
+
+### Full-suite fixture updates after the first 30-test run
+
+The newly enabled complete suite surfaced five dormant test issues, all in test
+boundaries rather than production runtime paths:
+
+- `sequencer_core` still read derived attacker/assister names directly from
+  `Event::Fields`. Those values are now supplied by DemoTimeline's enriched-field
+  overlay; changed the test to use the public `GetField` lookup and retained the
+  rename/history assertions.
+- `scene_cache_core` relied on side-effecting `assert(cache.Append(...))`
+  expressions. CMake Release defines `NDEBUG`, removing those operations and
+  causing a later invalid access. Re-enabled assertions for every native test
+  target on MSVC and GCC/Clang so Release-mode CTest actually executes the checks.
+- `scene_pose_native` extracted an older `CampathDrawer` dispatcher shape. Added
+  the current transition-guide query, the extracted `CampathLabelLayout` header,
+  and the two-bool render-functor constructor used by production.
+- `overlay_input_native` lacked the current Win32 cursor API stubs and recording
+  hotkey adapter declarations; supplied narrow deterministic fakes for those
+  boundary calls.
+- `nvenc_color_alpha` mocked the pre-capability `COutVideoStreamCreator`
+  interface. Added the current default `GetGpuCaptureSettings` method and the
+  leaf `GpuCaptureSettings::Output` field while keeping the CPU encoder substitute.
+
+The initial complete run had 25 of 30 CTests pass; the failures above are being
+rerun after the fixture corrections. No production source code was changed.
+

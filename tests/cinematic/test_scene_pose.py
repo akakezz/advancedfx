@@ -423,21 +423,23 @@ drawer=(root/'AfxHookSource/CampathDrawer.cpp').read_text()
 dispatch=drawer[drawer.index('void CCampathDrawer::OnPostRenderAllTools_EngineThread()'):drawer.index('void CCampathDrawer::OnPostRenderAllTools_DrawingThread(')]
 proxy_fixture=r'''
 #include "shared/SceneCache.h"
+#include "AfxHookSource/CampathLabelLayout.h"
 #include <cassert>
 #include <string>
 #include <iostream>
-bool guideDrawing=false,recording=false;size_t cameraCount=1;size_t MirvCam_CameraCount(){return cameraCount;}
+bool guideDrawing=false,transitionDrawing=false,recording=false;size_t cameraCount=1;size_t MirvCam_CameraCount(){return cameraCount;}
+std::vector<int> MirvCam_Clips(){return std::vector<int>(2);}
 struct CamPath {};
 struct Paths {
  struct Entry{unsigned long long Id;std::shared_ptr<const int>Data;};struct State{std::vector<Entry>Paths;};
  CamPath Path[2];bool Visible[2]{true,false};size_t GetActive(){return 0;}size_t GetCount(){return 2;}bool IsVisible(size_t i){return Visible[i];}CamPath*GetPath(size_t i){return &Path[i];}std::string GetName(size_t){return "path";}State CaptureState(){return {{{1,{}},{2,{}}}};}
 };
 struct View {CamPath m_CamPath;Paths m_CamPaths;}g_Hook_VClient_RenderView;
-namespace AfxHookSource{namespace CameraOverlay{bool CameraGuidesEnabled(){return guideDrawing;}namespace Recording{bool IsActive(){return recording;}}std::shared_ptr<const advancedfx::SceneCache::Frame>view;bool bounds=false;std::shared_ptr<const std::vector<advancedfx::SceneCache::Line>> overrideLines;auto SceneCacheLines(){if(overrideLines)return overrideLines;if(!view||!bounds)return std::shared_ptr<const std::vector<advancedfx::SceneCache::Line>>{};static advancedfx::SceneCache cache;advancedfx::SceneCache::DrawingOptions options;options.Bounds=bounds;options.Meshes=false;return std::make_shared<const std::vector<advancedfx::SceneCache::Line>>(cache.Drawing(*view,options));}}}
+namespace AfxHookSource{namespace CameraOverlay{bool CameraGuidesEnabled(){return guideDrawing;}bool TransitionGuidesEnabled(){return transitionDrawing;}namespace Recording{bool IsActive(){return recording;}}std::shared_ptr<const advancedfx::SceneCache::Frame>view;bool bounds=false;std::shared_ptr<const std::vector<advancedfx::SceneCache::Line>> overrideLines;auto SceneCacheLines(){if(overrideLines)return overrideLines;if(!view||!bounds)return std::shared_ptr<const std::vector<advancedfx::SceneCache::Line>>{};static advancedfx::SceneCache cache;advancedfx::SceneCache::DrawingOptions options;options.Bounds=bounds;options.Meshes=false;return std::make_shared<const std::vector<advancedfx::SceneCache::Line>>(cache.Drawing(*view,options));}}}
 std::vector<int>g_WorldLabelCells;
 struct CCampathDrawer{
  struct CLessDynamicProperties{int Refs=0;CLessDynamicProperties(CCampathDrawer*,CamPath*,CLessDynamicProperties* = nullptr){}void AddRef(){++Refs;}void Release(){if(!--Refs)delete this;}};
- struct CCampathDrawerFunctor{bool SceneOnly;CLessDynamicProperties*Props;CCampathDrawerFunctor(CCampathDrawer*,CamPath*,const std::string&,CLessDynamicProperties*p,bool only=false):SceneOnly(only),Props(p){p->AddRef();}~CCampathDrawerFunctor(){Props->Release();}};
+ struct CCampathDrawerFunctor{bool SceneOnly;CLessDynamicProperties*Props;CCampathDrawerFunctor(CCampathDrawer*,CamPath*,const std::string&,CLessDynamicProperties*p,bool active=false,bool only=false):SceneOnly(only),Props(p){(void)active;p->AddRef();}~CCampathDrawerFunctor(){Props->Release();}};
  struct CachedPath{unsigned long long Id;std::shared_ptr<const int>State;CLessDynamicProperties*Properties;};
  bool m_Draw=false,m_PropertiesDirty=true;CLessDynamicProperties*m_LessDynamicProperties=nullptr,*m_SceneProperties=nullptr;std::vector<CachedPath>m_OtherPaths;
  ~CCampathDrawer(){if(m_LessDynamicProperties)m_LessDynamicProperties->Release();if(m_SceneProperties)m_SceneProperties->Release();for(auto&p:m_OtherPaths)if(p.Properties)p.Properties->Release();}

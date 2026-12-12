@@ -529,11 +529,14 @@ void Indexing(const std::filesystem::path &dir)
 		Check(index.Events[0].Tick == 10 && index.Events[1].Tick == 10 && index.Events[2].Tick == 20 &&
 		          index.Events.back().Tick == 30,
 		      "All events at a tick retain their ordering and later events are indexed before playback");
-		Check(index.Events[0].RecorderDeath && index.Events[0].Fields.at("attacker_name") == "Soldier" &&
-		          index.Events[0].Fields.at("assister_name") == "Medic",
+		const auto *attackerName = advancedfx::DemoTimeline::GetField(index.Events[0], "attacker_name");
+		const auto *assisterName = advancedfx::DemoTimeline::GetField(index.Events[0], "assister_name");
+		Check(index.Events[0].RecorderDeath && attackerName && *attackerName == "Soldier" &&
+		          assisterName && *assisterName == "Medic",
 		      "Death details resolve victim, attacker and assister and identify the recorder");
-		Check(index.Events.back().Fields.at("attacker_name") == "New name" &&
-		          index.Events[0].Fields.at("attacker_name") == "Soldier",
+		const auto *renamedAttacker = advancedfx::DemoTimeline::GetField(index.Events.back(), "attacker_name");
+		attackerName = advancedfx::DemoTimeline::GetField(index.Events[0], "attacker_name");
+		Check(renamedAttacker && *renamedAttacker == "New name" && attackerName && *attackerName == "Soldier",
 		      "Renaming a player preserves historical event names");
 		advancedfx::DemoTimeline::TextMatcher soldierMatcher("soldier");
 		Check(soldierMatcher.Matches(index.Events[0]) &&

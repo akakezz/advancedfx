@@ -31,6 +31,8 @@ preamble=r'''
 #define __in_opt
 using UINT=unsigned;using DWORD=unsigned;using WPARAM=std::uintptr_t;using LPARAM=std::intptr_t;using BOOL=bool;using HWND=void*;using HCURSOR=void*;
 constexpr bool TRUE=true,FALSE=false;
+constexpr int IDC_ARROW=32512;
+HCURSOR LoadCursor(void*,int){return reinterpret_cast<HCURSOR>(2);}
 constexpr UINT WM_KEYFIRST=0x100,WM_KEYLAST=0x109,WM_KEYDOWN=0x100,WM_KEYUP=0x101,WM_CHAR=0x102,WM_SYSKEYDOWN=0x104,WM_SYSKEYUP=0x105,WM_SYSCHAR=0x106,WM_INPUT=0xff,WM_SETFOCUS=7,WM_KILLFOCUS=8,WM_ACTIVATE=6,WM_SETCURSOR=0x20,HTCLIENT=1,WA_INACTIVE=0;
 constexpr UINT WM_MOUSEMOVE=0x200,WM_LBUTTONDOWN=0x201,WM_LBUTTONUP=0x202,WM_LBUTTONDBLCLK=0x203,WM_RBUTTONDOWN=0x204,WM_RBUTTONUP=0x205,WM_RBUTTONDBLCLK=0x206,WM_MBUTTONDOWN=0x207,WM_MBUTTONUP=0x208,WM_MBUTTONDBLCLK=0x209,WM_MOUSEWHEEL=0x20a,WM_XBUTTONDOWN=0x20b,WM_XBUTTONUP=0x20c,WM_XBUTTONDBLCLK=0x20d,WM_MOUSEHWHEEL=0x20e;
 constexpr UINT VK_F8=0x77,VK_SHIFT=0x10,VK_LSHIFT=0xa0,VK_RSHIFT=0xa1,VK_F2=0x71,VK_OEM_3=0xc0,VK_MENU=0x12,VK_TAB=9,VK_F4=0x73,VK_LBUTTON=1,VK_RBUTTON=2,VK_MBUTTON=4,VK_XBUTTON1=5,VK_XBUTTON2=6,XBUTTON1=1;
@@ -39,7 +41,7 @@ struct POINT{int x=0,y=0;};using LPPOINT=POINT*;struct RECT{int left=0,top=0,rig
 struct ImVec2{float x,y;ImVec2(float a=0,float b=0):x(a),y(b){}};
 namespace ImGui{struct IO{bool MouseDrawCursor=false,WantCaptureMouse=false;bool MouseDown[5]{},KeysDown[512]{};ImVec2 MousePos;void AddFocusEvent(bool){}}io;IO&GetIO(){return io;}}
 bool Supported=true,AltHeld=false;bool IsSupported(){return Supported;}short GetKeyState(unsigned k){return k==VK_MENU&&AltHeld?short(0x8000):0;}
-namespace CameraOverlay{bool Open=false,Look=false,Hud=false,DeviceReady=true;int Frames=0,Finishes=0;bool IsOpen(){return Open;}void SetOpen(bool b){Open=b;}bool IsMouseLook(){return Look;}void SetMouseLook(bool b){Look=b;}void FinishEdit(){++Finishes;}bool PreviewHudVisible(){return Hud;}void ResetPreviewHudFrame(){}void Draw(){++Frames;}void SceneCacheDevicePresent(bool b){DeviceReady=b;}}
+namespace CameraOverlay{bool Open=false,Look=false,Hud=false,DeviceReady=true;int Frames=0,Finishes=0;bool IsOpen(){return Open;}void SetOpen(bool b){Open=b;}bool IsMouseLook(){return Look;}void SetMouseLook(bool b){Look=b;}void FinishEdit(){++Finishes;}bool PreviewHudVisible(){return Hud;}void ResetPreviewHudFrame(){}void Draw(){++Frames;}void SceneCacheDevicePresent(bool b){DeviceReady=b;}namespace Recording{bool CaptureHotkey(unsigned int){return false;}bool HandleHotkey(unsigned int){return false;}}}
 struct Input{bool Enabled=true;int Clears=0;void ClearMovementInput(){++Clears;}bool GetCameraControlMode(){return Enabled;}}input;
 struct View{Input*m_MirvInput=&input;bool Menu=true,Visible=true;int Queries=0;bool IsSourceUiActive(){++Queries;return Menu;}void UiCursorStatus(bool&a,bool&v){++Queries;a=true;v=Visible;}}g_Hook_VClient_RenderView;
 void MirvCampathPreview_ReleaseKeys(){}bool MirvCampathPreview_SetActive(bool){return true;}
