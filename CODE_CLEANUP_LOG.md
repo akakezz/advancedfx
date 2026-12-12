@@ -797,3 +797,22 @@ behavior. These limitations are recorded in the plan and test README.
 
 No pull request or merge was created. The cleanup branch remains isolated pending
 the user's runtime pass and explicit merge authorization.
+
+
+### User runtime verification — accepted legacy `.hlae` compatibility break
+
+On 2026-12-12 the user completed the local runtime pass. The tested TF2/TF2C
+demo and Demo Library workflows, native bookmark synchronization, real scene
+capture/preview, GPU/device behavior and window-resolution checks all appeared
+to work as expected in the user's environment.
+
+One compatibility exception was reported: older `.hlae` sequences no longer
+work on `feature/code-cleanup`. The user considers this acceptable for the
+cleanup branch and retains `feature/cinematic-campath` as a fallback for those
+sequences. This is recorded as an accepted compatibility limitation, not as a
+passed backward-compatibility test. No loader change or attempt to restore old
+sequence support was made.
+
+The runtime-validation gate is therefore recorded complete with this exception.
+The cleanup branch remains unmerged; do not create or merge a pull request
+without the user's explicit approval.
