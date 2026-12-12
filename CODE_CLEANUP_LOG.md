@@ -715,3 +715,21 @@ at command time for manual transitions; the correct midpoint at client time 113 
 therefore the average of the captured time-112 view and the incoming camera pose,
 not the time-113 campath sample. Updated that single expected value and documented
 the frozen-source invariant. No production code changed.
+
+
+### Full-suite camera-rig fixture correction
+
+The newly enabled complete Unix CTest suite reached 29/30 passing on camera run
+#428. Its only failure was `scene_pose_native`, in the consolidated camera-rig
+transition fixture. Immediately before a later manual campath blend, the fixture
+evaluated the outgoing path pose but did not mirror it into the fake render-view
+state. Production deliberately captures the last rendered view for the frozen
+outgoing transition source; the old assertion instead expected an earlier stale
+value from the unrelated attach/capture setup. The fixture now calls
+`FixtureSetRenderedPose` after the outgoing path evaluation, snapshots that
+position as `frozenTransitionSource`, and asserts the transition holds that pose
+while paused and blends from it at the midpoint. This changes no production code.
+The full 30-test Linux CTest suite is being rerun. Windows run #233 passed the full
+Win32+x64 Staging build and all portable native C++ tests; `scene_pose_native` is
+Unix-only.
+
