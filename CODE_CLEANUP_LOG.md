@@ -733,3 +733,31 @@ The full 30-test Linux CTest suite is being rerun. Windows run #233 passed the f
 Win32+x64 Staging build and all portable native C++ tests; `scene_pose_native` is
 Unix-only.
 
+
+
+### Expanded full-suite reruns — dormant scene-pose fixture reconciliation
+
+The first full 30-test Linux CTest run (#429) reached the camera-rig transition
+fixture and exposed an outdated expectation about the outgoing rendered pose.
+The production behavior freezes the last rendered source at command time; the
+fixture now mirrors the evaluated pose into the fake render-view before issuing
+the transition and asserts against that captured source. This changed test code
+only.
+
+The next run (#430) passed the project/transition job and 29/30 CTests. It exposed
+two more stale assertions in the long-standing Unix-only \`scene_pose_native\`
+fixture:
+
+- Sequence preview range intentionally includes a one-second tail after the
+  final clip's transition end. For the fixture's final clip at 20 with a
+  two-second blend, the upper bound is 23, not 22. Updated both the range and
+  End-key assertions.
+- The camera project regression explicitly supports overlapping transition
+  envelopes: a later transition may begin while the previous transition is
+  still active. The scene-pose fixture incorrectly expected the edit to fail.
+  It now inserts an overlapping transition, checks the composed pose at client
+  time 21.5 against the expected 142.1875, removes the temporary clip, and then
+  continues the existing removal/undo/redo checks.
+
+These are fixture corrections; no production translation unit changed. The
+third full Linux camera workflow run (#431) is the verification gate for them.
