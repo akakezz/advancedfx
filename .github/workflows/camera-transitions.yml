@@ -48,6 +48,8 @@ on:
       - 'AfxHookSource/CameraOverlayWorkRangeTrack.h'
       - 'AfxHookSource/CameraOverlayCommandMarkerTrack.cpp'
       - 'AfxHookSource/CameraOverlayCommandMarkerTrack.h'
+      - 'AfxHookSource/CameraOverlayDemoEventTrack.cpp'
+      - 'AfxHookSource/CameraOverlayDemoEventTrack.h'
       - 'AfxHookSource/CameraOverlaySequencer.h'
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'shared/DemoLibrary.cpp'

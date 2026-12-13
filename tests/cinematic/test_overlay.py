@@ -15,6 +15,7 @@ module_source = (root/'AfxHookSource/CameraOverlayDemoLibrary.cpp').read_text()
 recording_module_source = (root/'AfxHookSource/CameraOverlayRecording.cpp').read_text()
 work_range_track_source = (root/'AfxHookSource/CameraOverlayWorkRangeTrack.cpp').read_text()
 command_marker_track_source = (root/'AfxHookSource/CameraOverlayCommandMarkerTrack.cpp').read_text()
+demo_event_track_source = (root/'AfxHookSource/CameraOverlayDemoEventTrack.cpp').read_text()
 player_repair_track_source = (root/'AfxHookSource/CameraOverlayPlayerRepairTrack.cpp').read_text()
 native=(root/'AfxHookSource/MirvCommands.cpp').read_text()
 fix_api=source_region(native, '// TF2 demo interpolation controls.', '// End TF2 demo interpolation controls.', 'TF2 demo interpolation controls')
@@ -60,6 +61,7 @@ const char *MirvTime_Tf2CinematicStatus(){return "Unavailable in headless overla
 #include "AfxHookSource/CameraOverlayPlayerRepairTrack.h"
 #include "AfxHookSource/CameraOverlayWorkRangeTrack.h"
 #include "AfxHookSource/CameraOverlayCommandMarkerTrack.h"
+#include "AfxHookSource/CameraOverlayDemoEventTrack.h"
 #include "shared/DemoPlaybackClock.h"
 #include "shared/DemoSeekState.h"
 #include "AfxHookSource/CameraOverlayDemoLibraryContext.h"
@@ -1801,8 +1803,11 @@ work_range_track_test_source.write_text('#include <imgui.h>\n' + track_span_obse
 command_marker_track_test_source=out/'CameraOverlayCommandMarkerTrack_test.cpp'
 instrumented_command_marker_track = command_marker_track_source.replace('ImGui::NeoTimelineSpan(', 'trackSpan(')
 command_marker_track_test_source.write_text('#include <imgui.h>\n' + track_span_observer + instrumented_command_marker_track)
+demo_event_track_test_source=out/'CameraOverlayDemoEventTrack_test.cpp'
+instrumented_demo_event_track = demo_event_track_source.replace('ImGui::NeoTimelineSpan(', 'trackSpan(')
+demo_event_track_test_source.write_text('#include <imgui.h>\n' + track_span_observer + instrumented_demo_event_track)
 source=out/'overlay_test.cpp';source.write_text(preamble+render_code+cursor_code+preview_api+marker_observer+marker_clock+demo_time+fix_api+pov_api+repair_api+fix_command+collision_code+s+cache_native_command+native+view+test)
-cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(recording_module_test_source),str(player_repair_track_test_source),str(work_range_track_test_source),str(command_marker_track_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
+cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(recording_module_test_source),str(player_repair_track_test_source),str(work_range_track_test_source),str(command_marker_track_test_source),str(demo_event_track_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
 if args.sanitize:cmd[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 p=subprocess.run(cmd,capture_output=True,text=True);(out/'build.log').write_text(p.stdout+p.stderr)
 if p.returncode:print(p.stderr[-6500:]);raise SystemExit(p.returncode)

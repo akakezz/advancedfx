@@ -8,6 +8,7 @@
 #include "CameraOverlayPlayerRepairTrack.h"
 #include "CameraOverlayWorkRangeTrack.h"
 #include "CameraOverlayCommandMarkerTrack.h"
+#include "CameraOverlayDemoEventTrack.h"
 #include "RecordingResolution.h"
 #include "Tf2RenderPass.h"
 #include "CampathDrawer.h"
@@ -5273,64 +5274,13 @@ void NotifyDemoPlaybackFile(const char *file)
 
 static void DrawSequencerDemoEventsTrack(int visibleStart, int visibleEnd)
 {
-    auto &state = GetSequencerTimeline();
-    if (ImGui::BeginNeoTimelineEx("Demo events", nullptr, ImGuiNeoTimelineFlags_None))
-    {
-        ImGui::FrameIndexType mouseTick = 0;
-        ImGui::GetNeoSequencerMouseFrame(&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-        const int buckets = (std::max)(1, (std::min)(2000, int(ImGui::GetContentRegionAvail().x)));
-        auto bucket = [&](int tick) {
-            return int((int64_t(tick) - visibleStart) * buckets /
-                (std::max)(int64_t(1), int64_t(visibleEnd) - visibleStart + 1));
-        };
-        FilterTimelineEvents();
-		int previous = -1;
-		int64_t nearest = INT64_MAX;
-		auto first = std::lower_bound(state.Filtered.begin(), state.Filtered.end(), visibleStart,
-		                              [&](size_t i, int tick) { return state.Index.Events[i].Tick < tick; });
-		for (auto it = first; it != state.Filtered.end(); ++it)
-		{
-			const auto &event = state.Index.Events[*it];
-			if (event.Tick > visibleEnd)
-				break;
-			int pixel = bucket(event.Tick);
-			if (pixel == previous)
-				continue;
-			previous = pixel;
-			const ImU32 colors[] = {
-				IM_COL32(255, 100, 90, 255),   // Death
-				IM_COL32(100, 180, 255, 255), // Round
-				IM_COL32(255, 190, 60, 255),  // Objective
-				IM_COL32(120, 210, 160, 255), // Player
-				IM_COL32(195, 145, 255, 255), // Building
-				IM_COL32(255, 85, 65, 255),   // Combat
-				IM_COL32(75, 210, 175, 255),  // Support
-				IM_COL32(85, 145, 255, 255),  // Movement
-				IM_COL32(245, 190, 75, 255)   // Special
-			};
-			bool hovered = false;
-			const int64_t distance = std::abs(int64_t(event.Tick) - mouseTick);
-			const std::string displaySummary = advancedfx::DemoTimeline::DisplaySummary(event);
-			if (ImGui::NeoTimelineSpan(event.Tick, event.Tick, colors[int(event.Kind)], displaySummary.c_str(),
-			                           &hovered) && distance < nearest)
-			{
-				nearest = distance;
-				state.SelectedTick = event.Tick;
-				state.FocusEvents = true;
-				ImGui::NeoCancelSelection();
-			}
-			if (hovered && distance < nearest && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-			{
-				nearest = distance;
-				state.ContextTick = event.Tick;
-				state.ContextEvent = true;
-				state.MarkerContext = true;
-				state.SelectedTick = event.Tick;
-				state.FocusEvents = true;
-			}
-		}
-		ImGui::EndNeoTimeLine();
-	}
+	auto &state = GetSequencerTimeline();
+	FilterTimelineEvents();
+	ImGui::FrameIndexType mouseTick = 0;
+	ImGui::GetNeoSequencerMouseFrame(&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+	DemoEventTimelineContext context{
+		state.SelectedTick, state.FocusEvents, state.ContextTick, state.ContextEvent, state.MarkerContext};
+	DrawDemoEventTimelineTrack(state.Index, state.Filtered, context, visibleStart, visibleEnd, mouseTick);
 }
 
 static void DrawSequencerExtraTracks(int visibleStart, int visibleEnd)
