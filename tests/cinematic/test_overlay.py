@@ -334,9 +334,8 @@ int tooltipSpanTick=-1;void TestRecordSpanTooltip(int tick){tooltipSpanTick=tick
 namespace ImGui{void TestSetNeoView(float zoom,int offset);ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
 int seqEnd=0,viewStart=0,viewEnd=0,timelineSelected=0;Rect seqRect,graphRect;
 struct Span{int Begin,End;ImU32 Color;std::string Caption;};std::vector<Span> spans;
-std::map<std::string,ImVec2> spanPoints;std::map<int,ImVec2> playerSamplePoints;
-std::map<std::string,bool> spanHovered,spanClicked;
-bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true){spans.push_back({begin,end,color,caption?caption:""});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive);if(caption){spanHovered[caption]=hovered?*hovered:false;spanClicked[caption]=clicked;}if(caption&&(begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}return clicked;}
+std::map<std::string,ImVec2> spanPoints;std::map<std::string,Rect> spanBounds;std::map<int,ImVec2> playerSamplePoints;
+bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true){spans.push_back({begin,end,color,caption?caption:""});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive);if(caption&&(begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};spanBounds[caption]={{low.x,low.y},{high.x,high.y}};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}return clicked;}
 
 bool trackSequencer(const char*id,int32_t*frame,int32_t*start,int32_t*end,const ImVec2&size,ImGuiNeoSequencerFlags flags){seqEnd=*end;seqRect={ImGui::GetCursorScreenPos(),ImGui::GetCursorScreenPos()+size};bool b=ImGui::BeginNeoSequencer(id,frame,start,end,size,flags);if(b)ImGui::GetNeoSequencerView(&viewStart,&viewEnd);return b;}
 bool trackSelectable(const char*l,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2&size=ImVec2(0,0)){bool b=ImGui::Selectable(l,selected,flags,size);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
@@ -575,7 +574,7 @@ cursor_code=cursor_preamble+owner+hooks+'bool CursorMessage(UINT msg, LPARAM lPa
 test=r'''
 int checks=0;void check(bool b,const char*m){++checks;if(!b)throw std::runtime_error(m);}
 std::function<void()> extraUi;
-void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();spans.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();ImGui::Render();check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
+void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();ImGui::Render();check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
 void button(const char*l){if(!widgets.count(l))throw std::runtime_error(std::string("Missing UI control: ")+l);auto r=widgets.at(l);ImVec2 p((r.Min.x+r.Max.x)/2,(r.Min.y+r.Max.y)/2);frame(p,false);frame(p,true);frame(p,false);frame();}
 Tf2FixClientClass *povClasses=nullptr;
 Tf2FixClientClass *PovGetClasses(void*){return povClasses;}
@@ -1134,15 +1133,15 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
 
  // Author a camera-source clip from the cached playhead through the actual panel.
  g_OpenCameraClips=true;frame();frame();check(widgets.count("Start tick")&&widgets.count("Add camera clip")&&widgets.count("New camera clip at playhead"),"Clip creation supports explicit tick and playhead shortcut");typeCommandField("Start tick","300");frame();button("Camera clip source");button(document.GetName(document.GetActive()).c_str());button("Add camera clip");check(testCameraClips.size()==1&&std::abs(testCameraClips.front().Time-10)<1e-6&&testCameraClips.front().Campath,"Camera clip creation maps the cached tick to its historical client time");frame();bool cameraSourceSpan=false;for(const auto&s:spans)cameraSourceSpan|=s.Caption==document.GetName(document.GetActive());check(cameraSourceSpan,"Camera source clips are drawn on their own timeline track");auto clipPoint=spanPoints.at(document.GetName(document.GetActive()));const double beforeClipDrag=testCameraClips.front().Time;
-  auto*sequencerWindowForClip=ImGui::FindWindowByName("HLAE Sequencer");
-  ImGuiWindow*sequencerChildForClip=nullptr;
-  for(auto*w:ImGui::GetCurrentContext()->Windows)if(std::string(w->Name).find("seq_child")!=std::string::npos)sequencerChildForClip=w;
-  auto logClipHit=[&](const char*stage){std::cerr<<stage<<" clipPoint="<<clipPoint.x<<","<<clipPoint.y<<" hovered="<<spanHovered[document.GetName(document.GetActive())]<<" clicked="<<spanClicked[document.GetName(document.GetActive())]<<" mouse="<<ImGui::GetIO().MousePos.x<<","<<ImGui::GetIO().MousePos.y<<" childInner="<<(sequencerChildForClip?sequencerChildForClip->InnerRect.Min.x:-1)<<","<<(sequencerChildForClip?sequencerChildForClip->InnerRect.Min.y:-1)<<".."<<(sequencerChildForClip?sequencerChildForClip->InnerRect.Max.x:-1)<<","<<(sequencerChildForClip?sequencerChildForClip->InnerRect.Max.y:-1)<<" childScroll="<<(sequencerChildForClip?sequencerChildForClip->Scroll.y:-1)<<" childMax="<<(sequencerChildForClip?sequencerChildForClip->ScrollMax.y:-1)<<" windowInner="<<(sequencerWindowForClip?sequencerWindowForClip->InnerRect.Min.y:-1)<<".."<<(sequencerWindowForClip?sequencerWindowForClip->InnerRect.Max.y:-1)<<" view="<<viewStart<<".."<<viewEnd<<"\\n";};
-  spanHovered.clear();spanClicked.clear();frame(clipPoint);logClipHit("hover");
-  spanHovered.clear();spanClicked.clear();frame(clipPoint,true);logClipHit("press");
-  spanHovered.clear();spanClicked.clear();frame(ImVec2(clipPoint.x+25,clipPoint.y),true);logClipHit("move");
-  spanHovered.clear();spanClicked.clear();frame(ImVec2(clipPoint.x+25,clipPoint.y),false);logClipHit("release");
-  frame();
+  const auto clipBounds=spanBounds.at(document.GetName(document.GetActive()));
+  // The source block extends beyond the synthetic 1600px display at this zoom.
+  // Click its visible portion rather than the geometrical center, which can be
+  // outside the ImGui window and therefore cannot receive hover/click events.
+  const float visibleRight=ImGui::GetIO().DisplaySize.x-60.0f;
+  clipPoint.x=std::clamp(clipPoint.x,clipBounds.Min.x+8.0f,(std::min)(clipBounds.Max.x-8.0f,visibleRight-25.0f));
+  check(clipPoint.x>=clipBounds.Min.x && clipPoint.x+25.0f<=ImGui::GetIO().DisplaySize.x,
+        "Camera source drag test chooses a visible point within the span");
+  frame(clipPoint);frame(clipPoint,true);frame(ImVec2(clipPoint.x+25,clipPoint.y),true);frame(ImVec2(clipPoint.x+25,clipPoint.y),false);frame();
   check(testCameraClips.front().Time>beforeClipDrag,"Dragging a camera source block moves its start time");check(widgets.count("Position easing")&&widgets.count("Rotation easing")&&widgets.count("FOV easing"),"Camera clip editor exposes independent transition easing");button("Enable camera sequence");check(testSequence,"Sequence preview checkbox controls the camera mixer");button("Enable camera sequence");button("Clear camera clips");check(testCameraClips.empty(),"The clip editor clears authored clips");button("Camera clips");frame();
 
  auto sceneCommand=[&](std::initializer_list<const char*> words){struct Args:advancedfx::ICommandArgs{std::vector<const char*> V;int ArgC()override{return int(V.size());}const char*ArgV(int i)override{return V.at(i);}}a;a.V=words;TestNativeCacheCommand(&a);};
