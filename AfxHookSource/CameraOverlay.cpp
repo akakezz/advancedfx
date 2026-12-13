@@ -6,6 +6,7 @@
 #include "CameraOverlaySequencer.h"
 #include "CameraOverlayRecording.h"
 #include "CameraOverlayPlayerRepairTrack.h"
+#include "CameraOverlayWorkRangeTrack.h"
 #include "RecordingResolution.h"
 #include "Tf2RenderPass.h"
 #include "CampathDrawer.h"
@@ -168,6 +169,7 @@ static ImGui::FrameIndexType g_SequencerFrame = 0;
 // Session-local demo tick work range. Video/playback uses [In, Out); cache
 // capture includes the Out sample so a cached loop can interpolate to it.
 static int g_WorkIn = -1, g_WorkOut = -1;
+static WorkRangeTimelineTrack g_WorkRangeTimelineTrack;
 static bool g_WorkLoop = false;
 static double g_WorkLoopFirst = 0, g_WorkLoopLast = 0;
 static std::uint64_t g_WorkLoopRevision = 0;
@@ -7020,48 +7022,7 @@ static int AdjustmentTick(double seconds, double interval)
 // A point marker retains a usable hit area at every zoom level.
 static void DrawWorkRangeTrack(int total)
 {
-	if (!ImGui::BeginNeoTimelineEx("Work range", nullptr, ImGuiNeoTimelineFlags_None)) return;
-	static int edge = 0, startIn = -1, startOut = -1, pending = -1, mouseStart = 0;
-	int mouse = 0;
-	const bool haveMouse = ImGui::GetNeoSequencerMouseFrame(&mouse, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-	const bool editable = !WorkRangeBusy() && !g_LockKeyTimes;
-	if (edge)
-	{
-		if (!editable || startIn != g_WorkIn || startOut != g_WorkOut || ImGui::IsKeyPressed(ImGuiKey_Escape))
-			edge = 0;
-		else if (ImGui::IsMouseReleased(0))
-		{
-			if (edge == 1) g_WorkIn = pending; else g_WorkOut = pending;
-			edge = 0;
-		}
-		else if (!ImGui::IsMouseDown(0)) edge = 0;
-		else if (haveMouse)
-		{
-			const auto base = edge == 1 ? startIn : startOut;
-			const auto lo = edge == 2 && startIn >= 0 ? startIn + 1 : 0;
-			const auto hi = edge == 1 && startOut >= 0 ? startOut - 1 : total;
-			if (lo <= hi)
-				pending = int(std::clamp(std::int64_t(base) + mouse - mouseStart,
-					std::int64_t(lo), std::int64_t(hi)));
-			ImGui::NeoCancelSelection();
-		}
-	}
-	const int in = edge == 1 ? pending : g_WorkIn, out = edge == 2 ? pending : g_WorkOut;
-	if (in >= 0 && out > in)
-		ImGui::NeoTimelineSpan(in, out, IM_COL32(80,180,165,100), "Selected range", nullptr, true, false, -1, false, false);
-	bool inHovered = false, outHovered = false;
-	if (in >= 0)
-		ImGui::NeoTimelineSpan(in, in, IM_COL32(100,235,170,255), "In (drag to edit)", &inHovered, false, false, -1, false, editable);
-	if (out >= 0)
-		ImGui::NeoTimelineSpan(out, out, IM_COL32(255,185,85,255), "Out (drag to edit)", &outHovered, false, false, -1, false, editable);
-	if (!edge && editable && haveMouse && ImGui::IsMouseClicked(0) && (inHovered || outHovered))
-	{
-		edge = inHovered && (!outHovered || std::abs(mouse-in) <= std::abs(mouse-out)) ? 1 : 2;
-		startIn = g_WorkIn; startOut = g_WorkOut; mouseStart = mouse;
-		pending = edge == 1 ? startIn : startOut;
-		ImGui::NeoCancelSelection();
-	}
-	ImGui::EndNeoTimeLine();
+	g_WorkRangeTimelineTrack.Draw(total, g_WorkIn, g_WorkOut, !WorkRangeBusy() && !g_LockKeyTimes);
 }
 
 static void DrawWorkRangeControls(int playhead, int total)
