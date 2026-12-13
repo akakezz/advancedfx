@@ -16,19 +16,19 @@ The second pass is auditing the remaining camera-editor implementation in `AfxHo
 
 The PlayerRepair timeline row is extracted in `CameraOverlayPlayerRepairTrack.cpp/.h`. It owns the row's drag gesture and cached readiness reports; the editor retains the selected range/tick and the wider collection, file-picker, and playback-comparison workflow. The headless harness compiles the production module separately and preserves its drag-selection and readiness-state assertions. Linux run #441 passed both jobs, including the complete Unix CTest suite and headless overlay interaction harness. Windows run #236 passed Staging builds and portable C++ tests for the production extraction.
 
-The Work range timeline row is now extracted in `CameraOverlayWorkRangeTrack.cpp/.h`. It owns only the In/Out drag gesture; the Sequencer retains the selected ticks and computes editability from transport/key-time state. The headless harness tests both handle drags, minimum separation, and the locked-key-times case. Linux runs #442 and #443 and Windows run #237 are validating this work; #443 uses a widened tick interval in the fixture so its two handle hit areas remain distinct.
+The Work range timeline row is extracted in `CameraOverlayWorkRangeTrack.cpp/.h`. It owns the In/Out drag gesture; the Sequencer retains the selected ticks and computes editability from transport/key-time state. Its interaction test covers both handles, minimum separation, and the locked-key-times case. Windows run #237 passed the Win32/x64 Staging builds and portable C++ tests for the production extraction. The Linux fixture initially found overlapping endpoint hit targets, which were widened; a later review then found that the test restored a zoomed-in view left by PlayerRepair testing instead of the full-demo view. That fixture now explicitly restores zoom 1 / offset 0 and checks that tick 300 is visible.
 
-The next audit returns to the remaining camera-editor and Scene Cache integration responsibilities. Continue extracting only boundaries with independent ownership and production-backed coverage; do not split the broader PlayerRepair editor or Scene Cache lifecycle merely because those sections are large.
+The Command marker row is extracted in `CameraOverlayCommandMarkerTrack.cpp/.h`. It owns marker drawing, selected-marker dragging and cancellation; the Sequencer continues to own the marker collection and selection/context references. A Linux-only reference binding mismatch was corrected by using the exact `unsigned long long` ID type exposed by `CommandSystem::TickMarker::Id`.
 
-## Next production-code pass: remaining CameraOverlay
+The Demo Events row is extracted in `CameraOverlayDemoEventTrack.cpp/.h`. It receives the indexed event list, the filtered event indices, and references to the Sequencer's selection/context state. It owns marker rendering and nearest left/right-click handling; event indexing and filtering remain in `CameraOverlaySequencer.cpp`. The pointer tick is read only after the Demo Events timeline has been opened, so it uses that row's ruler transform.
 
-Before changing code:
+Linux regression run #457 is validating the combined headless harness after these changes. Windows Release run #244 is validating the production modules. The remaining Scene Cache and camera-clip/editor sections have been reviewed; no further extraction is justified without introducing a wider API or duplicating state ownership. Keep their existing lifecycle and evaluation owners intact.
 
-1. Inventory the remaining functions and state by responsibility, including camera editing, Scene Cache integration, preview, capture lifecycle, and engine-facing callbacks.
-2. Trace ownership, callers, dependencies, synchronization, thread affinity, and destruction order for each candidate.
-3. Identify concrete maintainability or testability problems. Do not extract a panel or helper merely because it is large.
-4. For each justified change, add or extend tests that exercise the production implementation, update the relevant build/test source lists, and document the resulting ownership boundary.
-5. Re-run the relevant regression gates and review the complete diff before considering the pass complete.
+## Remaining production-code audit
+
+The remaining CameraOverlay responsibilities have been reviewed after the recording panel and four narrow Sequencer rows were separated. The small Scene Cache coverage row stays beside its guarded cache access; capture, preview sampling, cache snapshots, and device/render readiness share the same owner and recursive mutex. The camera clip and modifier editors stay with camera/sequence evaluation, undo/edit state, and preview transitions. The wider PlayerRepair editor stays with its demo binding, collection, file dialogs, comparison seeks, and Source-facing diagnostic workflow.
+
+Do not split those sections merely to reduce `CameraOverlay.cpp`. Reopen the decision only when a value-owned input/output contract can be introduced without widening public APIs, duplicating state, or crossing the Source/render thread boundary. The remaining planned structural phase is the separate repository/test-layout review below; it must follow a full path/import/CMake/workflow inventory.
 
 Keep Source ABI callbacks, render/device resources, and stateful controllers with their current engine owners unless a genuinely narrower interface can be introduced without duplicating ownership or widening public APIs.
 
@@ -76,9 +76,10 @@ These results are the first-pass baseline, not a substitute for re-running relev
 
 ### Second-pass validation status
 
-- Recording UI extraction: Linux camera regression run #437 passed both jobs, including the full registered Unix CTest suite and headless overlay interaction harness. Windows Release run #235 passed the Win32 and x64 Staging builds and portable native C++ tests. Its production-source revision includes the recording module; the subsequent commit only adjusted a headless-test render-frame step.
-- PlayerRepair timeline extraction: Linux camera regression run #441 (`49086074200`) passed both jobs for commit `4c315f5`, including all registered Unix CTests and the headless overlay interaction test. Windows Release run #236 (`49012897177`) passed the Win32/x64 Staging builds and portable C++ tests for commit `dcd29a4`, which contains the same production PlayerRepair module.
-- Work range timeline extraction: Windows Release run #237 (`49086519797`) is building commit `e55b713`. Linux run #442 (`49086519803`) tests the original interaction fixture; Linux run #443 (`49086635403`) tests the follow-up fixture with wider handle spacing. Both Linux runs were still in progress when this plan was updated.
+- Recording UI extraction: Linux camera regression run #437 passed both jobs, including the full registered Unix CTest suite and headless overlay interaction harness. Windows Release run #235 passed the Win32 and x64 Staging builds and portable native C++ tests.
+- PlayerRepair timeline extraction: Linux run #441 (`49086074200`) passed both jobs, including all registered Unix CTests and the headless overlay interaction harness. Windows run #236 (`49012897177`) passed the Win32/x64 Staging builds and portable native C++ tests.
+- Work range, command-marker, and Demo Events rows: Windows run #237 (`49086519797`) passed the Win32/x64 Staging builds and portable C++ tests for the Work range/command-marker production files. Linux run #454 (`49096602605`) passed the full 30-test CTest suite and overlay-source extraction check, then failed a later camera-clip drag assertion because the fixture had restored a zoomed-in viewport left by the PlayerRepair interaction. The command-marker reference-type compiler error seen on the preceding revision was fixed in commit `f144d78`. The fixture now explicitly restores the full-demo viewport before the camera-clip assertions.
+- Current combined validation: Linux run #457 (`49097256097`) is testing commit `25ba119`; Windows run #244 (`49097114251`) is building production commit `6832ebe`. The latest source fix keeps Demo Events mouse-tick lookup inside its active NeoSequencer row; the latest test fix restores and checks the full-demo viewport. Update these results when both gates finish.
 
 ## Change and branch discipline
 

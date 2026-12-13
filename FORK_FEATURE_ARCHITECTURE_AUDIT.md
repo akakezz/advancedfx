@@ -17,9 +17,13 @@ The recording log/profile editor is extracted in `AfxHookSource/CameraOverlayRec
 
 The PlayerRepair timeline row is extracted in `AfxHookSource/CameraOverlayPlayerRepairTrack.cpp/.h`. It owns drag-gesture state and cached per-range readiness reports. The selected range/tick remain in the CameraOverlay editor; collection, file-picker, comparison, and Source receive-interception flows remain with their existing owners. Linux run #441 passed both jobs, including the full Unix CTest suite and headless overlay interactions. Windows run #236 passed the Win32/x64 Staging builds and portable C++ tests for the production module.
 
-The Work range timeline row is extracted in `AfxHookSource/CameraOverlayWorkRangeTrack.cpp/.h`. It owns the In/Out drag state and uses caller-provided tick references plus an editability flag; the containing Sequencer retains tick ownership and transport/key-time policy. The headless harness now compiles this row separately and checks both drag directions, the one-tick minimum separation, and locked-key-time behavior. Linux runs #442/#443 and Windows run #237 were still validating this work.
+The Work range timeline row is extracted in `AfxHookSource/CameraOverlayWorkRangeTrack.cpp/.h`. It owns the In/Out drag state and uses caller-provided tick references plus an editability flag; the Sequencer retains tick ownership and transport/key-time policy. Windows run #237 passed its Win32/x64 Staging builds and portable C++ tests. The Linux interaction fixture was corrected to restore the full-demo viewport after running this row alongside the earlier PlayerRepair interaction.
 
-The next audit returns to the remaining camera-editor and Scene Cache integration responsibilities. The wider PlayerRepair editor remains with its current Source/Sequencer owners; it should not be extracted wholesale.
+The Command marker row is extracted in `AfxHookSource/CameraOverlayCommandMarkerTrack.cpp/.h`. It owns marker rendering and selected-marker drag/cancel state, while the Sequencer passes its selection/context references and the live `CommandSystem`. Its selected-ID reference uses the exact `unsigned long long` type of `CommandSystem::TickMarker::Id`, avoiding a Linux `uint64_t` alias mismatch.
+
+The Demo Events row is extracted in `AfxHookSource/CameraOverlayDemoEventTrack.cpp/.h`. It receives event index/filter inputs plus references to Sequencer selection/context state; it owns only marker rendering and pointer-selection/context behavior. Filtering, indexing, and event selection storage remain with the Sequencer. The pointer-to-tick query stays inside the opened Demo Events timeline so the row's ruler transform is active.
+
+The remaining Scene Cache and camera-editor responsibilities were re-audited. The small Scene Cache coverage row stays beside guarded cache reads. The broader capture/preview/device lifecycle, plus camera clip/modifier editing and evaluation, do not currently expose a narrower boundary without duplicating state or widening engine interfaces.
 
 ## Feature ownership overview
 
@@ -30,6 +34,8 @@ The next audit returns to the remaining camera-editor and Scene Cache integratio
 | Recording diagnostics and profile editor UI | `CameraOverlayRecording.cpp/.h` | Separate UI module; profile access goes through the existing registry API and capture FPS is passed explicitly. |
 | PlayerRepair timeline row | `CameraOverlayPlayerRepairTrack.cpp/.h` | Separate UI module for drag selection and cached readiness reports; selected edit range/tick remain owned by the PlayerRepair editor. |
 | Work range timeline row | `CameraOverlayWorkRangeTrack.cpp/.h` | Separate UI module for In/Out drag gestures; the Sequencer owns the tick values and computes editability from transport/key-time state. |
+| Command marker timeline row | `CameraOverlayCommandMarkerTrack.cpp/.h` | Separate UI module for marker drawing and drag/cancel interaction; selection/context references and marker data remain owned by the Sequencer and `CommandSystem`. |
+| Demo Events timeline row | `CameraOverlayDemoEventTrack.cpp/.h` | Separate UI module for filtered event marker rendering and nearest click/context handling; event indexing, filtering, and selection/context storage remain owned by the Sequencer. |
 | Demo persistence/search/catalog/settings | `shared/DemoLibrary*.cpp`, `DemoBookmarks.cpp`, `DemoCollections.cpp` | Split by responsibility; the remaining indexing/cache lifecycle stays with the Library owner. |
 | Scene Cache | `shared/SceneCache.h` plus Source/overlay adapters | CPU-owned history and sampling are separated from capture, render submission, and device lifecycle. |
 | Camera project persistence and baking | `CinematicProject.inl` included by `MirvCam.cpp` | Retained beside camera state/evaluation because serialization and bake operations share live owners and transaction boundaries. |
@@ -363,3 +369,12 @@ The headless overlay harness compiles the production timeline module separately.
 `CameraOverlay.cpp` remains the owner of session-local `g_WorkIn` / `g_WorkOut`, work-loop/recording transport, and the policy that makes the row read-only while transport is busy or key times are locked. This keeps the widget independent of recorder, playback, and Source command services.
 
 The headless overlay harness compiles the production row source as a separate translation unit and observes its production timeline spans through the same test-only `trackSpan` adapter used by the generated fixture. Assertions cover independent In/Out handles, clamping so the interval remains at least one tick wide, and refusal to modify the range while key times are locked. The marker observer is a test seam, not a production reimplementation.
+
+
+### F8 — Command marker and Demo Events timeline rows — extracted; retain Sequencer data ownership
+
+`CameraOverlayCommandMarkerTrack.cpp/.h` owns the Commands row's marker drawing and active marker drag/cancel state. It receives the live `CommandSystem` and references to selection/context values. `NotifyDemoPlaybackFile` cancels an in-progress marker drag through the track owner. The exact `unsigned long long` selected-ID reference matches `CommandSystem::TickMarker::Id` on both Windows and Linux; using `std::uint64_t&` was not portable because its underlying type differs on the Linux ABI.
+
+`CameraOverlayDemoEventTrack.cpp/.h` owns the Demo Events row's visible marker drawing, nearest-marker left-click selection, and right-click context selection. It receives the indexed event list, prefiltered event indices, and references to the Sequencer's selected tick/focus/context values. Event indexing and filtering remain in the Sequencer. Crucially, the row obtains the pointer tick after `BeginNeoTimelineEx` succeeds so that the active NeoSequencer timeline/ruler transform is the one used for hit testing.
+
+The headless overlay harness compiles both production row sources as separate translation units. Existing event marker tests exercise overlapping-marker hover resolution, exact-tick right-click context, empty-timeline context ticks, and tracked lead-in seeking; command-marker tests exercise selected-ID dragging, exact-tick context menus, and cancellation on new demo. The Sequencer remains the owner of all persistent data and context state.
