@@ -23,7 +23,7 @@ struct DemoEventTimelineContext
 
 void DrawDemoEventTimelineTrack(const advancedfx::DemoTimeline::Index &index,
 	const std::vector<std::size_t> &filtered, DemoEventTimelineContext context,
-	int visibleStart, int visibleEnd, int mouseTick);
+	int visibleStart, int visibleEnd);
 
 } // namespace CameraOverlay
 } // namespace AfxHookSource

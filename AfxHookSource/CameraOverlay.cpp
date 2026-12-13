@@ -5276,11 +5276,9 @@ static void DrawSequencerDemoEventsTrack(int visibleStart, int visibleEnd)
 {
 	auto &state = GetSequencerTimeline();
 	FilterTimelineEvents();
-	ImGui::FrameIndexType mouseTick = 0;
-	ImGui::GetNeoSequencerMouseFrame(&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 	DemoEventTimelineContext context{
 		state.SelectedTick, state.FocusEvents, state.ContextTick, state.ContextEvent, state.MarkerContext};
-	DrawDemoEventTimelineTrack(state.Index, state.Filtered, context, visibleStart, visibleEnd, mouseTick);
+	DrawDemoEventTimelineTrack(state.Index, state.Filtered, context, visibleStart, visibleEnd);
 }
 
 static void DrawSequencerExtraTracks(int visibleStart, int visibleEnd)

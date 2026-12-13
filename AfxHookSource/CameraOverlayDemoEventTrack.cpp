@@ -15,10 +15,13 @@ namespace CameraOverlay
 
 void DrawDemoEventTimelineTrack(const advancedfx::DemoTimeline::Index &index,
 	const std::vector<std::size_t> &filtered, DemoEventTimelineContext context,
-	int visibleStart, int visibleEnd, int mouseTick)
+	int visibleStart, int visibleEnd)
 {
 	if (!ImGui::BeginNeoTimelineEx("Demo events", nullptr, ImGuiNeoTimelineFlags_None))
 		return;
+
+	ImGui::FrameIndexType mouseTick = 0;
+	ImGui::GetNeoSequencerMouseFrame(&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
 
 	const int buckets = (std::max)(1, (std::min)(2000, int(ImGui::GetContentRegionAvail().x)));
 	auto bucket = [&](int tick) {
