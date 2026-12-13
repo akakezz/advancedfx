@@ -580,6 +580,27 @@ void PovOriginal(const Tf2FixProxyData*d,void*object,void*out){++povProxyCalls;p
 int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize=ImVec2(1600,1000);unsigned char*pixels;int w,h;io.Fonts->AddFontDefault();io.Fonts->GetTexDataAsRGBA32(&pixels,&w,&h);
  using namespace AfxHookSource::CameraOverlay;auto &sequencerState=GetSequencerTimeline();g_Autosave=false;
  {
+  // Cache-backed client/demo time conversion shares the SceneCache mutation lock.
+  {
+   std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+   g_SceneCache.Clear();
+   advancedfx::SceneCache::Frame first,second;
+   first.DemoTime=1.0;first.ClientTime=10.0;
+   second.DemoTime=2.0;second.ClientTime=12.0;
+   check(g_SceneCache.Append(first)&&g_SceneCache.Append(second),"Cinematic clock fixture creates ordered cached time samples");
+  }
+  double mapped=0;
+  check(CinematicClock(11.0,true,mapped)&&std::abs(mapped-1.5)<1e-9,"Cached client-to-demo clock mapping interpolates between recorded samples");
+  check(CinematicClock(1.5,false,mapped)&&std::abs(mapped-11.0)<1e-9,"Cached demo-to-client clock mapping interpolates in the reverse direction");
+  check(CinematicClock(10.0,true,mapped)&&std::abs(mapped-1.0)<1e-9,"Cached clock mapping preserves exact sample boundaries");
+  check(CinematicClock(9.0,true,mapped)&&std::abs(mapped-0.0)<1e-9,"Cached clock mapping extrapolates from the nearest sample before coverage");
+  check(CinematicClock(3.0,false,mapped)&&std::abs(mapped-13.0)<1e-9,"Cached clock mapping extrapolates from the nearest sample after coverage");
+  {
+   std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+   g_SceneCache.Clear();
+  }
+ }
+ {
  using namespace CursorInputTest;
  auto&io=ImGui::GetIO();const bool originalDraw=io.MouseDrawCursor;
  UpdateGraphInputOwnership();check(m_GraphInputOwned&&!io.MouseDrawCursor&&Hardware==LoadCursor(nullptr,IDC_ARROW),"Overlay uses the native cursor without drawing a second software cursor");

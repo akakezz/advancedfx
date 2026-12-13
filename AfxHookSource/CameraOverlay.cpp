@@ -6258,34 +6258,41 @@ static bool CinematicClock(double value, bool clientToDemo, double &mapped, bool
 {
 	if (!std::isfinite(value))
 		return false;
-	const auto &frames = g_SceneCache.Frames();
-	if (useCache && !frames.empty())
+	if (useCache)
 	{
-		const advancedfx::SceneCache::Frame *nearest = &frames.front();
-		auto x = [&](const auto &f) { return clientToDemo ? f.ClientTime : f.DemoTime; };
-		auto y = [&](const auto &f) { return clientToDemo ? f.DemoTime : f.ClientTime; };
-		for (size_t i = 0; i < frames.size(); ++i)
+		// SceneCacheFrame mutates this deque under the same mutex. Keep the cache
+		// interpolation read inside that lock, but release it before querying the
+		// Source/demo clock fallback below.
+		std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+		const auto &frames = g_SceneCache.Frames();
+		if (!frames.empty())
 		{
-			const auto &a = frames[i];
-			if (std::abs(x(a) - value) < 1e-9)
+			const advancedfx::SceneCache::Frame *nearest = &frames.front();
+			auto x = [&](const auto &f) { return clientToDemo ? f.ClientTime : f.DemoTime; };
+			auto y = [&](const auto &f) { return clientToDemo ? f.DemoTime : f.ClientTime; };
+			for (size_t i = 0; i < frames.size(); ++i)
 			{
-				mapped = y(a);
-				return true;
-			}
-			if (std::abs(x(a) - value) < std::abs(x(*nearest) - value))
-				nearest = &a;
-			if (i + 1 < frames.size())
-			{
-				const auto &b = frames[i + 1];
-				if (x(a) < value && value < x(b))
+				const auto &a = frames[i];
+				if (std::abs(x(a) - value) < 1e-9)
 				{
-					mapped = y(a) + (value - x(a)) / (x(b) - x(a)) * (y(b) - y(a));
-					return std::isfinite(mapped);
+					mapped = y(a);
+					return true;
+				}
+				if (std::abs(x(a) - value) < std::abs(x(*nearest) - value))
+					nearest = &a;
+				if (i + 1 < frames.size())
+				{
+					const auto &b = frames[i + 1];
+					if (x(a) < value && value < x(b))
+					{
+						mapped = y(a) + (value - x(a)) / (x(b) - x(a)) * (y(b) - y(a));
+						return std::isfinite(mapped);
+					}
 				}
 			}
+			mapped = y(*nearest) + value - x(*nearest);
+			return std::isfinite(mapped);
 		}
-		mapped = y(*nearest) + value - x(*nearest);
-		return std::isfinite(mapped);
 	}
 	double demo = 0;
 	if (!GetCurrentDemoTime(demo))
