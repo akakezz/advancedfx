@@ -597,6 +597,17 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
   check(CinematicClock(3.0,false,mapped)&&std::abs(mapped-13.0)<1e-9,"Cached clock mapping extrapolates from the nearest sample after coverage");
   {
    std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+   g_ScenePreview=true;
+   g_SceneCursor=1.5;
+  }
+  const auto sceneSnapshot=GetSceneCacheTimelineSnapshot();
+  check(sceneSnapshot.Preview&&sceneSnapshot.HasFrames&&std::abs(sceneSnapshot.Cursor-1.5)<1e-9&&
+        std::abs(sceneSnapshot.FirstClientTime-10.0)<1e-9&&std::abs(sceneSnapshot.LastClientTime-12.0)<1e-9,
+        "Scene Cache UI snapshot captures preview cursor and clock bounds under one lock");
+  {
+   std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+   g_ScenePreview=false;
+   g_SceneCursor=0;
    g_SceneCache.Clear();
   }
  }

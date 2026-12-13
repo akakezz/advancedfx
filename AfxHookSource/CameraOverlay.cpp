@@ -220,10 +220,37 @@ static double SceneTickInterval();
 static void ScenePreviewTick(int tick);
 static void ScenePreviewTime(double time);
 
+struct SceneCacheTimelineSnapshot
+{
+	bool Preview = false;
+	bool HasFrames = false;
+	double Cursor = 0;
+	double FirstClientTime = 0, LastClientTime = 0;
+};
+
+// Read the small UI-facing clock/bounds values atomically with respect to cache
+// capture. Callers must not retain references into SceneCache after this returns.
+static SceneCacheTimelineSnapshot GetSceneCacheTimelineSnapshot()
+{
+	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+	SceneCacheTimelineSnapshot result;
+	result.Preview = g_ScenePreview;
+	result.Cursor = g_SceneCursor;
+	const auto &frames = g_SceneCache.Frames();
+	if (!frames.empty())
+	{
+		result.HasFrames = true;
+		result.FirstClientTime = frames.front().ClientTime;
+		result.LastClientTime = frames.back().ClientTime;
+	}
+	return result;
+}
+
 // Check the actual recorded clock, including internal gaps. A first sample
 // within the In tick is acceptable; Out needs coverage for interpolation.
 static bool WorkCacheBounds(double &first, double &last)
 {
+	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
 	const auto &frames = g_SceneCache.Frames();
 	const double interval = SceneTickInterval();
 	if (!WorkRangeValid() || frames.empty() || !std::isfinite(interval) || interval <= 0) return false;
@@ -6326,10 +6353,11 @@ static void DrawCinematicFiles()
 			double demo = 0;
 			bool mapped = GetCurrentDemoTime(demo);
 			double now = EditingClientTime(g_MirvTime.GetTime());
-			if (SceneCachePreviewActive())
+			const auto scene = GetSceneCacheTimelineSnapshot();
+			if (scene.Preview)
 			{
-				demo = g_SceneCursor;
-				mapped = !g_SceneCache.Frames().empty();
+				demo = scene.Cursor;
+				mapped = scene.HasFrames;
 			}
 			const double interval = SceneTickInterval();
 			if (!mapped || interval <= 0 || g_CinematicBakeBegin < 0 || g_CinematicBakeBegin >= g_CinematicBakeEnd)
@@ -6418,10 +6446,11 @@ static void DrawCinematicBakeControls(const std::string &source)
 		double demo = 0;
 		bool mapped = GetCurrentDemoTime(demo);
 		double now = EditingClientTime(g_MirvTime.GetTime());
-		if (SceneCachePreviewActive())
+		const auto scene = GetSceneCacheTimelineSnapshot();
+		if (scene.Preview)
 		{
-			demo = g_SceneCursor;
-			mapped = !g_SceneCache.Frames().empty();
+			demo = scene.Cursor;
+			mapped = scene.HasFrames;
 		}
 		const double interval = SceneTickInterval();
 		if (!mapped || interval <= 0)
@@ -6432,10 +6461,10 @@ static void DrawCinematicBakeControls(const std::string &source)
 			first = sourceBegin;
 			last = (std::max)(sourceEnd, first + interval);
 		}
-		else if (!g_SceneCache.Frames().empty())
+		else if (scene.HasFrames)
 		{
-			first = g_SceneCache.Frames().front().ClientTime;
-			last = g_SceneCache.Frames().back().ClientTime;
+			first = scene.FirstClientTime;
+			last = scene.LastClientTime;
 		}
 		double firstDemo = 0, lastDemo = 0;
 		if (!CinematicClock(first, true, firstDemo) || !CinematicClock(last, true, lastDemo))
@@ -7814,10 +7843,11 @@ static void DrawCameraClipsPanel()
 	}
 	double demo = 0;
 	bool mapping = GetCurrentDemoTime(demo);
-	if (SceneCachePreviewActive())
+	const auto scene = GetSceneCacheTimelineSnapshot();
+	if (scene.Preview)
 	{
-		demo = g_SceneCursor;
-		mapping = !g_SceneCache.Frames().empty();
+		demo = scene.Cursor;
+		mapping = scene.HasFrames;
 	}
 	const double interval = SceneTickInterval();
 	mapping = mapping && std::isfinite(interval) && interval > 0;
