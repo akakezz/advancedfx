@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse, os, subprocess, tempfile
 p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-gpu-device');a=p.parse_args()
-r=Path(__file__).resolve().parents[2];a.build_dir.mkdir(parents=True,exist_ok=True)
+r=Path(__file__).resolve().parents[3];a.build_dir.mkdir(parents=True,exist_ok=True)
 s=(r/'AfxHookSource/GpuScreenCapture.cpp').read_text()
 probe=s[s.index('        auto src=AfxGetRenderTargetSurface();'):s.index('        D3DSURFACE_DESC d{};')]
 reject=s[s.index('    bool RejectHr('):s.index('    void Fail(')]

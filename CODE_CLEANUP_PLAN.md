@@ -12,7 +12,7 @@ The fork is maintained independently from its HLAE foundation; routine upstream 
 
 The first cleanup pass is complete. It established dedicated persistence and parser-backed regression coverage, extracted the Demo Library UI and Sequencer ownership into separate production modules, separated several reusable camera/playback helpers, reviewed the major fork-owned architecture boundaries, expanded CI, and completed the available build and runtime verification.
 
-The second pass is auditing the remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp`. The recording log/profile editor is extracted in `CameraOverlayRecording.cpp/.h`; its profile editor receives capture FPS explicitly and uses the existing recording registry. The headless harness compiles that production module separately. Linux regression run #437 passed, and Windows Staging run #235 passed the Win32/x64 builds and portable C++ tests for the same production source revision.
+The second pass has completed its production-code audit. The recording log/profile editor and four narrow Sequencer timeline rows (PlayerRepair, Work range, Command markers, and Demo Events) are separate production modules with headless interaction coverage. The remaining Scene Cache capture/preview lifecycle, camera clip/modifier editors, and wider PlayerRepair workflow were reviewed and deliberately retained with their existing owners because extraction would duplicate state or widen engine/render interfaces.
 
 The PlayerRepair timeline row is extracted in `CameraOverlayPlayerRepairTrack.cpp/.h`. It owns the row's drag gesture and cached readiness reports; the editor retains the selected range/tick and the wider collection, file-picker, and playback-comparison workflow. The headless harness compiles the production module separately and preserves its drag-selection and readiness-state assertions. Linux run #441 passed both jobs, including the complete Unix CTest suite and headless overlay interaction harness. Windows run #236 passed Staging builds and portable C++ tests for the production extraction.
 
@@ -22,7 +22,7 @@ The Command marker row is extracted in `CameraOverlayCommandMarkerTrack.cpp/.h`.
 
 The Demo Events row is extracted in `CameraOverlayDemoEventTrack.cpp/.h`. It receives the indexed event list, the filtered event indices, and references to the Sequencer's selection/context state. It owns marker rendering and nearest left/right-click handling; event indexing and filtering remain in `CameraOverlaySequencer.cpp`. The pointer tick is read only after the Demo Events timeline has been opened, so it uses that row's ruler transform.
 
-Linux regression run #457 is validating the combined headless harness after these changes. Windows Release run #244 is validating the production modules. The remaining Scene Cache and camera-clip/editor sections have been reviewed; no further extraction is justified without introducing a wider API or duplicating state ownership. Keep their existing lifecycle and evaluation owners intact.
+The production audit is complete. Linux camera regression run #463 (`49099948667`) passed both jobs on branch commit `3bfa0ffe`, including the full 30-test Unix CTest suite, overlay source-extraction checks, and the headless interaction harness for all extracted rows. Windows Release run #244 (`49097114251`) passed the Win32/x64 Staging builds and portable native C++ tests for production commit `6832ebe`; a comparison from that commit to the current head shows only documentation and the Python interaction fixture changed after that build.
 
 ## Remaining production-code audit
 
@@ -56,11 +56,11 @@ Keep only documents that serve an ongoing purpose:
 
 Do not keep a chronological implementation diary or completed extraction recipe once the durable decisions have been moved into the appropriate reference. Git history preserves the detailed sequence of changes. Update or replace stale documents rather than appending another status note.
 
-## Deferred final phase: repository and test layout
+## Final phase: repository and test layout
 
-After the fork-specific production cleanup is complete, review the repository's source and test directory organization as a separate phase. In particular, reconsider the current concentration of test files under `tests/cinematic` and the repeated `test_` filename prefix.
+The test suite is now organized by implementation type: `native/` contains standalone C++ test sources, `scripts/` contains Python-driven production-source harnesses and their local parser helper, `support/` contains shared test headers, and `benchmarks/` contains ad hoc performance programs. Test filenames use descriptive names without the repetitive `test_` prefix.
 
-That phase should group tests and fixtures by domain or test type, use names that make their purpose discoverable, and place shared fixture/support code deliberately. Move or rename files only after inventorying every CMake target, workflow command/path filter, script import, and documentation reference. Keep the reorganization behavior-neutral and independently reviewable; do not mix it into the remaining production-code audit.
+The relocation updated the CMake targets, CI path filters and commands, Python source-root discovery and cross-script references, and this developer guide. The reorganization preserves CTest target names and test behavior; it does not alter production code or test assertions.
 
 ## Verification baseline
 
@@ -79,7 +79,7 @@ These results are the first-pass baseline, not a substitute for re-running relev
 - Recording UI extraction: Linux camera regression run #437 passed both jobs, including the full registered Unix CTest suite and headless overlay interaction harness. Windows Release run #235 passed the Win32 and x64 Staging builds and portable native C++ tests.
 - PlayerRepair timeline extraction: Linux run #441 (`49086074200`) passed both jobs, including all registered Unix CTests and the headless overlay interaction harness. Windows run #236 (`49012897177`) passed the Win32/x64 Staging builds and portable native C++ tests.
 - Work range, command-marker, and Demo Events rows: Windows run #237 (`49086519797`) passed the Win32/x64 Staging builds and portable C++ tests for the Work range/command-marker production files. Linux run #454 (`49096602605`) passed the full 30-test CTest suite and overlay-source extraction check, then failed a later camera-clip drag assertion because the fixture had restored a zoomed-in viewport left by the PlayerRepair interaction. The command-marker reference-type compiler error seen on the preceding revision was fixed in commit `f144d78`. The fixture now explicitly restores the full-demo viewport before the camera-clip assertions.
-- Current combined validation: Linux run #457 (`49097256097`) is testing commit `25ba119`; Windows run #244 (`49097114251`) is building production commit `6832ebe`. The latest source fix keeps Demo Events mouse-tick lookup inside its active NeoSequencer row; the latest test fix restores and checks the full-demo viewport. Update these results when both gates finish.
+- Current combined validation: Linux run #463 (`49099948667`) passed both jobs on commit `3bfa0ffe`. Windows run #244 (`49097114251`) passed Staging builds and portable C++ tests on commit `6832ebe`. No production source changed after the Windows build; later commits refined only the headless camera-clip/playhead interaction fixture and documentation.
 
 ## Change and branch discipline
 

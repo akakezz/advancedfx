@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse,os,subprocess,tempfile
 p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-player-holdout');a=p.parse_args();a.build_dir.mkdir(parents=True,exist_ok=True)
-r=Path(__file__).resolve().parents[2];s=(r/'AfxHookSource/d3d9Hooks.cpp').read_text()
+r=Path(__file__).resolve().parents[3];s=(r/'AfxHookSource/d3d9Hooks.cpp').read_text()
 def function(signature):
  at=s.index(signature);begin=s.index('{',at);depth=1;end=begin+1
  while depth:

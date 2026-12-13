@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse, os, subprocess, tempfile
 p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-capture-lifetime');a=p.parse_args()
-r=Path(__file__).resolve().parents[2];a.build_dir.mkdir(parents=True,exist_ok=True)
+r=Path(__file__).resolve().parents[3];a.build_dir.mkdir(parents=True,exist_ok=True)
 s=(r/'AfxHookSource/d3d9Hooks.cpp').read_text();acquire=s[s.index('class CImageBufferWrapper * AquireOffscreen('):s.index('class CImageBufferWrapper\n\t: public CRefCountedThreadSafe')]
 source=r'''
 #include <cassert>

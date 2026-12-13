@@ -61,7 +61,7 @@ The cache data is CPU-owned. `Model`, `Pose`, `Entity` and `Frame` contain copie
 
 The Source boundary is explicit: `Mirv_Tf2_CaptureScenePose` in `MirvCalcs.cpp` resolves live renderables, captures and copies bone/model data, and converts it into cache-owned poses. `Mirv_Tf2_DrawScenePose` runs on the engine thread, creates the Source studio/MDL-cache submission and pins the resources needed by the render callback. The render worker does not access the cache or UI; it returns completion records, and `Mirv_Tf2_SceneRenderFrame` retires/releases those resources on the engine thread. Outstanding submissions are bounded.
 
-`CameraOverlay.cpp` owns `g_SceneMutex`, the cache, cursor/record/preview state, invalidation epochs and the atomically published `shared_ptr<const Frame>`. `SceneCacheFrame` captures after the original TF2 `FRAME_RENDER_END` hook has rendered natural bone poses; `test_scene_capture_stage.py` checks that ordering in x86 and x64 fixture builds. Camera evaluation, campath baking, tracking-camera samples and preview consume immutable cache snapshots. Cache-backed `CinematicClock` interpolation reads the frame deque under `g_SceneMutex` and releases that lock before querying the Source/demo clock fallback. The project/bake and camera-inspector panels use `GetSceneCacheTimelineSnapshot` for preview cursor and first/last client-time values; `WorkCacheBounds` owns its recursive cache lock. Cache budget reads/writes from settings and preferences go through the same mutex-protected accessors. Remaining direct frame access is kept inside the guarded Scene Cache, console, or Sequencer owners. `main.cpp` reports focus changes and `Gui.cpp` reports D3D9 init/present/reset/shutdown through atomic lifecycle signals; these callbacks only invalidate readiness/epochs and do not perform cache/render-resource work.
+`CameraOverlay.cpp` owns `g_SceneMutex`, the cache, cursor/record/preview state, invalidation epochs and the atomically published `shared_ptr<const Frame>`. `SceneCacheFrame` captures after the original TF2 `FRAME_RENDER_END` hook has rendered natural bone poses; `scripts/scene_capture_stage.py` checks that ordering in x86 and x64 fixture builds. Camera evaluation, campath baking, tracking-camera samples and preview consume immutable cache snapshots. Cache-backed `CinematicClock` interpolation reads the frame deque under `g_SceneMutex` and releases that lock before querying the Source/demo clock fallback. The project/bake and camera-inspector panels use `GetSceneCacheTimelineSnapshot` for preview cursor and first/last client-time values; `WorkCacheBounds` owns its recursive cache lock. Cache budget reads/writes from settings and preferences go through the same mutex-protected accessors. Remaining direct frame access is kept inside the guarded Scene Cache, console, or Sequencer owners. `main.cpp` reports focus changes and `Gui.cpp` reports D3D9 init/present/reset/shutdown through atomic lifecycle signals; these callbacks only invalidate readiness/epochs and do not perform cache/render-resource work.
 
 Existing tests exercise the meaningful seams: `scene_cache_core` covers memory bounds, eviction, identity/owner continuity, sampling, interpolation, invalid-pose rejection and shared-pose accounting; `scene_pose_native` covers production capture, deep-copy ownership, model/brush metadata, engine submission, resource pinning/retirement and failure paths; `scene_capture_stage` checks render-stage ordering; related camera tests cover cached camera evaluation. No valuable smaller translation unit emerged. Keep the 859-line header together rather than introduce broad public types or split closely related cache invariants solely to reduce file size.
 
@@ -75,7 +75,7 @@ The save/load surface spans several runtime owners: \`CamPathCollection\` state;
 
 Baking is another reason not to extract the whole inl as a standalone persistence module: it shares the camera mutex and consumes \`FindRig\`, \`EvaluateIndividualCamera\`, \`EvaluateSequence\`, \`EvaluatePlaybackPose\`, live path collections, clip/adjustment boundaries, and sampled immutable Scene Cache frames. Its RAII restoration preserves live rig/evaluation state after success or failure. Baking belongs with camera runtime evaluation, not in a generic document store.
 
-\`test_camera_project.py\` includes this exact production inl in an isolated fixture and supplies only the Source/overlay services needed by it. The \`camera_project_transitions\` CTest exercises version-11 save/load round-trip, legacy v10/v9 compatibility, command-marker/modifier/timebase persistence, malformed and truncated-file rejection without replacing live state, refusal to overwrite an existing project when an unsupported custom aim source cannot be serialized, individual/campath/sequence baking, and state restoration. It is a Unix CTest; Windows Staging compiles the inl through \`MirvCam.cpp\` but does not run this Python fixture.
+\`scripts/camera_project.py\` includes this exact production inl in an isolated fixture and supplies only the Source/overlay services needed by it. The \`camera_project_transitions\` CTest exercises version-11 save/load round-trip, legacy v10/v9 compatibility, command-marker/modifier/timebase persistence, malformed and truncated-file rejection without replacing live state, refusal to overwrite an existing project when an unsupported custom aim source cannot be serialized, individual/campath/sequence baking, and state restoration. It is a Unix CTest; Windows Staging compiles the inl through \`MirvCam.cpp\` but does not run this Python fixture.
 
 No useful independent boundary exists without first designing a value-owned \`CameraProjectState\` and narrow adapters for custom aim codecs, command markers, recovery, and preview teardown. That is a larger behavior-sensitive redesign than this cleanup stage requires. Keep the current inl/translation-unit boundary and do not change the project format or state application order as incidental cleanup.
 
@@ -128,9 +128,9 @@ coherent. Extracting only the small return interpolation or demo-clock adapter w
 create another API for one existing owner without a meaningful reuse boundary.
 Preserve the current order and invariants rather than separating pieces by file size.
 
-The production test boundaries are concrete: `test_camera_interactions.py` compiles
+The production test boundaries are concrete: `scripts/camera_interactions.py` compiles
 the actual controller/reframe/return functions with a deterministic obstruction-plane
-trace; `test_tf2_attachment_sampling.py` compiles the actual live sampler against
+trace; `scripts/tf2_attachment_sampling.py` compiles the actual live sampler against
 mocked client-tools/renderable/bone services; `camera_motion_core` checks rig
 attach/evaluate and collision guide geometry. These tests are registered in the
 Unix-focused CTest suite. They are now also run by the camera regression workflow;
@@ -245,7 +245,7 @@ The focused test coverage now runs in the camera regression workflow:
 `recording_fastpath` exercises production FFmpeg packing/writes;
 `tf2_native_render` compiles the production pass/POV adapters with fake engine
 services; `scene_capture_stage` checks the real TF2 frame-stage hook; and
-`test_recording_resolution.py` checks shared resolution planning.
+`scripts/recording_resolution.py` checks shared resolution planning.
 
 No further production extraction is justified. The remaining limitations are clear:
 the Linux tests do not create a real D3D9Ex/D3D11 shared resource, validate hardware
@@ -300,7 +300,7 @@ tests on code commit 3f17e1f; this is compile evidence for both Windows
 architectures, not a live TF2/TF2 Classified launch.
 
 The Linux tf2_native_render fixture explicitly defines _WIN64 for its POV and
-render-adapter builds. test_scene_capture_stage.py compiles both the non-_WIN64
+render-adapter builds. scripts/scene_capture_stage.py compiles both the non-_WIN64
 and _WIN64 preprocessor branches using the host compiler; its non-_WIN64 fixture
 is not a native 32-bit executable. The real Win32 compile evidence comes from
 the Windows Staging Win32 preset. Parser-backed Demo Library tests use synthetic
@@ -346,7 +346,7 @@ because no classic XML test asset is committed.
 
 
 
-The final standalone C++ test-source scan also identified test_sampler.cpp as an
+The final standalone C++ test-source scan also identified native/sampler.cpp as an
 independent correctness program. It is now registered as sampler_core and included
 in both platform test matrices, complementing the Python production sampler backend
 equivalence test.

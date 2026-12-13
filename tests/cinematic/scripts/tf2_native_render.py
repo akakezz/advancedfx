@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse, os, subprocess, tempfile
 p=argparse.ArgumentParser();p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-tf2-render-tests');p.add_argument('--sanitize',action='store_true');a=p.parse_args()
-r=Path(__file__).resolve().parents[2];o=a.build_dir;o.mkdir(parents=True,exist_ok=True)
+r=Path(__file__).resolve().parents[3];o=a.build_dir;o.mkdir(parents=True,exist_ok=True)
 sdk=(r/'deps/release/prop/AfxHookSource/SourceInterfaces.h').read_text();prefix=sdk.split('class IVEngineClient_013')[1].split('GetViewAngles')[0];assert prefix.count('virtual')-1==19, 'Review TF2 engine ABI before updating adapter fixtures'
 commands=(r/'AfxHookSource/MirvCommands.cpp').read_text();structs=commands[commands.index('struct Tf2FixRecvTable;'):commands.index('static_assert(sizeof(Tf2FixRecvProp)')]
 # Compile the real native observer controller with object/receive-table fixtures.

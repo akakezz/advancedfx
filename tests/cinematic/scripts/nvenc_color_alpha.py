@@ -11,7 +11,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--build-dir', type=Path, default=Path(tempfile.gettempdir()) / 'hlae-color-alpha')
 a = p.parse_args()
 a.build_dir.mkdir(parents=True, exist_ok=True)
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[3]
 creator = (root / 'shared/OutVideoStreamCreators.h').read_text()
 creator = creator[creator.index('class CFfmpegRecordingSettingsCreator'):creator.index('class CSamplingRecordingSettingsCreator')]
 fixture = r'''

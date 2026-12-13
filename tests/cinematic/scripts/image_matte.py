@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse, os, subprocess, tempfile
 p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-image-matte');a=p.parse_args()
-r=Path(__file__).resolve().parents[2];a.build_dir.mkdir(parents=True,exist_ok=True)
+r=Path(__file__).resolve().parents[3];a.build_dir.mkdir(parents=True,exist_ok=True)
 s=(r/'shared/ImageTransformer.cpp').read_text();matte=s[s.index('class CTransformMatte'):s.index('class CTransformStripAlpha')]
 base=s[s.index('    std::mutex g_TransformCompletionMutex'):s.index('class ITransform')]
 transform=s[s.index('IImageBufferThreadSafe* Transform('):s.index('/*\nstatic IImageBufferThreadSafe* DummyBuffer')].replace('class CThreadPool *','advancedfx::CThreadPool *')

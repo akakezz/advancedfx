@@ -23,19 +23,19 @@ on:
       - 'shared/PackedVideoFrame.h'
       - 'shared/AfxOutStreams.cpp'
       - 'shared/AfxOutStreams.h'
-      - 'tests/cinematic/test_gpu_capture_device.py'
-      - 'tests/cinematic/test_recording_outputs.py'
-      - 'tests/cinematic/test_recording_fastpath.py'
-      - 'tests/cinematic/test_sampler.py'
-      - 'tests/cinematic/test_scene_capture_stage.py'
-      - 'tests/cinematic/test_tf2_native_render.py'
-      - 'tests/cinematic/test_recording_resolution.py'
+      - 'tests/cinematic/scripts/gpu_capture_device.py'
+      - 'tests/cinematic/scripts/recording_outputs.py'
+      - 'tests/cinematic/scripts/recording_fastpath.py'
+      - 'tests/cinematic/scripts/sampler_backends.py'
+      - 'tests/cinematic/scripts/scene_capture_stage.py'
+      - 'tests/cinematic/scripts/tf2_native_render.py'
+      - 'tests/cinematic/scripts/recording_resolution.py'
       - 'AfxHookSource/MirvCalcs.h'
       - 'AfxHookSource/RenderView.cpp'
       - 'shared/CameraCollisionSettings.h'
-      - 'tests/cinematic/test_camera_interactions.py'
-      - 'tests/cinematic/test_tf2_attachment_sampling.py'
-      - 'tests/cinematic/camera_motion_test.cpp'
+      - 'tests/cinematic/scripts/camera_interactions.py'
+      - 'tests/cinematic/scripts/tf2_attachment_sampling.py'
+      - 'tests/cinematic/native/camera_motion.cpp'
       - 'AfxHookSource/CameraOverlay.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.h'
@@ -60,9 +60,9 @@ on:
       - 'shared/DemoPlaybackClock.h'
       - 'shared/DemoSeekState.cpp'
       - 'shared/DemoSeekState.h'
-      - 'tests/cinematic/test_demo_seek_state.cpp'
-      - 'tests/cinematic/test_demo_playback_clock.cpp'
-      - 'tests/cinematic/test_demo_entity_state.cpp'
+      - 'tests/cinematic/native/demo_seek_state.cpp'
+      - 'tests/cinematic/native/demo_playback_clock.cpp'
+      - 'tests/cinematic/native/demo_entity_state.cpp'
       - 'shared/DemoLibraryInternal.h'
       - 'shared/DemoLibraryCache.cpp'
       - 'shared/DemoLibraryCache.h'
@@ -71,7 +71,7 @@ on:
       - 'AfxHookSource/CampathLabelLayout.cpp'
       - 'AfxHookSource/CampathLabelLayout.h'
       - 'tests/cinematic/CMakeLists.txt'
-      - 'tests/cinematic/test_campath_label_layout.cpp'
+      - 'tests/cinematic/native/campath_label_layout.cpp'
       - 'AfxHookSource/MirvCam.h'
       - 'AfxHookSource/CinematicProject.inl'
       - 'shared/CameraRig.h'
@@ -102,7 +102,7 @@ on:
       - 'shared/DemoCollections.cpp'
       - 'shared/DemoCollections.h'
       - 'tests/cinematic/CMakeLists.txt'
-      - 'tests/cinematic/test_demo_storage.cpp'
+      - 'tests/cinematic/native/demo_storage.cpp'
       - 'AfxHookSource/CMakeLists.txt'
       - 'tests/cinematic/**'
       - '.github/workflows/camera-transitions.yml'
@@ -116,13 +116,13 @@ jobs:
         with:
           submodules: recursive
       - name: Check custom mode planning and fitted preview geometry
-        run: python3 tests/cinematic/test_recording_resolution.py
+        run: python3 tests/cinematic/scripts/recording_resolution.py
       - name: Check independent fixed-rate cinematic movie audio clock
-        run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/cinematic_timescale_test.cpp -o /tmp/cinematic-time-tests && /tmp/cinematic-time-tests
+        run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/native/cinematic_timescale.cpp -o /tmp/cinematic-time-tests && /tmp/cinematic-time-tests
       - name: Check supported TF2 engine build tables
-        run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/cinematic_timebuilds_test.cpp -o /tmp/cinematic-build-tests && /tmp/cinematic-build-tests
+        run: c++ -std=c++17 -Wall -Wextra -I. tests/cinematic/native/cinematic_timebuilds.cpp -o /tmp/cinematic-build-tests && /tmp/cinematic-build-tests
       - name: Check project persistence, overlapping transitions, Bezier and frozen poses
-        run: python3 tests/cinematic/test_camera_project.py --build-dir /tmp/hlae-camera-transition-tests
+        run: python3 tests/cinematic/scripts/camera_project.py --build-dir /tmp/hlae-camera-transition-tests
       - name: Check attachment follow, collision and TF2 pose sampling
         run: |
           cmake -S tests/cinematic -B /tmp/hlae-camera-interaction-tests -DCMAKE_BUILD_TYPE=Release
@@ -140,9 +140,9 @@ jobs:
         with:
           submodules: recursive
       - name: Check musical timeline timebase and snapping
-        run: python3 tests/cinematic/test_musical_timeline.py
+        run: python3 tests/cinematic/scripts/musical_timeline.py
       - name: Check independent clip gestures and fade styling
-        run: python3 tests/cinematic/test_clip_gestures.py
+        run: python3 tests/cinematic/scripts/clip_gestures.py
       - name: Install FFmpeg tools for recording graph regressions
         run: |
           sudo apt-get update
@@ -153,8 +153,8 @@ jobs:
           cmake --build /tmp/hlae-cinematic-full-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests camera_motion_tests campath_visualization_tests --parallel 2
           ctest --test-dir /tmp/hlae-cinematic-full-tests --output-on-failure
       - name: Check overlay source extraction helpers
-        run: python3 tests/cinematic/test_overlay_source_extract.py
+        run: python3 tests/cinematic/scripts/overlay_source_extract_checks.py
       - name: Fetch pinned Dear ImGui used by the cinematic overlay
         run: git clone --depth 1 --branch v1.89.9-docking https://github.com/ocornut/imgui.git /tmp/imgui-docking
       - name: Compile and exercise headless sequencer/Bezier overlay
-        run: python3 tests/cinematic/test_overlay.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-transition-overlay
+        run: python3 tests/cinematic/scripts/overlay_interactions.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-transition-overlay

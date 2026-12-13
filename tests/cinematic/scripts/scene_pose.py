@@ -7,7 +7,7 @@ parser.add_argument('--build-dir', type=Path, default=Path(tempfile.gettempdir()
 parser.add_argument('--sanitize', action='store_true')
 parser.add_argument('--windows-abi-compiler', type=Path, help='Optional Zig compiler for real MSVC ABI probes')
 args = parser.parse_args()
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[3]
 out = args.build_dir.resolve()
 out.mkdir(parents=True, exist_ok=True)
 calcs = (root / 'AfxHookSource/MirvCalcs.cpp').read_text()
@@ -254,7 +254,7 @@ int main(){
 source = out / 'scene_pose_native.cpp'
 gib_anchor=calcs[calcs.index('// VVD vertices retain'):calcs.index('int Mirv_Tf2_CollectEntityLabels(')]
 source.write_text(preamble + '\nnamespace SOURCESDK {\n' + math + '\n}\n' + invert + reader + gib_anchor + adapter + fixtures)
-command = ['g++', '-std=c++17', '-O0', '-g', '-Dabstract=', '-include', str(root / 'tests/cinematic/msvc_crt_compat.h'), '-I'+str(root), '-I'+str(root/'AfxHookSource'), str(source), str(root / 'shared/AfxMath.cpp'), '-o', str(out/'scene_pose_native')]
+command = ['g++', '-std=c++17', '-O0', '-g', '-Dabstract=', '-include', str(root / 'tests/cinematic/support/msvc_crt_compat.h'), '-I'+str(root), '-I'+str(root/'AfxHookSource'), str(source), str(root / 'shared/AfxMath.cpp'), '-o', str(out/'scene_pose_native')]
 if args.sanitize:
     command[1:1] = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer']
 result = subprocess.run(command, capture_output=True, text=True)
@@ -461,7 +461,7 @@ int main(){
 }
 '''
 source=out/'scene_proxy_dispatch.cpp';source.write_text(proxy_fixture)
-command=['g++','-std=c++17','-O0','-g','-Dabstract=','-I'+str(root),'-I'+str(root/'AfxHookSource'),str(source),str(root/'shared/AfxMath.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),'-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-o',str(out/'scene_proxy_dispatch')]
+command=['g++','-std=c++17','-O0','-g','-Dabstract=','-I'+str(root),'-I'+str(root/'AfxHookSource'),str(source),str(root/'shared/AfxMath.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),'-include',str(root/'tests/cinematic/support/msvc_crt_compat.h'),'-o',str(out/'scene_proxy_dispatch')]
 if args.sanitize:command[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 result=subprocess.run(command,capture_output=True,text=True)
 (out/'proxy-build.log').write_text(result.stdout+result.stderr)
@@ -503,7 +503,7 @@ int main(){Device device;CCampathDrawer draw(device);draw.AutoSingleLineFlush();
 Device failed;CCampathDrawer unavailable(failed);unavailable.AllowLock=false;unavailable.AutoSingleLine(Vector3(0,0,0),1,Vector3(1,1,0),1);unavailable.AutoSingleLineFlush();assert(!failed.Calls&&!unavailable.m_VertexBufferVertexCount);unavailable.AllowLock=true;unavailable.AutoSingleLine(Vector3(0,0,0),1,Vector3(1,1,0),1);unavailable.AutoSingleLineFlush();assert(failed.Calls==1&&failed.Triangles==2);}
 '''
 source=out/'scene_line_batch.cpp';source.write_text(line_fixture.replace('CAPACITY',line_capacity).replace('IMPLEMENTATION',line_methods))
-command=['g++','-std=c++17','-O1','-g','-Dabstract=','-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),str(source),str(root/'shared/AfxMath.cpp'),'-o',str(out/'scene_line_batch')]
+command=['g++','-std=c++17','-O1','-g','-Dabstract=','-include',str(root/'tests/cinematic/support/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),str(source),str(root/'shared/AfxMath.cpp'),'-o',str(out/'scene_line_batch')]
 if args.sanitize:command[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 result=subprocess.run(command,capture_output=True,text=True);(out/'line-build.log').write_text(result.stdout+result.stderr)
 if result.returncode:print(result.stderr[-6500:]);raise SystemExit(result.returncode)
@@ -1219,7 +1219,7 @@ MirvCameraModifier nameA;nameA.Name="Same name";assert(MirvCam_SetModifier(nameA
 std::cout<<"Consolidated camera commands, legacy attach registration and preview switching checks passed\n";}
 '''
 source=out/'camera_rig_adapter.cpp';source.write_text(rig_preamble+legacy_fixture+rig_adapter+legacy_methods+attach_command+aim_parser+rig_tests+'''\nnamespace AfxHookSource{namespace CameraOverlay{bool SampleCameraScene(double time,advancedfx::SceneCache::Frame&frame){for(const auto &sample:cameraFrames)if(std::abs(sample.ClientTime-time)<1e-6){frame=sample;return true;}if(!cachedFrame)return false;frame=*cachedFrame;return true;}}}\n''')
-command=['g++','-std=c++17','-O1','-g','-Dabstract=','-I'+str(root),'-I'+str(root/'AfxHookSource'),'-include',str(root/'tests/cinematic/msvc_crt_compat.h'),str(source),str(root/'shared/AfxMath.cpp'),str(root/'shared/CamPath.cpp'),'-o',str(out/'camera_rig_adapter')]
+command=['g++','-std=c++17','-O1','-g','-Dabstract=','-I'+str(root),'-I'+str(root/'AfxHookSource'),'-include',str(root/'tests/cinematic/support/msvc_crt_compat.h'),str(source),str(root/'shared/AfxMath.cpp'),str(root/'shared/CamPath.cpp'),'-o',str(out/'camera_rig_adapter')]
 if args.sanitize:command[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 result=subprocess.run(command,capture_output=True,text=True)
 if result.returncode:print(result.stderr[-6500:]);raise SystemExit(result.returncode)

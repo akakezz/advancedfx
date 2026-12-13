@@ -9,5 +9,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 tests/cinematic/test_sampler.py --sanitize
-      - run: python3 tests/cinematic/test_recording_fastpath.py --sanitize
+      - run: python3 tests/cinematic/scripts/sampler_backends.py --sanitize
+      - run: python3 tests/cinematic/scripts/recording_fastpath.py --sanitize

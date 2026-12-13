@@ -9,7 +9,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--sanitize', action='store_true')
 parser.add_argument('--build-dir', type=Path, default=Path(tempfile.gettempdir()) / 'hlae-attachment-sampling')
 args = parser.parse_args()
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[3]
 args.build_dir.mkdir(parents=True, exist_ok=True)
 source = (root / 'AfxHookSource/MirvCalcs.cpp').read_text()
 start = source.index('\tbool GetBase(')

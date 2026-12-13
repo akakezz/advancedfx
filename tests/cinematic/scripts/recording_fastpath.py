@@ -1,12 +1,12 @@
 """Check production conversion, packing and FFmpeg write path using a mock pipe."""
 from pathlib import Path
 import argparse, subprocess, tempfile, os
-p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-recording-fastpath');a=p.parse_args();r=Path(__file__).resolve().parents[2];a.build_dir.mkdir(parents=True,exist_ok=True)
+p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-recording-fastpath');a=p.parse_args();r=Path(__file__).resolve().parents[3];a.build_dir.mkdir(parents=True,exist_ok=True)
 flags=['-std=c++17','-O2','-I'+str(r)]
 if a.sanitize:flags+=['-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie','-g']
 def run(src,name):
  exe=a.build_dir/name;subprocess.run(['g++',*flags,str(src),'-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)
-run(r/'tests/cinematic/test_recording_fastpath.cpp','conversion')
+run(r/'tests/cinematic/native/recording_fastpath.cpp','conversion')
 s=(r/'shared/AfxOutStreams.cpp').read_text();body=s[s.index('bool COutFFMPEGVideoStreamImpl::WritePackedFrame('):s.index('COutFFMPEGVideoStreamImpl::~COutFFMPEGVideoStreamImpl()')]
 f=a.build_dir/'pipe.cpp';f.write_text(r'''
 #include <cassert>

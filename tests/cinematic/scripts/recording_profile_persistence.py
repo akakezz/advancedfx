@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse,os,subprocess,tempfile
 p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-recording-persistence');a=p.parse_args();a.build_dir.mkdir(parents=True,exist_ok=True)
-r=Path(__file__).resolve().parents[2];s=(r/'shared/RecordingSettings.cpp').read_text();methods=s[s.index('namespace {\n std::filesystem::path g_ProfileFile'):s.index('std::vector<std::string> CRecordingSettings::GetNames()')]
+r=Path(__file__).resolve().parents[3];s=(r/'shared/RecordingSettings.cpp').read_text();methods=s[s.index('namespace {\n std::filesystem::path g_ProfileFile'):s.index('std::vector<std::string> CRecordingSettings::GetNames()')]
 source=r'''
 #include "shared/RecordingProfilePersistence.h"
 #include <filesystem>

@@ -2,6 +2,15 @@
 
 This directory contains focused regression tests for the cinematic camera, Sequencer, scene cache, recording pipeline, and TF2 Demo Library.
 
+## Layout
+
+- `native/` contains standalone C++ test programs compiled by CMake.
+- `scripts/` contains Python-driven production-source fixtures and the local source-extraction helper.
+- `support/` contains headers shared by native and generated test translation units.
+- `benchmarks/` contains ad hoc performance programs that are not part of the CTest suite.
+
+The descriptive source filenames omit the redundant `test_` prefix; stable CTest target names remain unchanged.
+
 ## Demo Library persistence tests
 
 The `demo_storage_tests` target tests the persistent data layer independently of the HLAE overlay:
@@ -37,7 +46,7 @@ The storage test intentionally does not link the external Source network-entity 
 The bounded C++ source-extraction helpers have a small independent test covering nested braces, escaped strings, raw strings, comments, and missing or unterminated markers:
 
 ```sh
-python3 tests/cinematic/test_overlay_source_extract.py
+python3 tests/cinematic/scripts/overlay_source_extract_checks.py
 ctest --test-dir build/cinematic-tests -R overlay_source_extract --output-on-failure
 ```
 
@@ -117,7 +126,7 @@ The focused regressions cover the important CPU-testable contracts:
   after natural rendering, compiling both non-`_WIN64` and `_WIN64` source branches.
   This host-compiler fixture exercises preprocessor variants; it is not a native
   32-bit binary. The Win32 Staging build is the actual 32-bit compilation check.
-- `test_recording_resolution.py` checks the shared custom-mode planner, aspect-fit
+- `scripts/recording_resolution.py` checks the shared custom-mode planner, aspect-fit
   preview geometry and capture/backbuffer dimension validation.
 
 On Linux:
@@ -125,7 +134,7 @@ On Linux:
 ```sh
 cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
 ctest --test-dir build/cinematic-tests -R 'gpu_capture_device|recording_outputs|recording_fastpath|sampler_backend_equivalence|tf2_native_render|scene_capture_stage' --output-on-failure
-python3 tests/cinematic/test_recording_resolution.py
+python3 tests/cinematic/scripts/recording_resolution.py
 ```
 
 The camera regression workflow runs these focused tests automatically when recording,
@@ -169,9 +178,9 @@ runtime matrix is claimed by these tests, and game-version detection/forced
 
 ## Parser-backed TF2 Demo EntityState test
 
-`test_demo_entity_state.cpp` generates tiny Source demos in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. It exercises both the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` pass and the complete `DemoTimeline::Read` pipeline. Network fixtures cover a `CTFPlayer` condition-bit transition (shield charge), a projectile deflection-counter transition, and a Medic dying with a full-charge standard Medigun. A further two-player fixture emits real `SVC_GameEventList` / `SVC_GameEvent` messages alongside PacketEntities updates for grounded → airborne → landed player state. It verifies airshot classification for a distinct enemy rocket direct hit, exclusion of self-damage and a hit after landing, plus headshot/backstab/shield-charge/Boots-stomp death classification and Cleaver exclusion from special kills. Full-read cases also assert that `object_deflected` and `medic_death` each remain one native result with their corroborating network reconstruction fields attached. The Medigun fixture includes both server classes and their static instance baselines; the tests do not use prebuilt `Event` records for these paths.
+`native/demo_entity_state.cpp` generates tiny Source demos in its temporary directory using the same pinned `tf-demo-parser-cpp` library used by HLAE. It exercises both the production `DemoTimeline::EnrichEntityState` / `EntityStateCollector` pass and the complete `DemoTimeline::Read` pipeline. Network fixtures cover a `CTFPlayer` condition-bit transition (shield charge), a projectile deflection-counter transition, and a Medic dying with a full-charge standard Medigun. A further two-player fixture emits real `SVC_GameEventList` / `SVC_GameEvent` messages alongside PacketEntities updates for grounded → airborne → landed player state. It verifies airshot classification for a distinct enemy rocket direct hit, exclusion of self-damage and a hit after landing, plus headshot/backstab/shield-charge/Boots-stomp death classification and Cleaver exclusion from special kills. Full-read cases also assert that `object_deflected` and `medic_death` each remain one native result with their corroborating network reconstruction fields attached. The Medigun fixture includes both server classes and their static instance baselines; the tests do not use prebuilt `Event` records for these paths.
 
-The target deliberately links the real parser; it does not use the enrichment stubs from `test_demo_storage.cpp`. To run it alone:
+The target deliberately links the real parser; it does not use the enrichment stubs from `native/demo_storage.cpp`. To run it alone:
 
 ```sh
 cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
@@ -195,7 +204,7 @@ The headless overlay harness also links `CampathLabelLayout.cpp` as a separate p
 
 ## Cinematic project persistence and baking tests
 
-\`camera_project_transitions\` runs \`test_camera_project.py\`, which includes the exact production \`AfxHookSource/CinematicProject.inl\` in an isolated Source/overlay fixture. It tests version-11 round-trip, legacy version-10 and version-9 loading, persisted camera/path/clip/modifier/tick-marker/timebase data, malformed and truncated-file rejection without partial live-state replacement, refusal to overwrite an existing project when a custom aim source cannot be serialized, and individual-camera/campath/whole-sequence baking. It also checks preview/evaluation state restoration and mixed camera/path transitions. The test deliberately supplies fake engine services at the edges; project serialization, validation, commit and bake implementation are the production inl.
+\`camera_project_transitions\` runs \`scripts/camera_project.py\`, which includes the exact production \`AfxHookSource/CinematicProject.inl\` in an isolated Source/overlay fixture. It tests version-11 round-trip, legacy version-10 and version-9 loading, persisted camera/path/clip/modifier/tick-marker/timebase data, malformed and truncated-file rejection without partial live-state replacement, refusal to overwrite an existing project when a custom aim source cannot be serialized, and individual-camera/campath/whole-sequence baking. It also checks preview/evaluation state restoration and mixed camera/path transitions. The test deliberately supplies fake engine services at the edges; project serialization, validation, commit and bake implementation are the production inl.
 
 Run it on Linux/macOS:
 
@@ -210,7 +219,7 @@ The test is registered on Unix. The Windows Staging build compiles \`CinematicPr
 
 `scene_cache_tests` builds the production `shared/SceneCache.h` implementation against `AfxMath.cpp`; CTest registers it as `scene_cache_core`. It covers bounded payload accounting and oldest-frame eviction, immutable model/pose sharing, stable entity/owner identity, missing/gapped samples, backward-seek reset, time/transform interpolation, invalid pose rejection and cached drawing geometry.
 
-On Unix, CTest also registers two Source-adapter checks. `scene_pose_native` (`test_scene_pose.py`) compiles the actual TF2 pose-capture and render-submission source regions against fake engine interfaces. It covers copied bone/model data, model/brush metadata, transform preparation, queued render resource ownership and retirement, queue bounds, and failure cleanup. `scene_capture_stage` (`test_scene_capture_stage.py`) compiles the actual TF2 frame-stage hook for x86 and x64 fixtures and verifies that capture occurs after natural engine rendering, not before Source has prepared its bone poses. Related camera tests cover sampling cached camera frames during evaluation and preview.
+On Unix, CTest also registers two Source-adapter checks. `scene_pose_native` (`scripts/scene_pose.py`) compiles the actual TF2 pose-capture and render-submission source regions against fake engine interfaces. It covers copied bone/model data, model/brush metadata, transform preparation, queued render resource ownership and retirement, queue bounds, and failure cleanup. `scene_capture_stage` (`scripts/scene_capture_stage.py`) compiles the actual TF2 frame-stage hook for x86 and x64 fixtures and verifies that capture occurs after natural engine rendering, not before Source has prepared its bone poses. Related camera tests cover sampling cached camera frames during evaluation and preview.
 
 Run the CPU cache test on Linux/macOS or Windows:
 
@@ -230,13 +239,13 @@ ctest --test-dir build/cinematic-tests -R "scene_cache_core|scene_pose_native|sc
 
 ## Headless overlay interaction tests
 
-`test_overlay.py` exercises the actual Sequencer and overlay interaction code with Dear ImGui and fake engine services. It still extracts bounded legacy camera/engine source regions to assemble a generated CameraOverlay fixture, but it compiles instrumented copies of `CameraOverlayDemoLibrary.cpp`, `CameraOverlaySequencer.cpp`, `CameraOverlayRecording.cpp`, `CameraOverlayPlayerRepairTrack.cpp`, `CameraOverlayWorkRangeTrack.cpp`, `CameraOverlayCommandMarkerTrack.cpp`, and `CameraOverlayDemoEventTrack.cpp` as separate source files and links them with that fixture. The fixture uses `GetSequencerTimeline()` and passes the normal `DemoLibraryOverlayContext` to automatic indexing. It also compiles the production `CampathLabelLayout.cpp` helper separately instead of copying the old layout block from `CampathDrawer.cpp`. The recording-module UI checks exercise log display/clear and sampler/custom profile editing through the existing profile registry. The PlayerRepair-row checks exercise original-sample markers, exact range dragging, blocked/ready status presentation, and readiness-cache invalidation when sample history or the maximum bridge setting changes. The Work range-row checks exercise both endpoint handles, minimum separation, and read-only behavior while key times are locked. The Commands row checks selected-marker dragging, exact-tick context menus, and cancellation on demo changes. The Demo Events row checks nearest overlapping-marker hover, exact-tick right-click context, empty-timeline context ticks, and lead-in seeking.
+`scripts/overlay_interactions.py` exercises the actual Sequencer and overlay interaction code with Dear ImGui and fake engine services. It still extracts bounded legacy camera/engine source regions to assemble a generated CameraOverlay fixture, but it compiles instrumented copies of `CameraOverlayDemoLibrary.cpp`, `CameraOverlaySequencer.cpp`, `CameraOverlayRecording.cpp`, `CameraOverlayPlayerRepairTrack.cpp`, `CameraOverlayWorkRangeTrack.cpp`, `CameraOverlayCommandMarkerTrack.cpp`, and `CameraOverlayDemoEventTrack.cpp` as separate source files and links them with that fixture. The fixture uses `GetSequencerTimeline()` and passes the normal `DemoLibraryOverlayContext` to automatic indexing. It also compiles the production `CampathLabelLayout.cpp` helper separately instead of copying the old layout block from `CampathDrawer.cpp`. The recording-module UI checks exercise log display/clear and sampler/custom profile editing through the existing profile registry. The PlayerRepair-row checks exercise original-sample markers, exact range dragging, blocked/ready status presentation, and readiness-cache invalidation when sample history or the maximum bridge setting changes. The Work range-row checks exercise both endpoint handles, minimum separation, and read-only behavior while key times are locked. The Commands row checks selected-marker dragging, exact-tick context menus, and cancellation on demo changes. The Demo Events row checks nearest overlapping-marker hover, exact-tick right-click context, empty-timeline context ticks, and lead-in seeking.
 
 The workflow pins Dear ImGui to `v1.89.9-docking`. A local run can use:
 
 ```sh
 git clone --depth 1 --branch v1.89.9-docking https://github.com/ocornut/imgui.git /tmp/imgui-docking
-python3 tests/cinematic/test_overlay.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-overlay-tests
+python3 tests/cinematic/scripts/overlay_interactions.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-overlay-tests
 ```
 
 Add `--sanitize` to compile the headless executable with AddressSanitizer and UndefinedBehaviorSanitizer where supported.
@@ -276,7 +285,7 @@ fixtures:
   missing-reference and cycle rejection.
 
 Run these individually with CTest names or include them in the full CTest run.
-`test_stock_bake.py` is intentionally separate: it requires a caller-supplied
+`scripts/stock_bake.py` is intentionally separate: it requires a caller-supplied
 classic XML bake fixture and a historical HLAE Git ref, neither of which is stored
 in this repository. It is a fixture-dependent compatibility comparison, not an
 omitted self-contained regression gate.
@@ -309,8 +318,8 @@ run directly by the camera regression workflow.
 
 
 
-The Unix `sampler_backend_equivalence` CTest invokes `test_sampler.py`, which
-compiles the real `test_sampler.cpp` and `EasySampler.cpp` against copied production
+The Unix `sampler_backend_equivalence` CTest invokes `scripts/sampler_backends.py`, which
+compiles the real `native/sampler.cpp` and `EasySampler.cpp` against copied production
 sampler sources. Its only source adaptation is removing two MSVC-qualified member
 override spellings so GCC can compile them. It compares randomized scalar/SIMD
 kernel output, temporal sampling frame counts across image formats/exposure modes,

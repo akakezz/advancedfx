@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import os
 
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[3]
 s = (root / 'AfxHookSource/CameraOverlay.cpp').read_text()
 focus = s[s.index('enum class ClipInspectorFocus'):s.index('static bool g_ShowTransitionGuide')]
 code = s[s.index('static int FreeModifierTrack('):s.index('static void DrawTransitionTrajectoryGraph(')]

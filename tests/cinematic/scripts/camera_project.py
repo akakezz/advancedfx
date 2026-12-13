@@ -8,10 +8,10 @@ parser.add_argument('--sanitize',action='store_true')
 parser.add_argument('--project',type=Path,help='Optional real project to reproduce missing tracking coverage')
 parser.add_argument('--baked',type=Path,help='Optional classic XML to verify through the collection loader')
 parser.add_argument('--stock-ref',help='Compare newly baked mixed sequence with this unmodified HLAE revision')
-args=parser.parse_args();root=Path(__file__).resolve().parents[2];out=args.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
+args=parser.parse_args();root=Path(__file__).resolve().parents[3];out=args.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
 # Reuse the native camera/aim adapter fixture, replacing only its fake path model
 # with the real CamPathCollection. Generate it without invoking its separate tests.
-script=(root/'tests/cinematic/test_scene_pose.py').read_text()
+script=(root/'tests/cinematic/scripts/scene_pose.py').read_text()
 mock_process=SimpleNamespace(run=lambda *a,**k:SimpleNamespace(returncode=0,stdout='',stderr=''))
 scope=dict(root=root,out=out,args=args,os=os,subprocess=mock_process)
 exec(script[script.index('rig_source=(root/'):],scope)
@@ -286,7 +286,7 @@ extern "C" bool VerifyTransitionGuideExternalLink() {
 }
 ''')
 source=out/'project.cpp';source.write_text(s)
-cmd=['g++','-std=c++17','-O1','-g','-Dabstract=','-include',str(root/'tests/cinematic/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),str(source),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/AfxConsole.cpp'),'-o',str(out/'project')]
+cmd=['g++','-std=c++17','-O1','-g','-Dabstract=','-include',str(root/'tests/cinematic/support/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),str(source),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/AfxConsole.cpp'),'-o',str(out/'project')]
 if args.sanitize:cmd[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 # Cache the large shared translation units between iterations; always rebuild
 # the adapter because it includes the implementation being tested.
@@ -303,5 +303,5 @@ r=subprocess.run(cmd,capture_output=True,text=True)
 if r.returncode:print(r.stderr[-8000:]);raise SystemExit(r.returncode)
 r=subprocess.run([str(out/'project')],capture_output=True,text=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0'));print(r.stdout+r.stderr)
 if r.returncode==0 and args.stock_ref:
- subprocess.run([sys.executable,str(root/'tests/cinematic/test_stock_bake.py'),str(out/'mixed-sequence.xml'),'--ref',args.stock_ref],check=True)
+ subprocess.run([sys.executable,str(root/'tests/cinematic/scripts/stock_bake.py'),str(out/'mixed-sequence.xml'),'--ref',args.stock_ref],check=True)
 raise SystemExit(r.returncode)

@@ -10,7 +10,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--build-dir', type=Path)
 parser.add_argument('--engine-dir', type=Path, help='Also validate the resolver against installed TF2 Windows engine binaries')
 args = parser.parse_args()
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[3]
 native = (root / 'AfxHookSource/MirvCommands.cpp').read_text()
 code = native[native.index('// TF2 POV recorder sound mute.'):native.index('// End TF2 POV recorder sound mute.')]
 platform_a=code.index('// Platform-specific resolver')

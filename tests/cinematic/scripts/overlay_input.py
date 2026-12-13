@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse,subprocess,os,tempfile
 p=argparse.ArgumentParser();p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-overlay-input');p.add_argument('--sanitize',action='store_true');args=p.parse_args()
-root=Path(__file__).resolve().parents[2];out=args.build_dir;out.mkdir(parents=True,exist_ok=True)
+root=Path(__file__).resolve().parents[3];out=args.build_dir;out.mkdir(parents=True,exist_ok=True)
 gui=(root/'AfxHookSource/Gui.cpp').read_text()
 def function(signature):
  a=gui.index(signature);b=gui.index('{',a);end=b+1;depth=1

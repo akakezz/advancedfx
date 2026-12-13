@@ -1,7 +1,7 @@
 """Stress the real path polyline writer at the dynamic vertex-buffer boundary."""
 from pathlib import Path
 import subprocess,tempfile,os
-root=Path(__file__).resolve().parents[2];out=Path(tempfile.mkdtemp(prefix='hlae-path-drawer-'))
+root=Path(__file__).resolve().parents[3];out=Path(tempfile.mkdtemp(prefix='hlae-path-drawer-'))
 s=(root/'AfxHookSource/CampathDrawer.cpp').read_text()
 def function(name,signature=""):
  a=s.index('void CCampathDrawer::'+name+'('+signature);b=s.index('{',a);level=1;i=b+1
@@ -31,4 +31,4 @@ d.AutoPolyLineFlush();
 for(int i=0;i<100000;++i){d.AutoSingleLine(Vector3(i%2,0,0),0xff969696,Vector3(1-i%2,1,0),0xff969696);for(size_t j=c_VertexBufferVertexCount;j<d.Buffer.size();++j)assert(d.Buffer[j].t1u==12345);assert(d.m_VertexBufferVertexCount<=c_VertexBufferVertexCount);}
 d.AutoSingleLineFlush();std::cout<<"Dense path and independent-segment vertex-buffer checks passed\n";}
 '''
-p=out/'draw.cpp';p.write_text(code);subprocess.run(['g++','-std=c++17','-Dabstract=','-O1','-fsanitize=address,undefined','-fno-pie','-no-pie','-I'+str(root),'-I'+str(root/'AfxHookSource'),'-include',str(root/'tests/cinematic/msvc_crt_compat.h'),str(p),str(root/'shared/AfxMath.cpp'),'-o',str(out/'test')],check=True);subprocess.run([str(out/'test')],check=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0'))
+p=out/'draw.cpp';p.write_text(code);subprocess.run(['g++','-std=c++17','-Dabstract=','-O1','-fsanitize=address,undefined','-fno-pie','-no-pie','-I'+str(root),'-I'+str(root/'AfxHookSource'),'-include',str(root/'tests/cinematic/support/msvc_crt_compat.h'),str(p),str(root/'shared/AfxMath.cpp'),'-o',str(out/'test')],check=True);subprocess.run([str(out/'test')],check=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0'))

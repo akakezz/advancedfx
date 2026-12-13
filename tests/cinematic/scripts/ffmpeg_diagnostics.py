@@ -8,7 +8,7 @@ p = argparse.ArgumentParser()
 p.add_argument('--sanitize', action='store_true')
 p.add_argument('--build-dir', type=Path, default=Path(tempfile.gettempdir()) / 'hlae-encoder-log')
 a = p.parse_args(); a.build_dir.mkdir(parents=True, exist_ok=True)
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[3]
 source = (root / 'shared/AfxOutStreams.cpp').read_text()
 header = (root / 'shared/AfxOutStreams.h').read_text()
 fields = header[header.index('PROCESS_INFORMATION m_ProcessInfo'):header.index('template<bool bThreadSafe> class COutFFMPEGVideoStream')]

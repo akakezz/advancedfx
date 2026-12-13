@@ -2,7 +2,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-root = Path(__file__).resolve().parents[2]
+root = Path(__file__).resolve().parents[3]
 source = r'''
 #include "shared/RenderResolution.h"
 #include <cassert>

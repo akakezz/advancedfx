@@ -4,7 +4,7 @@ import argparse, os, subprocess, tempfile
 parser=argparse.ArgumentParser()
 parser.add_argument('--sanitize', action='store_true')
 args=parser.parse_args()
-root=Path(__file__).resolve().parents[2]
+root=Path(__file__).resolve().parents[3]
 main=(root/'AfxHookSource/main.cpp').read_text()
 hook=main[main.index('void __fastcall new_CVClient_FrameStageNotify_TF2('):main.index('typedef void(__fastcall* CVClient_FrameStageNotify_CSS_t)')]
 fixture=r'''
