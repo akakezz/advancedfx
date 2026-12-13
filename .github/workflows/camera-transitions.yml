@@ -46,6 +46,8 @@ on:
       - 'AfxHookSource/CameraOverlayPlayerRepairTrack.h'
       - 'AfxHookSource/CameraOverlayWorkRangeTrack.cpp'
       - 'AfxHookSource/CameraOverlayWorkRangeTrack.h'
+      - 'AfxHookSource/CameraOverlayCommandMarkerTrack.cpp'
+      - 'AfxHookSource/CameraOverlayCommandMarkerTrack.h'
       - 'AfxHookSource/CameraOverlaySequencer.h'
       - 'AfxHookSource/CameraOverlayDemoLibraryContext.h'
       - 'shared/DemoLibrary.cpp'

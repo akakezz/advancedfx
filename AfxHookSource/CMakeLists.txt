@@ -213,6 +213,8 @@ target_sources(AfxHookSource PRIVATE
     CameraOverlayPlayerRepairTrack.h
     CameraOverlayWorkRangeTrack.cpp
     CameraOverlayWorkRangeTrack.h
+    CameraOverlayCommandMarkerTrack.cpp
+    CameraOverlayCommandMarkerTrack.h
     CameraOverlaySequencer.h
     CameraOverlayDemoLibraryContext.h
     ../shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp

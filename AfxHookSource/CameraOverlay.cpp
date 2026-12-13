@@ -7,6 +7,7 @@
 #include "CameraOverlayRecording.h"
 #include "CameraOverlayPlayerRepairTrack.h"
 #include "CameraOverlayWorkRangeTrack.h"
+#include "CameraOverlayCommandMarkerTrack.h"
 #include "RecordingResolution.h"
 #include "Tf2RenderPass.h"
 #include "CampathDrawer.h"
@@ -1452,6 +1453,7 @@ static ImGuizmo::MODE g_GizmoMode = ImGuizmo::LOCAL;
 
 // Sequencer/curve editor shared state (parity with DX11)
 static bool g_SequencerNeedsRefresh = false;
+static CommandMarkerTimelineTrack g_CommandMarkerTrack;
 void SceneCacheConsole(advancedfx::ICommandArgs *args)
 {
 	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
@@ -5239,11 +5241,7 @@ static void DrawCurveEditor()
 
 static void CancelCommandMarkerDrag()
 {
-	if (!GetSequencerTimeline().DragCommand)
-		return;
-	GetSequencerTimeline().DragCommand = 0;
-	if (ImGui::GetCurrentContext())
-		ImGui::ClearActiveID();
+	g_CommandMarkerTrack.Cancel();
 }
 
 
@@ -5346,73 +5344,9 @@ static void DrawSequencerExtraTracks(int visibleStart, int visibleEnd)
 		return int((int64_t(tick) - visibleStart) * buckets /
 		           (std::max)(int64_t(1), int64_t(visibleEnd) - visibleStart + 1));
 	};
-	if (SequencerTrackVisible(4, !g_CommandSystem.GetTickMarkers().empty()) &&
-		ImGui::BeginNeoTimelineEx("Commands", nullptr, ImGuiNeoTimelineFlags_None))
-	{
-		int previous = -1;
-		int64_t nearest = INT64_MAX;
-		for (const auto &marker : g_CommandSystem.GetTickMarkers())
-		{
-			if (marker.Tick < visibleStart || marker.Tick > visibleEnd)
-				continue;
-			int pixel = bucket(marker.Tick);
-			if (pixel == previous)
-				continue;
-			previous = pixel;
-			std::string label = marker.Name.empty() ? "Command" : marker.Name;
-			label += marker.Enabled ? "" : " [disabled]";
-			bool hovered = false;
-			const int64_t distance = std::abs(int64_t(marker.Tick) - mouseTick);
-			if (ImGui::NeoTimelineSpan(marker.Tick, marker.Tick,
-			                           marker.Id == state.SelectedCommand ? IM_COL32(255, 230, 110, 255)
-			                           : marker.Enabled                   ? IM_COL32(190, 130, 255, 255)
-			                                                              : IM_COL32(100, 100, 100, 255),
-			                           label.c_str(), &hovered) && distance < nearest)
-			{
-				nearest = distance;
-				state.SelectedCommand = marker.Id;
-				state.DragCommand = marker.Id;
-				state.DragCommandTick = marker.Tick;
-				state.DragMouseTick = mouseTick;
-				state.FocusCommands = true;
-				ImGui::NeoCancelSelection();
-			}
-			if (hovered && distance < nearest && ImGui::IsMouseClicked(ImGuiMouseButton_Right))
-			{
-				nearest = distance;
-				state.ContextTick = marker.Tick;
-				state.ContextEvent = false;
-				state.MarkerContext = true;
-				state.SelectedCommand = marker.Id;
-				state.FocusCommands = true;
-			}
-		}
-		if (state.DragCommand)
-		{
-			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left) ||
-			    !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows))
-				state.DragCommand = 0;
-			else
-			{
-				const auto &markers = g_CommandSystem.GetTickMarkers();
-				auto marker = std::find_if(markers.begin(), markers.end(), [&](const auto &value) {
-					return value.Id == state.DragCommand;
-				});
-				if (marker == markers.end())
-					state.DragCommand = 0;
-				else
-				{
-					auto moved = *marker;
-					moved.Tick = int(std::clamp(int64_t(state.DragCommandTick) + mouseTick - state.DragMouseTick,
-						int64_t(0), int64_t(INT_MAX)));
-					if (haveMouseTick && moved.Tick != marker->Tick)
-						g_CommandSystem.SetTickMarker(moved);
-				}
-				ImGui::NeoCancelSelection();
-			}
-		}
-		ImGui::EndNeoTimeLine();
-	}
+	CommandMarkerTimelineContext commandContext{
+		state.SelectedCommand, state.ContextTick, state.ContextEvent, state.MarkerContext, state.FocusCommands};
+	g_CommandMarkerTrack.Draw(g_CommandSystem, commandContext, visibleStart, visibleEnd, mouseTick, haveMouseTick);
 
 }
 static void DrawSequencerSeekContext(bool keyframeContextOpened)

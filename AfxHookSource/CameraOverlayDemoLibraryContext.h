@@ -96,8 +96,6 @@ struct SequencerTimeline
 	char EventVictimName[96] = {}, EventAssisterName[96] = {};
 	int EventPlayerClass = 0, EventPlayerTeam = 0;
 	int SelectedTick = -1;
-	unsigned long long DragCommand = 0;
-	int DragCommandTick = 0, DragMouseTick = 0;
 	unsigned long long SelectedCommand = 0, DraftRevision = ~0ull, DraftId = 0;
 	CommandSystem::TickMarker Draft;
 	char CommandName[129] = {}, CommandBody[16385] = {};
