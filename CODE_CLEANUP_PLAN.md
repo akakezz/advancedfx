@@ -28,7 +28,7 @@ The production audit is complete. Linux camera regression run #463 (`49099948667
 
 The remaining CameraOverlay responsibilities have been reviewed after the recording panel and four narrow Sequencer rows were separated. The small Scene Cache coverage row stays beside its guarded cache access; capture, preview sampling, cache snapshots, and device/render readiness share the same owner and recursive mutex. The camera clip and modifier editors stay with camera/sequence evaluation, undo/edit state, and preview transitions. The wider PlayerRepair editor stays with its demo binding, collection, file dialogs, comparison seeks, and Source-facing diagnostic workflow.
 
-Do not split those sections merely to reduce `CameraOverlay.cpp`. Reopen the decision only when a value-owned input/output contract can be introduced without widening public APIs, duplicating state, or crossing the Source/render thread boundary. The remaining planned structural phase is the separate repository/test-layout review below; it must follow a full path/import/CMake/workflow inventory.
+Do not split those sections merely to reduce `CameraOverlay.cpp`. Reopen the decision only when a value-owned input/output contract can be introduced without widening public APIs, duplicating state, or crossing the Source/render thread boundary. The repository/test-layout phase is now implemented: every test path, Python import, CMake source, workflow path filter, and documentation command was inventoried and updated as part of the move.
 
 Keep Source ABI callbacks, render/device resources, and stateful controllers with their current engine owners unless a genuinely narrower interface can be introduced without duplicating ownership or widening public APIs.
 
