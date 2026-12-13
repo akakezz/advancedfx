@@ -220,6 +220,17 @@ static double SceneTickInterval();
 static void ScenePreviewTick(int tick);
 static void ScenePreviewTime(double time);
 
+static std::size_t SceneCacheBudgetBytes()
+{
+	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+	return g_SceneCache.Limit();
+}
+static void SetSceneCacheBudgetBytes(std::size_t bytes)
+{
+	std::lock_guard<std::recursive_mutex> lock(g_SceneMutex);
+	g_SceneCache.SetLimit(bytes);
+}
+
 struct SceneCacheTimelineSnapshot
 {
 	bool Preview = false;
@@ -2015,7 +2026,7 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	++bit;
 	if (g_SceneDrawing.BoundsSelectedOnly)
 		bits |= 1ull << bit;
-	return {bits, g_SceneCache.Limit()};
+	return {bits, SceneCacheBudgetBytes()};
 }
 static void CheckOverlayPreferences()
 {
@@ -2415,7 +2426,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		errno = 0;
 		const auto budget = std::strtol(val.c_str(), &end, 10);
 		if (!errno && end != val.c_str() && !*end && budget >= 1 && budget <= 1024)
-			g_SceneCache.SetLimit(size_t(budget) * 1048576);
+			SetSceneCacheBudgetBytes(size_t(budget) * 1048576);
 		return;
 	}
 	if (key == "FixInterpolationSeconds")
@@ -2538,7 +2549,7 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("FixNoStaticPropFade=%d\n", int(g_NoStaticPropFade));
 	out_buf->appendf("FixDeathcam=%d\n", int(g_DemoDeathcam));
 	out_buf->appendf("FixSmoothMovement=%d\n", int(g_DemoSmooth));
-	out_buf->appendf("CacheBudgetMiB=%zu\nFixInterpolationSeconds=%.6f\n\n", g_SceneCache.Limit() / 1048576,
+	out_buf->appendf("CacheBudgetMiB=%zu\nFixInterpolationSeconds=%.6f\n\n", SceneCacheBudgetBytes() / 1048576,
 	                 g_DemoInterpolation);
 
 	const auto &d = g_OverlayPaths.demoLibrary;
@@ -6210,11 +6221,11 @@ static void DrawSceneCacheMenu(int playhead)
 	}
 	if (ImGui::CollapsingHeader("Memory"))
 	{
-		int budget = int(g_SceneCache.Limit() / 1048576);
+		int budget = int(SceneCacheBudgetBytes() / 1048576);
 		if (ImGui::InputInt("Scene budget MiB", &budget))
 		{
 			budget = std::clamp(budget, 1, 1024);
-			g_SceneCache.SetLimit(size_t(budget) * 1048576);
+			SetSceneCacheBudgetBytes(size_t(budget) * 1048576);
 			SceneCacheFrame(false);
 		}
 		ImGui::TextWrapped(
@@ -6226,7 +6237,7 @@ static void DrawSceneCacheMenu(int playhead)
 			if (growth > 0)
 			{
 				ImGui::Text("Observed growth: %.2f MiB/s | budget fits roughly %.1f seconds",
-				            growth / 1048576.0, g_SceneCache.Limit() / growth);
+				            growth / 1048576.0, SceneCacheBudgetBytes() / growth);
 				if (g_SceneRangeEnabled && g_SceneRangeFirst >= 0 && g_SceneRangeLast >= g_SceneRangeFirst)
 					ImGui::Text("Range payload estimate: %.2f MiB",
 					            (double(g_SceneRangeLast) - g_SceneRangeFirst + 1) * SceneTickInterval() *
