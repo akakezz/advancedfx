@@ -13,7 +13,8 @@ namespace CameraOverlay
 // owns only its transient pointer-drag gesture.
 struct CommandMarkerTimelineContext
 {
-	std::uint64_t &SelectedCommand;
+	// Match CommandSystem::TickMarker::Id exactly (unsigned long long on all targets).
+	unsigned long long &SelectedCommand;
 	int &ContextTick;
 	bool &ContextEvent;
 	bool &MarkerContext;
