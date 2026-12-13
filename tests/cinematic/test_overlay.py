@@ -1108,12 +1108,13 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  g_SceneCache.Clear();advancedfx::SceneCache::Frame cachedFrame;cachedFrame.DemoTime=300*SceneTickInterval();cachedFrame.ClientTime=10;g_SceneCache.Append(cachedFrame);cachedFrame.DemoTime=301*SceneTickInterval();cachedFrame.ClientTime=10+SceneTickInterval();g_SceneCache.Append(cachedFrame);
  frame();frame();check(widgets.count("Cached preview")&&widgets.count("Seek actual demo here"),"Cached mode and explicit live seek belong to the sequencer");
  // Work-range handles share the main ruler, clamp against each other, and respect edit locks.
- g_WorkTransport=WorkTransport::Idle;g_WorkLoop=false;g_LockKeyTimes=false;g_WorkIn=100;g_WorkOut=200;ImGui::TestSetNeoView(100,0);
+ g_WorkTransport=WorkTransport::Idle;g_WorkLoop=false;g_LockKeyTimes=false;g_WorkIn=100;g_WorkOut=108;ImGui::TestSetNeoView(100,100);
  for(auto*w:ImGui::GetCurrentContext()->Windows)if(std::string(w->Name).find("seq_child")!=std::string::npos)ImGui::SetScrollY(w,0);
- frame();frame();check(spanPoints.count("In (drag to edit)")&&spanPoints.count("Out (drag to edit)"),"Work range renders independently draggable In/Out points");
- {auto inPoint=spanPoints.at("In (drag to edit)"),outPoint=spanPoints.at("Out (drag to edit)");frame(inPoint);frame(inPoint,true);frame(outPoint,true);frame(outPoint,false);check(g_WorkIn==199&&g_WorkOut==200,"Dragging Work range In clamps before Out");}
- g_WorkIn=100;g_WorkOut=200;frame();{auto inPoint=spanPoints.at("In (drag to edit)"),outPoint=spanPoints.at("Out (drag to edit)");frame(outPoint);frame(outPoint,true);frame(inPoint,true);frame(inPoint,false);check(g_WorkIn==100&&g_WorkOut==101,"Dragging Work range Out clamps after In");}
- g_WorkIn=100;g_WorkOut=200;g_LockKeyTimes=true;frame();{auto inPoint=spanPoints.at("In (drag to edit)"),outPoint=spanPoints.at("Out (drag to edit)");frame(inPoint);frame(inPoint,true);frame(outPoint,true);frame(outPoint,false);check(g_WorkIn==100&&g_WorkOut==200,"Work range handles cannot be edited while key times are locked");}
+ frame();frame();check(viewStart<=100&&viewEnd>=108,"Work range test view includes both endpoint ticks");
+ check(spanPoints.count("In (drag to edit)")&&spanPoints.count("Out (drag to edit)"),"Work range renders independently draggable In/Out points");
+ {auto inPoint=spanPoints.at("In (drag to edit)"),outPoint=spanPoints.at("Out (drag to edit)");frame(inPoint);frame(inPoint,true);frame(outPoint,true);frame(outPoint,false);check(g_WorkIn==107&&g_WorkOut==108,"Dragging Work range In clamps before Out");}
+ g_WorkIn=100;g_WorkOut=108;frame();{auto inPoint=spanPoints.at("In (drag to edit)"),outPoint=spanPoints.at("Out (drag to edit)");frame(outPoint);frame(outPoint,true);frame(inPoint,true);frame(inPoint,false);check(g_WorkIn==100&&g_WorkOut==101,"Dragging Work range Out clamps after In");}
+ g_WorkIn=100;g_WorkOut=108;g_LockKeyTimes=true;frame();{auto inPoint=spanPoints.at("In (drag to edit)"),outPoint=spanPoints.at("Out (drag to edit)");frame(inPoint);frame(inPoint,true);frame(outPoint,true);frame(outPoint,false);check(g_WorkIn==100&&g_WorkOut==108,"Work range handles cannot be edited while key times are locked");}
  g_LockKeyTimes=false;g_WorkIn=g_WorkOut=-1;frame();
  button("Cached preview");frame();check(SceneCacheView()!=nullptr,"Enabling sequencer cached mode selects covered time");
  bool cacheTrack=false,actualMarker=false;for(auto &span:spans){cacheTrack|=span.Caption=="Recorded scene coverage";actualMarker|=span.Caption=="Actual demo position";}check(cacheTrack&&actualMarker,"Sequencer draws cached coverage and a distinct actual-demo marker");
