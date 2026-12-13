@@ -16,7 +16,7 @@ template<size_t N> int _snprintf_s(char (&b)[N],size_t,const char *format,...) {
 #endif
 
 #ifndef _WIN32
-#include "../../deps/release/rapidxml/rapidxml.hpp"
+#include "../../../deps/release/rapidxml/rapidxml.hpp"
 namespace rapidxml { namespace internal {
 template<class O,class C> O print_children(O,const xml_node<C>*,int,int);
 template<class O,class C> O print_element_node(O,const xml_node<C>*,int,int);
