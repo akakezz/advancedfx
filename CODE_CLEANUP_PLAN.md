@@ -14,9 +14,11 @@ The first cleanup pass is complete. It established dedicated persistence and par
 
 The second pass is auditing the remaining camera-editor implementation in `AfxHookSource/CameraOverlay.cpp`. The recording log/profile editor is extracted in `CameraOverlayRecording.cpp/.h`; its profile editor receives capture FPS explicitly and uses the existing recording registry. The headless harness compiles that production module separately. Linux regression run #437 passed, and Windows Staging run #235 passed the Win32/x64 builds and portable C++ tests for the same production source revision.
 
-The PlayerRepair timeline row is now extracted in `CameraOverlayPlayerRepairTrack.cpp/.h`. It owns the row's drag gesture and cached readiness reports; the editor retains ownership of the selected range/tick, and the wider collection, file-picker, and playback-comparison workflow stays in `CameraOverlay.cpp`. The headless harness compiles the new module separately and retains the drag-selection and readiness-state assertions. Linux run #438 and Windows run #236 are validating this revision.
+The PlayerRepair timeline row is extracted in `CameraOverlayPlayerRepairTrack.cpp/.h`. It owns the row's drag gesture and cached readiness reports; the editor retains the selected range/tick and the wider collection, file-picker, and playback-comparison workflow. The headless harness compiles the production module separately and preserves its drag-selection and readiness-state assertions. Linux run #441 passed both jobs, including the complete Unix CTest suite and headless overlay interaction harness. Windows run #236 passed Staging builds and portable C++ tests for the production extraction.
 
-The next audit returns to the remaining camera-editor and Scene Cache integration responsibilities. Continue to extract only a boundary with independent ownership and production-backed coverage; do not split the broader PlayerRepair editor merely because it is large.
+The Work range timeline row is now extracted in `CameraOverlayWorkRangeTrack.cpp/.h`. It owns only the In/Out drag gesture; the Sequencer retains the selected ticks and computes editability from transport/key-time state. The headless harness tests both handle drags, minimum separation, and the locked-key-times case. Linux runs #442 and #443 and Windows run #237 are validating this work; #443 uses a widened tick interval in the fixture so its two handle hit areas remain distinct.
+
+The next audit returns to the remaining camera-editor and Scene Cache integration responsibilities. Continue extracting only boundaries with independent ownership and production-backed coverage; do not split the broader PlayerRepair editor or Scene Cache lifecycle merely because those sections are large.
 
 ## Next production-code pass: remaining CameraOverlay
 
@@ -75,7 +77,8 @@ These results are the first-pass baseline, not a substitute for re-running relev
 ### Second-pass validation status
 
 - Recording UI extraction: Linux camera regression run #437 passed both jobs, including the full registered Unix CTest suite and headless overlay interaction harness. Windows Release run #235 passed the Win32 and x64 Staging builds and portable native C++ tests. Its production-source revision includes the recording module; the subsequent commit only adjusted a headless-test render-frame step.
-- PlayerRepair timeline extraction: Linux camera regression run #438 and Windows Release run #236 were triggered for branch commit `dcd29a47b133a501faf613d2a527642b876e1ae8`. Their results are pending; update this section when both gates complete.
+- PlayerRepair timeline extraction: Linux camera regression run #441 (`49086074200`) passed both jobs for commit `4c315f5`, including all registered Unix CTests and the headless overlay interaction test. Windows Release run #236 (`49012897177`) passed the Win32/x64 Staging builds and portable C++ tests for commit `dcd29a4`, which contains the same production PlayerRepair module.
+- Work range timeline extraction: Windows Release run #237 (`49086519797`) is building commit `e55b713`. Linux run #442 (`49086519803`) tests the original interaction fixture; Linux run #443 (`49086635403`) tests the follow-up fixture with wider handle spacing. Both Linux runs were still in progress when this plan was updated.
 
 ## Change and branch discipline
 

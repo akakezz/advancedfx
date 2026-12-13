@@ -1,6 +1,6 @@
 # Fork-feature architecture and ownership audit
 
-**Last consolidated:** 2026-12-12  
+**Last consolidated:** 2026-12-13  
 **Scope:** fork-owned features and the narrow inherited HLAE interfaces they require.
 
 ## Purpose and maintenance boundary
@@ -15,9 +15,11 @@ The first architecture pass is complete for Scene Cache, cinematic project persi
 
 The recording log/profile editor is extracted in `AfxHookSource/CameraOverlayRecording.cpp/.h`; capture FPS is passed explicitly and profile access remains through the live registry. The headless harness compiles and exercises the production module. Linux run #437 passed the camera regression jobs, and Windows run #235 passed the Win32/x64 Staging builds and portable C++ tests for the same production source revision.
 
-The PlayerRepair timeline row is now extracted in `AfxHookSource/CameraOverlayPlayerRepairTrack.cpp/.h`. It owns drag-gesture state and cached per-range readiness reports. The selected range/tick remain in the CameraOverlay editor, and the collection, file-picker, comparison, and Source receive-interception flows remain with their existing owners. The headless harness now compiles the new row module as a separate production translation unit and exercises the existing row interactions. Linux run #438 and Windows run #236 are validating this revision.
+The PlayerRepair timeline row is extracted in `AfxHookSource/CameraOverlayPlayerRepairTrack.cpp/.h`. It owns drag-gesture state and cached per-range readiness reports. The selected range/tick remain in the CameraOverlay editor; collection, file-picker, comparison, and Source receive-interception flows remain with their existing owners. Linux run #441 passed both jobs, including the full Unix CTest suite and headless overlay interactions. Windows run #236 passed the Win32/x64 Staging builds and portable C++ tests for the production module.
 
-The next audit returns to the remaining camera-editor and Scene Cache integration responsibilities. The wider PlayerRepair editor is not a candidate for wholesale extraction; preserve its Source/Sequencer integration boundaries unless a smaller independently testable contract emerges.
+The Work range timeline row is extracted in `AfxHookSource/CameraOverlayWorkRangeTrack.cpp/.h`. It owns the In/Out drag state and uses caller-provided tick references plus an editability flag; the containing Sequencer retains tick ownership and transport/key-time policy. The headless harness now compiles this row separately and checks both drag directions, the one-tick minimum separation, and locked-key-time behavior. Linux runs #442/#443 and Windows run #237 were still validating this work.
+
+The next audit returns to the remaining camera-editor and Scene Cache integration responsibilities. The wider PlayerRepair editor remains with its current Source/Sequencer owners; it should not be extracted wholesale.
 
 ## Feature ownership overview
 
@@ -27,6 +29,7 @@ The next audit returns to the remaining camera-editor and Scene Cache integratio
 | Sequencer timeline and indexing | `CameraOverlaySequencer.cpp` | Separate owner for timeline state, indexing lifecycle, filtering, and seek lead-in. |
 | Recording diagnostics and profile editor UI | `CameraOverlayRecording.cpp/.h` | Separate UI module; profile access goes through the existing registry API and capture FPS is passed explicitly. |
 | PlayerRepair timeline row | `CameraOverlayPlayerRepairTrack.cpp/.h` | Separate UI module for drag selection and cached readiness reports; selected edit range/tick remain owned by the PlayerRepair editor. |
+| Work range timeline row | `CameraOverlayWorkRangeTrack.cpp/.h` | Separate UI module for In/Out drag gestures; the Sequencer owns the tick values and computes editability from transport/key-time state. |
 | Demo persistence/search/catalog/settings | `shared/DemoLibrary*.cpp`, `DemoBookmarks.cpp`, `DemoCollections.cpp` | Split by responsibility; the remaining indexing/cache lifecycle stays with the Library owner. |
 | Scene Cache | `shared/SceneCache.h` plus Source/overlay adapters | CPU-owned history and sampling are separated from capture, render submission, and device lifecycle. |
 | Camera project persistence and baking | `CinematicProject.inl` included by `MirvCam.cpp` | Retained beside camera state/evaluation because serialization and bake operations share live owners and transaction boundaries. |
@@ -351,3 +354,12 @@ equivalence test.
 The wider `RepairEditor` remains in `CameraOverlay.cpp`: player selection, sample collection, demo binding/file picker, load/save dialogs, manual edit controls, comparison seeks, and angle diagnostics share editor state and depend on Source/Sequencer services. The timeline module does not own or duplicate that state. Native receive interception, demo identity validation, and frame/seek lifecycle remain in `MirvCommands.cpp` and the existing PlayerRepair Source adapter.
 
 The headless overlay harness compiles the production timeline module separately. Existing interaction checks exercise original-sample drawing, exact tick-range drag selection, blocked/ready report text, and report-cache invalidation when sample revision or `MaxBridgeTicks` changes. This is a real module boundary without widening the shared PlayerRepair model API or moving engine-facing work into the overlay.
+
+
+### F7 — Work range timeline row — extracted; retain Sequencer tick and transport ownership
+
+`CameraOverlayWorkRangeTrack.cpp/.h` owns the Work range row's transient In/Out drag gesture, including pending value, initial endpoint snapshot, pointer tick, and edge selection. The caller supplies the current tick endpoints by reference, total timeline extent, and an editability value. The module does not own or persist the work range itself.
+
+`CameraOverlay.cpp` remains the owner of session-local `g_WorkIn` / `g_WorkOut`, work-loop/recording transport, and the policy that makes the row read-only while transport is busy or key times are locked. This keeps the widget independent of recorder, playback, and Source command services.
+
+The headless overlay harness compiles the production row source as a separate translation unit and observes its production timeline spans through the same test-only `trackSpan` adapter used by the generated fixture. Assertions cover independent In/Out handles, clamping so the interval remains at least one tick wide, and refusal to modify the range while key times are locked. The marker observer is a test seam, not a production reimplementation.
