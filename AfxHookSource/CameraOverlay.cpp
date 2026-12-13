@@ -5339,14 +5339,12 @@ static void DrawSequencerExtraTracks(int visibleStart, int visibleEnd)
 	ImGui::FrameIndexType mouseTick = 0;
 	const bool haveMouseTick = ImGui::GetNeoSequencerMouseFrame(
 		&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-	const int buckets = (std::max)(1, (std::min)(2000, int(ImGui::GetContentRegionAvail().x)));
-	auto bucket = [&](int tick) {
-		return int((int64_t(tick) - visibleStart) * buckets /
-		           (std::max)(int64_t(1), int64_t(visibleEnd) - visibleStart + 1));
-	};
-	CommandMarkerTimelineContext commandContext{
-		state.SelectedCommand, state.ContextTick, state.ContextEvent, state.MarkerContext, state.FocusCommands};
-	g_CommandMarkerTrack.Draw(g_CommandSystem, commandContext, visibleStart, visibleEnd, mouseTick, haveMouseTick);
+	if (SequencerTrackVisible(4, !g_CommandSystem.GetTickMarkers().empty()))
+	{
+		CommandMarkerTimelineContext commandContext{
+			state.SelectedCommand, state.ContextTick, state.ContextEvent, state.MarkerContext, state.FocusCommands};
+		g_CommandMarkerTrack.Draw(g_CommandSystem, commandContext, visibleStart, visibleEnd, mouseTick, haveMouseTick);
+	}
 
 }
 static void DrawSequencerSeekContext(bool keyframeContextOpened)
