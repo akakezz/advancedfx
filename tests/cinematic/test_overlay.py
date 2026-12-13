@@ -329,7 +329,7 @@ bool trackTab(const char*l,bool*p=nullptr,ImGuiTabItemFlags f=0){bool b=ImGui::B
 bool trackInvisible(const char*l,const ImVec2&s,ImGuiButtonFlags f=0){bool b=ImGui::InvisibleButton(l,s,f);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 std::map<int,int> sequencerLabels;std::map<int,ImVec2> sequencerKeyPoints;void TestRecordNeoLabel(int tick,int index,ImVec2 point){sequencerLabels[tick]=index;sequencerKeyPoints[tick]=point;}
 int tooltipSpanTick=-1;void TestRecordSpanTooltip(int tick){tooltipSpanTick=tick;}
-namespace ImGui{void TestSetNeoView(float zoom,int offset);ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
+namespace ImGui{void TestSetNeoView(float zoom,int offset);void TestGetNeoView(float*zoom,int*offset);ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
 int seqEnd=0,viewStart=0,viewEnd=0,timelineSelected=0;Rect seqRect,graphRect;
 struct Span{int Begin,End;ImU32 Color;std::string Caption;};std::vector<Span> spans;
 std::map<std::string,ImVec2> spanPoints;std::map<int,ImVec2> playerSamplePoints;
@@ -1110,7 +1110,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  g_SceneCache.Clear();advancedfx::SceneCache::Frame cachedFrame;cachedFrame.DemoTime=300*SceneTickInterval();cachedFrame.ClientTime=10;g_SceneCache.Append(cachedFrame);cachedFrame.DemoTime=301*SceneTickInterval();cachedFrame.ClientTime=10+SceneTickInterval();g_SceneCache.Append(cachedFrame);
  frame();frame();check(widgets.count("Cached preview")&&widgets.count("Seek actual demo here"),"Cached mode and explicit live seek belong to the sequencer");
  // Work-range handles share the main ruler, clamp against each other, and respect edit locks.
- g_WorkTransport=WorkTransport::Idle;g_WorkLoop=false;g_LockKeyTimes=false;g_WorkIn=100;g_WorkOut=108;ImGui::TestSetNeoView(100,100);
+ g_WorkTransport=WorkTransport::Idle;g_WorkLoop=false;g_LockKeyTimes=false;g_WorkIn=100;g_WorkOut=108;float workTestPreviousZoom=1;int workTestPreviousOffset=0;ImGui::TestGetNeoView(&workTestPreviousZoom,&workTestPreviousOffset);ImGui::TestSetNeoView(100,100);
  for(auto*w:ImGui::GetCurrentContext()->Windows)if(std::string(w->Name).find("seq_child")!=std::string::npos)ImGui::SetScrollY(w,0);
  frame();frame();check(viewStart<=100&&viewEnd>=108,"Work range test view includes both endpoint ticks");
  check(spanPoints.count("In (drag to edit)")&&spanPoints.count("Out (drag to edit)"),"Work range renders independently draggable In/Out points");
@@ -1118,8 +1118,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  g_WorkIn=100;g_WorkOut=108;frame();{auto inPoint=spanPoints.at("In (drag to edit)"),outPoint=spanPoints.at("Out (drag to edit)");frame(outPoint);frame(outPoint,true);frame(inPoint,true);frame(inPoint,false);check(g_WorkIn==100&&g_WorkOut==101,"Dragging Work range Out clamps after In");}
  g_WorkIn=100;g_WorkOut=108;g_LockKeyTimes=true;frame();{auto inPoint=spanPoints.at("In (drag to edit)"),outPoint=spanPoints.at("Out (drag to edit)");frame(inPoint);frame(inPoint,true);frame(outPoint,true);frame(outPoint,false);check(g_WorkIn==100&&g_WorkOut==108,"Work range handles cannot be edited while key times are locked");}
  g_LockKeyTimes=false;g_WorkIn=g_WorkOut=-1;frame();
- // Restore the full-demo viewport for the following cached-keyframe and bake assertions.
- ImGui::TestSetNeoView(1,0);frame();frame();check(viewStart<=300&&viewEnd>=300,"Work range interaction test restores the full Sequencer view");
+ ImGui::TestSetNeoView(workTestPreviousZoom,workTestPreviousOffset);frame();frame();
  button("Cached preview");frame();check(SceneCacheView()!=nullptr,"Enabling sequencer cached mode selects covered time");
  bool cacheTrack=false,actualMarker=false;for(auto &span:spans){cacheTrack|=span.Caption=="Recorded scene coverage";actualMarker|=span.Caption=="Actual demo position";}check(cacheTrack&&actualMarker,"Sequencer draws cached coverage and a distinct actual-demo marker");
  advancedfx::SceneCache::Frame bakeSample;const double cursorBeforeBake=g_SceneCursor;check(SampleCameraScene(10+.5*SceneTickInterval(),bakeSample)&&std::abs(bakeSample.ClientTime-(10+.5*SceneTickInterval()))<1e-9&&g_SceneCursor==cursorBeforeBake,"Bake target sampling interpolates historical poses without moving preview time");check(!SampleCameraScene(999,bakeSample)&&g_SceneCursor==cursorBeforeBake,"Bake target sampling rejects missing coverage without live fallback");
@@ -1785,6 +1784,7 @@ neo=(root/'shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cp
 neo='struct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);')
 neo+='\nnamespace ImGui{void TestSetNeoView(float zoom,int offset){for(auto &entry:sequencerData){entry.second.Zoom=zoom;entry.second.OffsetFrame=offset;}}}\n'
 neo += '\nnamespace ImGui{ImVec2 TestNeoPlayheadPoint(double tick){auto&c=sequencerData.at(currentSequencer);return getCurrentFrameBB(tick,c).GetCenter();}double TestNeoDisplayFrame(){return sequencerData.at(currentSequencer).DisplayFrame;}}\n'
+neo += '\nnamespace ImGui{void TestGetNeoView(float*zoom,int*offset){auto&c=sequencerData.at(currentSequencer);if(zoom)*zoom=c.Zoom;if(offset)*offset=c.OffsetFrame;}}\n'
 neo_file=out/'neo_labels_test.cpp';neo_file.write_text(neo)
 module_test_source=out/'CameraOverlayDemoLibrary_test.cpp';module_test_source.write_text(module_source)
 recording_module_test_source=out/'CameraOverlayRecording_test.cpp';recording_module_test_source.write_text(recording_module_source)
