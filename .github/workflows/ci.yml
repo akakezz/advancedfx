@@ -90,6 +90,8 @@ on:
       - 'AfxHookSource/CampathLabelLayout.cpp'
       - 'AfxHookSource/CampathLabelLayout.h'
       - 'tests/cinematic/CMakeLists.txt'
+      - 'tests/cinematic/support/msvc_crt_compat.h'
+      - 'tests/cinematic/support/overlay_test_hooks.h'
       - 'tests/cinematic/native/campath_label_layout.cpp'
       - 'tests/cinematic/native/demo_storage.cpp'
       - 'tests/cinematic/native/demo_playback_clock.cpp'

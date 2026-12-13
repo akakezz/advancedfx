@@ -71,6 +71,7 @@ on:
       - 'AfxHookSource/CampathLabelLayout.cpp'
       - 'AfxHookSource/CampathLabelLayout.h'
       - 'tests/cinematic/CMakeLists.txt'
+      - 'tests/cinematic/support/**'
       - 'tests/cinematic/native/campath_label_layout.cpp'
       - 'AfxHookSource/MirvCam.h'
       - 'AfxHookSource/CinematicProject.inl'
