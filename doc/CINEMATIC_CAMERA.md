@@ -1869,7 +1869,7 @@ On Windows select `-A x64` or `-A Win32` with separate build directories. On Lin
 the headless GUI integration test also runs the actual editor and bundled widgets:
 
 ```text
-python tests/cinematic/test_overlay.py --imgui-dir <path-to-imgui-v1.89.9-docking>
+python tests/cinematic/scripts/overlay_interactions.py --imgui-dir <path-to-imgui-v1.89.9-docking>
 ```
 
 Mouse editing records its owning path and revision. Capture, hold, selection,

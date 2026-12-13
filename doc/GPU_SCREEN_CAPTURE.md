@@ -10,7 +10,7 @@ Unsupported startup conditions automatically fall back before the first input sa
 
 ## Validation
 
-`tests/cinematic/test_sampler.py` exercises the shared CPU and GPU scheduling logic with a CPU emulation of shader arithmetic, covering rectangle/trapezoid, several input/output rates, exposure and residual frame strength, and ring ordering. This is not a native GPU test. Test short regular and 20:1 sampler takes on the same demo interval with the same output profile, compare exact frame counts and image content, then compare elapsed times. Test MSAA, custom resolution, normal stop, repeated takes and device reset before wider rollout. No SourceDemoRender implementation code is included.
+`tests/cinematic/scripts/sampler_backends.py` exercises the shared CPU and GPU scheduling logic with a CPU emulation of shader arithmetic, covering rectangle/trapezoid, several input/output rates, exposure and residual frame strength, and ring ordering. This is not a native GPU test. Test short regular and 20:1 sampler takes on the same demo interval with the same output profile, compare exact frame counts and image content, then compare elapsed times. Test MSAA, custom resolution, normal stop, repeated takes and device reset before wider rollout. No SourceDemoRender implementation code is included.
 
 ## Device detection and troubleshooting
 
