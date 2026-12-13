@@ -1138,7 +1138,10 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
   // Click its visible portion rather than the geometrical center, which can be
   // outside the ImGui window and therefore cannot receive hover/click events.
   const float visibleRight=ImGui::GetIO().DisplaySize.x-60.0f;
-  clipPoint.x=std::clamp(clipPoint.x,clipBounds.Min.x+8.0f,(std::min)(clipBounds.Max.x-8.0f,visibleRight-25.0f));
+  const float visibleLeft=clipBounds.Min.x+8.0f;
+  const float visibleEnd=(std::min)(clipBounds.Max.x-8.0f,visibleRight-25.0f);
+  check(visibleLeft<=visibleEnd,"Camera source span has a visible hit area for dragging");
+  clipPoint.x=std::clamp(clipPoint.x,visibleLeft,visibleEnd);
   check(clipPoint.x>=clipBounds.Min.x && clipPoint.x+25.0f<=ImGui::GetIO().DisplaySize.x,
         "Camera source drag test chooses a visible point within the span");
   frame(clipPoint);frame(clipPoint,true);frame(ImVec2(clipPoint.x+25,clipPoint.y),true);frame(ImVec2(clipPoint.x+25,clipPoint.y),false);frame();
