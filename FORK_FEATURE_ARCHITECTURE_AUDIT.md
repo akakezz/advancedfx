@@ -326,7 +326,7 @@ implied by this cleanup.
 ### Final coverage audit correction
 
 The previous focused workflows did not execute every CTest registered by
-`tests/cinematic/CMakeLists.txt`. Seven tests were missing from workflow commands:
+`tests/fork_features/CMakeLists.txt`. Seven tests were missing from workflow commands:
 `camera_core`, `sequencer_core`, `scene_cache_core`, `scene_pose_native`,
 `overlay_input_native`, `dense_path_drawer` and `campath_visualization`.
 These are now included in the complete Linux CTest run; all portable native C++

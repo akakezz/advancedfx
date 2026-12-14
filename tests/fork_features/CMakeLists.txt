@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(tf2_camera_tests LANGUAGES CXX)
+project(advancedfx_fork_feature_tests LANGUAGES CXX)
 
 # Release builds define NDEBUG; regression fixtures rely on assert expressions
 # executing their setup and checks, so explicitly re-enable assertions for tests.

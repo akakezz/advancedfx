@@ -50,16 +50,16 @@ on:
       - 'shared/RecordingTiming.h'
       - 'shared/EasySampler.cpp'
       - 'shared/SamplerKernels.h'
-      - 'tests/cinematic/native/sampler.cpp'
+      - 'tests/fork_features/native/sampler.cpp'
       - 'shared/EasySampler.h'
       - 'shared/PackedVideoFrame.h'
       - 'shared/AfxOutStreams.cpp'
       - 'shared/AfxOutStreams.h'
-      - 'tests/cinematic/native/camera_core.cpp'
-      - 'tests/cinematic/native/sequencer.cpp'
-      - 'tests/cinematic/native/scene_cache.cpp'
-      - 'tests/cinematic/native/camera_motion.cpp'
-      - 'tests/cinematic/native/campath_visualization.cpp'
+      - 'tests/fork_features/native/camera_core.cpp'
+      - 'tests/fork_features/native/sequencer.cpp'
+      - 'tests/fork_features/native/scene_cache.cpp'
+      - 'tests/fork_features/native/camera_motion.cpp'
+      - 'tests/fork_features/native/campath_visualization.cpp'
       - 'AfxHookSource/CameraOverlay.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.cpp'
       - 'AfxHookSource/CameraOverlayDemoLibrary.h'
@@ -89,14 +89,14 @@ on:
       - 'AfxHookSource/CampathDrawer.cpp'
       - 'AfxHookSource/CampathLabelLayout.cpp'
       - 'AfxHookSource/CampathLabelLayout.h'
-      - 'tests/cinematic/CMakeLists.txt'
-      - 'tests/cinematic/support/msvc_crt_compat.h'
-      - 'tests/cinematic/support/overlay_test_hooks.h'
-      - 'tests/cinematic/native/campath_label_layout.cpp'
-      - 'tests/cinematic/native/demo_storage.cpp'
-      - 'tests/cinematic/native/demo_playback_clock.cpp'
-      - 'tests/cinematic/native/demo_seek_state.cpp'
-      - 'tests/cinematic/native/demo_entity_state.cpp'
+      - 'tests/fork_features/CMakeLists.txt'
+      - 'tests/fork_features/support/msvc_crt_compat.h'
+      - 'tests/fork_features/support/overlay_test_hooks.h'
+      - 'tests/fork_features/native/campath_label_layout.cpp'
+      - 'tests/fork_features/native/demo_storage.cpp'
+      - 'tests/fork_features/native/demo_playback_clock.cpp'
+      - 'tests/fork_features/native/demo_seek_state.cpp'
+      - 'tests/fork_features/native/demo_entity_state.cpp'
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
@@ -129,7 +129,7 @@ jobs:
         run: cmake -DAFX_MULTIBUILD_STAGING=ON -P cmake/MultiBuild.cmake
 
       - name: Configure focused Demo Library and camera helper tests
-        run: cmake -S tests/cinematic -B build-demo-storage-tests -A x64
+        run: cmake -S tests/fork_features -B build-demo-storage-tests -A x64
 
       - name: Build all portable cinematic C++ tests
         run: cmake --build build-demo-storage-tests --config Release --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests demo_entity_state_parser_tests sampler_tests camera_motion_tests campath_visualization_tests

@@ -52,7 +52,7 @@ Keep only documents that serve an ongoing purpose:
 - This file is the concise cleanup scope, current status, and next-work plan.
 - `FORK_FEATURE_ARCHITECTURE_AUDIT.md` is the decision record for production ownership boundaries and deliberate no-split decisions.
 - `OVERLAY_TEST_ARCHITECTURE.md` describes the headless overlay harness, its production seams, and its limits.
-- `tests/cinematic/README.md` is the maintained developer reference for test targets, commands, and coverage boundaries.
+- `tests/fork_features/README.md` is the maintained developer reference for test targets, commands, and coverage boundaries.
 
 Do not keep a chronological implementation diary or completed extraction recipe once the durable decisions have been moved into the appropriate reference. Git history preserves the detailed sequence of changes. Update or replace stale documents rather than appending another status note.
 

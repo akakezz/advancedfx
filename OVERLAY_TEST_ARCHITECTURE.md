@@ -2,7 +2,7 @@
 
 ## Purpose
 
-`tests/cinematic/scripts/overlay_interactions.py` builds a generated C++ fixture with fake engine/Win32 services and an instrumented Dear ImGui layer. It exercises the production Sequencer and overlay interaction code, compiling production translation units where practical and extracting bounded legacy source regions where a separate production interface would expose unrelated private state or weaken the test.
+`tests/fork_features/scripts/overlay_interactions.py` builds a generated C++ fixture with fake engine/Win32 services and an instrumented Dear ImGui layer. It exercises the production Sequencer and overlay interaction code, compiling production translation units where practical and extracting bounded legacy source regions where a separate production interface would expose unrelated private state or weaken the test.
 
 The objective is not to eliminate every extracted region at any cost. Prefer a production seam when it gives a real owner and a narrow contract; retain a bounded fixture region when that is the safer representation of engine/UI integration.
 

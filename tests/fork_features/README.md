@@ -1,6 +1,6 @@
-# Cinematic and Demo Library tests
+# Fork feature regression tests
 
-This directory contains focused regression tests for the cinematic camera, Sequencer, scene cache, recording pipeline, and TF2 Demo Library.
+This directory contains regression tests for implemented features maintained in this fork, including the cinematic camera, Sequencer, Scene Cache, recording pipeline, and TF2 Demo Library. The directory name describes the scope of the fork's test suite; it does not classify these features as experimental.
 
 ## Layout
 
@@ -26,17 +26,17 @@ The `demo_storage_tests` target tests the persistent data layer independently of
 Linux / macOS:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cinematic-tests --target demo_storage_tests --parallel
-ctest --test-dir build/cinematic-tests -R demo_storage_regressions --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/fork-feature-tests --target demo_storage_tests --parallel
+ctest --test-dir build/fork-feature-tests -R demo_storage_regressions --output-on-failure
 ```
 
 Windows (Visual Studio):
 
 ```powershell
-cmake -S tests/cinematic -B build/cinematic-tests -A x64
-cmake --build build/cinematic-tests --config Release --target demo_storage_tests
-ctest --test-dir build/cinematic-tests -C Release -R demo_storage_regressions --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -A x64
+cmake --build build/fork-feature-tests --config Release --target demo_storage_tests
+ctest --test-dir build/fork-feature-tests -C Release -R demo_storage_regressions --output-on-failure
 ```
 
 The storage test intentionally does not link the external Source network-entity parser. Its parser-backed enrichment stubs throw if called, so this suite validates persistence and library behavior rather than claiming network reconstruction coverage.
@@ -46,8 +46,8 @@ The storage test intentionally does not link the external Source network-entity 
 The bounded C++ source-extraction helpers have a small independent test covering nested braces, escaped strings, raw strings, comments, and missing or unterminated markers:
 
 ```sh
-python3 tests/cinematic/scripts/overlay_source_extract_checks.py
-ctest --test-dir build/cinematic-tests -R overlay_source_extract --output-on-failure
+python3 tests/fork_features/scripts/overlay_source_extract_checks.py
+ctest --test-dir build/fork-feature-tests -R overlay_source_extract --output-on-failure
 ```
 
 ## Demo playback clock tests
@@ -55,9 +55,9 @@ ctest --test-dir build/cinematic-tests -R overlay_source_extract --output-on-fai
 `DemoPlaybackClock.cpp` contains the pure client/demo time conversion math used by the engine-facing adapters in `MirvCommands.cpp`. The focused test covers tick-to-time conversion, interpolation, client/demo clock offsets, nearest-tick rounding, and composition of the conversion steps:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cinematic-tests --target demo_playback_clock_tests --parallel
-ctest --test-dir build/cinematic-tests -R demo_playback_clock_regressions --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/fork-feature-tests --target demo_playback_clock_tests --parallel
+ctest --test-dir build/fork-feature-tests -R demo_playback_clock_regressions --output-on-failure
 ```
 
 The headless overlay test links the same production helper and calls it through the extracted engine-facing current-demo-time wrapper. This keeps the clock calculation shared rather than reproducing it in the test.
@@ -69,9 +69,9 @@ The headless overlay test links the same production helper and calls it through 
 The focused test covers forward/backward arrival, the existing backward one-tick tolerance, interrupted playback, temporarily unavailable ticks, timeout boundaries, millisecond-counter wrap-around, and state reset:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cinematic-tests --target demo_seek_state_tests --parallel
-ctest --test-dir build/cinematic-tests -R demo_seek_state_regressions --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/fork-feature-tests --target demo_seek_state_tests --parallel
+ctest --test-dir build/fork-feature-tests -R demo_seek_state_regressions --output-on-failure
 ```
 
 The headless overlay harness also compiles `DemoSeekState.cpp` and exercises the helper through the real extracted campath-seek adapter.
@@ -95,9 +95,9 @@ mocked client-tools/renderable interface:
 On Linux:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cinematic-tests --target camera_motion_tests --parallel
-ctest --test-dir build/cinematic-tests -R 'camera_interactions|tf2_attachment_sampling|camera_motion_core' --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/fork-feature-tests --target camera_motion_tests --parallel
+ctest --test-dir build/fork-feature-tests -R 'camera_interactions|tf2_attachment_sampling|camera_motion_core' --output-on-failure
 ```
 
 The two Python-driven controller/sampler tests are registered only on Unix. They use
@@ -132,9 +132,9 @@ The focused regressions cover the important CPU-testable contracts:
 On Linux:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-ctest --test-dir build/cinematic-tests -R 'gpu_capture_device|recording_outputs|recording_fastpath|sampler_backend_equivalence|tf2_native_render|scene_capture_stage' --output-on-failure
-python3 tests/cinematic/scripts/recording_resolution.py
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+ctest --test-dir build/fork-feature-tests -R 'gpu_capture_device|recording_outputs|recording_fastpath|sampler_backend_equivalence|tf2_native_render|scene_capture_stage' --output-on-failure
+python3 tests/fork_features/scripts/recording_resolution.py
 ```
 
 The camera regression workflow runs these focused tests automatically when recording,
@@ -183,9 +183,9 @@ runtime matrix is claimed by these tests, and game-version detection/forced
 The target deliberately links the real parser; it does not use the enrichment stubs from `native/demo_storage.cpp`. To run it alone:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cinematic-tests --target demo_entity_state_parser_tests --parallel
-ctest --test-dir build/cinematic-tests -R demo_entity_state_parser_regressions --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/fork-feature-tests --target demo_entity_state_parser_tests --parallel
+ctest --test-dir build/fork-feature-tests -R demo_entity_state_parser_regressions --output-on-failure
 ```
 
 These fixtures cover the listed synthetic cases, not every TF2 weapon, custom-kill code, game build, or server send-table variation. Geometry-derived direct-hit airshots are also guarded against missing/self attacker identity; the synthetic native-event case verifies the corresponding enemy/self/grounded distinction. Live TF2/TF2C recordings are still needed to validate real-world coverage and unusual demo layouts.
@@ -195,9 +195,9 @@ These fixtures cover the listed synthetic cases, not every TF2 weapon, custom-ki
 `CampathLabelLayout.cpp` contains the CPU-only world-space label slot allocator used by `CampathDrawer.cpp`. Its focused regression test compiles the production helper directly and checks stacked labels, adjacent-cell occupancy, separated positions, base offsets, invalid inputs, reset behavior, and exhaustion of all 64 three-row slots:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cinematic-tests --target campath_label_layout_tests --parallel
-ctest --test-dir build/cinematic-tests -R campath_label_layout_regressions --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/fork-feature-tests --target campath_label_layout_tests --parallel
+ctest --test-dir build/fork-feature-tests -R campath_label_layout_regressions --output-on-failure
 ```
 
 The headless overlay harness also links `CampathLabelLayout.cpp` as a separate production source file, so its world-label interaction checks exercise the same implementation used by the renderer.
@@ -209,8 +209,8 @@ The headless overlay harness also links `CampathLabelLayout.cpp` as a separate p
 Run it on Linux/macOS:
 
 \`\`\`sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-ctest --test-dir build/cinematic-tests -R camera_project_transitions --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+ctest --test-dir build/fork-feature-tests -R camera_project_transitions --output-on-failure
 \`\`\`
 
 The test is registered on Unix. The Windows Staging build compiles \`CinematicProject.inl\` as part of \`MirvCam.cpp\`, but does not run the Python fixture.
@@ -224,15 +224,15 @@ On Unix, CTest also registers two Source-adapter checks. `scene_pose_native` (`s
 Run the CPU cache test on Linux/macOS or Windows:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cinematic-tests --target scene_cache_tests --parallel
-ctest --test-dir build/cinematic-tests -R scene_cache_core --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/fork-feature-tests --target scene_cache_tests --parallel
+ctest --test-dir build/fork-feature-tests -R scene_cache_core --output-on-failure
 ```
 
 Run all three focused Scene Cache tests on Unix:
 
 ```sh
-ctest --test-dir build/cinematic-tests -R "scene_cache_core|scene_pose_native|scene_capture_stage" --output-on-failure
+ctest --test-dir build/fork-feature-tests -R "scene_cache_core|scene_pose_native|scene_capture_stage" --output-on-failure
 ```
 
 `scene_cache_core` validates the CPU history/cache; `scene_pose_native` and `scene_capture_stage` validate separate Source integration boundaries. They are complementary and do not claim live in-game TF2/TF2C runtime coverage.
@@ -245,7 +245,7 @@ The workflow pins Dear ImGui to `v1.89.9-docking`. A local run can use:
 
 ```sh
 git clone --depth 1 --branch v1.89.9-docking https://github.com/ocornut/imgui.git /tmp/imgui-docking
-python3 tests/cinematic/scripts/overlay_interactions.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-overlay-tests
+python3 tests/fork_features/scripts/overlay_interactions.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-overlay-tests
 ```
 
 Add `--sanitize` to compile the headless executable with AddressSanitizer and UndefinedBehaviorSanitizer where supported.
@@ -302,9 +302,9 @@ helpers.
 On Linux:
 
 ```sh
-cmake -S tests/cinematic -B build/cinematic-tests -DCMAKE_BUILD_TYPE=Release
-cmake --build build/cinematic-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests camera_motion_tests campath_visualization_tests --parallel
-ctest --test-dir build/cinematic-tests --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests -DCMAKE_BUILD_TYPE=Release
+cmake --build build/fork-feature-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests camera_motion_tests campath_visualization_tests --parallel
+ctest --test-dir build/fork-feature-tests --output-on-failure
 ```
 
 On Windows, the Staging build is followed by all portable native C++ CTests:
