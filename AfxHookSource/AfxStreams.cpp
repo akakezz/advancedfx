@@ -6973,7 +6973,7 @@ static bool RunRecordingFfmpeg(const std::wstring &executable, const std::wstrin
 	if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
 		CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
 	{
-		Tier0_Warning("Could not start FFmpeg to merge recording audio (Windows error %lu).\\n", GetLastError());
+		Tier0_Warning("Could not start FFmpeg to merge recording audio (Windows error %lu).\n", GetLastError());
 		return false;
 	}
 	CloseHandle(process.hThread);
@@ -7005,7 +7005,7 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 	std::error_code error;
 	if (!std::filesystem::is_regular_file(audio, error) || error)
 	{
-		Tier0_Warning("Audio/video merge skipped: audio.wav was not produced.\\n");
+		Tier0_Warning("Audio/video merge skipped: audio.wav was not produced.\n");
 		return false;
 	}
 
@@ -7019,7 +7019,7 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 	}
 	if (error || videos.size() != 1)
 	{
-		Tier0_Warning("Audio/video merge skipped: expected one encoded video in the main output folder, found %zu. Original files were kept.\\n",
+		Tier0_Warning("Audio/video merge skipped: expected one encoded video in the main output folder, found %zu. Original files were kept.\n",
 			videos.size());
 		return false;
 	}
@@ -7028,7 +7028,7 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 	const std::wstring executable = RecordingFfmpegExecutable();
 	if (GetFileAttributesW(executable.c_str()) == INVALID_FILE_ATTRIBUTES)
 	{
-		Tier0_Warning("Audio/video merge failed: FFmpeg executable was not found. Original files were kept.\\n");
+		Tier0_Warning("Audio/video merge failed: FFmpeg executable was not found. Original files were kept.\n");
 		return false;
 	}
 
@@ -7048,14 +7048,14 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 	if (!RunRecordingFfmpeg(executable, arguments))
 	{
 		DeleteFileW(temporary.c_str());
-		Tier0_Warning("Audio/video merge failed. The original video and audio.wav were kept.\\n");
+		Tier0_Warning("Audio/video merge failed. The original video and audio.wav were kept.\n");
 		return false;
 	}
 	const auto outputSize = std::filesystem::file_size(temporary, error);
 	if (error || outputSize == 0)
 	{
 		DeleteFileW(temporary.c_str());
-		Tier0_Warning("Audio/video merge produced no valid output. The original files were kept.\\n");
+		Tier0_Warning("Audio/video merge produced no valid output. The original files were kept.\n");
 		return false;
 	}
 
@@ -7075,18 +7075,18 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 		replaceInPlace ? MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH : MOVEFILE_WRITE_THROUGH))
 	{
 		DeleteFileW(temporary.c_str());
-		Tier0_Warning("Audio/video merge could not publish the MKV output (Windows error %lu). Original files were kept.\\n", GetLastError());
+		Tier0_Warning("Audio/video merge could not publish the MKV output (Windows error %lu). Original files were kept.\n", GetLastError());
 		return false;
 	}
 	if (!replaceInPlace && !DeleteFileW(video.c_str()))
 	{
-		Tier0_Warning("Merged MKV was created, but the source video could not be removed (Windows error %lu); audio.wav was kept too.\\n", GetLastError());
+		Tier0_Warning("Merged MKV was created, but the source video could not be removed (Windows error %lu); audio.wav was kept too.\n", GetLastError());
 		return false;
 	}
 	if (!DeleteFileW(audio.c_str()))
-		Tier0_Warning("Merged MKV was created, but audio.wav could not be removed (Windows error %lu).\\n", GetLastError());
+		Tier0_Warning("Merged MKV was created, but audio.wav could not be removed (Windows error %lu).\n", GetLastError());
 	else
-		Tier0_Msg("Audio and video merged into \"%ls\" (video stream copied; audio encoded as lossless FLAC).\\n", finalPath.c_str());
+		Tier0_Msg("Audio and video merged into \"%ls\" (video stream copied; audio encoded as lossless FLAC).\n", finalPath.c_str());
 	return true;
 }
 
@@ -7135,7 +7135,7 @@ static void FinalizeRecordingFolder(CAfxStreams &streams)
 		target = current.parent_path() / std::filesystem::u8path(component + " (" + std::to_string(suffix) + ")");
 	if (error || !MoveFileExW(current.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
 	{
-		Tier0_Warning("Could not rename take folder to the selected naming template (Windows error %lu). Kept the numbered take folder.\\n", GetLastError());
+		Tier0_Warning("Could not rename take folder to the selected naming template (Windows error %lu). Kept the numbered take folder.\n", GetLastError());
 		return;
 	}
 	streams.m_TakeDir = target.wstring();
@@ -10708,6 +10708,16 @@ bool ApplyProfileEdits(const advancedfx::RecordingProfileInfo &info)
 bool RemoveProfile(const char *name)
 {
 	return !IsActive() && advancedfx::CRecordingSettings::RemoveEditable(name);
+}
+bool WavAudioEnabled()
+{
+	return g_AfxStreams.Console_StartMovieWav_get();
+}
+bool SetWavAudioEnabled(bool enabled)
+{
+	if (IsActive()) return false;
+	g_AfxStreams.Console_StartMovieWav_set(enabled);
+	return true;
 }
 } // namespace Recording
 } // namespace CameraOverlay

@@ -91,6 +91,8 @@ bool ScreenEnabled();
 bool GpuCaptureEnabled();
 bool SetGpuCaptureEnabled(bool enabled);
 bool SupportsAudioVideoMerge(const char *profileName);
+bool WavAudioEnabled();
+bool SetWavAudioEnabled(bool enabled);
 bool AudioVideoMerge();
 void SetAudioVideoMerge(bool enabled);
 void SetOutputNaming(int mode, const char *customTemplate);

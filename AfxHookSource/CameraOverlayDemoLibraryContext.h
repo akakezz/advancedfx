@@ -83,6 +83,8 @@ struct OverlayPathsSettings
 	unsigned recordPassMask = 0;
 	unsigned recordPassBackground = 0x00ff00u;
 	bool recordMergeAudioVideo = false;
+	bool recordWavAudio = true;
+	bool recordWavAudioKnown = false;
 	bool recordResolutionFit = true;
 	bool recordHideHud = false;
 	bool recordHideHudKnown = false;

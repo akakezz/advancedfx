@@ -846,6 +846,7 @@ static bool g_RecordAutoClose = true, g_RecordAutoStopOnOpen = false;
 static unsigned int g_RecordHotkey = 0; // Disabled until explicitly chosen.
 static unsigned int g_RecordHotkeyMods = 0; // Shift=1, Ctrl=2, Alt=4
 static bool g_RecordCapturingHotkey = false;
+static void SaveOverlayPreferences();
 static bool RecordModifierKey(unsigned int key)
 {
 	return key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT ||
@@ -1271,7 +1272,7 @@ bool CaptureHotkey(unsigned int key)
 		g_RecordHotkey = 0;
 		g_RecordHotkeyMods = 0;
 		g_RecordCapturingHotkey = false;
-		if (ImGui::GetCurrentContext()) ImGui::MarkIniSettingsDirty();
+		if (ImGui::GetCurrentContext()) { ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences(); }
 		return true;
 	}
 	// Do not consume the operating system's window-management chords.
@@ -1289,7 +1290,7 @@ bool CaptureHotkey(unsigned int key)
 	g_RecordHotkey = key;
 	g_RecordHotkeyMods = RecordModifiers();
 	g_RecordCapturingHotkey = false;
-	if (ImGui::GetCurrentContext()) ImGui::MarkIniSettingsDirty();
+	if (ImGui::GetCurrentContext()) { ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences(); }
 	return true;
 }
 bool HandleHotkey(unsigned int key)
@@ -2519,6 +2520,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	else if (key == "RecordNamingMode") s->recordNamingMode = std::clamp(atoi(val.c_str()), 0, 4);
 	else if (key == "RecordNamingTemplate") { if (val.size() <= 512) s->recordNamingTemplate = val; }
 	else if (key == "RecordMergeAudioVideo") s->recordMergeAudioVideo = atoi(val.c_str()) != 0;
+	else if (key == "RecordWavAudio") { s->recordWavAudio = atoi(val.c_str()) != 0; s->recordWavAudioKnown = true; }
 	else if (key == "RecordResolutionPreset") s->recordResolutionPreset = std::clamp(atoi(val.c_str()), 0, 6);
 	else if (key == "RecordResolutionWidth") s->recordResolutionWidth = std::clamp(atoi(val.c_str()), 0, 16384);
 	else if (key == "RecordResolutionHeight") s->recordResolutionHeight = std::clamp(atoi(val.c_str()), 0, 16384);
@@ -2562,30 +2564,32 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 		"RecordAutoClose=%d\nRecordAutoStopOnOpen=%d\nRecordHotkey=%u\nRecordHotkeyMods=%u\n\n",
 		g_RecordFps, (int)g_RecordAutoResume, (int)g_RecordAutoPause,
 		(int)g_RecordAutoClose, (int)g_RecordAutoStopOnOpen, g_RecordHotkey, g_RecordHotkeyMods);
-	out_buf->appendf("RecordNamingMode=%d\\nRecordNamingTemplate=%s\\nRecordMergeAudioVideo=%d\\n",
+	out_buf->appendf("RecordNamingMode=%d\nRecordNamingTemplate=%s\nRecordMergeAudioVideo=%d\n",
 		g_OverlayPaths.recordNamingMode, g_OverlayPaths.recordNamingTemplate.c_str(),
 		(int)g_OverlayPaths.recordMergeAudioVideo);
-	out_buf->appendf("RecordResolutionPreset=%d\\nRecordResolutionWidth=%d\\nRecordResolutionHeight=%d\\n"
-		"RecordResolutionFit=%d\\nRecordResolutionConfigured=%d\\n",
+	out_buf->appendf("RecordWavAudio=%d\nRecordWavAudioKnown=%d\n",
+		(int)g_OverlayPaths.recordWavAudio, (int)g_OverlayPaths.recordWavAudioKnown);
+	out_buf->appendf("RecordResolutionPreset=%d\nRecordResolutionWidth=%d\nRecordResolutionHeight=%d\n"
+		"RecordResolutionFit=%d\nRecordResolutionConfigured=%d\n",
 		g_OverlayPaths.recordResolutionPreset, g_OverlayPaths.recordResolutionWidth,
 		g_OverlayPaths.recordResolutionHeight, (int)g_OverlayPaths.recordResolutionFit,
 		(int)g_OverlayPaths.recordResolutionConfigured);
-	out_buf->appendf("RecordHideHud=%d\\nRecordGpuCapture=%d\\nRecordScreenEnabled=%d\\n"
-		"RecordCinematicTime=%d\\n", (int)g_OverlayPaths.recordHideHud,
+	out_buf->appendf("RecordHideHud=%d\nRecordGpuCapture=%d\nRecordScreenEnabled=%d\n"
+		"RecordCinematicTime=%d\n", (int)g_OverlayPaths.recordHideHud,
 		(int)g_OverlayPaths.recordGpuCapture, (int)g_OverlayPaths.recordScreenEnabled,
 		(int)g_OverlayPaths.recordCinematicTime);
-	out_buf->appendf("RecordPassPreferencesStored=%d\\nRecordSeparatePassesConfigured=%d\\n"
-		"RecordPassMask=%u\\nRecordFullReference=%d\\nRecordPassAlpha=%d\\nRecordPassBackground=%u\\n",
+	out_buf->appendf("RecordPassPreferencesStored=%d\nRecordSeparatePassesConfigured=%d\n"
+		"RecordPassMask=%u\nRecordFullReference=%d\nRecordPassAlpha=%d\nRecordPassBackground=%u\n",
 		(int)g_OverlayPaths.recordPassPreferencesStored, (int)g_OverlayPaths.recordSeparatePassesConfigured,
 		g_OverlayPaths.recordPassMask, (int)g_OverlayPaths.recordFullReference,
 		(int)g_OverlayPaths.recordPassAlpha, g_OverlayPaths.recordPassBackground);
-	out_buf->appendf("RecordPanelLogOpen=%d\\nRecordPanelBehaviorOpen=%d\\nRecordPanelResolutionOpen=%d\\n"
-		"RecordPanelPassesOpen=%d\\nRecordPanelNamingOpen=%d\\nRecordPanelProfileOpen=%d\\n",
+	out_buf->appendf("RecordPanelLogOpen=%d\nRecordPanelBehaviorOpen=%d\nRecordPanelResolutionOpen=%d\n"
+		"RecordPanelPassesOpen=%d\nRecordPanelNamingOpen=%d\nRecordPanelProfileOpen=%d\n",
 		(int)g_OverlayPaths.recordLogOpen, (int)g_OverlayPaths.recordBehaviorOpen,
 		(int)g_OverlayPaths.recordResolutionOpen, (int)g_OverlayPaths.recordPassesOpen,
 		(int)g_OverlayPaths.recordNamingOpen, (int)g_OverlayPaths.recordProfileOpen);
-	out_buf->appendf("RecordHideHudKnown=%d\\nRecordGpuCaptureKnown=%d\\nRecordScreenEnabledKnown=%d\\n"
-		"RecordCinematicTimeKnown=%d\\n\\n", (int)g_OverlayPaths.recordHideHudKnown,
+	out_buf->appendf("RecordHideHudKnown=%d\nRecordGpuCaptureKnown=%d\nRecordScreenEnabledKnown=%d\n"
+		"RecordCinematicTimeKnown=%d\n\n", (int)g_OverlayPaths.recordHideHudKnown,
 		(int)g_OverlayPaths.recordGpuCaptureKnown, (int)g_OverlayPaths.recordScreenEnabledKnown,
 		(int)g_OverlayPaths.recordCinematicTimeKnown);
 	out_buf->appendf("SequencerSourcesOpen=%d\nSequencerPathsOpen=%d\n", int(g_SequencerSourcesOpen),
@@ -2736,6 +2740,8 @@ static void RestoreRecordingPreferences()
 	Recording::SetOutputNaming(g_OverlayPaths.recordNamingMode,
 		g_OverlayPaths.recordNamingTemplate.c_str());
 	Recording::SetAudioVideoMerge(g_OverlayPaths.recordMergeAudioVideo);
+	if (g_OverlayPaths.recordWavAudioKnown)
+		Recording::SetWavAudioEnabled(g_OverlayPaths.recordWavAudio);
 	if (g_OverlayPaths.recordGpuCaptureKnown)
 		Recording::SetGpuCaptureEnabled(g_OverlayPaths.recordGpuCapture);
 	if (g_OverlayPaths.recordScreenEnabledKnown && !g_OverlayPaths.recordPassPreferencesStored)
@@ -9975,7 +9981,17 @@ void Draw()
 					ImGui::EndCombo();
 				}
 				ImGui::TextWrapped("Includes built-in and custom mirv_streams settings. The menu always reads the active profile.");
-				if (Recording::SupportsAudioVideoMerge(currentProfile.c_str()) && Recording::ScreenEnabled())
+				bool wavAudio = g_OverlayPaths.recordWavAudio;
+				if (ImGui::Checkbox("Record separate WAV audio", &wavAudio))
+				{
+					if (Recording::SetWavAudioEnabled(wavAudio))
+					{
+						g_OverlayPaths.recordWavAudio = wavAudio;
+						g_OverlayPaths.recordWavAudioKnown = true;
+						ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+					}
+				}
+				if (wavAudio && Recording::SupportsAudioVideoMerge(currentProfile.c_str()) && Recording::ScreenEnabled())
 				{
 					bool mergeAudioVideo = g_OverlayPaths.recordMergeAudioVideo;
 					ImGui::BeginDisabled(Recording::IsActive());
