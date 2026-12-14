@@ -1,7 +1,9 @@
 # TF2 POV demo visibility continuity: goal and feasibility
 
-Status: investigation and proposed implementation only, 2026-11-22.
-No runtime changes or new console commands accompany this document.
+**Status:** research and proposed implementation only; reviewed 2026-12-15.
+No visibility-continuity fix or new visibility controls accompany this document.
+The separate `mirv_pov` feature provides native POV player spectating; it does
+not retain missing world props, dormant entities or map visibility.
 
 ## Overall goal
 
@@ -37,7 +39,8 @@ created or observed in the recording, unknown map assets, or missing geometry.
 
 ## Evidence and confidence
 
-Repository inspected: `feature/cinematic-campath`, based on `7233b7d9`.
+Repository implementation inspected: `feature/cinematic-campath`, code
+baseline `14b7cfc3`.
 Public Valve SDK revision used for further research:
 `3e957b70b167929f120360115d359d1ecb4c1699`.
 Public client source establishes plausible intervention points; it does not prove

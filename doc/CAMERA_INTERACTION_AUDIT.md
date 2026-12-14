@@ -1,8 +1,16 @@
 # Camera interaction audit
 
+**Last reviewed:** 2026-12-15.
+
 This audit follows a saved camera through attachment, motion, framing, aiming,
-shared modifiers, clip modifiers and collision. The systems continue to use the
-existing follow controller, aiming implementation, modifier evaluator and trace helpers.
+shared modifiers, clip modifiers and collision. The code-side corrections below
+are present in the current fork and have regression coverage in the camera
+interaction and motion fixtures. Automated tests do not prove that every
+POV/STV live-demo jitter report has been eliminated; the final sections retain
+the targeted runtime diagnostics and retest criteria.
+
+The systems continue to use the existing follow controller, aiming
+implementation, modifier evaluator and trace helpers.
 
 ## Confirmed state and ordering problems
 

@@ -8,8 +8,12 @@ its source is identified by SHA-256:
 The project base is **3906a61e493038fdf7897e8366c225148ade1a56**, built on
 upstream **HLAE 2.192.10**, commit **8abc2719**. It includes the
 existing TF2 camera attachment, entity and preview tools. Development takes place
-on `feature/cinematic-campath`; no upstream merge or change to another branch is
-required. Earlier experimental per-segment easing is replaced in this branch.
+on `feature/cinematic-campath`; no routine upstream synchronization is required.
+Earlier experimental per-segment easing is replaced in this branch.
+
+This file records the imported port's provenance and adaptation history. For
+current production ownership, deliberate architecture boundaries and test
+limits, see [FORK_DEVELOPMENT.md](../../FORK_DEVELOPMENT.md).
 
 ## Imported and adapted
 
@@ -22,7 +26,7 @@ required. Earlier experimental per-segment easing is replaced in this branch.
 | Translation/rotation gizmos | Paper's Source-to-ImGuizmo coordinate conversion and bundled ImGuizmo; existing TF2 view data and native commands |
 | Camera FOV, roll and speed | Paper's camera panel using the existing `MirvInput` setters |
 | Docking workspace | Source 2 workspace concept, adapted to a single TF2 window through the existing HLAE renderer |
-| Observing and attachment controls | Source 2 observing concept, using this base's TF2 player queries, `spec_player`, `mirv_cam attach`, relative framing and bone tools |
+| Observing and attachment controls | Source 2 observing concept, using TF2 player queries, STV `spec_player`, native POV `mirv_pov`, `mirv_cam attach`, relative framing and bone tools |
 | Recording and encoder profiles | Paper's Source 1 screen workflow; live TF2 readbacks, correct screen settings, validated FPS and valid encoder options |
 | Fonts, UI scaling and directories | Paper's settings and file browser; available Windows fonts and settings persisted in the existing ImGui INI |
 | Undo/redo | Bounded snapshots of native keys, tangents and path settings; one entry for a drag |

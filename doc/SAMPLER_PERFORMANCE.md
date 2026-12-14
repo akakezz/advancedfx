@@ -33,10 +33,13 @@ submission. It does not measure the entire FFmpeg process or GPU render time.
 Rows represent individual capture or sampler instances, not disjoint phases;
 workers may overlap, so totals must not be added or subtracted to infer FPS.
 
-No GPU accumulation, skipped renders, optical flow, or adaptive sampling is
-implemented in this change. GPU accumulation will need a separate backend
-that preserves the existing timing/weight decisions, resource lifetime,
-render-state restoration, MSAA resolve, format conversion and alpha semantics.
+The CPU optimization described here does not move accumulation to the GPU and
+does not implement skipped renders, optical flow or adaptive sampling. A
+separate opt-in D3D9Ex/D3D11 backend now provides regular pipelined capture and
+an FP32 GPU sampler; it reuses the existing temporal schedule but performs
+pixel accumulation on the GPU. That backend remains experimental and has
+separate device, resource-lifetime, MSAA, format and alpha constraints. See
+[GPU screen capture](GPU_SCREEN_CAPTURE.md).
 
 ## Portable verification
 
@@ -72,8 +75,10 @@ CPU surface acquisition (including LockRect), screen color/matte conversion,
 FFmpeg input submission and packing time (packing is a subset of submission),
 and FFmpeg final close. CPU acquisition can include deferred synchronization;
 these are elapsed calls, not GPU timestamps. Multiple streams and workers may
-overlap; never sum these counters to derive wall time. No change to rendering,
-preview cadence, capture ratio or simulation time. GPU accumulation is pending.
+overlap; never sum these counters to derive wall time. The CPU fast path does
+not change rendering, preview cadence, capture ratio or simulation time. The
+separate experimental GPU accumulation path is documented in
+[GPU screen capture](GPU_SCREEN_CAPTURE.md).
 
 To benchmark regular recording, repeat the same demo interval at the same
 resolution, input FPS, output profile, and graphics settings, with a single

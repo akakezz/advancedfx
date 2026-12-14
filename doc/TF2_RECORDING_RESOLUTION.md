@@ -62,18 +62,24 @@ must confirm the requested native dimensions after fitting.
 If the engine shrinks its native mode after fitting, recording stays
 blocked instead of silently accepting the smaller capture. Mode changes
 through this feature are disallowed during recording, and a detected
-unexpected dimension change requests a recording stop. GPU reset, device
-loss, window recreation, DPI handling, and actual pass output dimensions
-must be tested on Windows. Portable tests cover mode insertion, bounds,
-aspect fitting and exact surface matching; headless overlay tests compile
-the controls. This is the initial integration, not a verified Windows
-capture result.
+unexpected dimension change requests a recording stop.
+
+Portable tests cover mode insertion, bounds, aspect fitting and exact surface
+matching; headless overlay tests compile the controls. A user runtime smoke
+test on 2026-12-12 included window-resolution checks in TF2/TF2C, with no
+failure reported. This is useful in-game evidence, but it is not a full
+hardware matrix: GPU reset/device loss, window recreation, DPI changes,
+monitor moves and every separate-pass output combination still require
+targeted testing.
 
 ## Ultrawide fitting and native preview UI
 
 The preview fit validates the actual outer window against the original monitor's work area and checks the client aspect ratio to within integer pixel rounding. A bounded retry handles subsequent engine-driven window resizing; use `mirv_resolution refit` (or Refit preview in the Recording tab) to retry without changing the engine mode. If the exact render/capture mode was not accepted, refit is refused.
 
-When the overlay is visible, the fitted preview attempts to use a preview-sized additional D3D9 swap chain. The native game backbuffer is copied/downsampled to it, resolving MSAA if necessary. ImGui renders onto that preview surface in preview pixel coordinates, then the preview is presented. The original render target, depth, viewport and scissor are restored. The capture pipeline continues using the native game surfaces. Unsupported drivers/flags or a failed copy use the original scaled presentation path. Resources are released on reset, shutdown or when fit mode ends. The UI/status distinguishes preview-resolution compositing from the fallback. Live Windows support and output correctness still require testing.
+When the overlay is visible, the fitted preview attempts to use a preview-sized additional D3D9 swap chain. The native game backbuffer is copied/downsampled to it, resolving MSAA if necessary. ImGui renders onto that preview surface in preview pixel coordinates, then the preview is presented. The original render target, depth, viewport and scissor are restored. The capture pipeline continues using the native game surfaces. Unsupported drivers/flags or a failed copy use the original scaled presentation path. Resources are released on reset, shutdown or when fit mode ends. The UI/status distinguishes preview-resolution compositing from the fallback.
+The 2026-12-12 resolution smoke test does not establish that this additional
+swap-chain path behaves identically on every driver or display configuration;
+verify the active preview path and fallback on the target system.
 
 ## Native HUD layout in fitted preview
 
@@ -86,5 +92,6 @@ Win32 calls retain actual client bounds. No mouse coordinate or input
 queue hooks are added. Native game UI interaction remains a known
 limitation. Resolution changes may disrupt loaded demos; the separate
 editing/recording toggle has been removed. Status reports the count of
-native client-size overrides for diagnostics. Live HUD correctness still
-requires Windows testing.
+native client-size overrides for diagnostics. The recorded resolution smoke
+test did not close the separate native-HUD layout limitation; verify HUD
+panels and interaction explicitly on the intended Windows setup.

@@ -1707,12 +1707,14 @@ and Ctrl snapping are available. **C** toggles free-camera control. Camera Contr
 also provides FOV, roll and keyboard speed sliders.
 
 The **Observing** tab is a player list with a text filter. Clicking a player
-only changes the selected row; it does not create an HLAE camera, detach an
-existing one, or switch the spectator view. In STV demos, the explicit
-**Spectate selected (STV)** action targets the player's `#userid` and switches
-to TF2's in-eye spectator mode. POV demos cannot change their recorded native
-spectator target. A separate POV spectator view override (without a persistent
-camera rig) is not yet implemented.
+spectates them without creating an HLAE camera or attaching one. In STV demos,
+HLAE uses the player's `#userid` with TF2's native in-eye spectator command.
+In TF2/TF2C POV demos, it uses `mirv_pov` to temporarily override the recorded
+observer target without creating a persistent camera rig. The **POV view**
+control switches between native in-eye and target-aligned third-person chase;
+**Return to recorded POV** restores the recorder's view. The override requires
+the selected player and native observer fields to be available in the demo;
+the panel reports when they are not.
 
 The selected player still exposes named bones and forward/left/up offsets below
 the list. Choose a **Bone** (or **Entity origin**) and use **Attach selected** for
@@ -1810,9 +1812,13 @@ Options include automatically resuming the demo on start, pausing on stop,
 closing the overlay on start, and stopping the recording when opening the overlay.
 These options and the hotkey persist in the overlay's ImGui settings.
 
-TF2 x64 multi-stream separation (world, HUD, viewmodels, players and depth)
-is **not implemented** in this change. The legacy HLAE render-view stream
-classes are behind 32-bit build guards and need a validated TF2 x64 hook port.
+TF2 separate recording passes (Base/world, Players, Viewmodel, HUD and Depth)
+are implemented and documented in **Experimental TF2 separate recording
+passes** below. They use the fork's native TF2 render-pass adapter rather than
+the legacy 32-bit-only HLAE render-view stream classes. Availability still
+depends on the required Source interfaces, compatible depth support and the
+selected output profile; unsupported setup is rejected instead of silently
+producing a misleading pass.
 
 The Recording tab uses Source 1 screen recording through `mirv_streams`. Choose a
 record directory, FPS and screen profile. TGA, HLAE's built-in FFmpeg profiles,
@@ -2705,10 +2711,12 @@ Client-only gibs may receive different identities on replay; those still require
 explicit retargeting with `edit <ID>` followed by `attach`, preserving the camera.
 Fixed camera definitions remain available across level changes.
 
-Saved cameras support per-camera follow and orbit, described below. Gizmos,
-modifiers and collision for saved cameras remain future work. The live legacy
-`mirv_cam attach` view retains its existing collision/follow evaluator; saved-camera
-motion settings apply when viewing that camera or using it in a sequence.
+Saved cameras support per-camera follow and orbit, per-camera aiming, modifier
+evaluation and collision overrides, described below. The viewport gizmo
+described above edits active campath keyframes; it is not a transform gizmo for
+saved camera rigs. The live legacy `mirv_cam attach` view retains its existing
+collision/follow evaluator; saved-camera motion settings apply when viewing
+that camera or using it in a sequence.
 Fixed cameras can be used during cache preview, and campaths use its client-time cursor.
 
 Attached cameras also evaluate against Scene Cache preview. Create the binding
@@ -2728,7 +2736,7 @@ recaptured against cached poses without changing the demo or native animation
 state. Cached follow reconstructs damping from recorded history; collision against
 cached geometry remains a later milestone.
 
-### Next milestone: camera mixing and existing aim integration
+### Camera mixing and per-camera aiming
 
 Independent cameras must support the existing `mirv_aim` targeting and smoothing
 features. A stationary camera can keep its position while aiming at a moving
@@ -2806,7 +2814,7 @@ entries. History retains up to 64 edits and is session-only. Restored attachment
 retain their recorded identity checks; undo cannot bind to a recycled entity slot.
 
 
-### Mixer milestone: per-camera aiming and campath playback
+### Per-camera aiming and campath playback
 
 Independent cameras reuse the existing aim engine and its options. Scope an
 existing `mirv_aim` command to a camera using `mirv_aim camera <ID/name> [...]`:
