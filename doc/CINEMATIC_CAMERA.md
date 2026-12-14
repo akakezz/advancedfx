@@ -1766,6 +1766,11 @@ from the console. Encoder presets are no longer hard-coded in the UI. Capture FP
 remains an editable text field with no preset buttons; it sets both
 `host_framerate` and HLAE's input FPS override, not a sampler's output FPS.
 
+The **Record path** is the active output directory, not just the file browser's
+last location. It is saved in the overlay preferences and restored when HLAE
+initializes, so a custom destination survives closing and reopening the game.
+Each recording creates its usual numbered `take` folder beneath that directory.
+
 ### Recording profile editor (PR #1)
 
 Expand **Recording profile details / editor** after choosing a screen profile.
