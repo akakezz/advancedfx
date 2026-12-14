@@ -7131,45 +7131,45 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 	return true;
 }
 
-static void CaptureRecordingNameMetadata(CAfxStreams &streams)
+void CAfxStreams::CaptureRecordingNameMetadata()
 {
-	streams.m_RecordStartTick = RecordingCurrentDemoTick();
-	streams.m_RecordEndTick = -1;
-	streams.m_RecordDemoBaseName = AfxHookSource::CameraOverlay::GetRecordingDemoBaseName();
-	streams.m_RecordMapName.clear();
+	m_RecordStartTick = RecordingCurrentDemoTick();
+	m_RecordEndTick = -1;
+	m_RecordDemoBaseName = AfxHookSource::CameraOverlay::GetRecordingDemoBaseName();
+	m_RecordMapName.clear();
 	if (g_VEngineClient)
 	{
 		const char *level = g_VEngineClient->GetLevelName();
-		if (level && *level) streams.m_RecordMapName = std::filesystem::path(level).stem().u8string();
+		if (level && *level) m_RecordMapName = std::filesystem::path(level).stem().u8string();
 	}
 	std::time_t now = std::time(nullptr);
 	std::tm local = {};
 	if (localtime_s(&local, &now) == 0)
 	{
 		char date[32] = {}, time[32] = {};
-		if (std::strftime(date, sizeof(date), "%Y-%m-%d", &local)) streams.m_RecordDate = date;
-		if (std::strftime(time, sizeof(time), "%H-%M-%S", &local)) streams.m_RecordTime = time;
+		if (std::strftime(date, sizeof(date), "%Y-%m-%d", &local)) m_RecordDate = date;
+		if (std::strftime(time, sizeof(time), "%H-%M-%S", &local)) m_RecordTime = time;
 	}
 }
 
-static void FinalizeRecordingFolder(CAfxStreams &streams)
+void CAfxStreams::FinalizeRecordingFolder()
 {
-	if (streams.m_RecordNamingMode <= 0 || streams.m_RecordNamingMode > 4 || streams.m_TakeDir.empty()) return;
-	const std::string format = streams.m_RecordNamingMode == 4
-		? streams.m_RecordNamingTemplate
-		: advancedfx::RecordingOutputNaming::PresetTemplate(unsigned(streams.m_RecordNamingMode));
+	if (m_RecordNamingMode <= 0 || m_RecordNamingMode > 4 || m_TakeDir.empty()) return;
+	const std::string format = m_RecordNamingMode == 4
+		? m_RecordNamingTemplate
+		: advancedfx::RecordingOutputNaming::PresetTemplate(unsigned(m_RecordNamingMode));
 	advancedfx::RecordingOutputNaming::Values values;
-	values.Demo = streams.m_RecordDemoBaseName;
-	values.Map = streams.m_RecordMapName;
-	if (streams.m_RecordStartTick >= 0) values.StartTick = std::to_string(streams.m_RecordStartTick);
-	if (streams.m_RecordEndTick >= 0) values.EndTick = std::to_string(streams.m_RecordEndTick);
-	values.Date = streams.m_RecordDate;
-	values.Time = streams.m_RecordTime;
+	values.Demo = m_RecordDemoBaseName;
+	values.Map = m_RecordMapName;
+	if (m_RecordStartTick >= 0) values.StartTick = std::to_string(m_RecordStartTick);
+	if (m_RecordEndTick >= 0) values.EndTick = std::to_string(m_RecordEndTick);
+	values.Date = m_RecordDate;
+	values.Time = m_RecordTime;
 	const std::string component = advancedfx::RecordingOutputNaming::SanitizeComponent(
 		advancedfx::RecordingOutputNaming::Expand(format, values));
 	if (component.empty()) return;
 
-	const std::filesystem::path current(streams.m_TakeDir);
+	const std::filesystem::path current(m_TakeDir);
 	std::filesystem::path target = current.parent_path() / std::filesystem::u8path(component);
 	std::error_code error;
 	for (unsigned suffix = 2; std::filesystem::exists(target, error) && !error; ++suffix)
@@ -7179,7 +7179,7 @@ static void FinalizeRecordingFolder(CAfxStreams &streams)
 		Tier0_Warning("Could not rename take folder to the selected naming template (Windows error %lu). Kept the numbered take folder.\n", GetLastError());
 		return;
 	}
-	streams.m_TakeDir = target.wstring();
+	m_TakeDir = target.wstring();
 }
 
 void CAfxStreams::Console_Record_Start2()
@@ -7204,7 +7204,7 @@ void CAfxStreams::Console_Record_Start2()
 		m_RecordWallStart = advancedfx::RecordingTiming::Clock::now();
 		m_Recording = true;
 		m_StartMovieWavUsed = false;
-		CaptureRecordingNameMetadata(*this);
+		CaptureRecordingNameMetadata();
 		m_RecordMergeAudioVideoActive = m_RecordMergeAudioVideo && GetRecordScreenEnabled() &&
 			m_RecordScreen && RecordingSettingsSupportsAudioVideoMerge(m_RecordScreen->Settings);
 
@@ -7449,7 +7449,7 @@ void CAfxStreams::Console_Record_End2()
 		if (m_RecordMergeAudioVideoActive && m_StartMovieWavUsed)
 			MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured.load() && m_Tf2FullReference.load());
 		m_RecordMergeAudioVideoActive = false;
-		FinalizeRecordingFolder(*this);
+		FinalizeRecordingFolder();
 		m_StartMovieWavUsed = false;
 		Tier0_Msg("done.\n");
 
