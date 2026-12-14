@@ -175,6 +175,6 @@ int main(){
 
 '''
 code=code.replace('void*=nullptr','void* =nullptr');(out/'trace.cpp').write_text(code)
-cmd=['g++','-std=c++17','-Dabstract=','-O1','-g','-I'+str(r),'-I'+str(r/'AfxHookSource'),'-include',str(r/'tests/cinematic/support/msvc_crt_compat.h'),str(out/'trace.cpp'),str(r/'shared/AfxMath.cpp'),'-o',str(out/'trace')]
+cmd=['g++','-std=c++17','-Dabstract=','-O1','-g','-I'+str(r),'-I'+str(r/'AfxHookSource'),'-include',str(r/'tests/fork_features/support/msvc_crt_compat.h'),str(out/'trace.cpp'),str(r/'shared/AfxMath.cpp'),'-o',str(out/'trace')]
 if args.sanitize:cmd[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 subprocess.run(cmd,check=True);subprocess.run([str(out/'trace')],check=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=0'))

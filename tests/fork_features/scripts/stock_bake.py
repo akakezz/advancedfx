@@ -21,7 +21,7 @@ int main(int argc,char**argv){CamPath path;if(argc!=2||!path.Load(std::filesyste
 std::cout.precision(17);auto emit=[&](double t){auto v=path.Eval(t);std::cout<<t<<" "<<v.X<<" "<<v.Y<<" "<<v.Z<<" "<<v.Fov<<" "<<v.R.W<<" "<<v.R.X<<" "<<v.R.Y<<" "<<v.R.Z<<"\n";};
 for(auto i=path.GetBegin();i!=path.GetEnd();++i){emit(i.GetTime());auto n=i;++n;if(n!=path.GetEnd())emit((i.GetTime()+n.GetTime())*.5);}}
 ''')
-    subprocess.run(['g++','-std=c++17','-O0','-Dabstract=','-include',str(root/'tests/cinematic/support/msvc_crt_compat.h'),str(work/'check.cpp'),str(work/'shared/CamPath.cpp'),str(work/'shared/AfxMath.cpp'),'-o',str(work/'check')],check=True,capture_output=True)
+    subprocess.run(['g++','-std=c++17','-O0','-Dabstract=','-include',str(root/'tests/fork_features/support/msvc_crt_compat.h'),str(work/'check.cpp'),str(work/'shared/CamPath.cpp'),str(work/'shared/AfxMath.cpp'),'-o',str(work/'check')],check=True,capture_output=True)
     lines=subprocess.check_output([str(work/'check'),str(a.xml.resolve())],text=True).splitlines()
     points=[{k:float(v) for k,v in e.attrib.items()} for e in ET.parse(a.xml).findall('./points/p')]
     assert len(lines)==2*len(points)-1

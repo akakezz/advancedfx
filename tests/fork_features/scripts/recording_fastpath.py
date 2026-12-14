@@ -6,7 +6,7 @@ flags=['-std=c++17','-O2','-I'+str(r)]
 if a.sanitize:flags+=['-fsanitize=address,undefined','-fno-omit-frame-pointer','-no-pie','-g']
 def run(src,name):
  exe=a.build_dir/name;subprocess.run(['g++',*flags,str(src),'-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)
-run(r/'tests/cinematic/native/recording_fastpath.cpp','conversion')
+run(r/'tests/fork_features/native/recording_fastpath.cpp','conversion')
 s=(r/'shared/AfxOutStreams.cpp').read_text();body=s[s.index('bool COutFFMPEGVideoStreamImpl::WritePackedFrame('):s.index('COutFFMPEGVideoStreamImpl::~COutFFMPEGVideoStreamImpl()')]
 f=a.build_dir/'pipe.cpp';f.write_text(r'''
 #include <cassert>

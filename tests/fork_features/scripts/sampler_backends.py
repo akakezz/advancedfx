@@ -12,7 +12,7 @@ if a.sanitize:flags+=['-fsanitize=address,undefined','-fno-omit-frame-pointer','
 results=[]
 for name,extra in [('scalar',['-DAFX_SAMPLER_FORCE_SCALAR']),('simd',[])]:
  exe=out/name
- subprocess.run(['g++',*flags,*extra,str(r/'tests/cinematic/native/sampler.cpp'),str(shared/'EasySampler.cpp'),'-o',str(exe)],check=True)
+ subprocess.run(['g++',*flags,*extra,str(r/'tests/fork_features/native/sampler.cpp'),str(shared/'EasySampler.cpp'),'-o',str(exe)],check=True)
  results.append(subprocess.check_output([str(exe)],text=True).strip())
 assert results[0]==results[1],results
 print('Sampler row and timeline equivalence passed; output hash',results[0])
