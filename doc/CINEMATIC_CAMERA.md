@@ -1786,11 +1786,12 @@ re-reads its last committed settings. Recording must be stopped to switch,
 edit, duplicate, or delete profiles.
 
 Custom recording profiles, the `afxDefault` output route and the selected screen
-profile now restore across sessions from `%APPDATA%\HLAE\RecordingProfiles.txt`.
+profile restore across sessions from `%APPDATA%\HLAE\RecordingProfiles.txt`.
 Console and overlay edits save the same registry automatically. FFmpeg, FFmpegEx,
 sampler, multi-output and interleave dependencies are preserved. Invalid files are
 left intact and automatic overwriting is suppressed; move the file aside and restart
-to reset preferences. Pass selections remain session settings.
+to reset profile preferences. TF2 pass selections and the Recording tab's other
+options are stored separately in `AfxHookSource_imgui.ini`.
 
 For example, Capture FPS **480** with a sampler configured for Output FPS **60**
 gives a nominal **8:1 capture-to-output frame ratio**. The sampler's exposure
@@ -1800,13 +1801,14 @@ but indirect dependency cycles are rejected. A selected custom preset can
 be deleted once switched back to `afxDefault`, provided no other profiles
 still reference it.
 
-**Custom recording profiles are session-only**, matching the existing
-`mirv_streams settings add/edit` registry behavior. Save their creation/edit
-commands in a startup configuration such as `autoexec.cfg` to recreate them
-across launches. The overlay's recording hotkey and behavior preferences,
-unlike profile definitions, persist in its ImGui settings. The editor does
-not change the HLAE sampler implementation or force a Source game to render
-more frames than the engine can produce.
+Recording-tab preferences persist in AfxHookSource_imgui.ini, including the
+capture FPS text, start/stop hotkey, behavior checkboxes, resolution preset and
+custom dimensions, preview-fit choice, HUD/GPU/screen controls, TF2 cinematic
+time and separate-pass settings, audio options, output naming template, and the
+expanded/collapsed state of each Recording panel. Profile definitions and the
+selected profile remain in RecordingProfiles.txt. The editor does not change
+the HLAE sampler implementation or force a Source game to render more frames
+than the engine can produce.
 
 Start/Stop and the configurable keyboard recording hotkey use the same
 recording routine. Click the hotkey field, press a key (optionally with
@@ -1831,6 +1833,28 @@ record directory, FPS and screen profile. TGA, HLAE's built-in FFmpeg profiles,
 ProRes and x264/x265 profiles are available. Start Recording closes the overlay;
 reopen it with F8 to stop. Recording uses the chosen screen profile directly.
 FFmpeg profiles require HLAE's normal FFmpeg installation.
+
+Output folder naming is configurable per take. The default, Numbered takes,
+keeps the legacy take001 folder behavior. Other presets use the active demo name
+and start/end ticks, the map and ticks, or the demo name plus local date/time.
+A custom template accepts {demo}, {map}, {startTick}, {endTick}, {date}
+(YYYY-MM-DD) and {time} (HH-MM-SS). Demo names are taken from the current
+sequencer playback path when one is available; absent demo/tick values are left
+empty. Folder names are sanitized for Windows, and collisions receive a numeric
+suffix instead of overwriting an existing take. The folder is renamed only after
+recording has stopped, so active output paths remain stable.
+
+Merge WAV audio into video is offered only when the selected screen profile
+resolves to one encoded FFmpeg/FFmpegEx video output (including a sampler that
+wraps such an output). It is not offered for Classic image sequences, samplers
+that wrap image sequences, or multi-file video profiles. Enable Record separate
+WAV audio to capture the companion audio.wav. When merging is enabled,
+finalization remuxes the video stream without re-encoding it and stores audio as
+lossless FLAC in an MKV container. The source video and audio.wav are removed
+only after FFmpeg succeeds and the new file is published; on failure, originals
+are retained. For TF2 separate-pass recording, only the full-scene reference
+output can receive the audio; isolated/base/depth pass files are left alone.
+Image-sequence recording never triggers automatic encoding or muxing.
 
 **Save path** / **Save path as** write ordinary native XML for the selected path;
 **Save all** / **Save all as** write a named-path collection. Open the corresponding

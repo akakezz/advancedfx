@@ -10,6 +10,7 @@ source=r'''
 #include <cassert>
 #include <iostream>
 #include "AfxHookSource/Tf2RenderPass.h"
+#include "shared/RecordingOutputNaming.h"
 bool supported=true;bool Tf2RenderPassSupported(){return supported;}bool Hook_MaterialSystem(){return supported;}
 struct Engine{bool Console=false;bool Con_IsVisible(){return Console;}}engine,*g_VEngineClient=&engine;
 class CAfxStreams {public:
@@ -32,6 +33,25 @@ int main(){
  assert(s.SetTf2PassEnabled(Tf2RenderPass::World,false)&&!s.Tf2PassEnabled(Tf2RenderPass::World)&&s.Tf2PassEnabled(Tf2RenderPass::Hud));
  assert(s.ResetTf2Outputs()&&!s.m_Tf2SeparateConfigured&&s.GetRecordScreenEnabled()&&!s.Tf2PassEnabled(Tf2RenderPass::Hud));
  supported=false;assert(!s.SetTf2PassEnabled(Tf2RenderPass::Players,true)&&!s.m_Tf2SeparateConfigured&&s.GetRecordScreenEnabled());
+
+ {
+  using namespace advancedfx::RecordingOutputNaming;
+  Values values;values.Demo="demo name";values.Map="pl_badwater";values.StartTick="120";values.EndTick="480";
+  values.Date="2026-12-15";values.Time="21-05-09";
+  assert(Expand("{demo}_{map}_{startTick}-{endTick}_{date}_{time}",values)=="demo name_pl_badwater_120-480_2026-12-15_21-05-09");
+  assert(Expand("{demo}_{startTick}-{endTick}",Values{"","","117","","",""})=="117");
+  assert(Expand("{demo}_{startTick}-{endTick}",Values{}).empty());
+  assert(Expand("{demo}_{unknown}",values)=="demo name_{unknown}");
+  assert(SanitizeComponent("a:b/c\\\\d?e*")=="a_b_c_d_e_");
+  assert(SanitizeComponent("CON")=="_CON");
+  assert(SanitizeComponent("name. ")=="name");
+  assert(SanitizeComponent(std::string(180,'x')).size()==120);
+  assert(std::string(PresetTemplate(0)).empty());
+  assert(std::string(PresetTemplate(1))=="{demo}_{startTick}-{endTick}");
+  assert(std::string(PresetTemplate(2))=="{map}_{startTick}-{endTick}");
+  assert(std::string(PresetTemplate(3))=="{demo}_{date}_{time}");
+ }
+
  std::cout<<"Production recording policy: complementary base by default, optional reference, isolate-only, normal reset, console and recording gates passed\n";
 }
 '''
