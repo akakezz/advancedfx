@@ -40,7 +40,7 @@ render-state restoration, MSAA resolve, format conversion and alpha semantics.
 
 ## Portable verification
 
-`python3 tests/cinematic/scripts/sampler_backends.py --sanitize` compiles the production
+`python3 tests/fork_features/scripts/sampler_backends.py --sanitize` compiles the production
 sampler with scalar and SSE2 kernels, compares per-row results against scalar
 operations and checks identical timeline hashes for BGR/BGRA/RGBA/alpha/float
 depth, padded rows, both integration methods, multiple exposure and strength
@@ -49,7 +49,7 @@ settings. This does not validate Direct3D or the Windows toolchain.
 Optional CPU-only benchmark:
 
 ```
-g++ -std=c++17 -O2 -ffp-contract=off -I. tests/cinematic/benchmarks/benchmark_sampler.cpp -o sampler-benchmark
+g++ -std=c++17 -O2 -ffp-contract=off -I. tests/fork_features/benchmarks/benchmark_sampler.cpp -o sampler-benchmark
 ./sampler-benchmark
 ```
 
@@ -82,10 +82,10 @@ copied full log across builds; confirm exact frame count and visual output.
 For a color-kernel-only microbenchmark on Linux:
 
 ```
-g++ -std=c++17 -O2 -I. tests/cinematic/native/recording_fastpath.cpp -o color-benchmark
+g++ -std=c++17 -O2 -I. tests/fork_features/native/recording_fastpath.cpp -o color-benchmark
 ./color-benchmark bench
 ```
 
-`python3 tests/cinematic/scripts/recording_fastpath.py --sanitize` verifies exact
+`python3 tests/fork_features/scripts/recording_fastpath.py --sanitize` verifies exact
 color conversion, padded/packed input and immediate, pending, partial and
 zero-byte pipe write behavior. Real Windows D3D/FFmpeg performance is untested.

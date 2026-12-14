@@ -1860,16 +1860,16 @@ adjustable in the Campath tab using the classic world-space index renderer.
 ## Validation
 
 ```text
-cmake -S tests/cinematic -B build/camera-tests
-cmake --build build/camera-tests --config Debug
-ctest --test-dir build/camera-tests -C Debug --output-on-failure
+cmake -S tests/fork_features -B build/fork-feature-tests
+cmake --build build/fork-feature-tests --config Debug
+ctest --test-dir build/fork-feature-tests -C Debug --output-on-failure
 ```
 
 On Windows select `-A x64` or `-A Win32` with separate build directories. On Linux,
 the headless GUI integration test also runs the actual editor and bundled widgets:
 
 ```text
-python tests/cinematic/scripts/overlay_interactions.py --imgui-dir <path-to-imgui-v1.89.9-docking>
+python tests/fork_features/scripts/overlay_interactions.py --imgui-dir <path-to-imgui-v1.89.9-docking>
 ```
 
 Mouse editing records its owning path and revision. Capture, hold, selection,

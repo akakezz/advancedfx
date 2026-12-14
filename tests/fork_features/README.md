@@ -1,6 +1,6 @@
 # Fork feature regression tests
 
-This directory contains regression tests for implemented features maintained in this fork, including the cinematic camera, Sequencer, Scene Cache, recording pipeline, and TF2 Demo Library. The directory name describes the scope of the fork's test suite; it does not classify these features as experimental.
+This directory contains regression tests for implemented features maintained in this fork, including the cinematic camera, Sequencer, Scene Cache, recording pipeline, and TF2 Demo Library. The directory name describes the scope of the fork's test suite; it does not classify these features as experimental. The production ownership boundaries and rationale for the overlay test seams are documented in [Fork development architecture](../../FORK_DEVELOPMENT.md).
 
 ## Layout
 
@@ -256,7 +256,7 @@ The overlay harness covers UI interactions and selected camera/engine adapters. 
 
 The headless overlay harness still uses bounded source extraction for selected legacy CameraOverlay and engine-integration regions. It also compiles the production `CameraOverlayDemoLibrary.cpp` and `CameraOverlaySequencer.cpp` modules as separate translation units, and links the production `CampathLabelLayout.cpp` helper. This preserves the existing interaction assertions without exposing unrelated private engine state solely for testing.
 
-Further decomposition of the remaining camera-editor implementation is part of the current architecture follow-up, not unfinished Demo Library extraction work. The reasons for retaining or extracting each fixture boundary are recorded in `OVERLAY_TEST_ARCHITECTURE.md`.
+The extracted modules and deliberately retained overlay integration regions are summarized in [Fork development architecture](../../FORK_DEVELOPMENT.md#overlay-test-architecture).
 
 The standalone C++ executables and Python-driven tests are complementary. Automated/headless coverage does not replace a full Windows HLAE Staging build or real TF2/TF2C runtime checks. After production modules are moved or renamed, update CMake source lists, workflow commands/path filters, script imports, and this README together.
 ### Additional self-contained recording regressions

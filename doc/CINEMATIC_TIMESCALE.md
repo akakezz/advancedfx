@@ -44,7 +44,7 @@ The November x64 build was compared with the June x64 one: every byte window mat
 1. Get the new `engine.dll` and note its PE timestamp (`TimeDateStamp`) and `SizeOfImage` (the in-game status message prints both).
 2. Re-locate the sites. Code shifts but stays the same shape, so searching for the existing byte windows with RIP-relative or absolute operands wildcarded finds each one uniquely.
 3. Add a `Build` to `shared/CinematicTimeBuilds.h` and the `All`/`Find` lists. On x86 give every absolute operand inside a window as a `Reloc`.
-4. Run `tests/cinematic/cinematic_timebuilds_test.cpp` with `TF2_ENGINE_X64` / `TF2_ENGINE_X86` pointing at the DLLs. It maps each DLL at two load addresses, applies base relocations, runs the same verification the game runs, applies and reverts the patch, mutates every byte of every window and checks that each table address agrees with the code. Without those variables only the table checks run, so CI does not need Valve's binaries.
+4. Run `tests/fork_features/native/cinematic_timebuilds.cpp` with `TF2_ENGINE_X64` / `TF2_ENGINE_X86` pointing at the DLLs. It maps each DLL at two load addresses, applies base relocations, runs the same verification the game runs, applies and reverts the patch, mutates every byte of every window and checks that each table address agrees with the code. Without those variables only the table checks run, so CI does not need Valve's binaries.
 
 ## Validation
 
