@@ -93,7 +93,7 @@ to a collection does not create a native TF2 bookmark.
 
 ## Boundaries and future extensions
 
-The first curation version intentionally does not copy footage, extract video,
+The curation layer intentionally does not copy footage, extract video,
 create new TF2 bookmark records, or modify `.dem` data. A collection reference
 is a durable pointer plus curation metadata, not a cached copy of the source.
 The collection store format is currently version 3. It reads version 1 and 2

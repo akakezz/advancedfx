@@ -1,3 +1,11 @@
+> **Historical snapshot — superseded.** These notes record the Demo Library
+> Milestone 5.1 coverage state, not the current taxonomy or suggestion catalogue.
+> In particular, old cache-version and numeric-weapon-label examples may no
+> longer match the implementation. Use
+> [DEMO_LIBRARY_SEARCH.md](DEMO_LIBRARY_SEARCH.md) for current behavior and
+> [tests/fork_features/README.md](../tests/fork_features/README.md) for current
+> automated coverage.
+
 # Demo Library — Milestone 5.1 coverage notes
 
 This update extends the event index and search experience; it is not a claim that every TF2 event or every entity behavior has been decoded.

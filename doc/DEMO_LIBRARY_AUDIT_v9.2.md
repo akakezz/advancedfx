@@ -1,3 +1,11 @@
+> **Historical snapshot — superseded.** This is the v9.2 source audit and
+> verification record from an earlier Demo Library implementation. Its cache
+> version, implementation details and verification limitations are not the
+> current specification. For current taxonomy, search, indexing and cache
+> compatibility, see [DEMO_LIBRARY_SEARCH.md](DEMO_LIBRARY_SEARCH.md); for
+> present automated coverage, see
+> [tests/fork_features/README.md](../tests/fork_features/README.md).
+
 # HLAE Demo Library — v9.2 code audit
 
 ## Executive summary

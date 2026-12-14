@@ -1,8 +1,9 @@
 # Native TF2 demo bookmarks
 
-This document describes Milestone 6, Stage 1 of the HLAE Demo Library.
-Native TF2 bookmarks remain compatible with the game's existing demo support
-files; HLAE does not replace them with a private bookmark database.
+This document describes the current native TF2 bookmark integration in the
+HLAE Demo Library. Native TF2 bookmarks remain compatible with the game's
+existing demo support files; HLAE does not replace them with a private
+bookmark database.
 
 ## Native file layout
 
@@ -124,18 +125,17 @@ retained.
 
 ## Design boundaries
 
-Native bookmarks are separate from indexed events and future Milestone 6
-curation data. A bookmark may exist without a reconstructed gameplay event,
-and a reconstructed moment does not automatically become a bookmark. The
-Demo Library and active-demo Events tab share the same bookmark file service.
+Native bookmarks are separate from indexed events and collection curation
+data. A bookmark may exist without a reconstructed gameplay event, and a
+reconstructed moment does not automatically become a bookmark. The Demo
+Library and active-demo Events tab share the same bookmark file service.
 
 Native TF2 bookmarks are point markers because the native JSON event records
-contain a single `tick`. A future HLAE curation layer may support in/out ranges
-for longer moments, including duration metadata for possible batch recording.
-Such ranges must be stored separately rather than invented in the TF2 files.
-They are deferred until the collections/curation stages so native bookmark
-editing remains fully compatible with TF2.
+contain a single `tick`. Longer in/out ranges are represented by HLAE
+collection moments, stored separately from the TF2 files. See
+[DEMO_COLLECTIONS.md](DEMO_COLLECTIONS.md) for the current range-moment
+workflow.
 
-Future collections, ratings, labels and notes must be stored separately from
-the `.didx` event cache. Re-indexing must never delete or overwrite native
-bookmarks or other user curation data.
+Collections, ratings, labels and notes live in the separate curation store,
+not in the native bookmark files or the `.didx` event cache. Re-indexing must
+never delete or overwrite native bookmarks or other user curation data.

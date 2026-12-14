@@ -5,7 +5,7 @@ search facets, gameplay moments, reconstruction records, autocomplete and cache
 behavior. Code changes that affect these areas should update this document and
 keep the global Demo Library search and active-demo Events tab in sync.
 
-Native TF2 bookmark file handling and the Milestone 6 bookmark UI are specified
+Native TF2 bookmark file handling and the current bookmark browser are specified
 in [DEMO_BOOKMARKS.md](DEMO_BOOKMARKS.md). Bookmark changes must not be mixed
 into the indexed event cache or its fingerprint.
 
@@ -269,11 +269,13 @@ cache is otherwise compatible; new writes use the new category layout.
 Index-option configuration version 6 stores the 11 category switches and the
 property-audit option.
 
-This redesign changes category assignment, retained event families, condition
-payloads and searchable facets, so the index fingerprint intentionally changes.
-Existing v27 indexes therefore require a one-time rebuild even though their old
-cache formats remain structurally readable. The compatibility path allows older
-format caches with a matching fingerprint to be rewritten without reparsing.
+Changes to category assignment, retained event families, condition payloads
+and searchable facets change the index-options fingerprint. An index produced
+with a different fingerprint is stale and must be rebuilt, even when its cache
+file is structurally readable. The current cache writer uses format 26; readers
+also understand compatible older formats 20–25. An older cache can be migrated
+without reparsing only when its stored fingerprint still matches the active
+indexing options.
 When implementing such a change:
 
 1. Update this taxonomy contract and `doc/CINEMATIC_CAMERA.md` when appropriate.
