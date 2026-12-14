@@ -72,6 +72,30 @@ struct OverlayPathsSettings
 {
 	std::string campathDir, recordBrowseDir, recordOutputDir, demoDir;
 	DemoLibraryOverlaySettings demoLibrary;
+
+	// Recording-tab preferences live beside the other overlay settings so they
+	// are restored with the same ImGui INI round trip.
+	std::string recordNamingTemplate = "{demo}_{startTick}-{endTick}";
+	int recordNamingMode = 0; // 0 retains legacy numbered take folders.
+	int recordResolutionPreset = 3;
+	int recordResolutionWidth = 3840, recordResolutionHeight = 2160;
+	unsigned recordPassMask = 0;
+	unsigned recordPassBackground = 0x00ff00u;
+	bool recordMergeAudioVideo = false;
+	bool recordResolutionFit = true;
+	bool recordHideHud = false;
+	bool recordGpuCapture = false;
+	bool recordScreenEnabled = true;
+	bool recordCinematicTime = false;
+	bool recordSeparatePassesConfigured = false;
+	bool recordFullReference = false;
+	bool recordPassAlpha = false;
+	bool recordLogOpen = true;
+	bool recordBehaviorOpen = true;
+	bool recordResolutionOpen = true;
+	bool recordPassesOpen = false;
+	bool recordNamingOpen = false;
+	bool recordProfileOpen = true;
 };
 
 struct SequencerTimeline

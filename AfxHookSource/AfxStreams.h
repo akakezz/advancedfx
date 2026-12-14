@@ -3463,6 +3463,9 @@ public:
 
 
 	const std::wstring & GetTakeDir(void) const;
+	bool SetRecordingOutputNaming(int mode, const char *customTemplate);
+	void SetRecordingAudioVideoMerge(bool enabled);
+	bool GetRecordingAudioVideoMerge() const { return m_RecordMergeAudioVideo; }
 
 #ifndef _WIN64
 	void LevelShutdown(void);
@@ -3675,6 +3678,15 @@ private:
 #endif //#ifndef _WIN64
 
 	std::string m_RecordName;
+
+// Active recording finalization preferences. These are configured by the
+// overlay and snapshotted when a take starts.
+int m_RecordNamingMode = 0;
+std::string m_RecordNamingTemplate = "{demo}_{startTick}-{endTick}";
+bool m_RecordMergeAudioVideo = false;
+bool m_RecordMergeAudioVideoActive = false;
+int m_RecordStartTick = -1, m_RecordEndTick = -1;
+std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
 
 
 #ifndef _WIN64
