@@ -70,7 +70,7 @@ struct DemoLibraryOverlaySettings
 };
 struct OverlayPathsSettings
 {
-	std::string campathDir, recordBrowseDir, demoDir;
+	std::string campathDir, recordBrowseDir, recordOutputDir, demoDir;
 	DemoLibraryOverlaySettings demoLibrary;
 };
 
