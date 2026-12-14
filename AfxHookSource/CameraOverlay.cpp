@@ -10049,6 +10049,7 @@ void Draw()
 				DrawRecordingProfileEditor(Recording::CurrentProfile(), g_RecordFps);
 			if (RecordingPanelHeader("Output folder naming", 4, false))
 			{
+				ImGui::BeginDisabled(Recording::IsActive());
 				static const char *namingModes[] = {
 					"Numbered takes (take001)", "Demo + start/end ticks", "Map + start/end ticks",
 					"Demo + date/time", "Custom template"
@@ -10079,6 +10080,7 @@ void Draw()
 					}
 				}
 				DrawOverlayHint("Tokens: {demo}, {map}, {startTick}, {endTick}, {date}, {time}. Date is YYYY-MM-DD and time is HH-MM-SS. Missing demo/tick values are omitted; invalid Windows folder-name characters are replaced. Existing folder names receive a numeric suffix rather than being overwritten.");
+				ImGui::EndDisabled();
 			}
 
                 bool gpuCapture=Recording::GpuCaptureEnabled();
