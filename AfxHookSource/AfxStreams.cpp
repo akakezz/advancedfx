@@ -6923,6 +6923,35 @@ void CAfxStreams::SetRecordingAudioVideoMerge(bool enabled)
 	if (!m_Recording) m_RecordMergeAudioVideo = enabled;
 }
 
+static bool IsSingleEncodedVideoTarget(const std::string &options)
+{
+	static const std::string marker = "{AFX_STREAM_PATH}";
+	const std::size_t at = options.find(marker);
+	if (at == std::string::npos || options.find(marker, at + marker.size()) != std::string::npos)
+		return false;
+
+	std::size_t end = options.find_first_of("\" \t\r\n", at + marker.size());
+	std::string target = options.substr(at + marker.size(),
+		end == std::string::npos ? std::string::npos : end - at - marker.size());
+	const std::string quoteToken = "{QUOTE}";
+	if (target.size() >= quoteToken.size() &&
+		target.compare(target.size() - quoteToken.size(), quoteToken.size(), quoteToken) == 0)
+		target.resize(target.size() - quoteToken.size());
+
+	const std::size_t dot = target.find_last_of('.');
+	if (dot == std::string::npos) return false;
+	std::string extension = target.substr(dot);
+	std::transform(extension.begin(), extension.end(), extension.begin(),
+		[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	static const char *videoExtensions[] = {
+		".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".wmv",
+		".mxf", ".mpg", ".mpeg", ".ts", ".m2ts", ".flv", ".ogv", ".nut"
+	};
+	for (const char *candidate : videoExtensions)
+		if (extension == candidate) return true;
+	return false;
+}
+
 static bool RecordingSettingsSupportsAudioVideoMerge(advancedfx::CRecordingSettings *settings, unsigned depth = 0)
 {
 	if (!settings || depth > 16) return false;
@@ -6931,16 +6960,12 @@ static bool RecordingSettingsSupportsAudioVideoMerge(advancedfx::CRecordingSetti
 	using Kind = advancedfx::RecordingProfileInfo::Kind;
 	if (info.Type == Kind::Ffmpeg || info.Type == Kind::FfmpegEx)
 	{
-		// Muxing is only offered when the profile declares exactly one output
-		// file inside the take. Split color/alpha profiles have two targets.
-		static const std::string marker = "{AFX_STREAM_PATH}";
-		std::size_t count = 0, at = 0;
-		while ((at = info.FfmpegOptions.find(marker, at)) != std::string::npos)
-		{
-			++count;
-			at += marker.size();
-		}
-		return count == 1;
+		// Do not offer muxing for FFmpeg profiles that actually emit numbered
+		// image files (for example, %06d.png), or for split/multi-file targets.
+		if (!IsSingleEncodedVideoTarget(info.FfmpegOptions)) return false;
+		if (!info.FfmpegOptionsNoAlpha.empty() &&
+			!IsSingleEncodedVideoTarget(info.FfmpegOptionsNoAlpha)) return false;
+		return true;
 	}
 	// Sampler and the default route delegate to an underlying output profile.
 	// Classic image sequences and multi-output profiles are intentionally excluded.
