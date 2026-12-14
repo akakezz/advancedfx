@@ -2451,6 +2451,8 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	else if (key == "RecordBrowseDir")
 		s->recordBrowseDir = val;
+	else if (key == "RecordOutputDir")
+		s->recordOutputDir = val;
 	else if (key == "DemoDir")
 		s->demoDir = val;
 	else if (key == "UiScale")
@@ -2507,6 +2509,8 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 		out_buf->appendf("CampathDir=%s\n", g_OverlayPaths.campathDir.c_str());
 	if (!g_OverlayPaths.recordBrowseDir.empty())
 		out_buf->appendf("RecordBrowseDir=%s\n", g_OverlayPaths.recordBrowseDir.c_str());
+	if (!g_OverlayPaths.recordOutputDir.empty())
+		out_buf->appendf("RecordOutputDir=%s\n", g_OverlayPaths.recordOutputDir.c_str());
 	if (!g_OverlayPaths.demoDir.empty())
 		out_buf->appendf("DemoDir=%s\n", g_OverlayPaths.demoDir.c_str());
 	out_buf->appendf("DrawNames=%d\nDrawHolds=%d\nDrawDurations=%d\n", g_CampathDrawer.GetDrawNames(),
@@ -2644,6 +2648,22 @@ static void SaveOverlayPreferences()
 	const char *file = ImGui::GetIO().IniFilename;
 	if (file && *file)
 		ImGui::SaveIniSettingsToDisk(file);
+}
+
+// Keep the selected output directory separate from the file browser's last
+// location. The former controls recording; the latter only improves browsing.
+static void SetRecordingOutputDirectory(const char *path)
+{
+	if (!path)
+		return;
+	AfxStreams_SetRecordNameUtf8(path);
+	g_OverlayPaths.recordOutputDir = path;
+}
+
+static void RestoreRecordingOutputDirectory()
+{
+	if (!g_OverlayPaths.recordOutputDir.empty())
+		SetRecordingOutputDirectory(g_OverlayPaths.recordOutputDir.c_str());
 }
 
 static void PathChanged(void *)
@@ -4066,6 +4086,7 @@ void Initialize()
 	ImGui::AddSettingsHandler(&ini);
 	if (io.IniFilename)
 		ImGui::LoadIniSettingsFromDisk(io.IniFilename);
+	RestoreRecordingOutputDirectory();
 	g_OverlayPreferenceStamp = OverlayPreferenceStamp();
 	g_OverlayPreferencesReady = true;
 	io.FontGlobalScale = g_UiScale;
@@ -9571,16 +9592,19 @@ void Draw()
 			ImGui::SameLine(0.0f, gap2);
 			if (ImGui::Button("Set##recname"))
 			{
-				AfxStreams_SetRecordNameUtf8(s_recName);
+				SetRecordingOutputDirectory(s_recName);
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
 			}
 			dirDialog.Display();
 			if (dirDialog.HasSelected())
 			{
 				const std::string selected = dirDialog.GetSelected().string();
 				strncpy_s(s_recName, selected.c_str(), _TRUNCATE);
-				AfxStreams_SetRecordNameUtf8(s_recName);
+				SetRecordingOutputDirectory(s_recName);
 				g_OverlayPaths.recordBrowseDir = s_recName;
 				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
 				dirDialog.ClearSelected();
 			}
 
