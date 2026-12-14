@@ -6929,7 +6929,19 @@ static bool RecordingSettingsSupportsAudioVideoMerge(advancedfx::CRecordingSetti
 	advancedfx::RecordingProfileInfo info;
 	settings->DescribeFields(info);
 	using Kind = advancedfx::RecordingProfileInfo::Kind;
-	if (info.Type == Kind::Ffmpeg || info.Type == Kind::FfmpegEx) return true;
+	if (info.Type == Kind::Ffmpeg || info.Type == Kind::FfmpegEx)
+	{
+		// Muxing is only offered when the profile declares exactly one output
+		// file inside the take. Split color/alpha profiles have two targets.
+		static const std::string marker = "{AFX_STREAM_PATH}";
+		std::size_t count = 0, at = 0;
+		while ((at = info.FfmpegOptions.find(marker, at)) != std::string::npos)
+		{
+			++count;
+			at += marker.size();
+		}
+		return count == 1;
+	}
 	// Sampler and the default route delegate to an underlying output profile.
 	// Classic image sequences and multi-output profiles are intentionally excluded.
 	if ((info.Type == Kind::Sampler || (info.Type == Kind::Other && !info.OutputSettings.empty())) &&
@@ -7067,9 +7079,13 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 	if (!replaceInPlace)
 	{
 		finalPath = video.parent_path() / (video.stem().wstring() + L".mkv");
-		for (unsigned suffix = 2; std::filesystem::exists(finalPath, error) && !error; ++suffix)
-			finalPath = video.parent_path() /
-				(video.stem().wstring() + L"_with_audio_" + std::to_wstring(suffix) + L".mkv");
+		if (std::filesystem::exists(finalPath, error) && !error)
+		{
+			finalPath = video.parent_path() / (video.stem().wstring() + L"_with_audio.mkv");
+			for (unsigned suffix = 2; std::filesystem::exists(finalPath, error) && !error; ++suffix)
+				finalPath = video.parent_path() /
+					(video.stem().wstring() + L"_with_audio_" + std::to_wstring(suffix) + L".mkv");
+		}
 	}
 	if (error || !MoveFileExW(temporary.c_str(), finalPath.c_str(),
 		replaceInPlace ? MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH : MOVEFILE_WRITE_THROUGH))
@@ -7406,7 +7422,7 @@ void CAfxStreams::Console_Record_End2()
         std::snprintf(timingReport,sizeof(timingReport),"Recording start to stop/queued teardown: %.3f seconds.\n",seconds);
         advancedfx::RecordingTiming::Report("Take timing",timingReport);
 		if (m_RecordMergeAudioVideoActive && m_StartMovieWavUsed)
-			MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured && m_Tf2FullReference);
+			MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured.load() && m_Tf2FullReference.load());
 		m_RecordMergeAudioVideoActive = false;
 		FinalizeRecordingFolder(*this);
 		m_StartMovieWavUsed = false;

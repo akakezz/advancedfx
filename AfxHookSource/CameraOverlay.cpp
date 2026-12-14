@@ -1993,6 +1993,7 @@ static bool g_NoStaticPropFade = false;
 static bool g_DemoMute = false, g_DemoDeathcam = false, g_DemoSmooth = false;
 static double g_DemoInterpolation = .1;
 static auto g_DemoFixAttempt = std::chrono::steady_clock::time_point{};
+static OverlayPathsSettings g_OverlayPaths;
 static std::pair<std::uint64_t, size_t> g_OverlayPreferenceStamp{};
 static double g_SavedTrailSeconds = 2;
 static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
@@ -2032,7 +2033,42 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	++bit;
 	if (g_SceneDrawing.BoundsSelectedOnly)
 		bits |= 1ull << bit;
-	return {bits, SceneCacheBudgetBytes()};
+	std::size_t extra = SceneCacheBudgetBytes();
+	auto mixValue = [&extra](std::uint64_t value) {
+		extra ^= static_cast<std::size_t>(value + 0x9e3779b97f4a7c15ull + (extra << 6) + (extra >> 2));
+	};
+	auto mixText = [&mixValue](const std::string &value) {
+		mixValue(value.size());
+		for (unsigned char c : value) mixValue(c);
+	};
+	for (bool value : {
+		g_RecordAutoResume, g_RecordAutoPause, g_RecordAutoClose, g_RecordAutoStopOnOpen,
+		g_OverlayPaths.recordMergeAudioVideo, g_OverlayPaths.recordWavAudio,
+		g_OverlayPaths.recordWavAudioKnown, g_OverlayPaths.recordResolutionFit,
+		g_OverlayPaths.recordResolutionConfigured, g_OverlayPaths.recordHideHud,
+		g_OverlayPaths.recordHideHudKnown, g_OverlayPaths.recordGpuCapture,
+		g_OverlayPaths.recordGpuCaptureKnown, g_OverlayPaths.recordScreenEnabled,
+		g_OverlayPaths.recordScreenEnabledKnown, g_OverlayPaths.recordCinematicTime,
+		g_OverlayPaths.recordCinematicTimeKnown, g_OverlayPaths.recordPassPreferencesStored,
+		g_OverlayPaths.recordSeparatePassesConfigured, g_OverlayPaths.recordFullReference,
+		g_OverlayPaths.recordPassAlpha, g_OverlayPaths.recordLogOpen,
+		g_OverlayPaths.recordBehaviorOpen, g_OverlayPaths.recordResolutionOpen,
+		g_OverlayPaths.recordPassesOpen, g_OverlayPaths.recordNamingOpen,
+		g_OverlayPaths.recordProfileOpen
+	}) mixValue(value ? 1 : 0);
+	mixValue(g_RecordHotkey);
+	mixValue(g_RecordHotkeyMods);
+	mixValue(g_OverlayPaths.recordNamingMode);
+	mixValue(g_OverlayPaths.recordResolutionPreset);
+	mixValue(g_OverlayPaths.recordResolutionWidth);
+	mixValue(g_OverlayPaths.recordResolutionHeight);
+	mixValue(g_OverlayPaths.recordPassMask);
+	mixValue(g_OverlayPaths.recordPassBackground);
+	mixText(g_RecordFps);
+	mixText(g_OverlayPaths.recordNamingTemplate);
+	mixText(g_OverlayPaths.recordBrowseDir);
+	mixText(g_OverlayPaths.recordOutputDir);
+	return {bits, extra};
 }
 static void CheckOverlayPreferences()
 {
@@ -2127,7 +2163,6 @@ static bool SequencerPathVisible(size_t index)
 }
 // Persisted overlay paths in imgui.ini
 
-static OverlayPathsSettings g_OverlayPaths;
 static bool DemoLibraryIsPlayingDemo()
 {
 	return g_VEngineClient && g_VEngineClient->IsPlayingDemo();
@@ -2160,8 +2195,9 @@ static DemoLibraryOverlayContext MakeDemoLibraryOverlayContext()
 
 std::string GetRecordingDemoBaseName()
 {
-	const auto context = MakeDemoLibraryOverlayContext();
-	if (!TimelineMatchesDemo(context)) return {};
+	// The sequencer playback path is updated when the engine opens a demo,
+	// independently of whether its event index has finished loading.
+	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo()) return {};
 	const auto &file = GetSequencerTimeline().PlaybackFile;
 	return file.empty() ? std::string() : file.stem().u8string();
 }
@@ -2762,7 +2798,7 @@ static void RestoreRecordingPreferences()
 		Afx_ExecClientCmd(g_OverlayPaths.recordHideHud ? "cl_drawhud 0" : "cl_drawhud 1");
 	if (g_OverlayPaths.recordCinematicTimeKnown && g_SourceSdkVer == SourceSdkVer_TF2)
 		Afx_ExecClientCmd(g_OverlayPaths.recordCinematicTime ? "mirv_timescale enable" : "mirv_timescale off");
-	if (g_OverlayPaths.recordResolutionConfigured)
+	if (g_OverlayPaths.recordResolutionConfigured && g_SourceSdkVer == SourceSdkVer_TF2)
 	{
 		char command[128];
 		std::snprintf(command, sizeof(command), "mirv_resolution apply %d %d %d",
@@ -9965,13 +10001,17 @@ void Draw()
     }
     // Record screen settings
 				bool screenEnabled = Recording::ScreenEnabled();
+				ImGui::BeginDisabled(Recording::IsActive());
 				if (!Recording::SeparatePassSupported() && ImGui::Checkbox("Record screen enabled", &screenEnabled))
 				{
-					Recording::SetScreenEnabled(screenEnabled);
-					g_OverlayPaths.recordScreenEnabled = screenEnabled;
-					g_OverlayPaths.recordScreenEnabledKnown = true;
-					ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+					if (Recording::SetScreenEnabled(screenEnabled))
+					{
+						g_OverlayPaths.recordScreenEnabled = screenEnabled;
+						g_OverlayPaths.recordScreenEnabledKnown = true;
+						ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+					}
 				}
+				ImGui::EndDisabled();
 				const auto currentProfile = Recording::CurrentProfile();
 				if (ImGui::BeginCombo("Record screen profile", currentProfile.c_str()))
 				{
@@ -9981,7 +10021,8 @@ void Draw()
 					ImGui::EndCombo();
 				}
 				ImGui::TextWrapped("Includes built-in and custom mirv_streams settings. The menu always reads the active profile.");
-				bool wavAudio = g_OverlayPaths.recordWavAudio;
+				bool wavAudio = Recording::WavAudioEnabled();
+				ImGui::BeginDisabled(Recording::IsActive());
 				if (ImGui::Checkbox("Record separate WAV audio", &wavAudio))
 				{
 					if (Recording::SetWavAudioEnabled(wavAudio))
@@ -9991,6 +10032,7 @@ void Draw()
 						ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
 					}
 				}
+				ImGui::EndDisabled();
 				if (wavAudio && Recording::SupportsAudioVideoMerge(currentProfile.c_str()) && Recording::ScreenEnabled())
 				{
 					bool mergeAudioVideo = g_OverlayPaths.recordMergeAudioVideo;
