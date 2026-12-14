@@ -2,6 +2,8 @@
 #include "hlaeFolder.h"
 
 #include "AfxStreams.h"
+#include "CameraOverlay.h"
+#include "../shared/RecordingOutputNaming.h"
 
 #include <SourceInterfaces.h>
 #include "WrpVEngineClient.h"
@@ -51,6 +53,9 @@
 #include <shared/RecordingTiming.h>
 
 #include <Windows.h>
+#include <filesystem>
+#include <ctime>
+#include <cwctype>
 #include <deps/release/Detours/src/detours.h>
 
 #include <stdio.h>
@@ -6903,6 +6908,239 @@ void CAfxStreams::Console_Record_Start()
 	}
 }
 
+
+bool CAfxStreams::SetRecordingOutputNaming(int mode, const char *customTemplate)
+{
+	if (m_Recording) return false;
+	m_RecordNamingMode = mode >= 0 && mode <= 4 ? mode : 0;
+	m_RecordNamingTemplate = customTemplate ? customTemplate : "";
+	if (m_RecordNamingTemplate.size() > 512) m_RecordNamingTemplate.resize(512);
+	return true;
+}
+
+void CAfxStreams::SetRecordingAudioVideoMerge(bool enabled)
+{
+	if (!m_Recording) m_RecordMergeAudioVideo = enabled;
+}
+
+static bool RecordingSettingsSupportsAudioVideoMerge(advancedfx::CRecordingSettings *settings, unsigned depth = 0)
+{
+	if (!settings || depth > 16) return false;
+	advancedfx::RecordingProfileInfo info;
+	settings->DescribeFields(info);
+	using Kind = advancedfx::RecordingProfileInfo::Kind;
+	if (info.Type == Kind::Ffmpeg || info.Type == Kind::FfmpegEx) return true;
+	// Sampler and the default route delegate to an underlying output profile.
+	// Classic image sequences and multi-output profiles are intentionally excluded.
+	if ((info.Type == Kind::Sampler || (info.Type == Kind::Other && !info.OutputSettings.empty())) &&
+		!info.OutputSettings.empty())
+		return RecordingSettingsSupportsAudioVideoMerge(
+			advancedfx::CRecordingSettings::GetByName(info.OutputSettings.c_str()), depth + 1);
+	return false;
+}
+
+static int RecordingCurrentDemoTick()
+{
+	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo()) return -1;
+	auto *demo = g_VEngineClient->GetDemoInfoEx();
+	return demo ? demo->GetDemoPlaybackTick() : -1;
+}
+
+static std::wstring RecordingFfmpegExecutable()
+{
+	std::wstring ini(GetHlaeFolderW());
+	ini.append(L"ffmpeg\\ffmpeg.ini");
+	wchar_t configured[MAX_PATH + 3] = {};
+	const DWORD length = GetPrivateProfileStringW(L"Ffmpeg", L"Path", L"", configured,
+		MAX_PATH + 3, ini.c_str());
+	if (length > 0 && length <= MAX_PATH) return configured;
+	std::wstring fallback(GetHlaeFolderW());
+	fallback.append(L"ffmpeg\\bin\\ffmpeg.exe");
+	return fallback;
+}
+
+static std::wstring QuoteRecordingArgument(const std::wstring &value)
+{
+	return L"\"" + value + L"\"";
+}
+
+static bool RunRecordingFfmpeg(const std::wstring &executable, const std::wstring &arguments)
+{
+	std::wstring command = QuoteRecordingArgument(executable) + L" " + arguments;
+	STARTUPINFOW startup = {};
+	startup.cb = sizeof(startup);
+	PROCESS_INFORMATION process = {};
+	if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+		CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process))
+	{
+		Tier0_Warning("Could not start FFmpeg to merge recording audio (Windows error %lu).\\n", GetLastError());
+		return false;
+	}
+	CloseHandle(process.hThread);
+	const DWORD wait = WaitForSingleObject(process.hProcess, INFINITE);
+	DWORD exitCode = 1;
+	const bool completed = wait == WAIT_OBJECT_0 && GetExitCodeProcess(process.hProcess, &exitCode);
+	CloseHandle(process.hProcess);
+	return completed && exitCode == 0;
+}
+
+static bool IsRecordingVideoExtension(const std::wstring &extension)
+{
+	std::wstring lower(extension);
+	std::transform(lower.begin(), lower.end(), lower.begin(),
+		[](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+	static const wchar_t *extensions[] = {
+		L".mp4", L".m4v", L".mkv", L".mov", L".avi", L".webm", L".wmv",
+		L".mxf", L".mpg", L".mpeg", L".ts", L".m2ts", L".flv", L".ogv", L".nut"
+	};
+	for (const wchar_t *candidate : extensions) if (lower == candidate) return true;
+	return false;
+}
+
+static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2Reference)
+{
+	const std::filesystem::path take(takeDirectory);
+	const std::filesystem::path videoDirectory = tf2Reference ? take / L"reference" : take;
+	const std::filesystem::path audio = take / L"audio.wav";
+	std::error_code error;
+	if (!std::filesystem::is_regular_file(audio, error) || error)
+	{
+		Tier0_Warning("Audio/video merge skipped: audio.wav was not produced.\\n");
+		return false;
+	}
+
+	std::vector<std::filesystem::path> videos;
+	for (std::filesystem::directory_iterator it(videoDirectory, error), end;
+		!error && it != end; it.increment(error))
+	{
+		if (it->is_regular_file(error) && !error &&
+			IsRecordingVideoExtension(it->path().extension().wstring()))
+			videos.push_back(it->path());
+	}
+	if (error || videos.size() != 1)
+	{
+		Tier0_Warning("Audio/video merge skipped: expected one encoded video in the main output folder, found %zu. Original files were kept.\\n",
+			videos.size());
+		return false;
+	}
+
+	const auto video = videos.front();
+	const std::wstring executable = RecordingFfmpegExecutable();
+	if (GetFileAttributesW(executable.c_str()) == INVALID_FILE_ATTRIBUTES)
+	{
+		Tier0_Warning("Audio/video merge failed: FFmpeg executable was not found. Original files were kept.\\n");
+		return false;
+	}
+
+	std::filesystem::path temporary = video.parent_path() /
+		(video.stem().wstring() + L".hlae-mux-" + std::to_wstring(GetCurrentProcessId()) + L".mkv");
+	for (unsigned suffix = 2; std::filesystem::exists(temporary, error) && !error; ++suffix)
+		temporary = video.parent_path() /
+			(video.stem().wstring() + L".hlae-mux-" + std::to_wstring(GetCurrentProcessId()) +
+			 L"-" + std::to_wstring(suffix) + L".mkv");
+	if (error) return false;
+
+	const std::wstring arguments =
+		L"-hide_banner -loglevel error -y -i " + QuoteRecordingArgument(video.wstring()) +
+		L" -i " + QuoteRecordingArgument(audio.wstring()) +
+		L" -map 0:v:0 -map 1:a:0 -map_metadata 0 -c:v copy -c:a flac -f matroska " +
+		QuoteRecordingArgument(temporary.wstring());
+	if (!RunRecordingFfmpeg(executable, arguments))
+	{
+		DeleteFileW(temporary.c_str());
+		Tier0_Warning("Audio/video merge failed. The original video and audio.wav were kept.\\n");
+		return false;
+	}
+	const auto outputSize = std::filesystem::file_size(temporary, error);
+	if (error || outputSize == 0)
+	{
+		DeleteFileW(temporary.c_str());
+		Tier0_Warning("Audio/video merge produced no valid output. The original files were kept.\\n");
+		return false;
+	}
+
+	std::filesystem::path finalPath = video;
+	std::wstring extension = video.extension().wstring();
+	std::transform(extension.begin(), extension.end(), extension.begin(),
+		[](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+	const bool replaceInPlace = extension == L".mkv";
+	if (!replaceInPlace)
+	{
+		finalPath = video.parent_path() / (video.stem().wstring() + L".mkv");
+		for (unsigned suffix = 2; std::filesystem::exists(finalPath, error) && !error; ++suffix)
+			finalPath = video.parent_path() /
+				(video.stem().wstring() + L"_with_audio_" + std::to_wstring(suffix) + L".mkv");
+	}
+	if (error || !MoveFileExW(temporary.c_str(), finalPath.c_str(),
+		replaceInPlace ? MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH : MOVEFILE_WRITE_THROUGH))
+	{
+		DeleteFileW(temporary.c_str());
+		Tier0_Warning("Audio/video merge could not publish the MKV output (Windows error %lu). Original files were kept.\\n", GetLastError());
+		return false;
+	}
+	if (!replaceInPlace && !DeleteFileW(video.c_str()))
+	{
+		Tier0_Warning("Merged MKV was created, but the source video could not be removed (Windows error %lu); audio.wav was kept too.\\n", GetLastError());
+		return false;
+	}
+	if (!DeleteFileW(audio.c_str()))
+		Tier0_Warning("Merged MKV was created, but audio.wav could not be removed (Windows error %lu).\\n", GetLastError());
+	else
+		Tier0_Msg("Audio and video merged into \"%ls\" (video stream copied; audio encoded as lossless FLAC).\\n", finalPath.c_str());
+	return true;
+}
+
+static void CaptureRecordingNameMetadata(CAfxStreams &streams)
+{
+	streams.m_RecordStartTick = RecordingCurrentDemoTick();
+	streams.m_RecordEndTick = -1;
+	streams.m_RecordDemoBaseName = AfxHookSource::CameraOverlay::GetRecordingDemoBaseName();
+	streams.m_RecordMapName.clear();
+	if (g_VEngineClient)
+	{
+		const char *level = g_VEngineClient->GetLevelName();
+		if (level && *level) streams.m_RecordMapName = std::filesystem::path(level).stem().u8string();
+	}
+	std::time_t now = std::time(nullptr);
+	std::tm local = {};
+	if (localtime_s(&local, &now) == 0)
+	{
+		char date[32] = {}, time[32] = {};
+		if (std::strftime(date, sizeof(date), "%Y-%m-%d", &local)) streams.m_RecordDate = date;
+		if (std::strftime(time, sizeof(time), "%H-%M-%S", &local)) streams.m_RecordTime = time;
+	}
+}
+
+static void FinalizeRecordingFolder(CAfxStreams &streams)
+{
+	if (streams.m_RecordNamingMode <= 0 || streams.m_RecordNamingMode > 4 || streams.m_TakeDir.empty()) return;
+	const std::string format = streams.m_RecordNamingMode == 4
+		? streams.m_RecordNamingTemplate
+		: advancedfx::RecordingOutputNaming::PresetTemplate(unsigned(streams.m_RecordNamingMode));
+	advancedfx::RecordingOutputNaming::Values values;
+	values.Demo = streams.m_RecordDemoBaseName;
+	values.Map = streams.m_RecordMapName;
+	if (streams.m_RecordStartTick >= 0) values.StartTick = std::to_string(streams.m_RecordStartTick);
+	if (streams.m_RecordEndTick >= 0) values.EndTick = std::to_string(streams.m_RecordEndTick);
+	values.Date = streams.m_RecordDate;
+	values.Time = streams.m_RecordTime;
+	const std::string component = advancedfx::RecordingOutputNaming::SanitizeComponent(
+		advancedfx::RecordingOutputNaming::Expand(format, values));
+	if (component.empty()) return;
+
+	const std::filesystem::path current(streams.m_TakeDir);
+	std::filesystem::path target = current.parent_path() / std::filesystem::u8path(component);
+	std::error_code error;
+	for (unsigned suffix = 2; std::filesystem::exists(target, error) && !error; ++suffix)
+		target = current.parent_path() / std::filesystem::u8path(component + " (" + std::to_string(suffix) + ")");
+	if (error || !MoveFileExW(current.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
+	{
+		Tier0_Warning("Could not rename take folder to the selected naming template (Windows error %lu). Kept the numbered take folder.\\n", GetLastError());
+		return;
+	}
+	streams.m_TakeDir = target.wstring();
+}
+
 void CAfxStreams::Console_Record_Start2()
 {
  if (!RecordingResolution::CanStart()) { Tier0_Warning("Custom recording resolution is not confirmed; apply or restore it first.\n"); return; }
@@ -6925,6 +7163,9 @@ void CAfxStreams::Console_Record_Start2()
 		m_RecordWallStart = advancedfx::RecordingTiming::Clock::now();
 		m_Recording = true;
 		m_StartMovieWavUsed = false;
+		CaptureRecordingNameMetadata(*this);
+		m_RecordMergeAudioVideoActive = m_RecordMergeAudioVideo && GetRecordScreenEnabled() &&
+			m_RecordScreen && RecordingSettingsSupportsAudioVideoMerge(m_RecordScreen->Settings);
 
 		std::string utf8TakeDir;
 		bool utf8TakeDirOk = WideStringToUTF8String(m_TakeDir.c_str(), utf8TakeDir);
@@ -7109,6 +7350,7 @@ void CAfxStreams::Console_Record_End2()
 {
 	if(m_Recording)
 	{
+		m_RecordEndTick = RecordingCurrentDemoTick();
 
 #ifndef _WIN64	
 		if (m_RecordVoicesUsed)
@@ -7163,6 +7405,11 @@ void CAfxStreams::Console_Record_End2()
         char timingReport[160];
         std::snprintf(timingReport,sizeof(timingReport),"Recording start to stop/queued teardown: %.3f seconds.\n",seconds);
         advancedfx::RecordingTiming::Report("Take timing",timingReport);
+		if (m_RecordMergeAudioVideoActive && m_StartMovieWavUsed)
+			MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured && m_Tf2FullReference);
+		m_RecordMergeAudioVideoActive = false;
+		FinalizeRecordingFolder(*this);
+		m_StartMovieWavUsed = false;
 		Tier0_Msg("done.\n");
 
 		//AfxD3D9_Block_Present(false);
@@ -10401,6 +10648,31 @@ void SetName(const char *value)
 }
 bool GpuCaptureEnabled() { return g_AfxStreams.GetGpuScreenCapture(); }
 bool SetGpuCaptureEnabled(bool enabled) { return g_AfxStreams.SetGpuScreenCapture(enabled); }
+bool AudioVideoMerge()
+{
+	return g_AfxStreams.GetRecordingAudioVideoMerge();
+}
+void SetAudioVideoMerge(bool enabled)
+{
+	g_AfxStreams.SetRecordingAudioVideoMerge(enabled);
+}
+void SetOutputNaming(int mode, const char *customTemplate)
+{
+	g_AfxStreams.SetRecordingOutputNaming(mode, customTemplate);
+}
+bool SupportsAudioVideoMerge(const char *profileName)
+{
+	return RecordingSettingsSupportsAudioVideoMerge(
+		advancedfx::CRecordingSettings::GetByName(profileName ? profileName : ""));
+}
+bool SetScreenEnabled(bool enabled)
+{
+	if (IsActive() || !g_VEngineClient) return false;
+	g_VEngineClient->ClientCmd_Unrestricted(enabled
+		? "mirv_streams record screen enabled 1"
+		: "mirv_streams record screen enabled 0");
+	return true;
+}
 bool ScreenEnabled()
 {
 	return g_AfxStreams.GetRecordScreenEnabled();
