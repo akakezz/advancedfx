@@ -3600,6 +3600,9 @@ public:
 	}
 
 private:
+	void CaptureRecordingNameMetadata();
+	void FinalizeRecordingFolder();
+
 	bool m_OverrideFps = false;
 	float m_OverrideFpsValue = 60.0f;
 
