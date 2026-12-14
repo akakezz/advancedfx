@@ -2,7 +2,7 @@
 
 ## Status
 
-This modification is a work in progress. It has worked reliably in limited testing, but has not been extensively tested and may contain bugs or regressions. Features and commands may change.
+This is an actively developed, unofficial HLAE fork with substantial TF2-focused functionality. The repository has automated regression coverage for native C++ components, parser-backed demo fixtures and headless overlay interactions, and has been smoke-tested in TF2/TF2C. Those checks do not guarantee compatibility with every game build, GPU driver or recording configuration. Some features remain experimental, and commands or UI behavior may change.
 
 ## About
 
@@ -14,8 +14,12 @@ This repository contains an unofficial modification of [HLAE](https://github.com
 
 * **Entity tools:** `mirv_listentities`, `mirv_listplayers` and `mirv_listbones` for inspecting entities and bones.
 * **Entity indices:** `mirv_drawentities` displays entity indices in-game, with category filters, custom colors and label stacking.
-* **Camera tools:** TF2 entity and bone support for `mirv_aim`, `mirv_calcs` and `mirv_cam attach`, including offsets and capturing camera framing relative to a target.
-* **Campath preview:** `mirv_campath preview` allows navigation along camera paths, jumping between keyframes and seeking the demo. Paths with 1–3 keyframes can also be previewed. Home / End jump to the first / last keyframe.
+* **Camera workspace:** TF2 entity and bone support for `mirv_aim`, `mirv_calcs` and `mirv_cam attach`, with follow/orbit, per-camera aiming, collision controls, camera transitions and campath editing.
+* **Campath preview:** `mirv_campath preview` navigates camera paths, jumps between keyframes and can seek the demo. A path with even one keyframe can be previewed. Home / End jump to the first / last keyframe.
+* **Scene Cache:** Records bounded scene history for cached camera evaluation and scrubbing without seeking the live demo.
+* **Demo Library:** TF2 event indexing and search, event browsing, native bookmark management, and persistent collections with curated demo/moment references.
+* **Recording:** TF2 separate recording passes, recording diagnostics, fitted native-resolution preview and an opt-in experimental GPU capture backend.
+* **POV spectating:** Native player spectating in TF2/TF2C POV demos through `mirv_pov`, without creating a persistent HLAE camera rig.
 * **Free camera:** Optional movement independent of demo timescale, changed Escape handling and `mirv_input camera uiCursor 1` for interacting with the Demo UI without leaving freecam.
 
 Use the corresponding console commands without arguments for help (for example, `mirv_campath preview` or `mirv_drawentities`).
@@ -32,7 +36,9 @@ For official HLAE releases, see [advancedfx releases](https://github.com/advance
 
 ## Documentation
 
-For information about the additional features and commands, see [DOCUMENTATION.md](DOCUMENTATION.md).
+For additional commands and a map of the feature guides, see [DOCUMENTATION.md](DOCUMENTATION.md).
+
+Developer references: [building](BUILDING.md), [fork architecture](FORK_DEVELOPMENT.md), and [fork feature regression tests](tests/fork_features/README.md).
 
 For general HLAE documentation, see the [official wiki](https://github.com/advancedfx/advancedfx/wiki).
 

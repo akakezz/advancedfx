@@ -33,17 +33,21 @@ For an overview over the source code see [CONTENTS.md](CONTENTS.md).
 
 ### Install source code
 
-Obtain the HLAE source code from https://github.com/advancedfx/advancedfx into a
-folder you like, we'll call it SOURCE-DIR from now on (by that I mean
-extract it so that you end up with the files like advancedfx.sln and directories
-in C:\SOURCE-DIR\advancedfx folder).
+For the TF2-focused fork documented in this repository, clone this repository
+with its submodules. The examples below assume the checkout is in
+`C:\SOURCE-DIR\advancedfx`:
 
-We recommend using the GIT Bash to obtain the source code, so you can
-easily fetch and merge updates from the advancedfx repository:
 ```bash
 cd /c/SOURCE-DIR
-git clone --recurse-submodules https://github.com/advancedfx/advancedfx.git
+git clone --recurse-submodules https://github.com/akakezz/advancedfx.git
+cd advancedfx
+git switch feature/cinematic-campath
 ```
+
+The fork is based on HLAE and is maintained independently; the upstream
+repository at https://github.com/advancedfx/advancedfx remains the source for
+official HLAE releases. Do not substitute the upstream URL when you intend to
+build this fork.
 
 ### Build source code
 
@@ -71,6 +75,17 @@ For testing HLAE as an installed release folder without creating zip files or an
 ```batch
 cmake -DAFX_MULTIBUILD_STAGING=ON -P cmake/MultiBuild.cmake
 ```
+
+For the fork's usual day-to-day Windows validation, force CMake to reconfigure
+the existing Win32 and x64 Staging build directories before building:
+
+```batch
+cmake -DAFX_MULTIBUILD_CONFIGURE=ON -DAFX_MULTIBUILD_STAGING=ON -P cmake/MultiBuild.cmake
+```
+
+This uses the default Release configuration and stages the supported Win32 and
+x64 hook families. The fork's focused regression tests and their platform
+coverage are documented in [tests/fork_features/README.md](tests/fork_features/README.md).
 
 This writes output to:
 

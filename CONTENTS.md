@@ -18,9 +18,11 @@ Currently only supports Win32.
 
 ## [AfxHookSource](AfxHookSource)
 
-This is the C++ hook DLL for a few Source 1 games (mostly Counter-Strike: Global Offensive).
-
-Most code is only for Win32, however for Team Fortress 2 there's Win64 code.
+This is the C++ hook DLL for Source 1 games. This fork retains the inherited
+HLAE game adapters and adds substantial TF2-focused functionality, including
+the Cinematic Camera workspace, Demo Library, Scene Cache and recording tools.
+Game support remains feature- and interface-specific; a successful build does
+not imply that every adapter is available in every game or architecture.
 
 ## [AfxHookSource2](AfxHookSource2)
 
@@ -34,7 +36,10 @@ This folder orgnaizes sub git repositories and projects pulled with CMake that w
 
 ## [doc](doc)
 
-Text file notes, mostly taken for giving threads of though when having to update the hooks.
+Maintained feature guides, developer references, implementation audits and
+research notes. Start with [DOCUMENTATION.md](DOCUMENTATION.md) for feature
+guides, [FORK_DEVELOPMENT.md](FORK_DEVELOPMENT.md) for architecture and
+[test documentation](tests/fork_features/README.md) for regression coverage.
 
 ## [hlae](hlae)
 
