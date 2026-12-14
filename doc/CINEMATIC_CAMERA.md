@@ -1767,9 +1767,10 @@ remains an editable text field with no preset buttons; it sets both
 `host_framerate` and HLAE's input FPS override, not a sampler's output FPS.
 
 The **Record path** is the active output directory, not just the file browser's
-last location. It is saved in the overlay preferences and restored when HLAE
-initializes, so a custom destination survives closing and reopening the game.
-Each recording creates its usual numbered `take` folder beneath that directory.
+last location. Use **Browse** to choose and apply a directory, or edit the field
+and press **Set**. Both actions save the destination immediately in the overlay
+preferences; HLAE restores it when the game starts. Each recording creates its
+usual numbered `take` folder beneath that directory.
 
 ### Recording profile editor (PR #1)
 
