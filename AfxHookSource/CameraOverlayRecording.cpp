@@ -29,7 +29,7 @@ static void DrawRecordingHint(const char *text)
 // changes are applied explicitly, never on each ImGui frame or during a take.
 void DrawRecordingLog()
 {
- if (!ImGui::CollapsingHeader("Recording log / timings", ImGuiTreeNodeFlags_DefaultOpen)) return;
+ if (!RecordingPanelHeader("Recording log / timings", 0, true)) return;
  if (ImGui::SmallButton("Clear log")) advancedfx::RecordingLog::Get().Clear();
  static uint64_t revision=0;
  static std::vector<advancedfx::RecordingLog::Entry> entries;
@@ -76,7 +76,7 @@ void DrawRecordingProfileEditor(const std::string &selected, const char *capture
   std::snprintf(ffmpegNoAlphaOptions,sizeof(ffmpegNoAlphaOptions),"%s",draft.FfmpegOptionsNoAlpha.c_str());
 		status.clear();
 	}
-	if (!ImGui::CollapsingHeader("Recording profile details / editor", ImGuiTreeNodeFlags_DefaultOpen))
+	if (!RecordingPanelHeader("Recording profile details / editor", 5, true))
 		return;
 
 	const bool recording = Recording::IsActive();

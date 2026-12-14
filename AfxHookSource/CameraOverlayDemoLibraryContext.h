@@ -79,14 +79,20 @@ struct OverlayPathsSettings
 	int recordNamingMode = 0; // 0 retains legacy numbered take folders.
 	int recordResolutionPreset = 3;
 	int recordResolutionWidth = 3840, recordResolutionHeight = 2160;
+	bool recordResolutionConfigured = false;
 	unsigned recordPassMask = 0;
 	unsigned recordPassBackground = 0x00ff00u;
 	bool recordMergeAudioVideo = false;
 	bool recordResolutionFit = true;
 	bool recordHideHud = false;
+	bool recordHideHudKnown = false;
 	bool recordGpuCapture = false;
+	bool recordGpuCaptureKnown = false;
 	bool recordScreenEnabled = true;
+	bool recordScreenEnabledKnown = false;
 	bool recordCinematicTime = false;
+	bool recordCinematicTimeKnown = false;
+	bool recordPassPreferencesStored = false;
 	bool recordSeparatePassesConfigured = false;
 	bool recordFullReference = false;
 	bool recordPassAlpha = false;

@@ -986,6 +986,8 @@ static std::string g_DocumentStatus;
 static void UpdateRecovery(bool force);
 static void CancelCommandMarkerDrag();
 static void SaveOverlayPreferences();
+static bool g_RecordingPreferencesRestorePending = false;
+static void RestoreRecordingPreferences();
 
 bool IsOpen()
 {
@@ -2072,6 +2074,11 @@ void PreferencesFrame()
 	WorkTransportFrame();
 	if (!g_OverlayPreferencesReady)
 		return;
+	if (g_RecordingPreferencesRestorePending && g_VEngineClient)
+	{
+		RestoreRecordingPreferences();
+		g_RecordingPreferencesRestorePending = false;
+	}
 	CheckOverlayPreferences();
 	const auto now = std::chrono::steady_clock::now();
 	if (now - g_DemoFixAttempt < std::chrono::seconds(1))
@@ -2148,6 +2155,14 @@ static DemoLibraryOverlayContext MakeDemoLibraryOverlayContext()
 		&SaveOverlayPreferences, &Afx_ExecClientCmd, &Afx_GotoDemoTick,
 		&Afx_TryGotoDemoTick, &ScenePreviewTick
 	};
+}
+
+std::string GetRecordingDemoBaseName()
+{
+	const auto context = MakeDemoLibraryOverlayContext();
+	if (!TimelineMatchesDemo(context)) return {};
+	const auto &file = GetSequencerTimeline().PlaybackFile;
+	return file.empty() ? std::string() : file.stem().u8string();
 }
 
 
@@ -2501,6 +2516,30 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		if (value >= 0 && value <= 255 && value != VK_F8 && !RecordModifierKey((unsigned int)value))
 			g_RecordHotkey = (unsigned int)value;
 	}
+	else if (key == "RecordNamingMode") s->recordNamingMode = std::clamp(atoi(val.c_str()), 0, 4);
+	else if (key == "RecordNamingTemplate") { if (val.size() <= 512) s->recordNamingTemplate = val; }
+	else if (key == "RecordMergeAudioVideo") s->recordMergeAudioVideo = atoi(val.c_str()) != 0;
+	else if (key == "RecordResolutionPreset") s->recordResolutionPreset = std::clamp(atoi(val.c_str()), 0, 6);
+	else if (key == "RecordResolutionWidth") s->recordResolutionWidth = std::clamp(atoi(val.c_str()), 0, 16384);
+	else if (key == "RecordResolutionHeight") s->recordResolutionHeight = std::clamp(atoi(val.c_str()), 0, 16384);
+	else if (key == "RecordResolutionFit") s->recordResolutionFit = atoi(val.c_str()) != 0;
+	else if (key == "RecordResolutionConfigured") s->recordResolutionConfigured = atoi(val.c_str()) != 0;
+	else if (key == "RecordHideHud") { s->recordHideHud = atoi(val.c_str()) != 0; s->recordHideHudKnown = true; }
+	else if (key == "RecordGpuCapture") { s->recordGpuCapture = atoi(val.c_str()) != 0; s->recordGpuCaptureKnown = true; }
+	else if (key == "RecordScreenEnabled") { s->recordScreenEnabled = atoi(val.c_str()) != 0; s->recordScreenEnabledKnown = true; }
+	else if (key == "RecordCinematicTime") { s->recordCinematicTime = atoi(val.c_str()) != 0; s->recordCinematicTimeKnown = true; }
+	else if (key == "RecordPassPreferencesStored") s->recordPassPreferencesStored = atoi(val.c_str()) != 0;
+	else if (key == "RecordSeparatePassesConfigured") s->recordSeparatePassesConfigured = atoi(val.c_str()) != 0;
+	else if (key == "RecordPassMask") s->recordPassMask = std::strtoul(val.c_str(), nullptr, 10) & 31u;
+	else if (key == "RecordFullReference") s->recordFullReference = atoi(val.c_str()) != 0;
+	else if (key == "RecordPassAlpha") s->recordPassAlpha = atoi(val.c_str()) != 0;
+	else if (key == "RecordPassBackground") s->recordPassBackground = std::strtoul(val.c_str(), nullptr, 10) & 0xffffffu;
+	else if (key == "RecordPanelLogOpen") s->recordLogOpen = atoi(val.c_str()) != 0;
+	else if (key == "RecordPanelBehaviorOpen") s->recordBehaviorOpen = atoi(val.c_str()) != 0;
+	else if (key == "RecordPanelResolutionOpen") s->recordResolutionOpen = atoi(val.c_str()) != 0;
+	else if (key == "RecordPanelPassesOpen") s->recordPassesOpen = atoi(val.c_str()) != 0;
+	else if (key == "RecordPanelNamingOpen") s->recordNamingOpen = atoi(val.c_str()) != 0;
+	else if (key == "RecordPanelProfileOpen") s->recordProfileOpen = atoi(val.c_str()) != 0;
 }
 static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler, ImGuiTextBuffer *out_buf)
 {
@@ -2523,6 +2562,32 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 		"RecordAutoClose=%d\nRecordAutoStopOnOpen=%d\nRecordHotkey=%u\nRecordHotkeyMods=%u\n\n",
 		g_RecordFps, (int)g_RecordAutoResume, (int)g_RecordAutoPause,
 		(int)g_RecordAutoClose, (int)g_RecordAutoStopOnOpen, g_RecordHotkey, g_RecordHotkeyMods);
+	out_buf->appendf("RecordNamingMode=%d\\nRecordNamingTemplate=%s\\nRecordMergeAudioVideo=%d\\n",
+		g_OverlayPaths.recordNamingMode, g_OverlayPaths.recordNamingTemplate.c_str(),
+		(int)g_OverlayPaths.recordMergeAudioVideo);
+	out_buf->appendf("RecordResolutionPreset=%d\\nRecordResolutionWidth=%d\\nRecordResolutionHeight=%d\\n"
+		"RecordResolutionFit=%d\\nRecordResolutionConfigured=%d\\n",
+		g_OverlayPaths.recordResolutionPreset, g_OverlayPaths.recordResolutionWidth,
+		g_OverlayPaths.recordResolutionHeight, (int)g_OverlayPaths.recordResolutionFit,
+		(int)g_OverlayPaths.recordResolutionConfigured);
+	out_buf->appendf("RecordHideHud=%d\\nRecordGpuCapture=%d\\nRecordScreenEnabled=%d\\n"
+		"RecordCinematicTime=%d\\n", (int)g_OverlayPaths.recordHideHud,
+		(int)g_OverlayPaths.recordGpuCapture, (int)g_OverlayPaths.recordScreenEnabled,
+		(int)g_OverlayPaths.recordCinematicTime);
+	out_buf->appendf("RecordPassPreferencesStored=%d\\nRecordSeparatePassesConfigured=%d\\n"
+		"RecordPassMask=%u\\nRecordFullReference=%d\\nRecordPassAlpha=%d\\nRecordPassBackground=%u\\n",
+		(int)g_OverlayPaths.recordPassPreferencesStored, (int)g_OverlayPaths.recordSeparatePassesConfigured,
+		g_OverlayPaths.recordPassMask, (int)g_OverlayPaths.recordFullReference,
+		(int)g_OverlayPaths.recordPassAlpha, g_OverlayPaths.recordPassBackground);
+	out_buf->appendf("RecordPanelLogOpen=%d\\nRecordPanelBehaviorOpen=%d\\nRecordPanelResolutionOpen=%d\\n"
+		"RecordPanelPassesOpen=%d\\nRecordPanelNamingOpen=%d\\nRecordPanelProfileOpen=%d\\n",
+		(int)g_OverlayPaths.recordLogOpen, (int)g_OverlayPaths.recordBehaviorOpen,
+		(int)g_OverlayPaths.recordResolutionOpen, (int)g_OverlayPaths.recordPassesOpen,
+		(int)g_OverlayPaths.recordNamingOpen, (int)g_OverlayPaths.recordProfileOpen);
+	out_buf->appendf("RecordHideHudKnown=%d\\nRecordGpuCaptureKnown=%d\\nRecordScreenEnabledKnown=%d\\n"
+		"RecordCinematicTimeKnown=%d\\n\\n", (int)g_OverlayPaths.recordHideHudKnown,
+		(int)g_OverlayPaths.recordGpuCaptureKnown, (int)g_OverlayPaths.recordScreenEnabledKnown,
+		(int)g_OverlayPaths.recordCinematicTimeKnown);
 	out_buf->appendf("SequencerSourcesOpen=%d\nSequencerPathsOpen=%d\n", int(g_SequencerSourcesOpen),
 					 int(g_SequencerPathsOpen));
 	out_buf->appendf("SequencerTrackLayoutVersion=3\nSequencerTracks=%d %d %d %d %d %d %d\nSequencerPathMode=%d\n", g_SequencerTracks[0],
@@ -2664,6 +2729,65 @@ static void RestoreRecordingOutputDirectory()
 {
 	if (!g_OverlayPaths.recordOutputDir.empty())
 		SetRecordingOutputDirectory(g_OverlayPaths.recordOutputDir.c_str());
+}
+
+static void RestoreRecordingPreferences()
+{
+	Recording::SetOutputNaming(g_OverlayPaths.recordNamingMode,
+		g_OverlayPaths.recordNamingTemplate.c_str());
+	Recording::SetAudioVideoMerge(g_OverlayPaths.recordMergeAudioVideo);
+	if (g_OverlayPaths.recordGpuCaptureKnown)
+		Recording::SetGpuCaptureEnabled(g_OverlayPaths.recordGpuCapture);
+	if (g_OverlayPaths.recordScreenEnabledKnown && !g_OverlayPaths.recordPassPreferencesStored)
+		Recording::SetScreenEnabled(g_OverlayPaths.recordScreenEnabled);
+	if (g_OverlayPaths.recordPassPreferencesStored && Recording::SeparatePassSupported())
+	{
+		Recording::ResetSeparateOutputs();
+		if (g_OverlayPaths.recordSeparatePassesConfigured)
+		{
+			for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i)
+				Recording::SetPassEnabled(i, (g_OverlayPaths.recordPassMask & (1u << i)) != 0);
+			Recording::SetFullReference(g_OverlayPaths.recordFullReference);
+		}
+		Recording::SetPassAlpha(g_OverlayPaths.recordPassAlpha);
+		Recording::SetPassBackground(g_OverlayPaths.recordPassBackground);
+	}
+	if (g_OverlayPaths.recordHideHudKnown)
+		Afx_ExecClientCmd(g_OverlayPaths.recordHideHud ? "cl_drawhud 0" : "cl_drawhud 1");
+	if (g_OverlayPaths.recordCinematicTimeKnown && g_SourceSdkVer == SourceSdkVer_TF2)
+		Afx_ExecClientCmd(g_OverlayPaths.recordCinematicTime ? "mirv_timescale enable" : "mirv_timescale off");
+	if (g_OverlayPaths.recordResolutionConfigured)
+	{
+		char command[128];
+		std::snprintf(command, sizeof(command), "mirv_resolution apply %d %d %d",
+			g_OverlayPaths.recordResolutionWidth, g_OverlayPaths.recordResolutionHeight,
+			(int)g_OverlayPaths.recordResolutionFit);
+		Afx_ExecClientCmd(command);
+	}
+}
+
+bool RecordingPanelHeader(const char *label, unsigned panel, bool defaultOpen)
+{
+	bool *open = nullptr;
+	switch (panel)
+	{
+	case 0: open = &g_OverlayPaths.recordLogOpen; break;
+	case 1: open = &g_OverlayPaths.recordBehaviorOpen; break;
+	case 2: open = &g_OverlayPaths.recordResolutionOpen; break;
+	case 3: open = &g_OverlayPaths.recordPassesOpen; break;
+	case 4: open = &g_OverlayPaths.recordNamingOpen; break;
+	case 5: open = &g_OverlayPaths.recordProfileOpen; break;
+	default: return ImGui::CollapsingHeader(label, defaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+	}
+	ImGui::SetNextItemOpen(*open, ImGuiCond_Always);
+	const bool expanded = ImGui::CollapsingHeader(label);
+	if (ImGui::IsItemToggledOpen())
+	{
+		*open = expanded;
+		ImGui::MarkIniSettingsDirty();
+		SaveOverlayPreferences();
+	}
+	return expanded;
 }
 
 static void PathChanged(void *)
@@ -4087,6 +4211,7 @@ void Initialize()
 	if (io.IniFilename)
 		ImGui::LoadIniSettingsFromDisk(io.IniFilename);
 	RestoreRecordingOutputDirectory();
+	g_RecordingPreferencesRestorePending = true;
 	g_OverlayPreferenceStamp = OverlayPreferenceStamp();
 	g_OverlayPreferencesReady = true;
 	io.FontGlobalScale = g_UiScale;
@@ -9629,13 +9754,22 @@ void Draw()
 			ImGui::SetNextItemWidth(110);
 			if (ImGui::InputText("Capture FPS (input)", g_RecordFps, sizeof(g_RecordFps),
 				ImGuiInputTextFlags_CharsDecimal))
+			{
 				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+			}
             if(g_SourceSdkVer==SourceSdkVer_TF2){
                 ImGui::SeparatorText("Global demo time");
                 bool cinematicTime=MirvTime_Tf2CinematicEnabled();
                 ImGui::BeginDisabled(Recording::IsActive());
-                if(ImGui::Checkbox("Enable cinematic demo timescale and pitch",&cinematicTime))
-                    Afx_ExecClientCmd(cinematicTime?"mirv_timescale enable":"mirv_timescale off");
+                if (ImGui::Checkbox("Enable cinematic demo timescale and pitch",&cinematicTime))
+				{
+					g_OverlayPaths.recordCinematicTime = cinematicTime;
+					g_OverlayPaths.recordCinematicTimeKnown = true;
+					Afx_ExecClientCmd(cinematicTime ? "mirv_timescale enable" : "mirv_timescale off");
+					ImGui::MarkIniSettingsDirty();
+					SaveOverlayPreferences();
+				}
                 ImGui::EndDisabled();
                 DrawOverlayHint("Global demo timing, not a recording speed setting. Toggle before recording; use mirv_timescale <speed> to change actual demo speed and pitch, including during a take. Capture FPS and Scene Cache time are independent.");
                 ImGui::TextDisabled("%s",MirvTime_Tf2CinematicStatus());
@@ -9652,8 +9786,9 @@ void Draw()
 				g_RecordHotkey = g_RecordHotkeyMods = 0;
 				g_RecordCapturingHotkey = false;
 				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
 			}
-			if (ImGui::CollapsingHeader("Recording behavior", ImGuiTreeNodeFlags_DefaultOpen))
+			if (RecordingPanelHeader("Recording behavior", 1, true))
 			{
 				bool changed = false;
 				changed |= ImGui::Checkbox("Auto-resume demo on start", &g_RecordAutoResume);
@@ -9661,11 +9796,14 @@ void Draw()
 				changed |= ImGui::Checkbox("Close menu on start", &g_RecordAutoClose);
 				changed |= ImGui::Checkbox("Stop recording when opening menu", &g_RecordAutoStopOnOpen);
 				if (changed)
+				{
 					ImGui::MarkIniSettingsDirty();
+					SaveOverlayPreferences();
+				}
 				DrawOverlayHint("Recording uses the screen stream and encoder settings already configured below.");
 			}
 
-			if (ImGui::CollapsingHeader("Recording resolution", ImGuiTreeNodeFlags_DefaultOpen))
+			if (RecordingPanelHeader("Recording resolution", 2, true))
 			{
 				const auto state = RecordingResolution::GetState();
 				if (state.RenderWidth > 0 && state.RenderHeight > 0)
@@ -9676,20 +9814,31 @@ void Draw()
 					ImGui::TextDisabled("GPU texture limit: %d x %d", state.MaxWidth, state.MaxHeight);
 				}
 				else ImGui::TextDisabled("Waiting for Direct3D surface dimensions.");
-				static int preset = 3, width = 3840, height = 2160;
-				static bool fit = true;
+				int &preset = g_OverlayPaths.recordResolutionPreset;
+				int &width = g_OverlayPaths.recordResolutionWidth;
+				int &height = g_OverlayPaths.recordResolutionHeight;
+				bool &fit = g_OverlayPaths.recordResolutionFit;
+				bool resolutionChanged = false;
 				const char *names[] = {"Custom", "Full HD (1920 x 1080)", "QHD (2560 x 1440)",
 					"4K UHD (3840 x 2160)", "4K DCI (4096 x 2160)", "5K (5120 x 2880)", "8K (7680 x 4320)"};
 				const int sizes[][2] = {{0,0},{1920,1080},{2560,1440},{3840,2160},{4096,2160},{5120,2880},{7680,4320}};
 				const bool editable = state.Supported && state.Windowed && !Recording::IsActive() && !state.Pending;
 				ImGui::BeginDisabled(!editable);
-				if (ImGui::Combo("Resolution preset", &preset, names, IM_ARRAYSIZE(names)) && preset)
-				{ width = sizes[preset][0]; height = sizes[preset][1]; }
+				if (ImGui::Combo("Resolution preset", &preset, names, IM_ARRAYSIZE(names)))
+				{
+					if (preset) { width = sizes[preset][0]; height = sizes[preset][1]; }
+					resolutionChanged = true;
+				}
 				ImGui::SetNextItemWidth(120);
-				if (ImGui::InputInt("Width##captureResolution", &width, 0)) preset = 0;
+				if (ImGui::InputInt("Width##captureResolution", &width, 0)) { preset = 0; resolutionChanged = true; }
 				ImGui::SetNextItemWidth(120);
-				if (ImGui::InputInt("Height##captureResolution", &height, 0)) preset = 0;
-				ImGui::Checkbox("Fit preview to monitor", &fit);
+				if (ImGui::InputInt("Height##captureResolution", &height, 0)) { preset = 0; resolutionChanged = true; }
+				if (ImGui::Checkbox("Fit preview to monitor", &fit)) resolutionChanged = true;
+				if (resolutionChanged)
+				{
+					ImGui::MarkIniSettingsDirty();
+					SaveOverlayPreferences();
+				}
 				const bool valid = width >= 640 && height >= 480 && width <= 16384 && height <= 16384 &&
 					width <= state.MaxWidth && height <= state.MaxHeight;
 				ImGui::BeginDisabled(!valid);
@@ -9698,12 +9847,21 @@ void Draw()
 					char command[100];
 					std::snprintf(command,sizeof(command),"mirv_resolution apply %d %d %d",width,height,int(fit));
 					Afx_ExecClientCmd(command);
+					g_OverlayPaths.recordResolutionConfigured = true;
+					ImGui::MarkIniSettingsDirty();
+					SaveOverlayPreferences();
 				}
 				ImGui::EndDisabled();
 				ImGui::EndDisabled();
 				ImGui::SameLine();
 				ImGui::BeginDisabled(!state.Managed || Recording::IsActive());
-				if (ImGui::Button("Restore original resolution")) Afx_ExecClientCmd("mirv_resolution restore");
+				if (ImGui::Button("Restore original resolution"))
+				{
+					Afx_ExecClientCmd("mirv_resolution restore");
+					g_OverlayPaths.recordResolutionConfigured = false;
+					ImGui::MarkIniSettingsDirty();
+					SaveOverlayPreferences();
+				}
 				ImGui::EndDisabled();
 				ImGui::BeginDisabled(!state.Managed || !state.Windowed || Recording::IsActive());
 				if (ImGui::Button("Refit preview")) Afx_ExecClientCmd("mirv_resolution refit");
@@ -9719,9 +9877,13 @@ void Draw()
 
 			// Common HUD toggles
 			ImGui::Separator();
-			static bool s_hideHud = false;
-			if (ImGui::Checkbox("Hide HUD", &s_hideHud))
-				Afx_ExecClientCmd(s_hideHud ? "cl_drawhud 0" : "cl_drawhud 1");
+			if (ImGui::Checkbox("Hide HUD", &g_OverlayPaths.recordHideHud))
+			{
+				g_OverlayPaths.recordHideHudKnown = true;
+				Afx_ExecClientCmd(g_OverlayPaths.recordHideHud ? "cl_drawhud 0" : "cl_drawhud 1");
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+			}
 
 			{
 				// Other Source 1 games workflow (screen recording)
@@ -9732,18 +9894,47 @@ void Draw()
 				}
 
 				// Separate TF2 passes share the existing capture clock and profile registry.
-    if (ImGui::CollapsingHeader("Separate recording passes")) {
+    if (RecordingPanelHeader("Separate recording passes", 3, false)) {
      const bool editable = Recording::SeparatePassSupported() && !Recording::IsActive();
      if (!editable) ImGui::BeginDisabled();
      for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i) {
       bool enabled = Recording::PassEnabled(i);
-      if (ImGui::Checkbox(i==0?"Base / world":Tf2RenderPassName(Tf2RenderPass(i)), &enabled)) Recording::SetPassEnabled(i, enabled);
+      if (ImGui::Checkbox(i==0?"Base / world":Tf2RenderPassName(Tf2RenderPass(i)), &enabled))
+      {
+       Recording::SetPassEnabled(i, enabled);
+       g_OverlayPaths.recordPassPreferencesStored = true;
+       g_OverlayPaths.recordSeparatePassesConfigured = true;
+       if (enabled) g_OverlayPaths.recordPassMask |= (1u << i);
+       else g_OverlayPaths.recordPassMask &= ~(1u << i);
+       ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+      }
      }
      bool reference=Recording::FullReference();
-     if(ImGui::Checkbox("Record full scene reference",&reference))Recording::SetFullReference(reference);
-     if(ImGui::SmallButton("Reset separate outputs"))Recording::ResetSeparateOutputs();
+     if (ImGui::Checkbox("Record full scene reference", &reference))
+     {
+      Recording::SetFullReference(reference);
+      g_OverlayPaths.recordPassPreferencesStored = true;
+      g_OverlayPaths.recordSeparatePassesConfigured = true;
+      g_OverlayPaths.recordFullReference = reference;
+      ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+     }
+     if (ImGui::SmallButton("Reset separate outputs"))
+     {
+      Recording::ResetSeparateOutputs();
+      g_OverlayPaths.recordPassPreferencesStored = true;
+      g_OverlayPaths.recordSeparatePassesConfigured = false;
+      g_OverlayPaths.recordPassMask = 0;
+      g_OverlayPaths.recordFullReference = false;
+      ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+     }
      bool alpha = Recording::PassAlpha();
-     if (ImGui::Checkbox("Transparent isolated passes", &alpha)) Recording::SetPassAlpha(alpha);
+     if (ImGui::Checkbox("Transparent isolated passes", &alpha))
+     {
+      Recording::SetPassAlpha(alpha);
+      g_OverlayPaths.recordPassPreferencesStored = true;
+      g_OverlayPaths.recordPassAlpha = alpha;
+      ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+     }
      if (alpha) ImGui::TextWrapped("Alpha replays isolated draws into a second target; the world renders once. Choose an alpha-capable profile below, such as afxFfmpegProresAlpha; other codecs may discard transparency.");
      if (alpha) ImGui::BeginDisabled();
      const unsigned background = Recording::PassBackground() & 0xffffffu;
@@ -9752,7 +9943,13 @@ void Draw()
      const char *preview = "Custom RGB";
      for (int i = 0; i < 3; ++i) if (background == backgroundColors[i]) preview = backgroundNames[i];
      if (ImGui::BeginCombo("Isolated pass background", preview)) {
-      for (int i = 0; i < 3; ++i) if (ImGui::Selectable(backgroundNames[i], background == backgroundColors[i])) Recording::SetPassBackground(backgroundColors[i]);
+      for (int i = 0; i < 3; ++i) if (ImGui::Selectable(backgroundNames[i], background == backgroundColors[i]))
+      {
+       Recording::SetPassBackground(backgroundColors[i]);
+       g_OverlayPaths.recordPassPreferencesStored = true;
+       g_OverlayPaths.recordPassBackground = backgroundColors[i];
+       ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+      }
       ImGui::EndCombo();
      }
      if (alpha) ImGui::EndDisabled();
@@ -9764,8 +9961,10 @@ void Draw()
 				bool screenEnabled = Recording::ScreenEnabled();
 				if (!Recording::SeparatePassSupported() && ImGui::Checkbox("Record screen enabled", &screenEnabled))
 				{
-					Afx_ExecClientCmd(screenEnabled ? "mirv_streams record screen enabled 1"
-													: "mirv_streams record screen enabled 0");
+					Recording::SetScreenEnabled(screenEnabled);
+					g_OverlayPaths.recordScreenEnabled = screenEnabled;
+					g_OverlayPaths.recordScreenEnabledKnown = true;
+					ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
 				}
 				const auto currentProfile = Recording::CurrentProfile();
 				if (ImGui::BeginCombo("Record screen profile", currentProfile.c_str()))
@@ -9776,10 +9975,63 @@ void Draw()
 					ImGui::EndCombo();
 				}
 				ImGui::TextWrapped("Includes built-in and custom mirv_streams settings. The menu always reads the active profile.");
+				if (Recording::SupportsAudioVideoMerge(currentProfile.c_str()) && Recording::ScreenEnabled())
+				{
+					bool mergeAudioVideo = g_OverlayPaths.recordMergeAudioVideo;
+					ImGui::BeginDisabled(Recording::IsActive());
+					if (ImGui::Checkbox("Merge WAV audio into video", &mergeAudioVideo))
+					{
+						g_OverlayPaths.recordMergeAudioVideo = mergeAudioVideo;
+						Recording::SetAudioVideoMerge(mergeAudioVideo);
+						ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+					}
+					ImGui::EndDisabled();
+					DrawOverlayHint("After recording, FFmpeg copies the encoded video stream and stores audio as lossless FLAC in an MKV. The source video and audio.wav are removed only after the merged file is created successfully.");
+				}
 				DrawRecordingProfileEditor(Recording::CurrentProfile(), g_RecordFps);
+			if (RecordingPanelHeader("Output folder naming", 4, false))
+			{
+				static const char *namingModes[] = {
+					"Numbered takes (take001)", "Demo + start/end ticks", "Map + start/end ticks",
+					"Demo + date/time", "Custom template"
+				};
+				if (ImGui::Combo("Folder naming scheme", &g_OverlayPaths.recordNamingMode,
+					namingModes, IM_ARRAYSIZE(namingModes)))
+				{
+					Recording::SetOutputNaming(g_OverlayPaths.recordNamingMode,
+						g_OverlayPaths.recordNamingTemplate.c_str());
+					ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+				}
+				if (g_OverlayPaths.recordNamingMode >= 1 && g_OverlayPaths.recordNamingMode <= 3)
+				{
+					const char *templates[] = { "", "{demo}_{startTick}-{endTick}",
+						"{map}_{startTick}-{endTick}", "{demo}_{date}_{time}" };
+					ImGui::TextDisabled("Template: %s", templates[g_OverlayPaths.recordNamingMode]);
+				}
+				if (g_OverlayPaths.recordNamingMode == 4)
+				{
+					char templateBuffer[513] = {};
+					std::snprintf(templateBuffer, sizeof(templateBuffer), "%s",
+						g_OverlayPaths.recordNamingTemplate.c_str());
+					if (ImGui::InputText("Custom template", templateBuffer, sizeof(templateBuffer)))
+					{
+						g_OverlayPaths.recordNamingTemplate = templateBuffer;
+						Recording::SetOutputNaming(g_OverlayPaths.recordNamingMode, templateBuffer);
+						ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+					}
+				}
+				DrawOverlayHint("Tokens: {demo}, {map}, {startTick}, {endTick}, {date}, {time}. Date is YYYY-MM-DD and time is HH-MM-SS. Missing demo/tick values are omitted; invalid Windows folder-name characters are replaced. Existing folder names receive a numeric suffix rather than being overwritten.");
+			}
+
                 bool gpuCapture=Recording::GpuCaptureEnabled();
                 ImGui::BeginDisabled(Recording::IsActive() || Recording::SeparateConfigured());
-                if(ImGui::Checkbox("GPU capture (experimental)",&gpuCapture)) Recording::SetGpuCaptureEnabled(gpuCapture);
+                if (ImGui::Checkbox("GPU capture (experimental)", &gpuCapture))
+                {
+                 Recording::SetGpuCaptureEnabled(gpuCapture);
+                 g_OverlayPaths.recordGpuCapture = gpuCapture;
+                 g_OverlayPaths.recordGpuCaptureKnown = true;
+                 ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+                }
                 ImGui::EndDisabled();
                 ImGui::TextWrapped("Screen color only; unsupported devices/profiles use CPU. See recording log.");
 
