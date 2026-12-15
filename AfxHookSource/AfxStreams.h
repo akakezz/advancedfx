@@ -3602,6 +3602,7 @@ public:
 private:
 	void CaptureRecordingNameMetadata();
 	void FinalizeRecordingFolder();
+	void CompleteRecordingFinalization();
 
 	bool m_OverrideFps = false;
 	float m_OverrideFpsValue = 60.0f;
@@ -3723,6 +3724,10 @@ std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
 #endif //#ifndef _WIN64
 
 	bool m_Recording;
+	std::atomic<bool> m_RecordCaptureStopping{false};
+	std::atomic<bool> m_RecordFinalizationReady{false};
+	bool m_RecordFinalizationBarrierQueued = false;
+	bool m_RecordRestartPending = false;
 	std::chrono::steady_clock::time_point m_RecordWallStart{};
 	bool m_CamBvh;
 
@@ -3950,6 +3955,14 @@ std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
     public:
         void operator()() override { g_AfxStreams.DrawingThread_DeleteScreenCapture(); }
     };
+
+	class CRecordingFinalizationBarrierFunctor : public CMaterialSystemFunctor {
+	public:
+		explicit CRecordingFinalizationBarrierFunctor(std::atomic<bool> &ready) : m_Ready(ready) {}
+		void operator()() override { m_Ready.store(true, std::memory_order_release); }
+	private:
+		std::atomic<bool> &m_Ready;
+	};
 
 	class CQueueCaptureFunctor : public CMaterialSystemFunctor {
 	public:
