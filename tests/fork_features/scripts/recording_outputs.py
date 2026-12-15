@@ -1,47 +1,48 @@
-"""Exercise production Base/isolate/reference routing and mutation gates."""
+"""Exercise recording finalization and profile-aware merge policy."""
 from pathlib import Path
 import argparse,os,subprocess,tempfile
 p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-output-policy');a=p.parse_args();a.build_dir.mkdir(parents=True,exist_ok=True)
 r=Path(__file__).resolve().parents[3];s=(r/'AfxHookSource/AfxStreams.cpp').read_text();h=(r/'AfxHookSource/AfxStreams.h').read_text()
-# Verify recording post-processing waits for an ordered render-queue fence.
 end2=s[s.index('void CAfxStreams::Console_Record_End2()'):s.index('void CAfxStreams::Console_AddStream(')]
 engine_queue=s[s.index('void CAfxStreams::EngineThread_QueueCapture()'):s.index('void CAfxStreams::DrawingThread_CreateScreenCapture(')]
 complete=s[s.index('void CAfxStreams::CompleteRecordingFinalization()'):s.index('void CAfxStreams::Console_Record_End()')]
 pass_recording=s[s.index('bool CAfxStreams::Tf2PassRecording('):s.index('void CAfxStreams::EngineThread_PassBegin(')]
-assert 'TryQueueRecordingFinalizationBarrier()' in end2
 queue_cleanup=s[s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()'):s.index('void CAfxStreams::CompleteRecordingFinalization()')]
+start2=s[s.index('void CAfxStreams::Console_Record_Start2()'):s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()')]
+resolver=s[s.index('static bool RecordingSettingsGetMergeOutputInfo'):s.index('static int RecordingCurrentDemoTick()')]
+merge=s[s.index('static bool TryMergeRecordingAudioVideo('):s.index('void CAfxStreams::CaptureRecordingNameMetadata()')]
+prepare=s[s.index('bool CAfxStreams::PrepareRecordingOutputPath()'):s.index('void CAfxStreams::FinalizeRecordingOutputFiles()')]
+rename_outputs=s[s.index('void CAfxStreams::FinalizeRecordingOutputFiles()'):s.index('void CAfxStreams::Console_Record_Start2()')]
+assert 'TryQueueRecordingFinalizationBarrier()' in end2
 assert 'm_RecordPassCleanupPending' in queue_cleanup
 assert 'm_RecordScreenCleanupPending' in queue_cleanup
 assert 'CRecordingFinalizationBarrierFunctor' in queue_cleanup
 assert 'm_RecordPassCleanupPending[i] = !MaterialSystem_ExecuteOnRenderThread' in end2
-assert 'CRecordingFinalizationBarrierFunctor' in queue_cleanup
 assert 'MergeRecordingAudioVideo' not in end2 and 'FinalizeRecordingFolder' not in end2
 assert 'm_RecordFinalizationReady.exchange(false' in engine_queue
 assert '!m_RecordFinalizationBarrierQueued' in engine_queue
 assert 'm_RecordCaptureStopping' in engine_queue and 'CQueueCaptureFunctor' in engine_queue
 assert 'MergeRecordingAudioVideo' in complete and 'FinalizeRecordingOutputFiles' in complete
-merge=s[s.index('struct RecordingMergeOutputFormatInfo'):s.index('void CAfxStreams::CaptureRecordingNameMetadata()')]
-assert 'L".mkv"' in merge and 'L".mp4"' in merge
-assert 'L"matroska"' in merge and 'L"mp4"' in merge
-assert 'L"-c:a flac"' in merge and 'L"-c:a aac -b:a 320k"' in merge
-assert 'format.AudioOptions' in merge and 'format.Muxer' in merge
-assert 'm_RecordMergeOutputFormatActive = m_RecordMergeOutputFormat' in start2
-assert 'm_RecordMergeOutputFormatActive' in complete
+assert 'RecordingMergeOptions::ParseOutputOptions' in resolver
+assert 'RecordingMergeOptions::IsMergeableOutput' in resolver
+assert 'RecordingSettingsGetMergeOutputInfo' in start2
+assert 'm_RecordMergeMuxerActive.clear()' in start2
+assert 'm_RecordMergeMuxerActive' in complete and 'm_RecordMergeVideoExtensionActive' in complete
+assert 'L"-c:a flac"' in merge and 'L"-c:a alac"' in merge and 'L"-c:a copy"' in merge
+assert 'QuoteRecordingArgument(muxer)' in merge
+assert 'video.extension().wstring()' in merge
+assert 'MOVEFILE_REPLACE_EXISTING' in merge
+assert 'AAC' not in merge and 'm_RecordMergeOutputFormat' not in s and 'm_RecordMergeOutputFormat' not in h
 assert 'm_RecordCaptureStopping.load' in pass_recording
-start2=s[s.index('void CAfxStreams::Console_Record_Start2()'):s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()')]
-prepare=s[s.index('bool CAfxStreams::PrepareRecordingOutputPath()'):s.index('void CAfxStreams::FinalizeRecordingOutputFiles()')]
-rename_outputs=s[s.index('void CAfxStreams::FinalizeRecordingOutputFiles()'):s.index('void CAfxStreams::Console_Record_Start2()')]
 assert start2.count('CaptureRecordingNameMetadata();') == 1
 assert start2.index('CaptureRecordingNameMetadata();') < start2.index('PrepareRecordingOutputPath()')
 assert 'm_RecordFolderTemplate' in prepare and 'ReserveRecordingOutputIndex' in prepare
 assert 'm_RecordOutputDir' in prepare and 'm_TakeDir' in prepare
 overlay=(r/'AfxHookSource/CameraOverlay.cpp').read_text()
 assert 'RecordFolderTemplate' in overlay and 'SetOutputTemplates' in overlay
-assert 'RecordMergeOutputFormat' in overlay
-assert 'RecordMergeOutputFormat=%d' in overlay
-assert 'Merged output format' in overlay and 'SetAudioVideoMergeOutputFormat' in overlay
-assert 'Video file name' in overlay and 'Folder name' in overlay
-assert 'Output organization and naming' not in overlay and 'Recording label' not in overlay
+assert 'Merge WAV audio into video' in overlay
+assert 'Merged output format' not in overlay and 'RecordMergeOutputFormat' not in overlay
+assert 'SetAudioVideoMergeOutputFormat' not in overlay
 assert 'FinalizeRecordingOutputFiles' in complete
 assert complete.index('MergeRecordingAudioVideo') < complete.index('FinalizeRecordingOutputFiles')
 assert 'FinalizeRecordingFolder' not in s
@@ -56,6 +57,7 @@ source=r'''
 #include <iostream>
 #include "AfxHookSource/Tf2RenderPass.h"
 #include "shared/RecordingOutputNaming.h"
+#include "shared/RecordingMergeOptions.h"
 bool supported=true;bool Tf2RenderPassSupported(){return supported;}bool Hook_MaterialSystem(){return supported;}
 struct Engine{bool Console=false;bool Con_IsVisible(){return Console;}}engine,*g_VEngineClient=&engine;
 class CAfxStreams {public:
@@ -99,7 +101,25 @@ int main(){
   assert(SanitizeComponent(std::string(180,'x')).size()==120);
  }
 
- std::cout<<"Production recording policy: complementary base by default, optional reference, isolate-only, normal reset, console and recording gates passed\n";
+ {
+  using namespace advancedfx::RecordingMergeOptions;
+  ParsedOutput output;
+  assert(ParseOutputOptions("-c:v prores_ks {QUOTE}{AFX_STREAM_PATH}\\\\video.mov{QUOTE}", output));
+  assert(output.Extension==".mov"&&output.Muxer.empty()&&IsMergeableOutput(output));
+  assert(ParseOutputOptions("-c:v libx264 -f mp4 {QUOTE}{AFX_STREAM_PATH}\\\\video.custom{QUOTE}", output));
+  assert(output.Extension==".custom"&&output.Muxer=="mp4"&&IsMergeableOutput(output));
+  assert(ParseOutputOptions("-f=avi -c:v huffyuv {QUOTE}{AFX_STREAM_PATH}\\\\video.mov{QUOTE}", output));
+  assert(output.Muxer=="avi"&&output.Extension==".mov"&&IsMergeableOutput(output));
+  assert(ParseOutputOptions("-f image2 -i source.mov -c:v mjpeg -f mov {QUOTE}{AFX_STREAM_PATH}\\\\video.mov{QUOTE}", output));
+  assert(output.Muxer=="mov"&&IsMergeableOutput(output));
+  assert(ParseOutputOptions("-f image2 {QUOTE}{AFX_STREAM_PATH}\\\\frame_%06d.png{QUOTE}", output));
+  assert(output.Extension==".png"&&!IsMergeableOutput(output));
+  assert(ParseOutputOptions("-f mp4 {QUOTE}{AFX_STREAM_PATH}\\\\frame_%06d.png{QUOTE}", output));
+  assert(output.Muxer=="mp4"&&IsMergeableOutput(output));
+  assert(!ParseOutputOptions("-c:v libx264 {QUOTE}{AFX_STREAM_PATH}\\\\color.mp4{QUOTE} -c:v libx264 {QUOTE}{AFX_STREAM_PATH}\\\\alpha.mp4{QUOTE}", output));
+  assert(!ParseOutputOptions("-f {QUOTE}{AFX_STREAM_PATH}\\\\video.mp4{QUOTE}", output));
+ }
+ std::cout<<"Production recording policy and profile output muxer parsing passed\\n";
 }
 '''
 f=a.build_dir/'outputs.cpp';f.write_text(source);cmd=['g++','-std=c++17','-O1','-g','-I'+str(r),str(f),'-o',str(a.build_dir/'outputs')]

@@ -1860,13 +1860,16 @@ Merge WAV audio into video is offered only when the selected screen profile
 resolves to one encoded FFmpeg/FFmpegEx video output (including a sampler that
 wraps such an output). It is not offered for Classic image sequences, samplers
 that wrap image sequences, or multi-file video profiles. Enable Record separate
-WAV audio to capture the companion audio.wav. When merging is enabled,
-finalization remuxes the video stream without re-encoding it and uses the
-selected merged output format: **MKV / FLAC** (lossless), **MP4 / FLAC**
-(lossless, with varying player support), or **MP4 / AAC** (320 kb/s, lossy but
-more widely compatible). The selected format is saved with the overlay
-preferences. The source video and audio.wav are removed only after FFmpeg
-succeeds and the new file is published; on failure, originals are retained. For TF2 separate-pass recording, only the full-scene reference
+WAV audio to capture the companion audio.wav. When merging is enabled, finalization keeps the container selected by the
+recording profile. An explicit output `-f` option takes precedence; otherwise
+the original output filename extension selects the same FFmpeg muxer. The
+video stream is copied without re-encoding. HLAE tries lossless FLAC, then
+ALAC, then copying the WAV's existing audio stream; it never silently falls
+back to a lossy codec. If the container cannot accept any of those lossless
+options, the original video and audio.wav are retained. After a successful
+merge, the merged file replaces the original video at the same path. For TF2
+separate-pass recording, only the full-scene reference output can receive the
+audio; isolated/base/depth pass files are left alone. For TF2 separate-pass recording, only the full-scene reference
 output can receive the audio; isolated/base/depth pass files are left alone.
 Image-sequence recording never triggers automatic encoding or muxing.
 

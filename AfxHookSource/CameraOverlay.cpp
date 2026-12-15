@@ -2063,7 +2063,6 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	mixValue(g_OverlayPaths.recordResolutionHeight);
 	mixValue(g_OverlayPaths.recordPassMask);
 	mixValue(g_OverlayPaths.recordPassBackground);
-	mixValue(g_OverlayPaths.recordMergeOutputFormat);
 	mixText(g_RecordFps);
 	mixText(g_OverlayPaths.recordFolderTemplate);
 	mixText(g_OverlayPaths.recordVideoFileTemplate);
@@ -2587,7 +2586,6 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		}
 	}
 	else if (key == "RecordMergeAudioVideo") s->recordMergeAudioVideo = atoi(val.c_str()) != 0;
-	else if (key == "RecordMergeOutputFormat") s->recordMergeOutputFormat = std::clamp(atoi(val.c_str()), 0, 2);
 	else if (key == "RecordWavAudio") { s->recordWavAudio = atoi(val.c_str()) != 0; s->recordWavAudioKnown = true; }
 	else if (key == "RecordResolutionPreset") s->recordResolutionPreset = std::clamp(atoi(val.c_str()), 0, 6);
 	else if (key == "RecordResolutionWidth") s->recordResolutionWidth = std::clamp(atoi(val.c_str()), 0, 16384);
@@ -2632,9 +2630,9 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 		"RecordAutoClose=%d\nRecordAutoStopOnOpen=%d\nRecordHotkey=%u\nRecordHotkeyMods=%u\n\n",
 		g_RecordFps, (int)g_RecordAutoResume, (int)g_RecordAutoPause,
 		(int)g_RecordAutoClose, (int)g_RecordAutoStopOnOpen, g_RecordHotkey, g_RecordHotkeyMods);
-	out_buf->appendf("RecordFolderTemplate=%s\nRecordVideoFileTemplate=%s\nRecordMergeAudioVideo=%d\nRecordMergeOutputFormat=%d\n",
+	out_buf->appendf("RecordFolderTemplate=%s\nRecordVideoFileTemplate=%s\nRecordMergeAudioVideo=%d\n",
 		g_OverlayPaths.recordFolderTemplate.c_str(), g_OverlayPaths.recordVideoFileTemplate.c_str(),
-		(int)g_OverlayPaths.recordMergeAudioVideo, g_OverlayPaths.recordMergeOutputFormat);
+		(int)g_OverlayPaths.recordMergeAudioVideo);
 	out_buf->appendf("RecordWavAudio=%d\nRecordWavAudioKnown=%d\n",
 		(int)g_OverlayPaths.recordWavAudio, (int)g_OverlayPaths.recordWavAudioKnown);
 	out_buf->appendf("RecordResolutionPreset=%d\nRecordResolutionWidth=%d\nRecordResolutionHeight=%d\n"
@@ -2808,7 +2806,6 @@ static void RestoreRecordingPreferences()
 	Recording::SetOutputTemplates(g_OverlayPaths.recordFolderTemplate.c_str(),
 		g_OverlayPaths.recordVideoFileTemplate.c_str());
 	Recording::SetAudioVideoMerge(g_OverlayPaths.recordMergeAudioVideo);
-	Recording::SetAudioVideoMergeOutputFormat(g_OverlayPaths.recordMergeOutputFormat);
 	if (g_OverlayPaths.recordWavAudioKnown)
 		Recording::SetWavAudioEnabled(g_OverlayPaths.recordWavAudio);
 	if (g_OverlayPaths.recordGpuCaptureKnown)
@@ -10077,22 +10074,7 @@ void Draw()
 						ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
 					}
 					ImGui::EndDisabled();
-					static const char *mergeOutputFormats[] = {
-						"MKV / FLAC (lossless)",
-						"MP4 / FLAC (lossless; player support varies)",
-						"MP4 / AAC (320 kb/s; lossy)"
-					};
-					int mergeOutputFormat = std::clamp(g_OverlayPaths.recordMergeOutputFormat, 0, 2);
-					ImGui::BeginDisabled(Recording::IsActive());
-					if (ImGui::Combo("Merged output format", &mergeOutputFormat,
-						mergeOutputFormats, IM_ARRAYSIZE(mergeOutputFormats)))
-					{
-						g_OverlayPaths.recordMergeOutputFormat = mergeOutputFormat;
-						Recording::SetAudioVideoMergeOutputFormat(mergeOutputFormat);
-						ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
-					}
-					ImGui::EndDisabled();
-					DrawOverlayHint("The video stream is copied without re-encoding. FLAC options preserve lossless audio; AAC is more widely compatible but lossy. If muxing fails, the original video and WAV are kept.");
+					DrawOverlayHint("The merged file keeps the container selected by the screen recording profile (an explicit FFmpeg -f option takes precedence over its filename extension). HLAE tries lossless FLAC, ALAC, then copying the original WAV audio stream. The video is copied without re-encoding. If the container cannot accept a lossless audio stream, the original video and WAV are kept.");
 				}
 				DrawRecordingProfileEditor(Recording::CurrentProfile(), g_RecordFps);
 			if (RecordingPanelHeader("Output naming", 4, false))

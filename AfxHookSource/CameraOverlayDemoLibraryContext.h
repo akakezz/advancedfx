@@ -83,7 +83,6 @@ struct OverlayPathsSettings
 	unsigned recordPassMask = 0;
 	unsigned recordPassBackground = 0x00ff00u;
 	bool recordMergeAudioVideo = false;
-	int recordMergeOutputFormat = 0; // 0: MKV/FLAC, 1: MP4/FLAC, 2: MP4/AAC.
 	bool recordWavAudio = true;
 	bool recordWavAudioKnown = false;
 	bool recordResolutionFit = true;

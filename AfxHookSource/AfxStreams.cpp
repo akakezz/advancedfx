@@ -4,6 +4,7 @@
 #include "AfxStreams.h"
 #include "CameraOverlay.h"
 #include "../shared/RecordingOutputNaming.h"
+#include "../shared/RecordingMergeOptions.h"
 
 #include <SourceInterfaces.h>
 #include "WrpVEngineClient.h"
@@ -6929,62 +6930,49 @@ void CAfxStreams::SetRecordingAudioVideoMerge(bool enabled)
 	if (!m_Recording) m_RecordMergeAudioVideo = enabled;
 }
 
-void CAfxStreams::SetRecordingAudioVideoMergeOutputFormat(int format)
+static bool RecordingSettingsGetMergeOutputInfo(
+	advancedfx::CRecordingSettings *settings, std::string &muxer, std::string &extension, unsigned depth = 0)
 {
-	if (!m_Recording) m_RecordMergeOutputFormat = std::clamp(format, 0, 2);
-}
-
-static bool IsSingleEncodedVideoTarget(const std::string &options)
-{
-	static const std::string marker = "{AFX_STREAM_PATH}";
-	const std::size_t at = options.find(marker);
-	if (at == std::string::npos || options.find(marker, at + marker.size()) != std::string::npos)
-		return false;
-
-	std::size_t end = options.find_first_of("\" \t\r\n", at + marker.size());
-	std::string target = options.substr(at + marker.size(),
-		end == std::string::npos ? std::string::npos : end - at - marker.size());
-	const std::string quoteToken = "{QUOTE}";
-	if (target.size() >= quoteToken.size() &&
-		target.compare(target.size() - quoteToken.size(), quoteToken.size(), quoteToken) == 0)
-		target.resize(target.size() - quoteToken.size());
-
-	const std::size_t dot = target.find_last_of('.');
-	if (dot == std::string::npos) return false;
-	std::string extension = target.substr(dot);
-	std::transform(extension.begin(), extension.end(), extension.begin(),
-		[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-	static const char *videoExtensions[] = {
-		".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".wmv",
-		".mxf", ".mpg", ".mpeg", ".ts", ".m2ts", ".flv", ".ogv", ".nut"
-	};
-	for (const char *candidate : videoExtensions)
-		if (extension == candidate) return true;
-	return false;
-}
-
-static bool RecordingSettingsSupportsAudioVideoMerge(advancedfx::CRecordingSettings *settings, unsigned depth = 0)
-{
+	muxer.clear();
+	extension.clear();
 	if (!settings || depth > 16) return false;
 	advancedfx::RecordingProfileInfo info;
 	settings->DescribeFields(info);
 	using Kind = advancedfx::RecordingProfileInfo::Kind;
 	if (info.Type == Kind::Ffmpeg || info.Type == Kind::FfmpegEx)
 	{
-		// Do not offer muxing for FFmpeg profiles that actually emit numbered
-		// image files (for example, %06d.png), or for split/multi-file targets.
-		if (!IsSingleEncodedVideoTarget(info.FfmpegOptions)) return false;
-		if (!info.FfmpegOptionsNoAlpha.empty() &&
-			!IsSingleEncodedVideoTarget(info.FfmpegOptionsNoAlpha)) return false;
+		advancedfx::RecordingMergeOptions::ParsedOutput output;
+		if (!advancedfx::RecordingMergeOptions::ParseOutputOptions(info.FfmpegOptions, output) ||
+			!advancedfx::RecordingMergeOptions::IsMergeableOutput(output))
+			return false;
+		muxer = output.Muxer;
+		extension = output.Extension;
+		if (info.Type == Kind::Ffmpeg && !info.FfmpegOptionsNoAlpha.empty())
+		{
+			advancedfx::RecordingMergeOptions::ParsedOutput noAlphaOutput;
+			if (!advancedfx::RecordingMergeOptions::ParseOutputOptions(info.FfmpegOptionsNoAlpha, noAlphaOutput) ||
+				!advancedfx::RecordingMergeOptions::IsMergeableOutput(noAlphaOutput) ||
+				noAlphaOutput.Muxer != output.Muxer || noAlphaOutput.Extension != output.Extension)
+			{
+				muxer.clear();
+				extension.clear();
+				return false;
+			}
+		}
 		return true;
 	}
-	// Sampler and the default route delegate to an underlying output profile.
-	// Classic image sequences and multi-output profiles are intentionally excluded.
 	if ((info.Type == Kind::Sampler || (info.Type == Kind::Other && !info.OutputSettings.empty())) &&
 		!info.OutputSettings.empty())
-		return RecordingSettingsSupportsAudioVideoMerge(
-			advancedfx::CRecordingSettings::GetByName(info.OutputSettings.c_str()), depth + 1);
+		return RecordingSettingsGetMergeOutputInfo(
+			advancedfx::CRecordingSettings::GetByName(info.OutputSettings.c_str()), muxer, extension, depth + 1);
 	return false;
+}
+
+static bool RecordingSettingsSupportsAudioVideoMerge(
+	advancedfx::CRecordingSettings *settings, unsigned depth = 0)
+{
+	std::string unusedMuxer, unusedExtension;
+	return RecordingSettingsGetMergeOutputInfo(settings, unusedMuxer, unusedExtension, depth);
 }
 
 static int RecordingCurrentDemoTick()
@@ -7045,28 +7033,42 @@ static bool IsRecordingVideoExtension(const std::wstring &extension)
 	return false;
 }
 
-struct RecordingMergeOutputFormatInfo
+static bool TryMergeRecordingAudioVideo(
+	const std::wstring &executable,
+	const std::filesystem::path &video,
+	const std::filesystem::path &audio,
+	const std::filesystem::path &temporary,
+	const std::wstring &muxer,
+	const wchar_t *audioOptions)
 {
-	const wchar_t *Extension;
-	const wchar_t *Muxer;
-	const wchar_t *AudioOptions;
-	const wchar_t *AudioDescription;
-};
+	DeleteFileW(temporary.c_str());
+	std::wstring arguments =
+		L"-hide_banner -loglevel error -y -i " + QuoteRecordingArgument(video.wstring()) +
+		L" -i " + QuoteRecordingArgument(audio.wstring()) +
+		L" -map 0:v:0 -map 1:a:0 -map_metadata 0 -c:v copy " + audioOptions;
+	if (!muxer.empty())
+		arguments += L" -f " + QuoteRecordingArgument(muxer);
+	arguments += L" " + QuoteRecordingArgument(temporary.wstring());
 
-static const RecordingMergeOutputFormatInfo &GetRecordingMergeOutputFormatInfo(int format)
-{
-	static const RecordingMergeOutputFormatInfo formats[] = {
-		{ L".mkv", L"matroska", L"-c:a flac", L"lossless FLAC" },
-		{ L".mp4", L"mp4", L"-c:a flac", L"lossless FLAC" },
-		{ L".mp4", L"mp4", L"-c:a aac -b:a 320k", L"AAC at 320 kb/s" }
-	};
-	return formats[std::clamp(format, 0, 2)];
+	if (!RunRecordingFfmpeg(executable, arguments))
+	{
+		DeleteFileW(temporary.c_str());
+		return false;
+	}
+	std::error_code error;
+	const auto outputSize = std::filesystem::file_size(temporary, error);
+	if (error || outputSize == 0)
+	{
+		DeleteFileW(temporary.c_str());
+		return false;
+	}
+	return true;
 }
 
 static bool MergeRecordingAudioVideo(
-	const std::wstring &takeDirectory, bool tf2Reference, int outputFormat)
+	const std::wstring &takeDirectory, bool tf2Reference,
+	const std::string &outputMuxer, const std::string &outputExtension)
 {
-	const RecordingMergeOutputFormatInfo &format = GetRecordingMergeOutputFormatInfo(outputFormat);
 	const std::filesystem::path take(takeDirectory);
 	const std::filesystem::path videoDirectory = tf2Reference ? take / L"reference" : take;
 	const std::filesystem::path audio = take / L"audio.wav";
@@ -7077,12 +7079,26 @@ static bool MergeRecordingAudioVideo(
 		return false;
 	}
 
+	std::wstring expectedExtension;
+	if (!outputExtension.empty() && !UTF8StringToWideString(outputExtension.c_str(), expectedExtension))
+	{
+		Tier0_Warning("Audio/video merge skipped: the recording profile's output extension could not be decoded. Original files were kept.\n");
+		return false;
+	}
+	std::transform(expectedExtension.begin(), expectedExtension.end(), expectedExtension.begin(),
+		[](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+
 	std::vector<std::filesystem::path> videos;
 	for (std::filesystem::directory_iterator it(videoDirectory, error), end;
 		!error && it != end; it.increment(error))
 	{
-		if (it->is_regular_file(error) && !error &&
-			IsRecordingVideoExtension(it->path().extension().wstring()))
+		if (!it->is_regular_file(error) || error) continue;
+		const std::wstring extension = it->path().extension().wstring();
+		std::wstring lowerExtension(extension);
+		std::transform(lowerExtension.begin(), lowerExtension.end(), lowerExtension.begin(),
+			[](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
+		if (IsRecordingVideoExtension(extension) ||
+			(!expectedExtension.empty() && lowerExtension == expectedExtension))
 			videos.push_back(it->path());
 	}
 	if (error || videos.size() != 1)
@@ -7099,69 +7115,61 @@ static bool MergeRecordingAudioVideo(
 		Tier0_Warning("Audio/video merge failed: FFmpeg executable was not found. Original files were kept.\n");
 		return false;
 	}
+	std::wstring wideMuxer;
+	if (!outputMuxer.empty() && !UTF8StringToWideString(outputMuxer.c_str(), wideMuxer))
+	{
+		Tier0_Warning("Audio/video merge skipped: the recording profile's output muxer could not be decoded. Original files were kept.\n");
+		return false;
+	}
 
+	// Keep the source extension. Without an explicit -f, FFmpeg uses it to
+	// select the same muxer that produced the original recording.
+	const std::wstring videoExtension = video.extension().wstring();
 	std::filesystem::path temporary = video.parent_path() /
-		(video.stem().wstring() + L".hlae-mux-" + std::to_wstring(GetCurrentProcessId()) + format.Extension);
+		(video.stem().wstring() + L".hlae-mux-" + std::to_wstring(GetCurrentProcessId()) + videoExtension);
 	for (unsigned suffix = 2; std::filesystem::exists(temporary, error) && !error; ++suffix)
 		temporary = video.parent_path() /
 			(video.stem().wstring() + L".hlae-mux-" + std::to_wstring(GetCurrentProcessId()) +
-			 L"-" + std::to_wstring(suffix) + format.Extension);
+			 L"-" + std::to_wstring(suffix) + videoExtension);
 	if (error) return false;
 
-	const std::wstring arguments =
-		L"-hide_banner -loglevel error -y -i " + QuoteRecordingArgument(video.wstring()) +
-		L" -i " + QuoteRecordingArgument(audio.wstring()) +
-		L" -map 0:v:0 -map 1:a:0 -map_metadata 0 -c:v copy " +
-		format.AudioOptions + L" -f " + format.Muxer + L" " +
-		QuoteRecordingArgument(temporary.wstring());
-	if (!RunRecordingFfmpeg(executable, arguments))
+	struct AudioMuxCandidate
 	{
-		DeleteFileW(temporary.c_str());
-		Tier0_Warning("Audio/video merge failed for the selected output format. The original video and audio.wav were kept.\n");
-		return false;
+		const wchar_t *Options;
+		const wchar_t *Description;
+	};
+	static const AudioMuxCandidate candidates[] = {
+		{ L"-c:a flac", L"lossless FLAC" },
+		{ L"-c:a alac", L"lossless ALAC" },
+		{ L"-c:a copy", L"the original lossless WAV audio stream" }
+	};
+	const wchar_t *audioDescription = nullptr;
+	for (const AudioMuxCandidate &candidate : candidates)
+	{
+		if (TryMergeRecordingAudioVideo(executable, video, audio, temporary, wideMuxer, candidate.Options))
+		{
+			audioDescription = candidate.Description;
+			break;
+		}
 	}
-	const auto outputSize = std::filesystem::file_size(temporary, error);
-	if (error || outputSize == 0)
+	if (!audioDescription)
 	{
+		Tier0_Warning("Audio/video merge failed: the recording profile's output container could not accept a compatible lossless audio stream. The original video and audio.wav were kept.\n");
 		DeleteFileW(temporary.c_str());
-		Tier0_Warning("Audio/video merge produced no valid output. The original files were kept.\n");
 		return false;
 	}
 
-	std::filesystem::path finalPath = video;
-	std::wstring extension = video.extension().wstring();
-	std::transform(extension.begin(), extension.end(), extension.begin(),
-		[](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-	const bool replaceInPlace = extension == format.Extension;
-	if (!replaceInPlace)
-	{
-		finalPath = video.parent_path() / (video.stem().wstring() + format.Extension);
-		if (std::filesystem::exists(finalPath, error) && !error)
-		{
-			finalPath = video.parent_path() /
-				(video.stem().wstring() + L"_with_audio" + format.Extension);
-			for (unsigned suffix = 2; std::filesystem::exists(finalPath, error) && !error; ++suffix)
-				finalPath = video.parent_path() /
-					(video.stem().wstring() + L"_with_audio_" + std::to_wstring(suffix) + format.Extension);
-		}
-	}
-	if (error || !MoveFileExW(temporary.c_str(), finalPath.c_str(),
-		replaceInPlace ? MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH : MOVEFILE_WRITE_THROUGH))
+	if (!MoveFileExW(temporary.c_str(), video.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
 	{
 		DeleteFileW(temporary.c_str());
-		Tier0_Warning("Audio/video merge could not publish the selected container output (Windows error %lu). Original files were kept.\n", GetLastError());
-		return false;
-	}
-	if (!replaceInPlace && !DeleteFileW(video.c_str()))
-	{
-		Tier0_Warning("Merged output was created, but the source video could not be removed (Windows error %lu); audio.wav was kept too.\n", GetLastError());
+		Tier0_Warning("Audio/video merge could not replace the source video (Windows error %lu). Original files were kept.\n", GetLastError());
 		return false;
 	}
 	if (!DeleteFileW(audio.c_str()))
-		Tier0_Warning("Merged output was created, but audio.wav could not be removed (Windows error %lu).\n", GetLastError());
+		Tier0_Warning("Merged video was created, but audio.wav could not be removed (Windows error %lu).\n", GetLastError());
 	else
-		Tier0_Msg("Audio and video merged into \"%ls\" (video stream copied; audio encoded as %ls).\n",
-			finalPath.c_str(), format.AudioDescription);
+		Tier0_Msg("Audio and video merged into \"%ls\" (video stream copied; audio stored as %ls).\n",
+			video.c_str(), audioDescription);
 	return true;
 }
 
@@ -7467,9 +7475,16 @@ void CAfxStreams::Console_Record_Start2()
 		m_Recording = true;
 		m_StartMovieWavUsed = false;
 
-		m_RecordMergeOutputFormatActive = m_RecordMergeOutputFormat;
+		m_RecordMergeMuxerActive.clear();
+		m_RecordMergeVideoExtensionActive.clear();
 		m_RecordMergeAudioVideoActive = m_RecordMergeAudioVideo && GetRecordScreenEnabled() &&
-			m_RecordScreen && RecordingSettingsSupportsAudioVideoMerge(m_RecordScreen->Settings);
+			m_RecordScreen && RecordingSettingsGetMergeOutputInfo(m_RecordScreen->Settings,
+				m_RecordMergeMuxerActive, m_RecordMergeVideoExtensionActive);
+		if (!m_RecordMergeAudioVideoActive)
+		{
+			m_RecordMergeMuxerActive.clear();
+			m_RecordMergeVideoExtensionActive.clear();
+		}
 		if (m_RecordMergeAudioVideo && !m_RecordMergeAudioVideoActive)
 			Tier0_Warning("Audio/video merge was requested, but this take has no supported single-file encoded screen output; separate files will be kept.\n");
 
@@ -7665,9 +7680,11 @@ void CAfxStreams::CompleteRecordingFinalization()
 	if (m_RecordMergeAudioVideoActive && m_StartMovieWavUsed) {
 		Tier0_Msg("Merging WAV audio into video...\n");
 		MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured.load() && m_Tf2FullReference.load(),
-			m_RecordMergeOutputFormatActive);
+			m_RecordMergeMuxerActive, m_RecordMergeVideoExtensionActive);
 	}
 	m_RecordMergeAudioVideoActive = false;
+	m_RecordMergeMuxerActive.clear();
+	m_RecordMergeVideoExtensionActive.clear();
 	FinalizeRecordingOutputFiles();
 	
 	m_StartMovieWavUsed = false;
@@ -11018,14 +11035,6 @@ bool AudioVideoMerge()
 void SetAudioVideoMerge(bool enabled)
 {
 	g_AfxStreams.SetRecordingAudioVideoMerge(enabled);
-}
-int AudioVideoMergeOutputFormat()
-{
-	return g_AfxStreams.GetRecordingAudioVideoMergeOutputFormat();
-}
-void SetAudioVideoMergeOutputFormat(int format)
-{
-	g_AfxStreams.SetRecordingAudioVideoMergeOutputFormat(format);
 }
 void SetOutputTemplates(const char *folderTemplate, const char *videoFileTemplate)
 {
