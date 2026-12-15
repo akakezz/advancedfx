@@ -10129,7 +10129,7 @@ void Draw()
 						g_OverlayPaths.recordLabel.c_str());
 					ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
 				}
-				DrawOverlayHint("Demo-folder tokens: {demo}, {map}, {date}, {time}. Take-folder tokens (available at start): {index}, {name}, {demo}, {map}, {startTick}, {date}, {time}. Video-file tokens (available at stop): {index}, {name}, {demo}, {map}, {startTick}, {endTick}, {date}, {time}, {stream}. The stream token adds an optional suffix such as _World, _reference, _color, or _alpha. Image-sequence frames retain their numbered names; their take folder is the sequence container. Existing files and folders are never overwritten.");
+				DrawOverlayHint("Demo-folder tokens: {demo}, {map}, {startTick}, {date}, {time}. Take-folder tokens (available at start): {index}, {name}, {demo}, {map}, {startTick}, {date}, {time}. Video-file tokens (available at stop): {index}, {name}, {demo}, {map}, {startTick}, {endTick}, {date}, {time}, {stream}. The stream token adds an optional suffix such as _World, _reference, _color, or _alpha. Image-sequence frames retain their numbered names; their take folder is the sequence container. Existing files and folders are never overwritten.");
 				ImGui::EndDisabled();
 			}
 
