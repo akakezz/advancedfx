@@ -21,6 +21,19 @@ assert '!m_RecordFinalizationBarrierQueued' in engine_queue
 assert 'm_RecordCaptureStopping' in engine_queue and 'CQueueCaptureFunctor' in engine_queue
 assert 'MergeRecordingAudioVideo' in complete and 'FinalizeRecordingFolder' in complete
 assert 'm_RecordCaptureStopping.load' in pass_recording
+start2=s[s.index('void CAfxStreams::Console_Record_Start2()'):s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()')]
+prepare=s[s.index('bool CAfxStreams::PrepareRecordingOutputPath()'):s.index('void CAfxStreams::FinalizeRecordingOutputFiles()')]
+rename_outputs=s[s.index('void CAfxStreams::FinalizeRecordingOutputFiles()'):s.index('void CAfxStreams::FinalizeRecordingFolder()')]
+assert start2.count('CaptureRecordingNameMetadata();') == 1
+assert start2.index('CaptureRecordingNameMetadata();') < start2.index('PrepareRecordingOutputPath()')
+assert 'NormalizeRecordingDemoIdentity' in prepare and '.hlae-demo-source' in prepare
+overlay=(r/'AfxHookSource/CameraOverlay.cpp').read_text()
+assert 'RecordOrganizationMode' in overlay and 'SetOutputOrganization' in overlay
+assert 'FinalizeRecordingOutputFiles' in complete
+assert complete.index('MergeRecordingAudioVideo') < complete.index('FinalizeRecordingOutputFiles')
+assert complete.index('FinalizeRecordingOutputFiles') < complete.index('FinalizeRecordingFolder')
+assert 'IsRecordingVideoFile' in rename_outputs and 'MoveFileExW' in rename_outputs
+assert 'm_RecordGroupByDemoActive' in s[s.index('void CAfxStreams::FinalizeRecordingFolder()'):s.index('void CAfxStreams::Console_Record_Start2()')]
 methods=s[s.index('bool CAfxStreams::Tf2PassEnabled('):s.index('void CAfxStreams::EngineThread_PassBegin(')]
 at=h.index('bool GetRecordScreenEnabled() const');end=h.index('\n\t}',at)+3;getter=h[at:end]
 source=r'''
@@ -57,6 +70,10 @@ int main(){
   using namespace advancedfx::RecordingOutputNaming;
   Values values;values.Demo="demo name";values.Map="pl_badwater";values.StartTick="120";values.EndTick="480";
   values.Date="2026-12-15";values.Time="21-05-09";
+  values.Index=FormatIndex(7);values.Name="airshot";values.Stream="World";
+  assert(values.Index=="007");
+  assert(Expand("{index}_{name}{stream}",values)=="007_airshot_World");
+  assert(Expand("{demo}_{map}_{startTick}-{endTick}_{date}_{time}",values)=="demo name_pl_badwater_120-480_2026-12-15_21-05-09");
   assert(Expand("{demo}_{map}_{startTick}-{endTick}_{date}_{time}",values)=="demo name_pl_badwater_120-480_2026-12-15_21-05-09");
   assert(Expand("{demo}_{startTick}-{endTick}",Values{"","","117","","",""})=="117");
   assert(Expand("{demo}_{startTick}-{endTick}",Values{}).empty());

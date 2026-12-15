@@ -3464,6 +3464,8 @@ public:
 
 	const std::wstring & GetTakeDir(void) const;
 	bool SetRecordingOutputNaming(int mode, const char *customTemplate);
+	bool SetRecordingOutputOrganization(int mode, const char *demoFolderTemplate,
+		const char *recordingFolderTemplate, const char *videoFileTemplate, const char *recordingLabel);
 	void SetRecordingAudioVideoMerge(bool enabled);
 	bool GetRecordingAudioVideoMerge() const { return m_RecordMergeAudioVideo; }
 
@@ -3601,6 +3603,8 @@ public:
 
 private:
 	void CaptureRecordingNameMetadata();
+	bool PrepareRecordingOutputPath();
+	void FinalizeRecordingOutputFiles();
 	void FinalizeRecordingFolder();
 	void CompleteRecordingFinalization();
 	bool TryQueueRecordingFinalizationBarrier();
@@ -3692,6 +3696,14 @@ bool m_RecordMergeAudioVideo = false;
 bool m_RecordMergeAudioVideoActive = false;
 int m_RecordStartTick = -1, m_RecordEndTick = -1;
 std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
+int m_RecordOutputOrganization = 0;
+std::string m_RecordDemoFolderTemplate = "{demo}";
+std::string m_RecordRecordingFolderTemplate = "{index}_{name}";
+std::string m_RecordVideoFileTemplate = "{index}_{name}{stream}";
+std::string m_RecordLabel = "recording";
+std::string m_RecordDemoSourcePath, m_RecordOutputName;
+unsigned m_RecordOutputIndex = 1;
+bool m_RecordGroupByDemoActive = false;
 
 
 #ifndef _WIN64

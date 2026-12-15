@@ -2059,6 +2059,7 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	mixValue(g_RecordHotkey);
 	mixValue(g_RecordHotkeyMods);
 	mixValue(g_OverlayPaths.recordNamingMode);
+	mixValue(g_OverlayPaths.recordOrganizationMode);
 	mixValue(g_OverlayPaths.recordResolutionPreset);
 	mixValue(g_OverlayPaths.recordResolutionWidth);
 	mixValue(g_OverlayPaths.recordResolutionHeight);
@@ -2066,6 +2067,10 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	mixValue(g_OverlayPaths.recordPassBackground);
 	mixText(g_RecordFps);
 	mixText(g_OverlayPaths.recordNamingTemplate);
+	mixText(g_OverlayPaths.recordDemoFolderTemplate);
+	mixText(g_OverlayPaths.recordRecordingFolderTemplate);
+	mixText(g_OverlayPaths.recordVideoFileTemplate);
+	mixText(g_OverlayPaths.recordLabel);
 	mixText(g_OverlayPaths.recordBrowseDir);
 	mixText(g_OverlayPaths.recordOutputDir);
 	return {bits, extra};
@@ -2200,6 +2205,13 @@ std::string GetRecordingDemoBaseName()
 	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo()) return {};
 	const auto &file = GetSequencerTimeline().PlaybackFile;
 	return file.empty() ? std::string() : file.stem().u8string();
+}
+
+std::string GetRecordingDemoPath()
+{
+	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo()) return {};
+	const auto &file = GetSequencerTimeline().PlaybackFile;
+	return file.empty() ? std::string() : file.lexically_normal().u8string();
 }
 
 
@@ -2555,6 +2567,11 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	else if (key == "RecordNamingMode") s->recordNamingMode = std::clamp(atoi(val.c_str()), 0, 4);
 	else if (key == "RecordNamingTemplate") { if (val.size() <= 512) s->recordNamingTemplate = val; }
+	else if (key == "RecordOrganizationMode") s->recordOrganizationMode = std::clamp(atoi(val.c_str()), 0, 1);
+	else if (key == "RecordDemoFolderTemplate") { if (val.size() <= 512) s->recordDemoFolderTemplate = val; }
+	else if (key == "RecordRecordingFolderTemplate") { if (val.size() <= 512) s->recordRecordingFolderTemplate = val; }
+	else if (key == "RecordVideoFileTemplate") { if (val.size() <= 512) s->recordVideoFileTemplate = val; }
+	else if (key == "RecordLabel") { if (val.size() <= 256) s->recordLabel = val; }
 	else if (key == "RecordMergeAudioVideo") s->recordMergeAudioVideo = atoi(val.c_str()) != 0;
 	else if (key == "RecordWavAudio") { s->recordWavAudio = atoi(val.c_str()) != 0; s->recordWavAudioKnown = true; }
 	else if (key == "RecordResolutionPreset") s->recordResolutionPreset = std::clamp(atoi(val.c_str()), 0, 6);
@@ -2603,6 +2620,11 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("RecordNamingMode=%d\nRecordNamingTemplate=%s\nRecordMergeAudioVideo=%d\n",
 		g_OverlayPaths.recordNamingMode, g_OverlayPaths.recordNamingTemplate.c_str(),
 		(int)g_OverlayPaths.recordMergeAudioVideo);
+	out_buf->appendf("RecordOrganizationMode=%d\nRecordDemoFolderTemplate=%s\n"
+		"RecordRecordingFolderTemplate=%s\nRecordVideoFileTemplate=%s\nRecordLabel=%s\n",
+		g_OverlayPaths.recordOrganizationMode, g_OverlayPaths.recordDemoFolderTemplate.c_str(),
+		g_OverlayPaths.recordRecordingFolderTemplate.c_str(), g_OverlayPaths.recordVideoFileTemplate.c_str(),
+		g_OverlayPaths.recordLabel.c_str());
 	out_buf->appendf("RecordWavAudio=%d\nRecordWavAudioKnown=%d\n",
 		(int)g_OverlayPaths.recordWavAudio, (int)g_OverlayPaths.recordWavAudioKnown);
 	out_buf->appendf("RecordResolutionPreset=%d\nRecordResolutionWidth=%d\nRecordResolutionHeight=%d\n"
@@ -2775,6 +2797,9 @@ static void RestoreRecordingPreferences()
 {
 	Recording::SetOutputNaming(g_OverlayPaths.recordNamingMode,
 		g_OverlayPaths.recordNamingTemplate.c_str());
+	Recording::SetOutputOrganization(g_OverlayPaths.recordOrganizationMode,
+		g_OverlayPaths.recordDemoFolderTemplate.c_str(), g_OverlayPaths.recordRecordingFolderTemplate.c_str(),
+		g_OverlayPaths.recordVideoFileTemplate.c_str(), g_OverlayPaths.recordLabel.c_str());
 	Recording::SetAudioVideoMerge(g_OverlayPaths.recordMergeAudioVideo);
 	if (g_OverlayPaths.recordWavAudioKnown)
 		Recording::SetWavAudioEnabled(g_OverlayPaths.recordWavAudio);
@@ -10047,39 +10072,64 @@ void Draw()
 					DrawOverlayHint("After recording, FFmpeg copies the encoded video stream and stores audio as lossless FLAC in an MKV. The source video and audio.wav are removed only after the merged file is created successfully.");
 				}
 				DrawRecordingProfileEditor(Recording::CurrentProfile(), g_RecordFps);
-			if (RecordingPanelHeader("Output folder naming", 4, false))
+			if (RecordingPanelHeader("Output organization and naming", 4, false))
 			{
 				ImGui::BeginDisabled(Recording::IsActive());
-				static const char *namingModes[] = {
-					"Numbered takes (take001)", "Demo + start/end ticks", "Map + start/end ticks",
-					"Demo + date/time", "Custom template"
+				bool changed = false;
+				static const char *organizationModes[] = {
+					"Separate recording folders", "Group recordings by demo"
 				};
-				if (ImGui::Combo("Folder naming scheme", &g_OverlayPaths.recordNamingMode,
-					namingModes, IM_ARRAYSIZE(namingModes)))
+				if (ImGui::Combo("Output organization", &g_OverlayPaths.recordOrganizationMode,
+					organizationModes, IM_ARRAYSIZE(organizationModes)))
+					changed = true;
+				auto inputSetting = [&changed](const char *label, std::string &value, std::size_t maxLength = 512) {
+					char buffer[513] = {};
+					std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+					if (ImGui::InputText(label, buffer, (std::min)(sizeof(buffer), maxLength + 1))) {
+						value = buffer;
+						changed = true;
+					}
+				};
+				if (g_OverlayPaths.recordOrganizationMode == 1)
+				{
+					inputSetting("Demo folder template", g_OverlayPaths.recordDemoFolderTemplate);
+					inputSetting("Recording folder / image-sequence template", g_OverlayPaths.recordRecordingFolderTemplate);
+					DrawOverlayHint("Each demo gets a persistent folder. Each take gets its own subfolder; image-sequence frames keep their numbered names inside that take folder.");
+				}
+				inputSetting("Recording label", g_OverlayPaths.recordLabel, 256);
+				inputSetting("Video filename template", g_OverlayPaths.recordVideoFileTemplate);
+				if (g_OverlayPaths.recordOrganizationMode == 0)
+				{
+					ImGui::Separator();
+					ImGui::TextDisabled("Separate-folder naming");
+					static const char *namingModes[] = {
+						"Numbered takes (take0000)", "Demo + start/end ticks", "Map + start/end ticks",
+						"Demo + date/time", "Custom template"
+					};
+					if (ImGui::Combo("Folder naming scheme", &g_OverlayPaths.recordNamingMode,
+						namingModes, IM_ARRAYSIZE(namingModes)))
+						changed = true;
+					if (g_OverlayPaths.recordNamingMode >= 1 && g_OverlayPaths.recordNamingMode <= 3)
+					{
+						const char *templates[] = { "", "{demo}_{startTick}-{endTick}",
+							"{map}_{startTick}-{endTick}", "{demo}_{date}_{time}" };
+						ImGui::TextDisabled("Template: %s", templates[g_OverlayPaths.recordNamingMode]);
+					}
+					if (g_OverlayPaths.recordNamingMode == 4)
+						inputSetting("Folder template", g_OverlayPaths.recordNamingTemplate);
+				}
+				if (changed)
 				{
 					Recording::SetOutputNaming(g_OverlayPaths.recordNamingMode,
 						g_OverlayPaths.recordNamingTemplate.c_str());
+					Recording::SetOutputOrganization(g_OverlayPaths.recordOrganizationMode,
+						g_OverlayPaths.recordDemoFolderTemplate.c_str(),
+						g_OverlayPaths.recordRecordingFolderTemplate.c_str(),
+						g_OverlayPaths.recordVideoFileTemplate.c_str(),
+						g_OverlayPaths.recordLabel.c_str());
 					ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
 				}
-				if (g_OverlayPaths.recordNamingMode >= 1 && g_OverlayPaths.recordNamingMode <= 3)
-				{
-					const char *templates[] = { "", "{demo}_{startTick}-{endTick}",
-						"{map}_{startTick}-{endTick}", "{demo}_{date}_{time}" };
-					ImGui::TextDisabled("Template: %s", templates[g_OverlayPaths.recordNamingMode]);
-				}
-				if (g_OverlayPaths.recordNamingMode == 4)
-				{
-					char templateBuffer[513] = {};
-					std::snprintf(templateBuffer, sizeof(templateBuffer), "%s",
-						g_OverlayPaths.recordNamingTemplate.c_str());
-					if (ImGui::InputText("Custom template", templateBuffer, sizeof(templateBuffer)))
-					{
-						g_OverlayPaths.recordNamingTemplate = templateBuffer;
-						Recording::SetOutputNaming(g_OverlayPaths.recordNamingMode, templateBuffer);
-						ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
-					}
-				}
-				DrawOverlayHint("Tokens: {demo}, {map}, {startTick}, {endTick}, {date}, {time}. Date is YYYY-MM-DD and time is HH-MM-SS. Missing demo/tick values are omitted; invalid Windows folder-name characters are replaced. Existing folder names receive a numeric suffix rather than being overwritten.");
+				DrawOverlayHint("Demo-folder tokens: {demo}, {map}, {date}, {time}. Take-folder tokens (available at start): {index}, {name}, {demo}, {map}, {startTick}, {date}, {time}. Video-file tokens (available at stop): {index}, {name}, {demo}, {map}, {startTick}, {endTick}, {date}, {time}, {stream}. The stream token adds an optional suffix such as _World, _reference, _color, or _alpha. Image-sequence frames retain their numbered names; their take folder is the sequence container. Existing files and folders are never overwritten.");
 				ImGui::EndDisabled();
 			}
 

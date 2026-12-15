@@ -54,6 +54,11 @@
 
 #include <Windows.h>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <vector>
+#include <cctype>
 #include <ctime>
 #include <cwctype>
 #include <deps/release/Detours/src/detours.h>
@@ -6918,6 +6923,22 @@ bool CAfxStreams::SetRecordingOutputNaming(int mode, const char *customTemplate)
 	return true;
 }
 
+bool CAfxStreams::SetRecordingOutputOrganization(int mode, const char *demoFolderTemplate,
+	const char *recordingFolderTemplate, const char *videoFileTemplate, const char *recordingLabel)
+{
+	if (m_Recording) return false;
+	m_RecordOutputOrganization = mode == 1 ? 1 : 0;
+	m_RecordDemoFolderTemplate = demoFolderTemplate ? demoFolderTemplate : "{demo}";
+	m_RecordRecordingFolderTemplate = recordingFolderTemplate ? recordingFolderTemplate : "{index}_{name}";
+	m_RecordVideoFileTemplate = videoFileTemplate ? videoFileTemplate : "{index}_{name}{stream}";
+	m_RecordLabel = recordingLabel ? recordingLabel : "recording";
+	if (m_RecordDemoFolderTemplate.size() > 512) m_RecordDemoFolderTemplate.resize(512);
+	if (m_RecordRecordingFolderTemplate.size() > 512) m_RecordRecordingFolderTemplate.resize(512);
+	if (m_RecordVideoFileTemplate.size() > 512) m_RecordVideoFileTemplate.resize(512);
+	if (m_RecordLabel.size() > 256) m_RecordLabel.resize(256);
+	return true;
+}
+
 void CAfxStreams::SetRecordingAudioVideoMerge(bool enabled)
 {
 	if (!m_Recording) m_RecordMergeAudioVideo = enabled;
@@ -7136,6 +7157,7 @@ void CAfxStreams::CaptureRecordingNameMetadata()
 	m_RecordStartTick = RecordingCurrentDemoTick();
 	m_RecordEndTick = -1;
 	m_RecordDemoBaseName = AfxHookSource::CameraOverlay::GetRecordingDemoBaseName();
+	m_RecordDemoSourcePath = AfxHookSource::CameraOverlay::GetRecordingDemoPath();
 	m_RecordMapName.clear();
 	m_RecordDate.clear();
 	m_RecordTime.clear();
@@ -7154,9 +7176,288 @@ void CAfxStreams::CaptureRecordingNameMetadata()
 	}
 }
 
+
+static std::string NormalizeRecordingDemoIdentity(const std::string &sourcePath)
+{
+	if (sourcePath.empty()) return {};
+	std::error_code error;
+	const std::filesystem::path source = std::filesystem::u8path(sourcePath);
+	std::filesystem::path absolute = std::filesystem::absolute(source, error);
+	if (error) { error.clear(); absolute = source.lexically_normal(); }
+	std::filesystem::path canonical = std::filesystem::weakly_canonical(absolute, error);
+	if (!error) absolute = canonical;
+	std::string identity = absolute.lexically_normal().u8string();
+	std::replace(identity.begin(), identity.end(), '\\', '/');
+	std::transform(identity.begin(), identity.end(), identity.begin(),
+		[](unsigned char c) { return static_cast<char>(c < 128 ? std::tolower(c) : c); });
+	return identity;
+}
+
+static bool ReadRecordingDemoIdentity(const std::filesystem::path &folder, std::string &identity)
+{
+	std::ifstream input(folder / L".hlae-demo-source", std::ios::binary);
+	if (!input) return false;
+	identity.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+	return !identity.empty();
+}
+
+static bool WriteRecordingDemoIdentity(const std::filesystem::path &folder, const std::string &identity)
+{
+	const std::filesystem::path marker = folder / L".hlae-demo-source";
+	std::ofstream output(marker, std::ios::binary | std::ios::trunc);
+	if (!output) return false;
+	output.write(identity.data(), static_cast<std::streamsize>(identity.size()));
+	output.close();
+	if (!output) return false;
+	SetFileAttributesW(marker.c_str(), FILE_ATTRIBUTE_HIDDEN);
+	return true;
+}
+
+static bool IsRecordingVideoFile(const std::filesystem::path &path)
+{
+	std::string extension = path.extension().u8string();
+	std::transform(extension.begin(), extension.end(), extension.begin(),
+		[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+	static const char *extensions[] = {
+		".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".wmv",
+		".mxf", ".mpg", ".mpeg", ".ts", ".m2ts", ".flv", ".ogv", ".nut"
+	};
+	for (const char *candidate : extensions)
+		if (extension == candidate) return true;
+	return false;
+}
+
+bool CAfxStreams::PrepareRecordingOutputPath()
+{
+	m_TakeDir.clear();
+	m_RecordOutputName.clear();
+	m_RecordOutputIndex = 1;
+	m_RecordGroupByDemoActive = m_RecordOutputOrganization == 1;
+
+	const std::filesystem::path root = std::filesystem::u8path(m_RecordName);
+	std::error_code error;
+	std::filesystem::create_directories(root, error);
+	if (error || !std::filesystem::is_directory(root, error) || error)
+		return false;
+
+	if (m_RecordGroupByDemoActive)
+	{
+		const std::string identity = NormalizeRecordingDemoIdentity(m_RecordDemoSourcePath);
+		if (identity.empty())
+		{
+			Tier0_Warning("Cannot group this recording by demo because no active demo file path is available; using a separate take folder.\n");
+			m_RecordGroupByDemoActive = false;
+		}
+		else
+		{
+			advancedfx::RecordingOutputNaming::Values groupValues;
+			groupValues.Demo = m_RecordDemoBaseName;
+			groupValues.Map = m_RecordMapName;
+			if (m_RecordStartTick >= 0) groupValues.StartTick = std::to_string(m_RecordStartTick);
+			groupValues.Date = m_RecordDate;
+			groupValues.Time = m_RecordTime;
+			const std::string groupFormat = m_RecordDemoFolderTemplate.empty()
+				? "{demo}" : m_RecordDemoFolderTemplate;
+			const std::string groupName = advancedfx::RecordingOutputNaming::ExpandAndSanitize(
+				groupFormat, groupValues, m_RecordDemoBaseName.empty() ? "demo" : m_RecordDemoBaseName);
+			std::filesystem::path groupFolder;
+			for (unsigned collision = 1; collision < 100000; ++collision)
+			{
+				const std::string component = collision == 1
+					? groupName : groupName + " (" + std::to_string(collision) + ")";
+				const std::filesystem::path candidate = root / std::filesystem::u8path(component);
+				error.clear();
+				const bool exists = std::filesystem::exists(candidate, error);
+				if (error) return false;
+				if (exists)
+				{
+					if (std::filesystem::is_directory(candidate, error) && !error)
+					{
+						std::string storedIdentity;
+						if (ReadRecordingDemoIdentity(candidate, storedIdentity) && storedIdentity == identity)
+							groupFolder = candidate;
+					}
+					if (!groupFolder.empty()) break;
+					continue;
+				}
+				if (!std::filesystem::create_directory(candidate, error))
+				{
+					if (error) return false;
+					continue;
+				}
+				if (!WriteRecordingDemoIdentity(candidate, identity))
+				{
+					std::error_code cleanupError;
+					std::filesystem::remove(candidate, cleanupError);
+					Tier0_Warning("Could not store the demo identity for the grouped output folder.\n");
+					return false;
+				}
+				groupFolder = candidate;
+				break;
+			}
+			if (groupFolder.empty()) return false;
+
+			const std::string takeFormat = m_RecordRecordingFolderTemplate.empty()
+				? "{index}_{name}" : m_RecordRecordingFolderTemplate;
+			const bool usesIndex = takeFormat.find("{index}") != std::string::npos;
+			for (unsigned index = 1; index < 1000000; ++index)
+			{
+				advancedfx::RecordingOutputNaming::Values values = groupValues;
+				values.Index = advancedfx::RecordingOutputNaming::FormatIndex(index);
+				values.Name = m_RecordLabel;
+				std::string component = advancedfx::RecordingOutputNaming::ExpandAndSanitize(
+					takeFormat, values, m_RecordLabel.empty() ? "recording" : m_RecordLabel);
+				if (!usesIndex && index > 1)
+					component += " (" + std::to_string(index) + ")";
+				const std::filesystem::path candidate = groupFolder / std::filesystem::u8path(component);
+				error.clear();
+				if (std::filesystem::exists(candidate, error))
+				{
+					if (error) return false;
+					continue;
+				}
+				if (!std::filesystem::create_directory(candidate, error))
+				{
+					if (error) return false;
+					continue;
+				}
+				m_RecordOutputIndex = index;
+				m_RecordOutputName = component;
+				m_TakeDir = candidate.wstring();
+				break;
+			}
+			if (m_TakeDir.empty()) return false;
+		}
+	}
+
+	if (m_TakeDir.empty())
+	{
+		// Keep the established numbered-take workflow as the default/fallback.
+		const std::wstring takePattern = (root / L"take").wstring();
+		if (!SuggestTakePath(takePattern.c_str(), 4, m_TakeDir) ||
+			!CreatePath(m_TakeDir.c_str(), m_TakeDir))
+			return false;
+		const std::wstring leaf = std::filesystem::path(m_TakeDir).filename().wstring();
+		std::size_t digits = leaf.size();
+		while (digits > 0 && leaf[digits - 1] >= L'0' && leaf[digits - 1] <= L'9') --digits;
+		if (digits < leaf.size())
+			m_RecordOutputIndex = static_cast<unsigned>(_wtoi(leaf.c_str() + digits)) + 1;
+	}
+
+	advancedfx::RecordingOutputNaming::Values values;
+	values.Demo = m_RecordDemoBaseName;
+	values.Map = m_RecordMapName;
+	if (m_RecordStartTick >= 0) values.StartTick = std::to_string(m_RecordStartTick);
+	values.Date = m_RecordDate;
+	values.Time = m_RecordTime;
+	values.Index = advancedfx::RecordingOutputNaming::FormatIndex(m_RecordOutputIndex);
+	values.Name = m_RecordLabel;
+	m_RecordOutputName = advancedfx::RecordingOutputNaming::ExpandAndSanitize(
+		m_RecordVideoFileTemplate, values, m_RecordLabel.empty() ? "recording" : m_RecordLabel);
+	return true;
+}
+
+void CAfxStreams::FinalizeRecordingOutputFiles()
+{
+	if (m_TakeDir.empty()) return;
+	const std::filesystem::path take(m_TakeDir);
+	std::vector<std::filesystem::path> files;
+	std::error_code error;
+	std::filesystem::recursive_directory_iterator it(
+		take, std::filesystem::directory_options::skip_permission_denied, error), end;
+	if (error)
+	{
+		Tier0_Warning("Could not enumerate video outputs for filename finalization.\n");
+		return;
+	}
+	for (; it != end; )
+	{
+		std::error_code statusError;
+		if (it->is_regular_file(statusError) && !statusError && IsRecordingVideoFile(it->path()))
+			files.push_back(it->path());
+		it.increment(error);
+		if (error)
+		{
+			Tier0_Warning("Stopped enumerating video outputs after a filesystem error.\n");
+			break;
+		}
+	}
+	if (files.empty()) return;
+
+	std::map<std::filesystem::path, unsigned> siblingCounts;
+	for (const auto &file : files) ++siblingCounts[file.parent_path()];
+	const std::string format = m_RecordVideoFileTemplate.empty()
+		? "{index}_{name}{stream}" : m_RecordVideoFileTemplate;
+	for (const auto &file : files)
+	{
+		std::string streamName;
+		const std::filesystem::path relativeParent = file.parent_path().lexically_relative(take);
+		if (!relativeParent.empty() && relativeParent != L".")
+		{
+			for (const auto &part : relativeParent)
+			{
+				const std::string component = part.u8string();
+				if (!component.empty())
+				{
+					if (!streamName.empty()) streamName += "_";
+					streamName += component;
+				}
+			}
+		}
+		if (siblingCounts[file.parent_path()] > 1)
+		{
+			std::string stem = file.stem().u8string();
+			std::transform(stem.begin(), stem.end(), stem.begin(),
+				[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			if (!stem.empty() && stem != "video")
+			{
+				if (!streamName.empty()) streamName += "_";
+				streamName += file.stem().u8string();
+			}
+		}
+		advancedfx::RecordingOutputNaming::Values values;
+		values.Demo = m_RecordDemoBaseName;
+		values.Map = m_RecordMapName;
+		if (m_RecordStartTick >= 0) values.StartTick = std::to_string(m_RecordStartTick);
+		if (m_RecordEndTick >= 0) values.EndTick = std::to_string(m_RecordEndTick);
+		values.Date = m_RecordDate;
+		values.Time = m_RecordTime;
+		values.Index = advancedfx::RecordingOutputNaming::FormatIndex(m_RecordOutputIndex);
+		values.Name = m_RecordLabel;
+		values.Stream = streamName;
+		const std::string base = advancedfx::RecordingOutputNaming::ExpandAndSanitize(
+			format, values, m_RecordOutputName.empty() ? "recording" : m_RecordOutputName);
+		const std::string extension = file.extension().u8string();
+		std::filesystem::path target = file.parent_path() / std::filesystem::u8path(base + extension);
+		if (_wcsicmp(target.c_str(), file.c_str()) == 0) continue;
+		unsigned collision = 2;
+		for (;; ++collision)
+		{
+			error.clear();
+			const bool exists = std::filesystem::exists(target, error);
+			if (error)
+			{
+				Tier0_Warning("Could not inspect target video filename (filesystem error).\n");
+				break;
+			}
+			if (!exists) break;
+			target = file.parent_path() / std::filesystem::u8path(
+				base + " (" + std::to_string(collision) + ")" + extension);
+		}
+		if (error) continue;
+		if (!MoveFileExW(file.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
+		{
+			Tier0_Warning("Could not rename video output \"%ls\" (Windows error %lu).\n",
+				file.c_str(), GetLastError());
+			continue;
+		}
+		Tier0_Msg("Video output renamed to \"%ls\".\n", target.c_str());
+	}
+}
+
 void CAfxStreams::FinalizeRecordingFolder()
 {
-	if (m_RecordNamingMode <= 0 || m_RecordNamingMode > 4 || m_TakeDir.empty()) return;
+	if (m_RecordGroupByDemoActive || m_RecordNamingMode <= 0 || m_RecordNamingMode > 4 || m_TakeDir.empty()) return;
 	const std::string format = m_RecordNamingMode == 4
 		? m_RecordNamingTemplate
 		: advancedfx::RecordingOutputNaming::PresetTemplate(unsigned(m_RecordNamingMode));
@@ -7211,10 +7512,8 @@ void CAfxStreams::Console_Record_Start2()
   Tier0_Warning("TF2 separate passes require supported render hooks and material queue; depth requires INTZ support.\n");
   return;
  }
-	if(UTF8StringToWideString(m_RecordName.c_str(), m_TakeDir)
-		&& (m_TakeDir.append(L"\\take"), SuggestTakePath(m_TakeDir.c_str(), 4, m_TakeDir))
-		&& CreatePath(m_TakeDir.c_str(), m_TakeDir)
-	)
+	CaptureRecordingNameMetadata();
+	if (PrepareRecordingOutputPath())
 	{
 		m_RecordWallStart = advancedfx::RecordingTiming::Clock::now();
 		m_RecordCaptureStopping.store(false, std::memory_order_release);
@@ -7224,7 +7523,7 @@ void CAfxStreams::Console_Record_Start2()
 		for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i) m_RecordPassCleanupPending[i] = false;
 		m_Recording = true;
 		m_StartMovieWavUsed = false;
-		CaptureRecordingNameMetadata();
+
 		m_RecordMergeAudioVideoActive = m_RecordMergeAudioVideo && GetRecordScreenEnabled() &&
 			m_RecordScreen && RecordingSettingsSupportsAudioVideoMerge(m_RecordScreen->Settings);
 		if (m_RecordMergeAudioVideo && !m_RecordMergeAudioVideoActive)
@@ -7424,7 +7723,9 @@ void CAfxStreams::CompleteRecordingFinalization()
 		MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured.load() && m_Tf2FullReference.load());
 	}
 	m_RecordMergeAudioVideoActive = false;
+	FinalizeRecordingOutputFiles();
 	FinalizeRecordingFolder();
+	m_RecordGroupByDemoActive = false;
 	m_StartMovieWavUsed = false;
 	Tier0_Msg("done.\n");
 
@@ -10777,6 +11078,12 @@ void SetAudioVideoMerge(bool enabled)
 void SetOutputNaming(int mode, const char *customTemplate)
 {
 	g_AfxStreams.SetRecordingOutputNaming(mode, customTemplate);
+}
+void SetOutputOrganization(int mode, const char *demoFolderTemplate,
+	const char *recordingFolderTemplate, const char *videoFileTemplate, const char *recordingLabel)
+{
+	g_AfxStreams.SetRecordingOutputOrganization(mode, demoFolderTemplate,
+		recordingFolderTemplate, videoFileTemplate, recordingLabel);
 }
 bool SupportsAudioVideoMerge(const char *profileName)
 {

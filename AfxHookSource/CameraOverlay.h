@@ -61,6 +61,7 @@ bool GetPreviewHud();
 // Recording-tab state helpers (panel IDs are stable across releases).
 bool RecordingPanelHeader(const char *label, unsigned panel, bool defaultOpen);
 std::string GetRecordingDemoBaseName();
+std::string GetRecordingDemoPath();
 void SetCameraGuides(bool enabled);
 void SetCameraFrustums(bool enabled);
 bool CameraGuidesEnabled();
@@ -96,6 +97,8 @@ bool SetWavAudioEnabled(bool enabled);
 bool AudioVideoMerge();
 void SetAudioVideoMerge(bool enabled);
 void SetOutputNaming(int mode, const char *customTemplate);
+void SetOutputOrganization(int mode, const char *demoFolderTemplate,
+	const char *recordingFolderTemplate, const char *videoFileTemplate, const char *recordingLabel);
 bool SetScreenEnabled(bool enabled);
 bool IsActive();
 bool Toggle();
