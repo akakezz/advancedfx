@@ -4,16 +4,17 @@ import argparse,os,subprocess,tempfile
 p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-output-policy');a=p.parse_args();a.build_dir.mkdir(parents=True,exist_ok=True)
 r=Path(__file__).resolve().parents[3];s=(r/'AfxHookSource/AfxStreams.cpp').read_text();h=(r/'AfxHookSource/AfxStreams.h').read_text()
 # Verify recording post-processing waits for an ordered render-queue fence.
-end2=s[s.index('void CAfxStreams::Console_Record_End2()'):s.index('void CAfxStreams::Console_AddStream(')]
+end2=s[s.index('void CAfxStreams::Console_Record_End2()'):s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()')]
 engine_queue=s[s.index('void CAfxStreams::EngineThread_QueueCapture()'):s.index('void CAfxStreams::DrawingThread_CreateScreenCapture(')]
 complete=s[s.index('void CAfxStreams::CompleteRecordingFinalization()'):s.index('void CAfxStreams::Console_Record_End()')]
 pass_recording=s[s.index('bool CAfxStreams::Tf2PassRecording('):s.index('void CAfxStreams::EngineThread_PassBegin(')]
-assert 'CRecordingFinalizationBarrierFunctor' in end2
+assert 'TryQueueRecordingFinalizationBarrier()' in end2
 queue_cleanup=s[s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()'):s.index('void CAfxStreams::CompleteRecordingFinalization()')]
 assert 'm_RecordPassCleanupPending' in queue_cleanup
 assert 'm_RecordScreenCleanupPending' in queue_cleanup
 assert 'CRecordingFinalizationBarrierFunctor' in queue_cleanup
 assert 'm_RecordPassCleanupPending[i] = !MaterialSystem_ExecuteOnRenderThread' in end2
+assert 'CRecordingFinalizationBarrierFunctor' in queue_cleanup
 assert 'MergeRecordingAudioVideo' not in end2 and 'FinalizeRecordingFolder' not in end2
 assert 'm_RecordFinalizationReady.exchange(false' in engine_queue
 assert '!m_RecordFinalizationBarrierQueued' in engine_queue
@@ -32,7 +33,7 @@ bool supported=true;bool Tf2RenderPassSupported(){return supported;}bool Hook_Ma
 struct Engine{bool Console=false;bool Con_IsVisible(){return Console;}}engine,*g_VEngineClient=&engine;
 class CAfxStreams {public:
  struct Screen{bool Enabled=true;}screen;Screen*m_RecordScreen=&screen;
- bool m_Recording=false;std::atomic<bool>m_Tf2SeparateConfigured{false},m_Tf2FullReference{false};std::atomic<bool>m_Tf2PassEnabled[5]={};
+ bool m_Recording=false;std::atomic<bool>m_RecordCaptureStopping{false};std::atomic<bool>m_Tf2SeparateConfigured{false},m_Tf2FullReference{false};std::atomic<bool>m_Tf2PassEnabled[5]={};
  bool Tf2PassEnabled(Tf2RenderPass)const;bool SetTf2PassEnabled(Tf2RenderPass,bool);bool SetTf2FullReference(bool);bool ResetTf2Outputs();bool Tf2PassRecording(Tf2RenderPass)const;
 '''+getter+r'''
 };
