@@ -3466,6 +3466,8 @@ public:
 	bool SetRecordingOutputTemplates(const char *folderTemplate, const char *videoFileTemplate);
 	void SetRecordingAudioVideoMerge(bool enabled);
 	bool GetRecordingAudioVideoMerge() const { return m_RecordMergeAudioVideo; }
+	void SetRecordingAudioVideoMergeOutputFormat(int format);
+	int GetRecordingAudioVideoMergeOutputFormat() const { return m_RecordMergeOutputFormat; }
 
 #ifndef _WIN64
 	void LevelShutdown(void);
@@ -3690,6 +3692,8 @@ private:
 	std::string m_RecordVideoFileTemplate = "{index}{stream}";
 	bool m_RecordMergeAudioVideo = false;
 	bool m_RecordMergeAudioVideoActive = false;
+	int m_RecordMergeOutputFormat = 0;
+	int m_RecordMergeOutputFormatActive = 0;
 	int m_RecordStartTick = -1, m_RecordEndTick = -1;
 	std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
 	std::wstring m_RecordOutputDir;

@@ -6929,6 +6929,11 @@ void CAfxStreams::SetRecordingAudioVideoMerge(bool enabled)
 	if (!m_Recording) m_RecordMergeAudioVideo = enabled;
 }
 
+void CAfxStreams::SetRecordingAudioVideoMergeOutputFormat(int format)
+{
+	if (!m_Recording) m_RecordMergeOutputFormat = std::clamp(format, 0, 2);
+}
+
 static bool IsSingleEncodedVideoTarget(const std::string &options)
 {
 	static const std::string marker = "{AFX_STREAM_PATH}";
@@ -7040,8 +7045,28 @@ static bool IsRecordingVideoExtension(const std::wstring &extension)
 	return false;
 }
 
-static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2Reference)
+struct RecordingMergeOutputFormatInfo
 {
+	const wchar_t *Extension;
+	const wchar_t *Muxer;
+	const wchar_t *AudioOptions;
+	const wchar_t *AudioDescription;
+};
+
+static const RecordingMergeOutputFormatInfo &GetRecordingMergeOutputFormatInfo(int format)
+{
+	static const RecordingMergeOutputFormatInfo formats[] = {
+		{ L".mkv", L"matroska", L"-c:a flac", L"lossless FLAC" },
+		{ L".mp4", L"mp4", L"-c:a flac", L"lossless FLAC" },
+		{ L".mp4", L"mp4", L"-c:a aac -b:a 320k", L"AAC at 320 kb/s" }
+	};
+	return formats[std::clamp(format, 0, 2)];
+}
+
+static bool MergeRecordingAudioVideo(
+	const std::wstring &takeDirectory, bool tf2Reference, int outputFormat)
+{
+	const RecordingMergeOutputFormatInfo &format = GetRecordingMergeOutputFormatInfo(outputFormat);
 	const std::filesystem::path take(takeDirectory);
 	const std::filesystem::path videoDirectory = tf2Reference ? take / L"reference" : take;
 	const std::filesystem::path audio = take / L"audio.wav";
@@ -7076,22 +7101,23 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 	}
 
 	std::filesystem::path temporary = video.parent_path() /
-		(video.stem().wstring() + L".hlae-mux-" + std::to_wstring(GetCurrentProcessId()) + L".mkv");
+		(video.stem().wstring() + L".hlae-mux-" + std::to_wstring(GetCurrentProcessId()) + format.Extension);
 	for (unsigned suffix = 2; std::filesystem::exists(temporary, error) && !error; ++suffix)
 		temporary = video.parent_path() /
 			(video.stem().wstring() + L".hlae-mux-" + std::to_wstring(GetCurrentProcessId()) +
-			 L"-" + std::to_wstring(suffix) + L".mkv");
+			 L"-" + std::to_wstring(suffix) + format.Extension);
 	if (error) return false;
 
 	const std::wstring arguments =
 		L"-hide_banner -loglevel error -y -i " + QuoteRecordingArgument(video.wstring()) +
 		L" -i " + QuoteRecordingArgument(audio.wstring()) +
-		L" -map 0:v:0 -map 1:a:0 -map_metadata 0 -c:v copy -c:a flac -f matroska " +
+		L" -map 0:v:0 -map 1:a:0 -map_metadata 0 -c:v copy " +
+		format.AudioOptions + L" -f " + format.Muxer + L" " +
 		QuoteRecordingArgument(temporary.wstring());
 	if (!RunRecordingFfmpeg(executable, arguments))
 	{
 		DeleteFileW(temporary.c_str());
-		Tier0_Warning("Audio/video merge failed. The original video and audio.wav were kept.\n");
+		Tier0_Warning("Audio/video merge failed for the selected output format. The original video and audio.wav were kept.\n");
 		return false;
 	}
 	const auto outputSize = std::filesystem::file_size(temporary, error);
@@ -7106,34 +7132,36 @@ static bool MergeRecordingAudioVideo(const std::wstring &takeDirectory, bool tf2
 	std::wstring extension = video.extension().wstring();
 	std::transform(extension.begin(), extension.end(), extension.begin(),
 		[](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
-	const bool replaceInPlace = extension == L".mkv";
+	const bool replaceInPlace = extension == format.Extension;
 	if (!replaceInPlace)
 	{
-		finalPath = video.parent_path() / (video.stem().wstring() + L".mkv");
+		finalPath = video.parent_path() / (video.stem().wstring() + format.Extension);
 		if (std::filesystem::exists(finalPath, error) && !error)
 		{
-			finalPath = video.parent_path() / (video.stem().wstring() + L"_with_audio.mkv");
+			finalPath = video.parent_path() /
+				(video.stem().wstring() + L"_with_audio" + format.Extension);
 			for (unsigned suffix = 2; std::filesystem::exists(finalPath, error) && !error; ++suffix)
 				finalPath = video.parent_path() /
-					(video.stem().wstring() + L"_with_audio_" + std::to_wstring(suffix) + L".mkv");
+					(video.stem().wstring() + L"_with_audio_" + std::to_wstring(suffix) + format.Extension);
 		}
 	}
 	if (error || !MoveFileExW(temporary.c_str(), finalPath.c_str(),
 		replaceInPlace ? MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH : MOVEFILE_WRITE_THROUGH))
 	{
 		DeleteFileW(temporary.c_str());
-		Tier0_Warning("Audio/video merge could not publish the MKV output (Windows error %lu). Original files were kept.\n", GetLastError());
+		Tier0_Warning("Audio/video merge could not publish the selected container output (Windows error %lu). Original files were kept.\n", GetLastError());
 		return false;
 	}
 	if (!replaceInPlace && !DeleteFileW(video.c_str()))
 	{
-		Tier0_Warning("Merged MKV was created, but the source video could not be removed (Windows error %lu); audio.wav was kept too.\n", GetLastError());
+		Tier0_Warning("Merged output was created, but the source video could not be removed (Windows error %lu); audio.wav was kept too.\n", GetLastError());
 		return false;
 	}
 	if (!DeleteFileW(audio.c_str()))
-		Tier0_Warning("Merged MKV was created, but audio.wav could not be removed (Windows error %lu).\n", GetLastError());
+		Tier0_Warning("Merged output was created, but audio.wav could not be removed (Windows error %lu).\n", GetLastError());
 	else
-		Tier0_Msg("Audio and video merged into \"%ls\" (video stream copied; audio encoded as lossless FLAC).\n", finalPath.c_str());
+		Tier0_Msg("Audio and video merged into \"%ls\" (video stream copied; audio encoded as %ls).\n",
+			finalPath.c_str(), format.AudioDescription);
 	return true;
 }
 
@@ -7439,6 +7467,7 @@ void CAfxStreams::Console_Record_Start2()
 		m_Recording = true;
 		m_StartMovieWavUsed = false;
 
+		m_RecordMergeOutputFormatActive = m_RecordMergeOutputFormat;
 		m_RecordMergeAudioVideoActive = m_RecordMergeAudioVideo && GetRecordScreenEnabled() &&
 			m_RecordScreen && RecordingSettingsSupportsAudioVideoMerge(m_RecordScreen->Settings);
 		if (m_RecordMergeAudioVideo && !m_RecordMergeAudioVideoActive)
@@ -7635,7 +7664,8 @@ void CAfxStreams::CompleteRecordingFinalization()
 
 	if (m_RecordMergeAudioVideoActive && m_StartMovieWavUsed) {
 		Tier0_Msg("Merging WAV audio into video...\n");
-		MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured.load() && m_Tf2FullReference.load());
+		MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured.load() && m_Tf2FullReference.load(),
+			m_RecordMergeOutputFormatActive);
 	}
 	m_RecordMergeAudioVideoActive = false;
 	FinalizeRecordingOutputFiles();
@@ -10988,6 +11018,14 @@ bool AudioVideoMerge()
 void SetAudioVideoMerge(bool enabled)
 {
 	g_AfxStreams.SetRecordingAudioVideoMerge(enabled);
+}
+int AudioVideoMergeOutputFormat()
+{
+	return g_AfxStreams.GetRecordingAudioVideoMergeOutputFormat();
+}
+void SetAudioVideoMergeOutputFormat(int format)
+{
+	g_AfxStreams.SetRecordingAudioVideoMergeOutputFormat(format);
 }
 void SetOutputTemplates(const char *folderTemplate, const char *videoFileTemplate)
 {

@@ -1861,10 +1861,12 @@ resolves to one encoded FFmpeg/FFmpegEx video output (including a sampler that
 wraps such an output). It is not offered for Classic image sequences, samplers
 that wrap image sequences, or multi-file video profiles. Enable Record separate
 WAV audio to capture the companion audio.wav. When merging is enabled,
-finalization remuxes the video stream without re-encoding it and stores audio as
-lossless FLAC in an MKV container. The source video and audio.wav are removed
-only after FFmpeg succeeds and the new file is published; on failure, originals
-are retained. For TF2 separate-pass recording, only the full-scene reference
+finalization remuxes the video stream without re-encoding it and uses the
+selected merged output format: **MKV / FLAC** (lossless), **MP4 / FLAC**
+(lossless, with varying player support), or **MP4 / AAC** (320 kb/s, lossy but
+more widely compatible). The selected format is saved with the overlay
+preferences. The source video and audio.wav are removed only after FFmpeg
+succeeds and the new file is published; on failure, originals are retained. For TF2 separate-pass recording, only the full-scene reference
 output can receive the audio; isolated/base/depth pass files are left alone.
 Image-sequence recording never triggers automatic encoding or muxing.
 

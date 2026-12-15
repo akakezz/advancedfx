@@ -96,6 +96,8 @@ bool WavAudioEnabled();
 bool SetWavAudioEnabled(bool enabled);
 bool AudioVideoMerge();
 void SetAudioVideoMerge(bool enabled);
+int AudioVideoMergeOutputFormat();
+void SetAudioVideoMergeOutputFormat(int format);
 void SetOutputTemplates(const char *folderTemplate, const char *videoFileTemplate);
 bool SetScreenEnabled(bool enabled);
 bool IsActive();
