@@ -9,6 +9,11 @@ engine_queue=s[s.index('void CAfxStreams::EngineThread_QueueCapture()'):s.index(
 complete=s[s.index('void CAfxStreams::CompleteRecordingFinalization()'):s.index('void CAfxStreams::Console_Record_End()')]
 pass_recording=s[s.index('bool CAfxStreams::Tf2PassRecording('):s.index('void CAfxStreams::EngineThread_PassBegin(')]
 assert 'CRecordingFinalizationBarrierFunctor' in end2
+queue_cleanup=s[s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()'):s.index('void CAfxStreams::CompleteRecordingFinalization()')]
+assert 'm_RecordPassCleanupPending' in queue_cleanup
+assert 'm_RecordScreenCleanupPending' in queue_cleanup
+assert 'CRecordingFinalizationBarrierFunctor' in queue_cleanup
+assert 'm_RecordPassCleanupPending[i] = !MaterialSystem_ExecuteOnRenderThread' in end2
 assert 'MergeRecordingAudioVideo' not in end2 and 'FinalizeRecordingFolder' not in end2
 assert 'm_RecordFinalizationReady.exchange(false' in engine_queue
 assert '!m_RecordFinalizationBarrierQueued' in engine_queue
