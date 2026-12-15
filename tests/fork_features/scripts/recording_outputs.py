@@ -74,7 +74,6 @@ int main(){
   assert(values.Index=="007");
   assert(Expand("{index}_{name}{stream}",values)=="007_airshot_World");
   assert(Expand("{demo}_{map}_{startTick}-{endTick}_{date}_{time}",values)=="demo name_pl_badwater_120-480_2026-12-15_21-05-09");
-  assert(Expand("{demo}_{map}_{startTick}-{endTick}_{date}_{time}",values)=="demo name_pl_badwater_120-480_2026-12-15_21-05-09");
   assert(Expand("{demo}_{startTick}-{endTick}",Values{"","","117","","",""})=="117");
   assert(Expand("{demo}_{startTick}-{endTick}",Values{}).empty());
   assert(Expand("{demo}_{unknown}",values)=="demo name_{unknown}");
