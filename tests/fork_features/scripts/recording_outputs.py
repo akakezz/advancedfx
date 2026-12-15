@@ -23,18 +23,21 @@ assert 'MergeRecordingAudioVideo' in complete and 'FinalizeRecordingFolder' in c
 assert 'm_RecordCaptureStopping.load' in pass_recording
 start2=s[s.index('void CAfxStreams::Console_Record_Start2()'):s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()')]
 prepare=s[s.index('bool CAfxStreams::PrepareRecordingOutputPath()'):s.index('void CAfxStreams::FinalizeRecordingOutputFiles()')]
-identity_helpers=s[s.index('static std::string NormalizeRecordingDemoIdentity'):s.index('bool CAfxStreams::PrepareRecordingOutputPath()')]
-rename_outputs=s[s.index('void CAfxStreams::FinalizeRecordingOutputFiles()'):s.index('void CAfxStreams::FinalizeRecordingFolder()')]
+rename_outputs=s[s.index('void CAfxStreams::FinalizeRecordingOutputFiles()'):s.index('void CAfxStreams::Console_Record_Start2()')]
 assert start2.count('CaptureRecordingNameMetadata();') == 1
 assert start2.index('CaptureRecordingNameMetadata();') < start2.index('PrepareRecordingOutputPath()')
-assert 'NormalizeRecordingDemoIdentity' in prepare and '.hlae-demo-source' in identity_helpers
+assert 'm_RecordFolderTemplate' in prepare and 'ReserveRecordingOutputIndex' in prepare
+assert 'm_RecordOutputDir' in prepare and 'm_TakeDir' in prepare
 overlay=(r/'AfxHookSource/CameraOverlay.cpp').read_text()
-assert 'RecordOrganizationMode' in overlay and 'SetOutputOrganization' in overlay
+assert 'RecordFolderTemplate' in overlay and 'SetOutputTemplates' in overlay
+assert 'Video file name' in overlay and 'Folder name' in overlay
+assert 'RecordOrganizationMode' not in overlay and 'Recording label' not in overlay
 assert 'FinalizeRecordingOutputFiles' in complete
 assert complete.index('MergeRecordingAudioVideo') < complete.index('FinalizeRecordingOutputFiles')
-assert complete.index('FinalizeRecordingOutputFiles') < complete.index('FinalizeRecordingFolder')
-assert 'IsRecordingVideoFile' in rename_outputs and 'MoveFileExW' in rename_outputs
-assert 'm_RecordGroupByDemoActive' in s[s.index('void CAfxStreams::FinalizeRecordingFolder()'):s.index('void CAfxStreams::Console_Record_Start2()')]
+assert 'FinalizeRecordingFolder' not in s
+assert 'm_RecordGroupByDemoActive' not in s and 'NormalizeRecordingDemoIdentity' not in s
+assert 'IsRecordingImageFile' in rename_outputs and 'MoveFileExW' in rename_outputs
+assert 'std::filesystem::remove_all' in rename_outputs and 'm_RecordOutputDir' in rename_outputs
 methods=s[s.index('bool CAfxStreams::Tf2PassEnabled('):s.index('void CAfxStreams::EngineThread_PassBegin(')]
 at=h.index('bool GetRecordScreenEnabled() const');end=h.index('\n\t}',at)+3;getter=h[at:end]
 source=r'''
@@ -71,9 +74,9 @@ int main(){
   using namespace advancedfx::RecordingOutputNaming;
   Values values;values.Demo="demo name";values.Map="pl_badwater";values.StartTick="120";values.EndTick="480";
   values.Date="2026-12-15";values.Time="21-05-09";
-  values.Index=FormatIndex(7);values.Name="airshot";values.Stream="World";
-  assert(values.Index=="007");
-  assert(Expand("{index}_{name}{stream}",values)=="007_airshot_World");
+  values.Index=FormatIndex(7);values.Stream="World";
+  assert(values.Index=="7" && FormatIndex(1)=="1" && FormatIndex(10)=="10");
+  assert(Expand("{index}{stream}",values)=="7_World");
   assert(Expand("{demo}_{map}_{startTick}-{endTick}_{date}_{time}",values)=="demo name_pl_badwater_120-480_2026-12-15_21-05-09");
   assert(Expand("{demo}_{startTick}-{endTick}",Values{"","","117","","",""})=="117");
   assert(Expand("{demo}_{startTick}-{endTick}",Values{}).empty());
@@ -84,10 +87,6 @@ int main(){
   assert(SanitizeComponent("CON")=="_CON");
   assert(SanitizeComponent("name. ")=="name");
   assert(SanitizeComponent(std::string(180,'x')).size()==120);
-  assert(std::string(PresetTemplate(0)).empty());
-  assert(std::string(PresetTemplate(1))=="{demo}_{startTick}-{endTick}");
-  assert(std::string(PresetTemplate(2))=="{map}_{startTick}-{endTick}");
-  assert(std::string(PresetTemplate(3))=="{demo}_{date}_{time}");
  }
 
  std::cout<<"Production recording policy: complementary base by default, optional reference, isolate-only, normal reset, console and recording gates passed\n";

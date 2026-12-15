@@ -1834,38 +1834,28 @@ ProRes and x264/x265 profiles are available. Start Recording closes the overlay;
 reopen it with F8 to stop. Recording uses the chosen screen profile directly.
 FFmpeg profiles require HLAE's normal FFmpeg installation.
 
-Output organization can remain **Separate recording folders** (the default,
-preserving the legacy numbered-take layout) or **Group recordings by demo**.
-Grouped mode creates one demo folder beneath the Record path and a separate
-subfolder for each take. The demo folder is associated with the normalized full
-playback-demo path, not just its filename; a hidden `.hlae-demo-source` marker
-prevents two different demos named `match.dem` from being mixed together.
-Existing folders with a different or missing identity receive a numeric suffix.
-When no active demo path is available, grouped mode warns and falls back to a
-separate numbered take.
+Recording output organization is controlled by two fields. **Folder name** is
+optional: leave it empty to place completed video files directly in the configured
+Record directory, or use a template to create/reuse a shared subfolder. Recordings
+whose expanded folder names match are grouped together, even when they come from
+different demos. The folder template supports `{demo}`, `{map}`, `{startTick}`,
+`{date}` (YYYY-MM-DD) and `{time}` (HH-MM-SS). Since this folder determines the
+grouping destination, it is resolved when recording starts.
 
-Grouped mode has independent **Demo folder**, **Recording folder / image-sequence**
-and **Video filename** templates, plus a reusable **Recording label**. The
-defaults are `{demo}`, `{index}_{name}` and `{index}_{name}{stream}`. The
-recording folder keeps a take's associated sidecars together; when the selected
-profile produces an image sequence, that take folder is also its sequence
-container and the individual frames keep their numbered filenames.
+**Video file name** sets the base name of completed video outputs (the original
+extension is retained). It supports `{index}`, `{demo}`, `{map}`, `{startTick}`,
+`{endTick}`, `{date}`, `{time}` and `{stream}`; these values are resolved
+after recording stops. The index is a simple integer starting at 1 and increasing
+within each destination folder. A nonempty `{stream}` adds an underscore-prefixed
+suffix, such as `_World`, `_reference`, `_color` or `_alpha`. Existing filenames
+receive a numeric suffix rather than being overwritten.
 
-The demo-folder template supports `{demo}`, `{map}`, `{startTick}`, `{date}`
-(YYYY-MM-DD) and `{time}` (HH-MM-SS). The per-recording folder template supports
-those same values plus `{index}` and `{name}`; these values are resolved when
-recording starts. The video filename template is resolved after recording stops
-and also supports `{endTick}` and `{stream}`. A nonempty `{stream}` adds an
-underscore-prefixed suffix, such as `_World`, `_reference`, `_color` or
-`_alpha`. Video extensions are retained, and existing filenames receive a
-numeric suffix rather than being overwritten. Video files are renamed after
-audio/video finalization has completed; image-sequence frames are never renamed
-or automatically merged.
-
-In Separate mode, the original numbered/demo/map/date folder naming presets
-and custom folder template remain available. Video filename templates work in
-either organization mode.
-
+Ordinary video outputs are moved directly into the selected destination; temporary
+per-recording work folders are removed after successful finalization. Image
+sequences automatically retain a dedicated subfolder named from the video file
+template, while their frame filenames remain numbered and unchanged. Image
+sequences are never automatically merged or renamed. The folder and video naming
+templates are saved with the overlay preferences.
 Merge WAV audio into video is offered only when the selected screen profile
 resolves to one encoded FFmpeg/FFmpegEx video output (including a sampler that
 wraps such an output). It is not offered for Classic image sequences, samplers

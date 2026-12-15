@@ -17,26 +17,12 @@ struct Values
 	std::string Date;
 	std::string Time;
 	std::string Index;
-	std::string Name;
 	std::string Stream;
 };
 
 inline std::string FormatIndex(unsigned value)
 {
-	std::string result = std::to_string(value);
-	while (result.size() < 3) result.insert(result.begin(), '0');
-	return result;
-}
-
-inline const char *PresetTemplate(unsigned mode)
-{
-	switch (mode)
-	{
-	case 1: return "{demo}_{startTick}-{endTick}";
-	case 2: return "{map}_{startTick}-{endTick}";
-	case 3: return "{demo}_{date}_{time}";
-	default: return "";
-	}
+	return std::to_string(value);
 }
 
 inline std::string Expand(const std::string &format, const Values &values)
@@ -65,7 +51,6 @@ inline std::string Expand(const std::string &format, const Values &values)
 		else if (token == "date") replacement = &values.Date;
 		else if (token == "time") replacement = &values.Time;
 		else if (token == "index") replacement = &values.Index;
-		else if (token == "name") replacement = &values.Name;
 		else if (token == "stream") replacement = &values.Stream;
 		if (replacement) {
 			if (token == "stream" && !replacement->empty()) result += "_" + *replacement;

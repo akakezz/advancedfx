@@ -73,15 +73,10 @@ struct OverlayPathsSettings
 	std::string campathDir, recordBrowseDir, recordOutputDir, demoDir;
 	DemoLibraryOverlaySettings demoLibrary;
 
-	// Recording-tab preferences live beside the other overlay settings so they
-	// are restored with the same ImGui INI round trip.
-	std::string recordNamingTemplate = "{demo}_{startTick}-{endTick}";
-	int recordNamingMode = 0; // Legacy naming for separate take folders.
-	int recordOrganizationMode = 0; // 0 = separate folders, 1 = grouped by demo.
-	std::string recordDemoFolderTemplate = "{demo}";
-	std::string recordRecordingFolderTemplate = "{index}_{name}";
-	std::string recordVideoFileTemplate = "{index}_{name}{stream}";
-	std::string recordLabel = "recording";
+	// An optional folder template controls grouping; otherwise videos go directly
+	// to the recording root. Both templates are saved in the ImGui INI.
+	std::string recordFolderTemplate;
+	std::string recordVideoFileTemplate = "{index}{stream}";
 	int recordResolutionPreset = 3;
 	int recordResolutionWidth = 3840, recordResolutionHeight = 2160;
 	bool recordResolutionConfigured = false;

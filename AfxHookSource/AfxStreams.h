@@ -3463,9 +3463,7 @@ public:
 
 
 	const std::wstring & GetTakeDir(void) const;
-	bool SetRecordingOutputNaming(int mode, const char *customTemplate);
-	bool SetRecordingOutputOrganization(int mode, const char *demoFolderTemplate,
-		const char *recordingFolderTemplate, const char *videoFileTemplate, const char *recordingLabel);
+	bool SetRecordingOutputTemplates(const char *folderTemplate, const char *videoFileTemplate);
 	void SetRecordingAudioVideoMerge(bool enabled);
 	bool GetRecordingAudioVideoMerge() const { return m_RecordMergeAudioVideo; }
 
@@ -3605,7 +3603,6 @@ private:
 	void CaptureRecordingNameMetadata();
 	bool PrepareRecordingOutputPath();
 	void FinalizeRecordingOutputFiles();
-	void FinalizeRecordingFolder();
 	void CompleteRecordingFinalization();
 	bool TryQueueRecordingFinalizationBarrier();
 
@@ -3688,22 +3685,15 @@ private:
 
 	std::string m_RecordName;
 
-// Active recording finalization preferences. These are configured by the
-// overlay and snapshotted when a take starts.
-int m_RecordNamingMode = 0;
-std::string m_RecordNamingTemplate = "{demo}_{startTick}-{endTick}";
+// Output naming is configured by the overlay and snapshotted when a take starts.
+std::string m_RecordFolderTemplate;
+std::string m_RecordVideoFileTemplate = "{index}{stream}";
 bool m_RecordMergeAudioVideo = false;
 bool m_RecordMergeAudioVideoActive = false;
 int m_RecordStartTick = -1, m_RecordEndTick = -1;
 std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
-int m_RecordOutputOrganization = 0;
-std::string m_RecordDemoFolderTemplate = "{demo}";
-std::string m_RecordRecordingFolderTemplate = "{index}_{name}";
-std::string m_RecordVideoFileTemplate = "{index}_{name}{stream}";
-std::string m_RecordLabel = "recording";
-std::string m_RecordDemoSourcePath, m_RecordOutputName;
+std::wstring m_RecordOutputDir;
 unsigned m_RecordOutputIndex = 1;
-bool m_RecordGroupByDemoActive = false;
 
 
 #ifndef _WIN64
