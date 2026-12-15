@@ -7220,6 +7220,8 @@ void CAfxStreams::Console_Record_Start2()
 		m_RecordCaptureStopping.store(false, std::memory_order_release);
 		m_RecordFinalizationReady.store(false, std::memory_order_release);
 		m_RecordFinalizationBarrierQueued = false;
+		m_RecordScreenCleanupPending = false;
+		for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i) m_RecordPassCleanupPending[i] = false;
 		m_Recording = true;
 		m_StartMovieWavUsed = false;
 		CaptureRecordingNameMetadata();
@@ -7379,6 +7381,32 @@ void CAfxStreams::Console_Record_Start2()
 #endif //#ifndef _WIN64	
 }
 
+bool CAfxStreams::TryQueueRecordingFinalizationBarrier()
+{
+	if (m_RecordFinalizationBarrierQueued)
+		return true;
+
+	for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i) {
+		if (m_RecordPassCleanupPending[i] &&
+			MaterialSystem_ExecuteOnRenderThread(new CPassCaptureFunctor(
+				Tf2RenderPass(i), CPassCaptureFunctor::Destroy)))
+			m_RecordPassCleanupPending[i] = false;
+	}
+	if (m_RecordScreenCleanupPending &&
+		MaterialSystem_ExecuteOnRenderThread(new CDeleteScreenCaptureNodeFunctor()))
+		m_RecordScreenCleanupPending = false;
+
+	for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i)
+		if (m_RecordPassCleanupPending[i])
+			return false;
+	if (m_RecordScreenCleanupPending)
+		return false;
+
+	m_RecordFinalizationBarrierQueued = MaterialSystem_ExecuteOnRenderThread(
+		new CRecordingFinalizationBarrierFunctor(m_RecordFinalizationReady));
+	return m_RecordFinalizationBarrierQueued;
+}
+
 void CAfxStreams::CompleteRecordingFinalization()
 {
 	if (!m_Recording || !m_RecordCaptureStopping.load(std::memory_order_acquire))
@@ -7402,6 +7430,8 @@ void CAfxStreams::CompleteRecordingFinalization()
 
 	m_Recording = false;
 	m_RecordFinalizationBarrierQueued = false;
+	m_RecordScreenCleanupPending = false;
+	for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i) m_RecordPassCleanupPending[i] = false;
 	m_RecordCaptureStopping.store(false, std::memory_order_release);
 #ifndef _WIN64
 	UpdateStreamDeps();
@@ -7448,6 +7478,8 @@ void CAfxStreams::Console_Record_End2()
 		return;
 	m_RecordFinalizationReady.store(false, std::memory_order_release);
 	m_RecordFinalizationBarrierQueued = false;
+	m_RecordScreenCleanupPending = false;
+	for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i) m_RecordPassCleanupPending[i] = false;
 	m_RecordEndTick = RecordingCurrentDemoTick();
 
 #ifndef _WIN64
@@ -7480,12 +7512,14 @@ void CAfxStreams::Console_Record_End2()
 	// Queue all capture-node destruction before the finalization barrier.
 	for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i) {
 		if (m_Tf2PassEnabled[i])
-			MaterialSystem_ExecuteOnRenderThread(new CPassCaptureFunctor(Tf2RenderPass(i), CPassCaptureFunctor::Destroy));
+			m_RecordPassCleanupPending[i] = !MaterialSystem_ExecuteOnRenderThread(
+				new CPassCaptureFunctor(Tf2RenderPass(i), CPassCaptureFunctor::Destroy));
 	}
 	if (m_DrawingRecordScreen) {
 		delete m_DrawingRecordScreen;
 		m_DrawingRecordScreen = nullptr;
-		MaterialSystem_ExecuteOnRenderThread(new CDeleteScreenCaptureNodeFunctor());
+		m_RecordScreenCleanupPending = !MaterialSystem_ExecuteOnRenderThread(
+			new CDeleteScreenCaptureNodeFunctor());
 	}
 
 #ifndef _WIN64
@@ -7493,9 +7527,7 @@ void CAfxStreams::Console_Record_End2()
 		RestoreMatVars();
 #endif
 
-	m_RecordFinalizationBarrierQueued = MaterialSystem_ExecuteOnRenderThread(
-		new CRecordingFinalizationBarrierFunctor(m_RecordFinalizationReady));
-	if (!m_RecordFinalizationBarrierQueued)
+	if (!TryQueueRecordingFinalizationBarrier())
 		Tier0_Warning("Recording stopped; waiting for the render-thread cleanup queue before finalizing files.\n");
 }
 
@@ -10595,10 +10627,8 @@ void CAfxStreams::DrawingThread_UnsetIntZTextureSurface() {
 
 void CAfxStreams::EngineThread_QueueCapture() {
 	if (m_RecordCaptureStopping.load(std::memory_order_acquire)) {
-		if (!m_RecordFinalizationBarrierQueued) {
-			m_RecordFinalizationBarrierQueued = MaterialSystem_ExecuteOnRenderThread(
-				new CRecordingFinalizationBarrierFunctor(m_RecordFinalizationReady));
-		}
+		if (!m_RecordFinalizationBarrierQueued)
+			TryQueueRecordingFinalizationBarrier();
 		if (m_RecordFinalizationReady.exchange(false, std::memory_order_acq_rel))
 			CompleteRecordingFinalization();
 		return;
