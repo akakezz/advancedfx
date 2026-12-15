@@ -19,7 +19,7 @@ assert 'MergeRecordingAudioVideo' not in end2 and 'FinalizeRecordingFolder' not 
 assert 'm_RecordFinalizationReady.exchange(false' in engine_queue
 assert '!m_RecordFinalizationBarrierQueued' in engine_queue
 assert 'm_RecordCaptureStopping' in engine_queue and 'CQueueCaptureFunctor' in engine_queue
-assert 'MergeRecordingAudioVideo' in complete and 'FinalizeRecordingFolder' in complete
+assert 'MergeRecordingAudioVideo' in complete and 'FinalizeRecordingOutputFiles' in complete
 assert 'm_RecordCaptureStopping.load' in pass_recording
 start2=s[s.index('void CAfxStreams::Console_Record_Start2()'):s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()')]
 prepare=s[s.index('bool CAfxStreams::PrepareRecordingOutputPath()'):s.index('void CAfxStreams::FinalizeRecordingOutputFiles()')]
@@ -31,7 +31,7 @@ assert 'm_RecordOutputDir' in prepare and 'm_TakeDir' in prepare
 overlay=(r/'AfxHookSource/CameraOverlay.cpp').read_text()
 assert 'RecordFolderTemplate' in overlay and 'SetOutputTemplates' in overlay
 assert 'Video file name' in overlay and 'Folder name' in overlay
-assert 'RecordOrganizationMode' not in overlay and 'Recording label' not in overlay
+assert 'Output organization and naming' not in overlay and 'Recording label' not in overlay
 assert 'FinalizeRecordingOutputFiles' in complete
 assert complete.index('MergeRecordingAudioVideo') < complete.index('FinalizeRecordingOutputFiles')
 assert 'FinalizeRecordingFolder' not in s

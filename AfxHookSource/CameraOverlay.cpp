@@ -2560,8 +2560,31 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		if (value >= 0 && value <= 255 && value != VK_F8 && !RecordModifierKey((unsigned int)value))
 			g_RecordHotkey = (unsigned int)value;
 	}
+	else if (key == "RecordOrganizationMode")
+	{
+		// Migrate the previous grouped-by-demo preference into the optional folder field.
+		s->recordFolderTemplate = atoi(val.c_str()) == 1 ? "{demo}" : "";
+	}
+	else if (key == "RecordDemoFolderTemplate")
+	{
+		if (!s->recordFolderTemplate.empty() && val.size() <= 512)
+			s->recordFolderTemplate = val.empty() ? "{demo}" : val;
+	}
 	else if (key == "RecordFolderTemplate") { if (val.size() <= 512) s->recordFolderTemplate = val; }
-	else if (key == "RecordVideoFileTemplate") { if (val.size() <= 512) s->recordVideoFileTemplate = val; }
+	else if (key == "RecordVideoFileTemplate")
+	{
+		if (val.size() <= 512)
+		{
+			s->recordVideoFileTemplate = val;
+			const std::string legacyLabel = "_{name}";
+			std::size_t at = 0;
+			while ((at = s->recordVideoFileTemplate.find(legacyLabel, at)) != std::string::npos)
+				s->recordVideoFileTemplate.erase(at, legacyLabel.size());
+			at = 0;
+			while ((at = s->recordVideoFileTemplate.find("{name}", at)) != std::string::npos)
+				s->recordVideoFileTemplate.erase(at, 6);
+		}
+	}
 	else if (key == "RecordMergeAudioVideo") s->recordMergeAudioVideo = atoi(val.c_str()) != 0;
 	else if (key == "RecordWavAudio") { s->recordWavAudio = atoi(val.c_str()) != 0; s->recordWavAudioKnown = true; }
 	else if (key == "RecordResolutionPreset") s->recordResolutionPreset = std::clamp(atoi(val.c_str()), 0, 6);
