@@ -44,6 +44,7 @@ int main(){
  assert(s.SetTf2PassEnabled(Tf2RenderPass::Hud,true));
  assert(s.m_Tf2SeparateConfigured&&s.Tf2PassEnabled(Tf2RenderPass::World)&&!s.GetRecordScreenEnabled());
  s.m_Recording=true;assert(s.Tf2PassRecording(Tf2RenderPass::World)&&s.Tf2PassRecording(Tf2RenderPass::Hud));
+ s.m_RecordCaptureStopping=true;assert(!s.Tf2PassRecording(Tf2RenderPass::World));s.m_RecordCaptureStopping=false;
  assert(!s.SetTf2FullReference(true)&&!s.ResetTf2Outputs()&&!s.SetTf2PassEnabled(Tf2RenderPass::Hud,false));
  engine.Console=true;assert(!s.Tf2PassRecording(Tf2RenderPass::World));engine.Console=false;s.m_Recording=false;
  assert(s.SetTf2FullReference(true)&&s.GetRecordScreenEnabled());
