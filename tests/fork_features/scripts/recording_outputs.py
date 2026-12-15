@@ -23,10 +23,11 @@ assert 'MergeRecordingAudioVideo' in complete and 'FinalizeRecordingFolder' in c
 assert 'm_RecordCaptureStopping.load' in pass_recording
 start2=s[s.index('void CAfxStreams::Console_Record_Start2()'):s.index('bool CAfxStreams::TryQueueRecordingFinalizationBarrier()')]
 prepare=s[s.index('bool CAfxStreams::PrepareRecordingOutputPath()'):s.index('void CAfxStreams::FinalizeRecordingOutputFiles()')]
+identity_helpers=s[s.index('static std::string NormalizeRecordingDemoIdentity'):s.index('bool CAfxStreams::PrepareRecordingOutputPath()')]
 rename_outputs=s[s.index('void CAfxStreams::FinalizeRecordingOutputFiles()'):s.index('void CAfxStreams::FinalizeRecordingFolder()')]
 assert start2.count('CaptureRecordingNameMetadata();') == 1
 assert start2.index('CaptureRecordingNameMetadata();') < start2.index('PrepareRecordingOutputPath()')
-assert 'NormalizeRecordingDemoIdentity' in prepare and '.hlae-demo-source' in prepare
+assert 'NormalizeRecordingDemoIdentity' in prepare and '.hlae-demo-source' in identity_helpers
 overlay=(r/'AfxHookSource/CameraOverlay.cpp').read_text()
 assert 'RecordOrganizationMode' in overlay and 'SetOutputOrganization' in overlay
 assert 'FinalizeRecordingOutputFiles' in complete
