@@ -3,6 +3,18 @@ from pathlib import Path
 import argparse,os,subprocess,tempfile
 p=argparse.ArgumentParser();p.add_argument('--sanitize',action='store_true');p.add_argument('--build-dir',type=Path,default=Path(tempfile.gettempdir())/'hlae-output-policy');a=p.parse_args();a.build_dir.mkdir(parents=True,exist_ok=True)
 r=Path(__file__).resolve().parents[3];s=(r/'AfxHookSource/AfxStreams.cpp').read_text();h=(r/'AfxHookSource/AfxStreams.h').read_text()
+# Verify recording post-processing waits for an ordered render-queue fence.
+end2=s[s.index('void CAfxStreams::Console_Record_End2()'):s.index('void CAfxStreams::Console_AddStream(')]
+engine_queue=s[s.index('void CAfxStreams::EngineThread_QueueCapture()'):s.index('void CAfxStreams::DrawingThread_CreateScreenCapture(')]
+complete=s[s.index('void CAfxStreams::CompleteRecordingFinalization()'):s.index('void CAfxStreams::Console_Record_End()')]
+pass_recording=s[s.index('bool CAfxStreams::Tf2PassRecording('):s.index('void CAfxStreams::EngineThread_PassBegin(')]
+assert 'CRecordingFinalizationBarrierFunctor' in end2
+assert 'MergeRecordingAudioVideo' not in end2 and 'FinalizeRecordingFolder' not in end2
+assert 'm_RecordFinalizationReady.exchange(false' in engine_queue
+assert '!m_RecordFinalizationBarrierQueued' in engine_queue
+assert 'm_RecordCaptureStopping' in engine_queue and 'CQueueCaptureFunctor' in engine_queue
+assert 'MergeRecordingAudioVideo' in complete and 'FinalizeRecordingFolder' in complete
+assert 'm_RecordCaptureStopping.load' in pass_recording
 methods=s[s.index('bool CAfxStreams::Tf2PassEnabled('):s.index('void CAfxStreams::EngineThread_PassBegin(')]
 at=h.index('bool GetRecordScreenEnabled() const');end=h.index('\n\t}',at)+3;getter=h[at:end]
 source=r'''
@@ -42,6 +54,8 @@ int main(){
   assert(Expand("{demo}_{startTick}-{endTick}",Values{"","","117","","",""})=="117");
   assert(Expand("{demo}_{startTick}-{endTick}",Values{}).empty());
   assert(Expand("{demo}_{unknown}",values)=="demo name_{unknown}");
+  assert(ExpandAndSanitize("{demo}_{startTick}-{endTick}",Values{},"recording_2026-12-15_21-05-09")=="recording_2026-12-15_21-05-09");
+  assert(ExpandAndSanitize("{demo}_{startTick}-{endTick}",Values{"demo","","120","480","",""},"recording_fallback")=="demo_120-480");
   assert(SanitizeComponent("a:b/c\\\\d?e*")=="a_b_c_d_e_");
   assert(SanitizeComponent("CON")=="_CON");
   assert(SanitizeComponent("name. ")=="name");
