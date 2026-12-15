@@ -7137,6 +7137,8 @@ void CAfxStreams::CaptureRecordingNameMetadata()
 	m_RecordEndTick = -1;
 	m_RecordDemoBaseName = AfxHookSource::CameraOverlay::GetRecordingDemoBaseName();
 	m_RecordMapName.clear();
+	m_RecordDate.clear();
+	m_RecordTime.clear();
 	if (g_VEngineClient)
 	{
 		const char *level = g_VEngineClient->GetLevelName();
@@ -7165,9 +7167,18 @@ void CAfxStreams::FinalizeRecordingFolder()
 	if (m_RecordEndTick >= 0) values.EndTick = std::to_string(m_RecordEndTick);
 	values.Date = m_RecordDate;
 	values.Time = m_RecordTime;
-	const std::string component = advancedfx::RecordingOutputNaming::SanitizeComponent(
-		advancedfx::RecordingOutputNaming::Expand(format, values));
-	if (component.empty()) return;
+	std::string fallback = "recording";
+	if (!m_RecordDate.empty()) fallback += "_" + m_RecordDate;
+	if (!m_RecordTime.empty()) fallback += "_" + m_RecordTime;
+	const std::string expanded = advancedfx::RecordingOutputNaming::Expand(format, values);
+	const bool usedFallback = advancedfx::RecordingOutputNaming::SanitizeComponent(expanded).empty();
+	const std::string component = advancedfx::RecordingOutputNaming::ExpandAndSanitize(format, values, fallback);
+	if (component.empty()) {
+		Tier0_Warning("Could not produce a valid recording folder name; kept the numbered take folder.\n");
+		return;
+	}
+	if (usedFallback)
+		Tier0_Warning("Recording folder template had no usable metadata; using a timestamp-based fallback name.\n");
 
 	const std::filesystem::path current(m_TakeDir);
 	std::filesystem::path target = current.parent_path() / std::filesystem::u8path(component);
@@ -7184,6 +7195,10 @@ void CAfxStreams::FinalizeRecordingFolder()
 
 void CAfxStreams::Console_Record_Start2()
 {
+ if (m_Recording || m_RecordCaptureStopping.load(std::memory_order_acquire)) {
+  m_RecordRestartPending = true;
+  return;
+ }
  if (!RecordingResolution::CanStart()) { Tier0_Warning("Custom recording resolution is not confirmed; apply or restore it first.\n"); return; }
  if(m_Tf2SeparateConfigured && !m_Tf2FullReference){
   bool any=false;for(const auto &enabled:m_Tf2PassEnabled)any|=enabled.load();
@@ -7202,11 +7217,16 @@ void CAfxStreams::Console_Record_Start2()
 	)
 	{
 		m_RecordWallStart = advancedfx::RecordingTiming::Clock::now();
+		m_RecordCaptureStopping.store(false, std::memory_order_release);
+		m_RecordFinalizationReady.store(false, std::memory_order_release);
+		m_RecordFinalizationBarrierQueued = false;
 		m_Recording = true;
 		m_StartMovieWavUsed = false;
 		CaptureRecordingNameMetadata();
 		m_RecordMergeAudioVideoActive = m_RecordMergeAudioVideo && GetRecordScreenEnabled() &&
 			m_RecordScreen && RecordingSettingsSupportsAudioVideoMerge(m_RecordScreen->Settings);
+		if (m_RecordMergeAudioVideo && !m_RecordMergeAudioVideoActive)
+			Tier0_Warning("Audio/video merge was requested, but this take has no supported single-file encoded screen output; separate files will be kept.\n");
 
 		std::string utf8TakeDir;
 		bool utf8TakeDirOk = WideStringToUTF8String(m_TakeDir.c_str(), utf8TakeDir);
@@ -7359,7 +7379,42 @@ void CAfxStreams::Console_Record_Start2()
 #endif //#ifndef _WIN64	
 }
 
+void CAfxStreams::CompleteRecordingFinalization()
+{
+	if (!m_Recording || !m_RecordCaptureStopping.load(std::memory_order_acquire))
+		return;
+
+	const double seconds = std::chrono::duration<double>(
+		advancedfx::RecordingTiming::Clock::now() - m_RecordWallStart).count();
+	char timingReport[160];
+	std::snprintf(timingReport, sizeof(timingReport),
+		"Recording start to completed render teardown: %.3f seconds.\n", seconds);
+	advancedfx::RecordingTiming::Report("Take timing", timingReport);
+
+	if (m_RecordMergeAudioVideoActive && m_StartMovieWavUsed) {
+		Tier0_Msg("Merging WAV audio into video...\n");
+		MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured.load() && m_Tf2FullReference.load());
+	}
+	m_RecordMergeAudioVideoActive = false;
+	FinalizeRecordingFolder();
+	m_StartMovieWavUsed = false;
+	Tier0_Msg("done.\n");
+
+	m_Recording = false;
+	m_RecordFinalizationBarrierQueued = false;
+	m_RecordCaptureStopping.store(false, std::memory_order_release);
+#ifndef _WIN64
+	UpdateStreamDeps();
+#endif
+
+	const bool restart = m_RecordRestartPending;
+	m_RecordRestartPending = false;
+	if (restart)
+		Console_Record_Start();
+}
+
 void CAfxStreams::Console_Record_End() {
+	if (m_RecordCaptureStopping.load(std::memory_order_acquire)) return;
 	if(m_Recording)
 	{
 		Tier0_Msg("Finishing recording ... ");
@@ -7389,77 +7444,59 @@ void CAfxStreams::Console_Record_End() {
 
 void CAfxStreams::Console_Record_End2()
 {
-	if(m_Recording)
-	{
-		m_RecordEndTick = RecordingCurrentDemoTick();
+	if (!m_Recording || m_RecordCaptureStopping.exchange(true, std::memory_order_acq_rel))
+		return;
+	m_RecordFinalizationReady.store(false, std::memory_order_release);
+	m_RecordFinalizationBarrierQueued = false;
+	m_RecordEndTick = RecordingCurrentDemoTick();
 
-#ifndef _WIN64	
-		if (m_RecordVoicesUsed)
-		{
-			Mirv_Voice_EndRecording();
-		}
-#endif //#ifndef _WIN64	
+#ifndef _WIN64
+	if (m_RecordVoicesUsed)
+		Mirv_Voice_EndRecording();
+#endif
 
-		if(m_CamExportSet) {
-			m_CamExportSet = false;
-			g_Hook_VClient_RenderView.SetCamExport(nullptr);
-		}
+	if (m_CamExportSet) {
+		m_CamExportSet = false;
+		g_Hook_VClient_RenderView.SetCamExport(nullptr);
+	}
+	if (m_CamBvh)
+		g_Hook_VClient_RenderView.ExportEnd();
 
-		if (m_CamBvh)
-		{
-			g_Hook_VClient_RenderView.ExportEnd();
-		}
+#ifndef _WIN64
+	for (std::list<CEntityBvhCapture *>::iterator it = m_EntityBvhCaptures.begin(); it != m_EntityBvhCaptures.end(); ++it)
+		(*it)->EndCapture();
+#endif
 
-#ifndef _WIN64	
-		for (std::list<CEntityBvhCapture *>::iterator it = m_EntityBvhCaptures.begin(); it != m_EntityBvhCaptures.end(); ++it)
-		{
-			(*it)->EndCapture();
-		}
-#endif //#ifndef _WIN64	
-
-		if (m_GameRecording)
-		{
-			if (CClientTools * instance = CClientTools::Instance()) instance->EndRecording();
-		}
-
-#ifndef _WIN64	
-		for(std::list<CAfxRecordStream *>::iterator it = m_Streams.begin(); it != m_Streams.end(); ++it)
-		{
-			(*it)->RecordEnd();
-		}
-#endif //#ifndef _WIN64	
-
-  for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i)
-   if (m_Tf2PassEnabled[i]) MaterialSystem_ExecuteOnRenderThread(new CPassCaptureFunctor(Tf2RenderPass(i), CPassCaptureFunctor::Destroy));
-  if(m_DrawingRecordScreen) {
-			delete g_AfxStreams.m_DrawingRecordScreen;
-			g_AfxStreams.m_DrawingRecordScreen = nullptr;
-			MaterialSystem_ExecuteOnRenderThread(new CDeleteScreenCaptureNodeFunctor());
-		}
-
-#ifndef _WIN64	
-		if (g_SourceSdkVer == SourceSdkVer_CSGO || SourceSdkVer_CSCO == g_SourceSdkVer)
-			RestoreMatVars();
-#endif //#ifndef _WIN64	
-
-        const double seconds=std::chrono::duration<double>(advancedfx::RecordingTiming::Clock::now()-m_RecordWallStart).count();
-        char timingReport[160];
-        std::snprintf(timingReport,sizeof(timingReport),"Recording start to stop/queued teardown: %.3f seconds.\n",seconds);
-        advancedfx::RecordingTiming::Report("Take timing",timingReport);
-		if (m_RecordMergeAudioVideoActive && m_StartMovieWavUsed)
-			MergeRecordingAudioVideo(m_TakeDir, m_Tf2SeparateConfigured.load() && m_Tf2FullReference.load());
-		m_RecordMergeAudioVideoActive = false;
-		FinalizeRecordingFolder();
-		m_StartMovieWavUsed = false;
-		Tier0_Msg("done.\n");
-
-		//AfxD3D9_Block_Present(false);
+	if (m_GameRecording) {
+		if (CClientTools *instance = CClientTools::Instance())
+			instance->EndRecording();
 	}
 
-	m_Recording = false;
-#ifndef _WIN64	
-	UpdateStreamDeps();
-#endif //#ifndef _WIN64	
+#ifndef _WIN64
+	for (std::list<CAfxRecordStream *>::iterator it = m_Streams.begin(); it != m_Streams.end(); ++it)
+		(*it)->RecordEnd();
+#endif
+
+	// Queue all capture-node destruction before the finalization barrier.
+	for (unsigned i = 0; i < unsigned(Tf2RenderPass::Count); ++i) {
+		if (m_Tf2PassEnabled[i])
+			MaterialSystem_ExecuteOnRenderThread(new CPassCaptureFunctor(Tf2RenderPass(i), CPassCaptureFunctor::Destroy));
+	}
+	if (m_DrawingRecordScreen) {
+		delete m_DrawingRecordScreen;
+		m_DrawingRecordScreen = nullptr;
+		MaterialSystem_ExecuteOnRenderThread(new CDeleteScreenCaptureNodeFunctor());
+	}
+
+#ifndef _WIN64
+	if (g_SourceSdkVer == SourceSdkVer_CSGO || SourceSdkVer_CSCO == g_SourceSdkVer)
+		RestoreMatVars();
+#endif
+
+	m_RecordFinalizationBarrierQueued = MaterialSystem_ExecuteOnRenderThread(
+		new CRecordingFinalizationBarrierFunctor(m_RecordFinalizationReady));
+	if (!m_RecordFinalizationBarrierQueued)
+		Tier0_Warning("Recording stopped; waiting for the render-thread cleanup queue before finalizing files.\n");
 }
 
 #ifndef _WIN64	
@@ -10557,6 +10594,16 @@ void CAfxStreams::DrawingThread_UnsetIntZTextureSurface() {
 }
 
 void CAfxStreams::EngineThread_QueueCapture() {
+	if (m_RecordCaptureStopping.load(std::memory_order_acquire)) {
+		if (!m_RecordFinalizationBarrierQueued) {
+			m_RecordFinalizationBarrierQueued = MaterialSystem_ExecuteOnRenderThread(
+				new CRecordingFinalizationBarrierFunctor(m_RecordFinalizationReady));
+		}
+		if (m_RecordFinalizationReady.exchange(false, std::memory_order_acq_rel))
+			CompleteRecordingFinalization();
+		return;
+	}
+
 	if(m_Recording && GetRecordScreenEnabled()) {
 		if(g_AfxStreams.IsRecording() && (g_VEngineClient && !g_VEngineClient->Con_IsVisible() || g_SourceSdkVer == SourceSdkVer_CSGO || SourceSdkVer_CSCO == g_SourceSdkVer)) {
 			MaterialSystem_ExecuteOnRenderThread(new CQueueCaptureFunctor());
@@ -10787,7 +10834,7 @@ bool CAfxStreams::ResetTf2Outputs(){
  m_Tf2SeparateConfigured=false;m_Tf2FullReference=false;return true;
 }
 bool CAfxStreams::Tf2PassRecording(Tf2RenderPass pass) const {
- return m_Recording && m_Tf2SeparateConfigured && Tf2PassEnabled(pass) && g_VEngineClient && !g_VEngineClient->Con_IsVisible();
+ return m_Recording && !m_RecordCaptureStopping.load(std::memory_order_acquire) && m_Tf2SeparateConfigured && Tf2PassEnabled(pass) && g_VEngineClient && !g_VEngineClient->Con_IsVisible();
 }
 void CAfxStreams::EngineThread_PassBegin(Tf2RenderPass pass, int matteSample) {
  const unsigned background = matteSample == 0 ? 0xff000000u : matteSample == 1 ? 0xffffffffu : Tf2PassBackground();
