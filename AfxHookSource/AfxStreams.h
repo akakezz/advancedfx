@@ -3603,6 +3603,7 @@ private:
 	void CaptureRecordingNameMetadata();
 	void FinalizeRecordingFolder();
 	void CompleteRecordingFinalization();
+	bool TryQueueRecordingFinalizationBarrier();
 
 	bool m_OverrideFps = false;
 	float m_OverrideFpsValue = 60.0f;
@@ -3727,6 +3728,8 @@ std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
 	std::atomic<bool> m_RecordCaptureStopping{false};
 	std::atomic<bool> m_RecordFinalizationReady{false};
 	bool m_RecordFinalizationBarrierQueued = false;
+	bool m_RecordScreenCleanupPending = false;
+	bool m_RecordPassCleanupPending[unsigned(Tf2RenderPass::Count)] = {};
 	bool m_RecordRestartPending = false;
 	std::chrono::steady_clock::time_point m_RecordWallStart{};
 	bool m_CamBvh;
