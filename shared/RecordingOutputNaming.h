@@ -94,5 +94,12 @@ inline std::string SanitizeComponent(const std::string &input)
 		result.insert(result.begin(), '_');
 	return result;
 }
+inline std::string ExpandAndSanitize(const std::string &format, const Values &values, const std::string &fallback)
+{
+	std::string component = SanitizeComponent(Expand(format, values));
+	if (component.empty())
+		component = SanitizeComponent(fallback);
+	return component;
+}
 } // namespace RecordingOutputNaming
 } // namespace advancedfx
