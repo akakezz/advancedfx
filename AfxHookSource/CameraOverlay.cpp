@@ -10097,7 +10097,7 @@ void Draw()
 						g_OverlayPaths.recordVideoFileTemplate.c_str());
 					ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
 				}
-				DrawOverlayHint("Leave Folder name empty to save video files directly in the Record directory. A non-empty folder template creates or reuses that folder for recordings with the same expanded name. Folder tokens: {demo}, {map}, {startTick}, {date}, {time}. Video file tokens (resolved after stop): {index}, {demo}, {map}, {startTick}, {endTick}, {date}, {time}, {stream}. The index starts at 1 and increments within each destination folder. A nonempty {stream} adds an optional suffix such as _World, _reference, _color, or _alpha. Image sequences automatically get a dedicated folder named from the video file template; frame filenames remain numbered. Existing files and folders are never overwritten.");
+				DrawOverlayHint("Leave Folder name empty to save video files directly in the Record directory. A non-empty folder template creates or reuses that folder for recordings with the same expanded name. Folder tokens: {demo}, {map}, {startTick}, {date}, {time}. Video file tokens (resolved after stop): {index}, {demo}, {map}, {startTick}, {endTick}, {date}, {time}, {stream}. The index starts at 1 and increments within each destination folder. A nonempty {stream} adds an optional suffix such as _World, _reference, _color, or _alpha. Video extensions are retained automatically, so enter a base name without an extension. Image sequences automatically get a dedicated folder named from the video file template; frame filenames remain numbered. Existing files and folders are never overwritten.");
 				ImGui::EndDisabled();
 			}
 

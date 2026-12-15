@@ -7313,7 +7313,7 @@ void CAfxStreams::FinalizeRecordingOutputFiles()
 	const std::string format = m_RecordVideoFileTemplate.empty() ? "{index}{stream}" : m_RecordVideoFileTemplate;
 
 	// Keep numbered image frames together in a dedicated sequence folder.
-	if (imageCount > 0)
+	if (imageCount > 1)
 	{
 		const std::string component = advancedfx::RecordingOutputNaming::ExpandAndSanitize(
 			format, values, std::to_string(m_RecordOutputIndex));

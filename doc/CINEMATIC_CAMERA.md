@@ -1842,8 +1842,8 @@ different demos. The folder template supports `{demo}`, `{map}`, `{startTick}`,
 `{date}` (YYYY-MM-DD) and `{time}` (HH-MM-SS). Since this folder determines the
 grouping destination, it is resolved when recording starts.
 
-**Video file name** sets the base name of completed video outputs (the original
-extension is retained). It supports `{index}`, `{demo}`, `{map}`, `{startTick}`,
+**Video file name** sets the base name of completed video outputs; the original
+extension is retained automatically, so do not include an extension in the field. It supports `{index}`, `{demo}`, `{map}`, `{startTick}`,
 `{endTick}`, `{date}`, `{time}` and `{stream}`; these values are resolved
 after recording stops. The index is a simple integer starting at 1 and increasing
 within each destination folder. A nonempty `{stream}` adds an underscore-prefixed

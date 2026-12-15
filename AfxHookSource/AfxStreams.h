@@ -3685,15 +3685,15 @@ private:
 
 	std::string m_RecordName;
 
-// Output naming is configured by the overlay and snapshotted when a take starts.
-std::string m_RecordFolderTemplate;
-std::string m_RecordVideoFileTemplate = "{index}{stream}";
-bool m_RecordMergeAudioVideo = false;
-bool m_RecordMergeAudioVideoActive = false;
-int m_RecordStartTick = -1, m_RecordEndTick = -1;
-std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
-std::wstring m_RecordOutputDir;
-unsigned m_RecordOutputIndex = 1;
+	// Output naming is configured by the overlay and snapshotted when a take starts.
+	std::string m_RecordFolderTemplate;
+	std::string m_RecordVideoFileTemplate = "{index}{stream}";
+	bool m_RecordMergeAudioVideo = false;
+	bool m_RecordMergeAudioVideoActive = false;
+	int m_RecordStartTick = -1, m_RecordEndTick = -1;
+	std::string m_RecordDemoBaseName, m_RecordMapName, m_RecordDate, m_RecordTime;
+	std::wstring m_RecordOutputDir;
+	unsigned m_RecordOutputIndex = 1;
 
 
 #ifndef _WIN64
