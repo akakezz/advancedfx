@@ -20,7 +20,7 @@ assert 'm_RecordFinalizationReady.exchange(false' in engine_queue
 assert '!m_RecordFinalizationBarrierQueued' in engine_queue
 assert 'm_RecordCaptureStopping' in engine_queue and 'CQueueCaptureFunctor' in engine_queue
 assert 'MergeRecordingAudioVideo' in complete and 'FinalizeRecordingOutputFiles' in complete
-merge=s[s.index('static bool MergeRecordingAudioVideo('):s.index('void CAfxStreams::CaptureRecordingNameMetadata()')]
+merge=s[s.index('struct RecordingMergeOutputFormatInfo'):s.index('void CAfxStreams::CaptureRecordingNameMetadata()')]
 assert 'L".mkv"' in merge and 'L".mp4"' in merge
 assert 'L"matroska"' in merge and 'L"mp4"' in merge
 assert 'L"-c:a flac"' in merge and 'L"-c:a aac -b:a 320k"' in merge
