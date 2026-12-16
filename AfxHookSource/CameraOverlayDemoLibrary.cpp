@@ -2912,6 +2912,11 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     // Diagnostics remain library-wide; interactive search catalogs are scoped
     // separately after the user selects a source root below.
     const auto diagnosticEventCatalog = library.EventCatalog();
+    const ImVec4 demoLibraryAccent(0.40f, 0.69f, 0.91f, 1.0f);
+    const ImVec4 bookmarkAccent(0.91f, 0.71f, 0.39f, 1.0f);
+    if (!ImGui::BeginTabBar("##demo_library_sections")) return;
+    if (ImGui::BeginTabItem("Library"))
+    {
 
     static ImGui::FileBrowser folderDialog(ImGuiFileBrowserFlags_CloseOnEsc |
                                            ImGuiFileBrowserFlags_EditPathString |
@@ -3030,10 +3035,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::TreePop();
     }
 
-    const ImVec4 demoLibraryAccent(0.40f, 0.69f, 0.91f, 1.0f);
-    const ImVec4 bookmarkAccent(0.91f, 0.71f, 0.39f, 1.0f);
-    DrawDemoLibraryAccentLabel("DEMO INDEX & EVENT SEARCH", demoLibraryAccent,
-        "Source folders, indexing profiles and event discovery");
+    DrawDemoLibraryAccentLabel("DEMO LIBRARY & INDEXING", demoLibraryAccent,
+        "Source folders, cache status, indexing batches and diagnostics");
     if (DrawDemoLibraryAccentHeader(context, "Source folders and cache management", demoLibraryAccent,
             context.OverlayPaths.demoLibrary.SourceFoldersOpen))
     {
@@ -3370,7 +3373,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::EndDisabled();
     }
 
-    DrawDemoLibraryAccentLabel("SEARCH INDEXED DEMOS", demoLibraryAccent,
+        ImGui::TextDisabled("Cache folder: %s", library.CacheDirectory().u8string().c_str());
+        ImGui::TextDisabled("Search reads completed cached indexes only.");
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Event search"))
+    {
+    DrawDemoLibraryAccentLabel("EVENT SEARCH", demoLibraryAccent,
         "Query completed indexes and browse recorded event types");
     ImGui::TextDisabled("Text matches event names, summaries and indexed fields within the selected scope.");
     ImGui::TextDisabled("Search scope");
@@ -3969,7 +3978,10 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ActivateDemoSearchResult(context, true);
         ImGui::EndDisabled();
     }
-    DrawDemoLibrarySectionDivider();
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Bookmarks"))
+    {
     if (DrawDemoLibraryAccentHeader(context, "Demo bookmarks", bookmarkAccent,
             context.OverlayPaths.demoLibrary.BookmarksOpen))
     {
@@ -4163,6 +4175,10 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         else
             ImGui::TextDisabled("Select a bookmark above to edit its demo's native bookmarks.");
     }
+        ImGui::EndTabItem();
+    }
+    if (ImGui::BeginTabItem("Collections"))
+    {
     const advancedfx::DemoLibrary::SearchResult *selectedSearchResult =
         ui.SelectedResult >= 0 && static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size()
             ? &ui.Results[static_cast<std::size_t>(ui.SelectedResult)] : nullptr;
@@ -4170,9 +4186,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     DrawDemoCollectionsPanel(context, roots, entries, selectedSearchResult);
     if (!g_DemoLibraryUi.SearchStatus.empty())
         ImGui::TextWrapped("%s", g_DemoLibraryUi.SearchStatus.c_str());
-    const auto cachePath = library.CacheDirectory().u8string();
-    ImGui::TextDisabled("Cache folder: %s", cachePath.c_str());
-    ImGui::TextDisabled("Search reads completed cached indexes only.");
+        ImGui::EndTabItem();
+    }
+    ImGui::EndTabBar();
 }
 
 
