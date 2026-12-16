@@ -6739,15 +6739,24 @@ static void DrawSequencerDetails(int playhead)
 			ImGui::TextDisabled("Automatic commands require the TF2/TF2C native seek observer.");
 		if (!g_CommandSystem.Enabled)
 			ImGui::TextDisabled("The global mirv_cmd scheduler is disabled.");
+		const auto &markers = g_CommandSystem.GetTickMarkers();
+		if (!ImGui::BeginTable("##command_marker_editor_layout", 2,
+							   ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+		{
+			ImGui::EndTabItem();
+			return;
+		}
+		ImGui::TableSetupColumn("Markers", ImGuiTableColumnFlags_WidthFixed, 275.0f);
+		ImGui::TableSetupColumn("Command inspector", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableNextRow();
+		ImGui::TableSetColumnIndex(0);
 		if (ImGui::Button("Add command at playhead"))
 		{
 			state.SelectedCommand = g_CommandSystem.AddTickMarker((std::max)(0, playhead), "Command", "");
 			if (!state.SelectedCommand)
 				state.Status = "Cannot add another command marker.";
 		}
-
-		const auto &markers = g_CommandSystem.GetTickMarkers();
-		if (ImGui::BeginChild("Command marker list", ImVec2(0, 85), true))
+		if (ImGui::BeginChild("Command marker list", ImVec2(0, -80), true))
 		{
 			ImGuiListClipper clipper;
 			clipper.Begin(int(markers.size()));
@@ -6764,6 +6773,9 @@ static void DrawSequencerDetails(int playhead)
 				}
 		}
 		ImGui::EndChild();
+		ImGui::TableSetColumnIndex(1);
+		ImGui::BeginChild("##command_marker_inspector", ImVec2(0, 0), false);
+		ImGui::TextUnformatted("Selected command marker");
 		auto selected = std::find_if(markers.begin(), markers.end(), [&](const CommandSystem::TickMarker &m) {
 			return m.Id == state.SelectedCommand;
 		});
@@ -6826,12 +6838,16 @@ static void DrawSequencerDetails(int playhead)
 				Afx_GotoDemoTick(state.Draft.Tick);
 			ImGui::EndDisabled();
 		}
-		ImGui::TextWrapped("Playback executes crossed markers once, in tick order. Editing never runs a "
-		                   "command. Run on seek reapplies enabled flagged markers up to the destination, in "
-		                   "order; include initial/reset settings. Other crossed commands are skipped. "
-		                   "Loading a track or starting another demo disables automatic execution.");
-		if (!state.Status.empty())
-			ImGui::TextWrapped("%s", state.Status.c_str());
+			if (selected == markers.end())
+				ImGui::TextDisabled("Select a marker from the list, or add one at the playhead.");
+			ImGui::TextWrapped("Playback executes crossed markers once, in tick order. Editing never runs a "
+			                   "command. Run on seek reapplies enabled flagged markers up to the destination, in "
+			                   "order; include initial/reset settings. Other crossed commands are skipped. "
+			                   "Loading a track or starting another demo disables automatic execution.");
+			if (!state.Status.empty())
+				ImGui::TextWrapped("%s", state.Status.c_str());
+		ImGui::EndChild();
+		ImGui::EndTable();
 		ImGui::EndTabItem();
 	}
 	if (ImGui::BeginTabItem("Events", nullptr,
