@@ -8535,10 +8535,9 @@ static void DrawCameraModifierLibrary(bool showHeader)
 									 "heavy-handheld", "camera-drift", "zoom-punch", "recoil",
 									 "dolly",		   "slide",		   "bank",		 "fov-safe",
 									 "pitch-safe",	   "reduce-roll",  "widen-fov"};
-	ImGui::SetNextItemWidth(180);
+	ImGui::SetNextItemWidth(-1);
 	ImGui::Combo("Camera modifier preset", &cameraPreset, cameraPresets, IM_ARRAYSIZE(cameraPresets));
-	ImGui::SameLine();
-	if (ImGui::Button("Create modifier from preset"))
+	if (ImGui::Button("Create modifier from preset", ImVec2(-1, 0)))
 	{
 		MirvCameraModifier preset;
 		preset.Name = cameraPresets[cameraPreset];
