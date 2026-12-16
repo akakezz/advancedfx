@@ -7245,12 +7245,14 @@ static int FreeModifierTrack(const advancedfx::SequenceModifierClip &clip,
  }
  return -1;
 }
+static bool g_FocusSequenceModifierInspector = false;
 static void SelectSequenceModifier(const advancedfx::SequenceModifierClip &clip)
 {
  g_SelectedSequenceModifier = clip.Id;
  // Keep the camera source selected: adjustment clips have independent properties.
  g_SelectedModifierDefinition = clip.Definition;
- g_FocusModifierLibrary = true;
+ g_FocusModifierLibrary = false;
+ g_FocusSequenceModifierInspector = true;
  g_OpenCameraClips = true;
 }
 // Draw zero-duration fade handles too. Only Ctrl makes marker hit areas
@@ -7775,21 +7777,34 @@ static void DrawTransitionTrajectoryGraph(std::array<double, 3> &handleOut,
 }
 
 static void DrawCameraModifierLibrary();
-static void DrawSequenceModifierPanel(bool mapping, double demo, double interval)
+static void DrawSequenceModifierPanel(bool mapping, double demo, double interval, bool showHeader = true)
 {
  // Reveal on selection, but allow the user to collapse the section again.
  static std::uint64_t lastRevealed = ~std::uint64_t(0);
- if (g_SelectedSequenceModifier != lastRevealed && g_SelectedSequenceModifier != ~std::uint64_t(0))
-  ImGui::SetNextItemOpen(true, ImGuiCond_Always);
- lastRevealed = g_SelectedSequenceModifier;
- if (!ImGui::CollapsingHeader("Sequence modifier clips")) return;
+ if (showHeader)
+ {
+  if (g_SelectedSequenceModifier != lastRevealed && g_SelectedSequenceModifier != ~std::uint64_t(0))
+   ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+  lastRevealed = g_SelectedSequenceModifier;
+  if (!ImGui::CollapsingHeader("Sequence modifier clips")) return;
+ }
  ImGui::PushID("sequence_modifier_panel");
- ImGui::TextWrapped("Adjustment clips affect the evaluated sequence, including transitions. Higher tracks apply last. Drag blocks or edges. Alt-drag a selected adjustment to duplicate; Shift bypasses snapping; Ctrl-drag fade markers (including zero duration).");
+ ImGui::TextUnformatted("Sequence adjustments");
+ ImGui::TextDisabled("Independent clips affect the evaluated sequence, including transitions. Higher tracks apply last.");
  const auto definitions = MirvCam_Modifiers();
  auto clips = MirvCam_SequenceModifiers();
- auto found = std::find_if(clips.begin(), clips.end(), [](const auto &c){return c.Id == g_SelectedSequenceModifier;});
+ auto ImGui::EndChild();
+ ImGui::TableSetColumnIndex(1);
+ ImGui::BeginChild("##sequence_adjustment_inspector", ImVec2(0, 0), false);
+ found = std::find_if(clips.begin(), clips.end(), [](const auto &c){return c.Id == g_SelectedSequenceModifier;});
  if (found == clips.end()) g_SelectedSequenceModifier = ~std::uint64_t(0);
  const auto definition = std::find_if(definitions.begin(), definitions.end(), [](const auto &m){return m.Id == g_SelectedModifierDefinition;});
+ if (!ImGui::BeginTable("##sequence_adjustment_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) { ImGui::PopID(); return; }
+ ImGui::TableSetupColumn("Adjustments", ImGuiTableColumnFlags_WidthFixed, 265.0f);
+ ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthStretch);
+ ImGui::TableNextRow();
+ ImGui::TableSetColumnIndex(0);
+ ImGui::BeginChild("##sequence_adjustment_list", ImVec2(0, 0), true);
  if (ImGui::BeginCombo("Adjustment effect", definition == definitions.end() ? "Choose an effect" : definition->Name.c_str()))
  {
   for (const auto &m : definitions)
@@ -7901,7 +7916,10 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
   {clip.Definition = definition->Id; if (MirvCam_EditSequenceModifier(clip, nullptr)) g_FocusModifierLibrary = true;}
   if (ImGui::Button("Deselect adjustment")) g_SelectedSequenceModifier = ~std::uint64_t(0);
  }
+ else ImGui::TextDisabled("Select an adjustment clip to inspect its timing, fades and influence.");
  ImGui::TextWrapped("%s", g_DocumentStatus.c_str());
+ ImGui::EndChild();
+ ImGui::EndTable();
  ImGui::PopID();
 }
 static void DrawCameraClipsPanel()
@@ -7955,7 +7973,14 @@ static void DrawCameraClipsPanel()
   if (CinematicClock(MirvCampathPreview_GetTime() + g_Hook_VClient_RenderView.m_CamPath.GetOffset(), true, mapped, SceneCachePreviewActive())) demo = mapped;
   else mapping = false;
  }
- // Camera and adjustment inspectors remain available together.
+ // Camera clips, sequence adjustments and shared definitions are separate editing tasks.
+ if (!ImGui::BeginTabBar("##camera_editor_sections")) return;
+ ImGuiTabItemFlags adjustmentTabFlags = ImGuiTabItemFlags_None;
+ ImGuiTabItemFlags effectTabFlags = ImGuiTabItemFlags_None;
+ if (g_FocusSequenceModifierInspector) { adjustmentTabFlags = ImGuiTabItemFlags_SetSelected; g_FocusSequenceModifierInspector = false; }
+ if (g_FocusModifierLibrary) effectTabFlags = ImGuiTabItemFlags_SetSelected;
+ if (ImGui::BeginTabItem("Camera clips"))
+ {
 	auto clips = MirvCam_Clips();
 	static std::uint64_t loaded = ~std::uint64_t(0);
 	static int tick = 0;
@@ -8310,8 +8335,20 @@ static void DrawCameraClipsPanel()
 		ImGui::TextWrapped("%s", clipStatus.c_str());
 	if (!mapping)
 		ImGui::TextDisabled("Demo tick mapping is unavailable.");
- DrawSequenceModifierPanel(mapping, demo, interval);
- DrawCameraModifierLibrary();
+ ImGui::EndTabItem();
+ }
+ if (ImGui::BeginTabItem("Sequence adjustments", nullptr, adjustmentTabFlags))
+ {
+  DrawSequenceModifierPanel(mapping, demo, interval, false);
+  ImGui::EndTabItem();
+ }
+ if (ImGui::BeginTabItem("Effect definitions", nullptr, effectTabFlags))
+ {
+  g_FocusModifierLibrary = false;
+  DrawCameraModifierLibrary(false);
+  ImGui::EndTabItem();
+ }
+ ImGui::EndTabBar();
 }
 static void DrawSharedCollisionOptions(MirvCameraCollisionSettings *value=nullptr,
  const std::function<bool(const MirvCameraCollisionSettings&)> &commit={})
@@ -8352,12 +8389,19 @@ static bool CameraModifierHasDefaultName(const std::string &name, CamPath::Modif
 	return !suffix.empty() && suffix[0] != '0' &&
 		   std::all_of(suffix.begin(), suffix.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
-static void DrawCameraModifierLibrary()
+static void DrawCameraModifierLibrary(bool showHeader = true)
 {
-	if (g_FocusModifierLibrary) {ImGui::SetNextItemOpen(true, ImGuiCond_Always); g_FocusModifierLibrary = false;}
-	if (!ImGui::CollapsingHeader("Camera modifiers"))
-		return;
+	if (g_FocusModifierLibrary) { if (showHeader) ImGui::SetNextItemOpen(true, ImGuiCond_Always); g_FocusModifierLibrary = false; }
+	if (showHeader && !ImGui::CollapsingHeader("Camera modifiers")) return;
 	ImGui::PushID("camera_modifier_library");
+	ImGui::TextUnformatted("Shared effect definitions");
+	ImGui::TextDisabled("Definitions are reusable; each clip or adjustment owns its own timing, fades and influence.");
+	if (!ImGui::BeginTable("##camera_effect_definition_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) { ImGui::PopID(); return; }
+	ImGui::TableSetupColumn("Effects", ImGuiTableColumnFlags_WidthFixed, 265.0f);
+	ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthStretch);
+	ImGui::TableNextRow();
+	ImGui::TableSetColumnIndex(0);
+	ImGui::BeginChild("##camera_effect_definition_list", ImVec2(0, 0), true);
 	auto modifiers = MirvCam_Modifiers();
 	auto &selected = g_SelectedModifierDefinition;
  static std::uint64_t gesture = 0;
@@ -8453,6 +8497,9 @@ static void DrawCameraModifierLibrary()
 		}
 		ImGui::PopID();
 	}
+	ImGui::EndChild();
+	ImGui::TableSetColumnIndex(1);
+	ImGui::BeginChild("##camera_effect_definition_inspector", ImVec2(0, 0), false);
 	auto found =
 		std::find_if(modifiers.begin(), modifiers.end(), [&](const auto &m) { return m.Id == selected; });
 	if (found != modifiers.end())
@@ -8552,8 +8599,10 @@ static void DrawCameraModifierLibrary()
 				g_DocumentStatus = "Modifier was not deleted; its entry no longer exists.";
 		}
 	}
- ImGui::TextWrapped("Shared effect definitions: editing one affects every linked adjustment and legacy link. Timing, fades and mix belong to each independent adjustment clip.");
+	else ImGui::TextDisabled("Choose a shared effect to inspect or create one from a preset.");
 	ImGui::TextWrapped("%s", g_DocumentStatus.c_str());
+	ImGui::EndChild();
+	ImGui::EndTable();
 	ImGui::PopID();
 }
 static void DrawCamerasTab()
