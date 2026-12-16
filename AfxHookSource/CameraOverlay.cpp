@@ -9532,11 +9532,23 @@ static void DrawSettingsWindow()
 
 static void ApplyOverlayFontScale()
 {
-	ImGuiIO &io = ImGui::GetIO();
-	float scale = g_UiScale;
-	if (g_FontChoice == 2 || g_FontChoice == 3) scale *= 1.2f;
-	const float snapped = floorf(scale * 16.0f + 0.5f) / 16.0f;
-	io.FontGlobalScale = snapped;
+	static ImGuiContext *scaledContext = nullptr;
+	static ImGuiStyle unscaledStyle;
+	ImGuiContext *context = ImGui::GetCurrentContext();
+	if (context != scaledContext)
+	{
+		unscaledStyle = ImGui::GetStyle();
+		scaledContext = context;
+	}
+	// Scale every layout dimension from the unmodified style. Scaling the
+	// current style repeatedly would compound padding and spacing each frame.
+	ImGui::GetStyle() = unscaledStyle;
+	ImGui::GetStyle().ScaleAllSizes(g_UiScale);
+
+	float fontScale = g_UiScale;
+	if (g_FontChoice == 2 || g_FontChoice == 3) fontScale *= 1.2f;
+	const float snapped = floorf(fontScale * 16.0f + 0.5f) / 16.0f;
+	ImGui::GetIO().FontGlobalScale = snapped;
 }
 
 void Draw()
