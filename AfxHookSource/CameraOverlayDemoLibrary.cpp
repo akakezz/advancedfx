@@ -2881,6 +2881,30 @@ static void DrawDemoLibraryAccentLabel(const char *label, const ImVec4 &accent,
     ImGui::Separator();
 }
 
+template <typename TEvent>
+static void DrawDemoLibrarySelectedEventInspector(const TEvent &event)
+{
+    const std::string summary = advancedfx::DemoTimeline::DisplaySummary(event);
+    ImGui::TextUnformatted(DemoLibraryEventDisplayName(event.Name).c_str());
+    ImGui::TextDisabled("%s", event.Name.c_str());
+    ImGui::TextWrapped("%s", summary.c_str());
+    ImGui::Separator();
+    ImGui::Text("Tick: %d", event.Tick);
+    if (!event.EnrichedFields.empty())
+    {
+        ImGui::TextDisabled("INTERPRETATION AND CONTEXT");
+        for (const auto &field : event.EnrichedFields)
+            ImGui::TextWrapped("%s: %s", field.Name.c_str(), field.Value.c_str());
+    }
+    if (!event.Fields.empty())
+    {
+        ImGui::Separator();
+        ImGui::TextDisabled("RECORDED GAME-EVENT FIELDS");
+        for (const auto &field : event.Fields)
+            ImGui::TextWrapped("%s: %s", field.first.c_str(), field.second.c_str());
+    }
+}
+
 void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
 {
     ApplyDemoLibraryOverlaySettings(context);
@@ -3381,6 +3405,17 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     {
     DrawDemoLibraryAccentLabel("EVENT SEARCH", demoLibraryAccent,
         "Query completed indexes and browse recorded event types");
+    if (!ImGui::BeginTable("##demo_event_search_layout", 2,
+                           ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+    {
+        ImGui::EndTabItem();
+        return;
+    }
+    ImGui::TableSetupColumn("Filters", ImGuiTableColumnFlags_WidthFixed, 345.0f);
+    ImGui::TableSetupColumn("Results and inspector", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::BeginChild("##demo_event_filters", ImVec2(0, 0), false);
     ImGui::TextDisabled("Text matches event names, summaries and indexed fields within the selected scope.");
     ImGui::TextDisabled("Search scope");
     ImGui::SameLine(120.0f);
@@ -3670,6 +3705,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::TextDisabled("The Event filter also matches equivalent network-derived aliases and merged reconstruction names, even when the native event has zero cached occurrences.");
     }
 
+    ImGui::EndChild();
+    ImGui::TableSetColumnIndex(1);
+    ImGui::BeginChild("##demo_event_results_inspector", ImVec2(0, 0), false);
     const bool searchRunning = ui.SearchWorker.valid() &&
         ui.SearchWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
     const bool invalidTickRange = ui.MinTick >= 0 && ui.MaxTick >= 0 && ui.MinTick > ui.MaxTick;
@@ -3768,7 +3806,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::Text("%zu results", ui.Results.size());
         ImGui::SameLine();
         ImGui::TextDisabled("Single-click to select; double-click to seek.");
-        if (ImGui::BeginChild("Demo library results", ImVec2(0, 190), true, ImGuiWindowFlags_HorizontalScrollbar))
+        if (ImGui::BeginChild("Demo library results", ImVec2(0, 210), true, ImGuiWindowFlags_HorizontalScrollbar))
         {
             const float width = ImGui::GetContentRegionAvail().x;
             ImGui::Columns(6, "DemoLibraryResultColumns", false);
@@ -3970,6 +4008,23 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ImGui::Columns(1);
         }
         ImGui::EndChild();
+        const bool haveSelectedEvent = ui.SelectedResult >= 0 &&
+            static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size();
+        if (ImGui::BeginChild("##demo_selected_event_inspector", ImVec2(0, -56), true))
+        {
+            if (haveSelectedEvent)
+            {
+                const auto &selectedEvent = ui.Results[static_cast<std::size_t>(ui.SelectedResult)];
+                ImGui::TextUnformatted("Selected event");
+                ImGui::TextDisabled("%s | %s",
+                    selectedEvent.File.filename().u8string().c_str(),
+                    selectedEvent.Map.empty() ? "(unknown map)" : selectedEvent.Map.c_str());
+                DrawDemoLibrarySelectedEventInspector(selectedEvent.EventValue);
+            }
+            else
+                ImGui::TextDisabled("Select an event result to inspect its recorded fields and reconstructed context.");
+        }
+        ImGui::EndChild();
         ImGui::BeginDisabled(ui.SelectedResult < 0);
         if (ImGui::Button("Open demo"))
             ActivateDemoSearchResult(context, false);
@@ -3978,6 +4033,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ActivateDemoSearchResult(context, true);
         ImGui::EndDisabled();
     }
+    ImGui::EndChild();
+    ImGui::EndTable();
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Bookmarks"))
