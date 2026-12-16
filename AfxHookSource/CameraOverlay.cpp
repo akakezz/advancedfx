@@ -1429,6 +1429,7 @@ struct CampathCtx
 };
 static CampathCtx g_LastCampathCtx;
 static bool g_ShowSequencer = false;
+static bool g_ShowProjectWindow = false, g_ShowSettingsWindow = false;
 static bool g_ShowCameraControl = false;
 static bool g_ShowGizmo = false;
 static bool g_PreviewHudEnabled = true;
@@ -5757,17 +5758,11 @@ static void DrawPlayerAngleDiagnostic(int playhead)
 	                   "unavailable or dropped data. Pose slots are normalized, not degrees. "
 	                   "No additional bone evaluation is requested.");
 }
-static void DrawPlayerRepairEditor(int playhead, bool restoreSelected = false)
+
+static void DrawPlayerRepairEditor(int playhead)
 {
-	if (!ImGui::BeginTabItem("Player repair", nullptr,
-	        restoreSelected ? ImGuiTabItemFlags_SetSelected : 0))
+	if (!ImGui::BeginTabItem("Player repair"))
 		return;
-	if (g_OverlayPaths.demoLibrary.SequencerDetailsTab != 5)
-	{
-		g_OverlayPaths.demoLibrary.SequencerDetailsTab = 5;
-		ImGui::MarkIniSettingsDirty();
-		SaveOverlayPreferences();
-	}
 	auto &model = MirvFix_PlayerRepairModel();
 	auto &ui = g_RepairEditor;
 	static ImGui::FileBrowser loadDialog(ImGuiFileBrowserFlags_CloseOnEsc |
@@ -6690,7 +6685,8 @@ static void DrawSequencerDetails(int playhead)
 	if (!ImGui::BeginTabBar("Sequencer details"))
 		return;
 	static bool restoreSequencerDetailsTab = true;
-	const int savedTab = std::clamp(g_OverlayPaths.demoLibrary.SequencerDetailsTab, 0, 5);
+	const int storedTab = std::clamp(g_OverlayPaths.demoLibrary.SequencerDetailsTab, 0, 5);
+	const int savedTab = storedTab == 2 ? 1 : storedTab == 3 ? 2 : 0;
 	const bool forcedTabSelection = g_OpenCameraClips || state.FocusCommands || state.FocusEvents;
 	const bool restoreTabNow = restoreSequencerDetailsTab && !forcedTabSelection;
 	auto rememberTab = [](int tab)
@@ -6712,17 +6708,11 @@ static void DrawSequencerDetails(int playhead)
 		DrawCameraClipsPanel();
 		ImGui::EndTabItem();
 	}
-	if (ImGui::BeginTabItem("Scene Cache", nullptr,
-	        (restoreTabNow && savedTab == 1) ? ImGuiTabItemFlags_SetSelected : 0))
+	
+	if (ImGui::BeginTabItem("Commands", nullptr,
+	        (state.FocusCommands || (restoreTabNow && savedTab == 1)) ? ImGuiTabItemFlags_SetSelected : 0))
 	{
 		rememberTab(1);
-		DrawSceneCacheMenu(playhead);
-		ImGui::EndTabItem();
-	}
-	if (ImGui::BeginTabItem("Commands", nullptr,
-	        (state.FocusCommands || (restoreTabNow && savedTab == 2)) ? ImGuiTabItemFlags_SetSelected : 0))
-	{
-		rememberTab(2);
 		state.FocusCommands = false;
 		bool enabled = g_CommandSystem.TickMarkersEnabled();
 		ImGui::BeginDisabled(!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() ||
@@ -6830,9 +6820,9 @@ static void DrawSequencerDetails(int playhead)
 		ImGui::EndTabItem();
 	}
 	if (ImGui::BeginTabItem("Events", nullptr,
-	        (state.FocusEvents || (restoreTabNow && savedTab == 3)) ? ImGuiTabItemFlags_SetSelected : 0))
+	        (state.FocusEvents || (restoreTabNow && savedTab == 2)) ? ImGuiTabItemFlags_SetSelected : 0))
 	{
-		rememberTab(3);
+		rememberTab(2);
 		state.FocusEvents = false;
 		if (ImGui::Button("Index demo events"))
 		{
@@ -7057,14 +7047,7 @@ static void DrawSequencerDetails(int playhead)
 		}
 		ImGui::EndTabItem();
 	}
-    if (ImGui::BeginTabItem("Demo Library", nullptr,
-            (restoreTabNow && savedTab == 4) ? ImGuiTabItemFlags_SetSelected : 0))
-    {
-        rememberTab(4);
-        DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());
-        ImGui::EndTabItem();
-    }
-	DrawPlayerRepairEditor(playhead, restoreTabNow && savedTab == 5);
+    
 	restoreSequencerDetailsTab = false;
 	ImGui::EndTabBar();
 }
@@ -8579,6 +8562,15 @@ static void DrawCamerasTab()
 	if (!g_CamerasTabActive)
 		return;
 	g_FocusCameras = false;
+	if (!ImGui::BeginTable("##camera_editor_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+	{
+		ImGui::EndTabItem();
+		return;
+	}
+	ImGui::TableSetupColumn("Camera list", ImGuiTableColumnFlags_WidthFixed, 250.0f);
+	ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthStretch);
+	ImGui::TableNextRow();
+	ImGui::TableSetColumnIndex(0);
 	if (ImGui::Button("Add camera") && MirvCam_SelectedCameraAction("add"))
 	{
 		MirvCam_SetRigNavigation(true);
@@ -8611,7 +8603,7 @@ static void DrawCamerasTab()
 	}
 	if (cameras.empty())
 		DrawOverlayHint("No cameras yet. Add one here, or use mirv_cam attach in live playback.");
-	if (ImGui::BeginChild("##camera_list", ImVec2(0, 120), true))
+	if (ImGui::BeginChild("##camera_list", ImVec2(0, -112), true))
 	{
 		for (const auto &camera : cameras)
 		{
@@ -8716,6 +8708,9 @@ static void DrawCamerasTab()
 	cameras = MirvCam_Cameras(true);
 	auto found =
 		std::find_if(cameras.begin(), cameras.end(), [&](const auto &camera) { return camera.Id == selected; });
+	ImGui::TableSetColumnIndex(1);
+	ImGui::BeginChild("##camera_inspector", ImVec2(0, 0), false);
+	if (found == cameras.end()) ImGui::TextDisabled("Select a camera from the list to inspect its settings.");
 	if (found != cameras.end())
 	{
 		ImGui::BeginDisabled(selectedIds.size() != 1);
@@ -9227,11 +9222,327 @@ static void DrawCamerasTab()
 		"Ctrl-click selects multiple cameras; Shift-click selects a range. During preview, selection "
 		"switches the view. Tab switches Cameras/Keys.");
 	ImGui::TextWrapped("%s", g_DocumentStatus.c_str());
+	ImGui::EndChild();
+	ImGui::EndTable();
 	ImGui::EndTabItem();
+}
+
+
+static void DrawDemoFixesPanel()
+{
+	ImGui::TextUnformatted("Demo playback fixes");
+	ImGui::Separator();
+
+				bool muteRecorder = g_DemoMute;
+				if (ImGui::Checkbox("Mute recorder sounds", &muteRecorder))
+				{
+					RememberDemoFixPreference(DemoFixPreference::RecorderMute, muteRecorder);
+					MirvFix_SetRecorderSoundMute(muteRecorder);
+				}
+				if (g_DemoMute && !MirvFix_GetRecorderSoundMute())
+					ImGui::TextDisabled("Saved; waiting for compatible POV playback.");
+				ImGui::TextWrapped(
+				    "TF2/TF2C POV only. Blocks new recorder/owned-weapon sounds before playback and mutes "
+					"surviving sounds. The preference remains enabled for subsequent demos.");
+				bool deathcam = g_DemoDeathcam;
+				if (ImGui::Checkbox("Suppress POV deathcam", &deathcam))
+				{
+					RememberDemoFixPreference(DemoFixPreference::Deathcam, deathcam);
+					MirvFix_SetPovDeathcam(deathcam);
+				}
+				if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
+					ImGui::TextDisabled("Saved; waiting for the TF2/TF2C client hooks.");
+				ImGui::TextWrapped("Prevents POV death/freeze camera effects from freezing the HLAE view or "
+				                   "selecting the freeze-cam sound mixer. Enable before death.");
+				if (MirvFix_StaticPropFadeSupported())
+				{
+					bool enabled = g_NoStaticPropFade;
+					if (ImGui::Checkbox("Disable static prop fading", &enabled))
+					{
+						RememberDemoFixPreference(DemoFixPreference::NoStaticPropFade, enabled);
+						MirvFix_SetNoStaticPropFade(enabled);
+					}
+					if (g_NoStaticPropFade && !MirvFix_GetNoStaticPropFade())
+						ImGui::TextDisabled("Waiting for the static prop renderer.");
+				}
+				bool active = g_DemoSmooth;
+				if (ImGui::Checkbox("Smooth player movement", &active))
+				{
+					RememberDemoFixPreference(DemoFixPreference::PlayerInterpolation,
+					                          active ? g_DemoInterpolation : -1);
+					MirvFix_SetPlayerInterpolation(active ? g_DemoInterpolation : -1);
+				}
+				double interpolation = g_DemoInterpolation;
+				if (ImGui::InputDouble("Player interpolation (seconds)", &interpolation, 0, 0, "%.3f"))
+				{
+					if (std::isfinite(interpolation) && interpolation >= .001 && interpolation <= 1)
+					{
+						g_DemoInterpolation = interpolation;
+						g_DemoFixAttempt = {};
+						ImGui::MarkIniSettingsDirty();
+						if (g_DemoSmooth)
+							MirvFix_SetPlayerInterpolation(interpolation);
+					}
+					else
+						g_DocumentStatus =
+						    "Use 0.001..1 seconds; existing interpolation preference retained.";
+				}
+				if (g_DemoSmooth && MirvFix_GetPlayerInterpolation() < 0)
+					ImGui::TextDisabled("Saved; waiting for compatible demo playback.");
+				if (ImGui::Button("Interpolation status") && g_VEngineClient)
+					g_VEngineClient->ClientCmd_Unrestricted("mirv_fix playerInterpolation status");
+				ImGui::TextWrapped("Adds presentation delay using TF2 interpolation; cannot reconstruct "
+				                   "missing snapshots. Native settings restore when playback ends; the saved "
+				                   "preference applies to the next demo.");
+			
+}
+
+static void DrawProjectWindow()
+{
+	if (!g_ShowProjectWindow) return;
+	ImGui::SetNextWindowSize(ImVec2(760, 640), ImGuiCond_FirstUseEver);
+	if (ImGui::Begin("HLAE Project", &g_ShowProjectWindow))
+	{
+
+			DrawCinematicFileButtons();
+			ImGui::TextWrapped("Cinematic projects include paths, cameras, clips and command markers. "
+							   "Loading leaves playback and command execution disabled.");
+			if (ImGui::CollapsingHeader("Campath files"))
+			{
+				auto &path = g_Hook_VClient_RenderView.m_CamPath;
+				if (ImGui::Button("Open path"))
+				{
+					g_OpenAll = false;
+					s_campathOpenDialog.SetTitle("Open path");
+					s_campathOpenDialog.Open();
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Open collection"))
+				{
+					g_OpenAll = true;
+					s_campathOpenDialog.SetTitle("Open collection");
+					s_campathOpenDialog.Open();
+				}
+				if (ImGui::Button("Choose path folder..."))
+				{
+					s_campathFolderDialog.SetTitle("Choose path save folder");
+					s_campathFolderDialog.SetDirectory(s_campathSaveDialog.GetDirectory());
+					s_campathFolderDialog.Open();
+				}
+				ImGui::TextWrapped("Path save folder: %s",
+								   s_campathSaveDialog.GetDirectory().u8string().c_str());
+				ImGui::TextDisabled("Save as chooses a new file; Save updates the current file.");
+				s_campathFolderDialog.Display();
+				if (s_campathFolderDialog.HasSelected())
+				{
+					auto folder = s_campathFolderDialog.GetSelected();
+					if (s_campathSaveDialog.SetDirectory(folder))
+					{
+						s_campathOpenDialog.SetDirectory(folder);
+						g_OverlayPaths.campathDir = folder.string();
+						ImGui::MarkIniSettingsDirty();
+					}
+					s_campathFolderDialog.ClearSelected();
+				}
+				if (ImGui::Button("Save path"))
+				{
+					const auto &file = g_Hook_VClient_RenderView.m_CamPaths.GetFileName();
+					if (file.empty())
+					{
+						g_SaveAll = false;
+						g_ExportClassic = false;
+						s_campathSaveDialog.Open();
+					}
+					else
+						SaveDocument(file.c_str(), false);
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Save path as"))
+				{
+					g_SaveAll = false;
+					g_ExportClassic = false;
+					s_campathSaveDialog.SetTitle("Save path as");
+					s_campathSaveDialog.Open();
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Save all"))
+				{
+					const auto &file = g_Hook_VClient_RenderView.m_CamPaths.GetCollectionFileName();
+					if (file.empty())
+					{
+						g_SaveAll = true;
+						g_ExportClassic = false;
+						s_campathSaveDialog.SetTitle("Save collection");
+						s_campathSaveDialog.Open();
+					}
+					else
+						SaveDocument(file.c_str(), true);
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Save all as"))
+				{
+					g_SaveAll = true;
+					g_ExportClassic = false;
+					s_campathSaveDialog.SetTitle("Save collection as");
+					s_campathSaveDialog.Open();
+				}
+				if (ImGui::Button("Export classic XML"))
+				{
+					g_ExportClassic = true;
+					s_campathSaveDialog.SetInputName("campath-classic.xml");
+					s_campathSaveDialog.SetTitle("Export classic sampled path");
+					s_campathSaveDialog.Open();
+				}
+				ImGui::SameLine();
+				ImGui::SetNextItemWidth(100);
+				ImGui::InputDouble("Sample FPS", &g_ExportFps, 0, 0, "%.0f");
+				g_ExportFps = std::isfinite(g_ExportFps) ? std::clamp(g_ExportFps, 1.0, 1000.0) : 120;
+				s_campathOpenDialog.Display();
+				s_campathSaveDialog.Display();
+				if (s_campathOpenDialog.HasSelected())
+				{
+					LoadDocument(s_campathOpenDialog.GetSelected().wstring().c_str(), g_OpenAll);
+					g_OverlayPaths.campathDir = s_campathOpenDialog.GetSelected().parent_path().string();
+					s_campathSaveDialog.SetDirectory(s_campathOpenDialog.GetSelected().parent_path());
+					ImGui::MarkIniSettingsDirty();
+					s_campathOpenDialog.ClearSelected();
+				}
+				if (s_campathSaveDialog.HasSelected())
+				{
+					auto file = s_campathSaveDialog.GetSelected();
+					if (!file.has_extension())
+						file += ".xml";
+					if (g_ExportClassic)
+						g_DocumentStatus =
+							MirvCam_Bake(file.wstring().c_str(), "campath",
+										 path.GetLowerBound() + path.GetOffset(),
+										 path.GetUpperBound() + path.GetOffset(), 1 / g_ExportFps)
+								? "Exported sampled classic XML. Editing data and savepoint retained."
+								: "Classic export failed (unplayable path, excessive sample count or "
+								  "unwritable "
+								  "file).";
+					else
+						SaveDocument(file.wstring().c_str(), g_SaveAll);
+					g_OverlayPaths.campathDir = file.parent_path().string();
+					s_campathOpenDialog.SetDirectory(file.parent_path());
+					ImGui::MarkIniSettingsDirty();
+					s_campathSaveDialog.ClearSelected();
+				}
+			}
+			if (ImGui::CollapsingHeader("Command track files"))
+				DrawCommandFiles();
+			DrawCinematicBakeControls("sequence");
+			for (const auto &camera : MirvCam_Cameras())
+				if (camera.Selected)
+				{
+					DrawCinematicBakeControls(std::to_string(camera.Id));
+					break;
+				}
+	}
+	ImGui::End();
+}
+
+static void DrawSettingsWindow()
+{
+	if (!g_ShowSettingsWindow) return;
+	ImGui::SetNextWindowSize(ImVec2(720, 600), ImGuiCond_FirstUseEver);
+	if (ImGui::Begin("HLAE Settings", &g_ShowSettingsWindow))
+	{
+
+			if (ImGui::Checkbox("Periodic recovery autosave", &g_Autosave))
+				ImGui::MarkIniSettingsDirty();
+			ImGui::TextDisabled(
+				"Unsaved work is also backed up on closing the overlay or loading another file.");
+			if (ImGui::InputDouble("Autosave interval (seconds)", &g_AutosaveSeconds))
+				ImGui::MarkIniSettingsDirty();
+			g_AutosaveSeconds =
+				std::isfinite(g_AutosaveSeconds) ? std::clamp(g_AutosaveSeconds, 5.0, 3600.0) : 30;
+			if (ImGui::Button("Refresh recovery backups"))
+				ScanRecovery();
+			if (ImGui::Checkbox("Docking workspace", &g_Docking))
+				ImGui::MarkIniSettingsDirty();
+			ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
+			// UI scale (DPI) controls
+			float uiScaleTmp = g_UiScale;
+			ImGui::SetNextItemWidth(ImGui::CalcTextSize("000.00x").x +
+									ImGui::GetStyle().FramePadding.x * 6.0f);
+			if (ImGui::SliderFloat("UI scale", &uiScaleTmp, 0.50f, 2.00f, "%.2fx",
+								   ImGuiSliderFlags_AlwaysClamp))
+				g_UiScale = uiScaleTmp;
+			ImGui::SameLine();
+			if (ImGui::SmallButton("90%"))
+				g_UiScale = 0.90f;
+			ImGui::SameLine();
+			if (ImGui::SmallButton("100%"))
+				g_UiScale = 1.00f;
+			ImGui::SameLine();
+			if (ImGui::SmallButton("125%"))
+				g_UiScale = 1.25f;
+			ImGui::SameLine();
+			if (ImGui::SmallButton("150%"))
+				g_UiScale = 1.50f;
+			ImGui::SameLine();
+			if (ImGui::SmallButton("200%"))
+				g_UiScale = 2.00f;
+			static float savedScale = g_UiScale;
+			if (savedScale != g_UiScale)
+			{
+				savedScale = g_UiScale;
+				ImGui::MarkIniSettingsDirty();
+			}
+
+
+			if (ImGui::Button("Open demo"))
+				OpenDemoPicker();
+
+			// UI Font picker
+			ImGui::SameLine();
+			{
+				const char *items[] = {"Default (ImGui)", "Monospace", "Sans Serif", "Silly"};
+				int prevChoice = g_FontChoice;
+
+				ImGui::SetNextItemWidth(ImGui::CalcTextSize("Default (ImGui)   ").x +
+										ImGui::GetStyle().FramePadding.x * 8.0f);
+				if (ImGui::Combo("UI Font", &g_FontChoice, items, (int)(sizeof(items) / sizeof(items[0]))))
+				{
+					ImFont *chosen = g_FontDefault;
+
+					if (g_FontChoice == 1)
+						chosen = g_FontMono ? g_FontMono : g_FontDefault; // Monospace
+					else if (g_FontChoice == 2)
+						chosen = g_FontSans ? g_FontSans : g_FontDefault; // Sans Serif
+					else if (g_FontChoice == 3)
+						chosen = g_FontSilly ? g_FontSilly : g_FontDefault; // Silly
+
+					ImGui::GetIO().FontDefault = chosen ? chosen : g_FontDefault;
+					ImGui::MarkIniSettingsDirty();
+				}
+
+				// If the user picked a font that wasn't found, inform them (non-intrusively).
+				if ((g_FontChoice == 1 && !g_FontMono) || (g_FontChoice == 2 && !g_FontSans) ||
+					(g_FontChoice == 3 && !g_FontSilly))
+				{
+					ImGui::SameLine();
+					ImGui::TextDisabled("(font not found, using Default)");
+				}
+			}
+	}
+	ImGui::End();
+}
+
+static void ApplyOverlayFontScale()
+{
+	ImGuiIO &io = ImGui::GetIO();
+	float scale = g_UiScale;
+	if (g_FontChoice == 2 || g_FontChoice == 3) scale *= 1.2f;
+	const float snapped = floorf(scale * 16.0f + 0.5f) / 16.0f;
+	io.FontGlobalScale = snapped;
 }
 
 void Draw()
 {
+	ApplyOverlayFontScale();
+	ApplyDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
 	CheckOverlayPreferences();
 	g_CameraGuidesPublished.store(g_ShowCameraGuides);
 	g_TransitionGuidePublished.store(g_SelectedCameraClip);
@@ -9382,9 +9693,31 @@ void Draw()
 	}
 
 	ImGuizmo::BeginFrame();
+	g_CamerasTabActive = false;
 	ImGui::SetNextWindowPos(ImVec2(20, 30), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSizeConstraints(ImVec2(540, 200), ImVec2(900, ImGui::GetIO().DisplaySize.y - 50));
-	ImGui::Begin("HLAE Camera", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+	ImGui::SetNextWindowSize(ImVec2(1120, 740), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints(ImVec2(680, 420), ImVec2(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y - 40));
+	ImGui::Begin("HLAE Studio", nullptr, ImGuiWindowFlags_MenuBar);
+	if (ImGui::BeginMenuBar())
+	{
+		if (ImGui::BeginMenu("Project"))
+		{
+			if (ImGui::MenuItem("Open project tools")) g_ShowProjectWindow = true;
+			ImGui::EndMenu();
+		}
+		if (ImGui::BeginMenu("Window"))
+		{
+			ImGui::MenuItem("Project", nullptr, &g_ShowProjectWindow);
+			ImGui::MenuItem("Settings", nullptr, &g_ShowSettingsWindow);
+			ImGui::Separator();
+			ImGui::MenuItem("Sequencer", nullptr, &g_ShowSequencer);
+			ImGui::MenuItem("Campath Graph", nullptr, &g_ShowCurveEditor);
+			ImGui::MenuItem("Mirv Camera", nullptr, &g_ShowCameraControl);
+			ImGui::MenuItem("Gizmo", nullptr, &g_ShowGizmo);
+			ImGui::EndMenu();
+		}
+		ImGui::EndMenuBar();
+	}
 	if (ImGui::Button("Undo"))
 		HistoryUndo(false);
 	ImGui::SameLine();
@@ -9392,10 +9725,18 @@ void Draw()
 		HistoryUndo(true);
 	ImGui::SameLine();
 	ImGui::TextDisabled("Session edit #%llu", static_cast<unsigned long long>(CinematicSessionEditIndex()));
+	ImGui::SameLine();
+	if (ImGui::Button("Project tools")) g_ShowProjectWindow = true;
+	ImGui::SameLine();
+	if (ImGui::Button("Preferences")) g_ShowSettingsWindow = true;
 	if (ImGui::BeginTabBar("##hlae_tabs"))
 	{
-		// Campath tab
-		if (ImGui::BeginTabItem("Campath"))
+		if (ImGui::BeginTabItem("Editor"))
+		{
+			if (ImGui::BeginTabBar("##editor_tabs"))
+			{
+				// Campath editor
+				if (ImGui::BeginTabItem("Campath"))
 		{
 			DrawDocumentControls();
 			ImGui::Separator();
@@ -9516,233 +9857,53 @@ void Draw()
 				ImGui::TextWrapped("TF2/TF2C only; all collision switches default off. Uses solid map/prop geometry and optional player hulls, not visible meshes or particles. The local player can be included independently. Campath correction changes framing without editing the path. Start in clear space; deeply embedded cameras may need collision disabled to escape. Clearance is a cube around the camera, not a guarantee against near-plane clipping.");
 			}
 
-			if (ImGui::CollapsingHeader("Demo fixes"))
-			{
-				bool muteRecorder = g_DemoMute;
-				if (ImGui::Checkbox("Mute recorder sounds", &muteRecorder))
-				{
-					RememberDemoFixPreference(DemoFixPreference::RecorderMute, muteRecorder);
-					MirvFix_SetRecorderSoundMute(muteRecorder);
-				}
-				if (g_DemoMute && !MirvFix_GetRecorderSoundMute())
-					ImGui::TextDisabled("Saved; waiting for compatible POV playback.");
-				ImGui::TextWrapped(
-				    "TF2/TF2C POV only. Blocks new recorder/owned-weapon sounds before playback and mutes "
-					"surviving sounds. The preference remains enabled for subsequent demos.");
-				bool deathcam = g_DemoDeathcam;
-				if (ImGui::Checkbox("Suppress POV deathcam", &deathcam))
-				{
-					RememberDemoFixPreference(DemoFixPreference::Deathcam, deathcam);
-					MirvFix_SetPovDeathcam(deathcam);
-				}
-				if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
-					ImGui::TextDisabled("Saved; waiting for the TF2/TF2C client hooks.");
-				ImGui::TextWrapped("Prevents POV death/freeze camera effects from freezing the HLAE view or "
-				                   "selecting the freeze-cam sound mixer. Enable before death.");
-				if (MirvFix_StaticPropFadeSupported())
-				{
-					bool enabled = g_NoStaticPropFade;
-					if (ImGui::Checkbox("Disable static prop fading", &enabled))
-					{
-						RememberDemoFixPreference(DemoFixPreference::NoStaticPropFade, enabled);
-						MirvFix_SetNoStaticPropFade(enabled);
-					}
-					if (g_NoStaticPropFade && !MirvFix_GetNoStaticPropFade())
-						ImGui::TextDisabled("Waiting for the static prop renderer.");
-				}
-				bool active = g_DemoSmooth;
-				if (ImGui::Checkbox("Smooth player movement", &active))
-				{
-					RememberDemoFixPreference(DemoFixPreference::PlayerInterpolation,
-					                          active ? g_DemoInterpolation : -1);
-					MirvFix_SetPlayerInterpolation(active ? g_DemoInterpolation : -1);
-				}
-				double interpolation = g_DemoInterpolation;
-				if (ImGui::InputDouble("Player interpolation (seconds)", &interpolation, 0, 0, "%.3f"))
-				{
-					if (std::isfinite(interpolation) && interpolation >= .001 && interpolation <= 1)
-					{
-						g_DemoInterpolation = interpolation;
-						g_DemoFixAttempt = {};
-						ImGui::MarkIniSettingsDirty();
-						if (g_DemoSmooth)
-							MirvFix_SetPlayerInterpolation(interpolation);
-					}
-					else
-						g_DocumentStatus =
-						    "Use 0.001..1 seconds; existing interpolation preference retained.";
-				}
-				if (g_DemoSmooth && MirvFix_GetPlayerInterpolation() < 0)
-					ImGui::TextDisabled("Saved; waiting for compatible demo playback.");
-				if (ImGui::Button("Interpolation status") && g_VEngineClient)
-					g_VEngineClient->ClientCmd_Unrestricted("mirv_fix playerInterpolation status");
-				ImGui::TextWrapped("Adds presentation delay using TF2 interpolation; cannot reconstruct "
-				                   "missing snapshots. Native settings restore when playback ends; the saved "
-				                   "preference applies to the next demo.");
-			}
+			ImGui::TextDisabled("Demo playback preferences are available under Playback Tools.");
 
 			auto &path = g_Hook_VClient_RenderView.m_CamPath;
 			DrawInterpolationSettings(path);
 			ImGui::Separator();
 
-			// Sequencer / Camera Control / Gizmo toggles
-			ImGui::Separator();
-			ImGui::Checkbox("Show Sequencer", &g_ShowSequencer);
-			ImGui::SameLine();
-			if (ImGui::Checkbox("Show graph", &g_ShowCurveEditor) && g_ShowCurveEditor)
-				g_FocusGraph = true;
-			ImGui::SameLine();
-			ImGui::Checkbox("Camera Control", &g_ShowCameraControl);
-			ImGui::SameLine();
-			ImGui::Checkbox("Show Gizmo", &g_ShowGizmo);
-			ImGui::SameLine();
-			ImGui::Checkbox("Preview indicator", &g_PreviewHudEnabled);
-
+			ImGui::TextDisabled("Sequencer, graph and camera tools are available from the Window menu.");
 			ImGui::EndTabItem();
 		}
 
 		DrawCamerasTab();
-		if (ImGui::BeginTabItem("Project"))
-		{
-			DrawCinematicFileButtons();
-			ImGui::TextWrapped("Cinematic projects include paths, cameras, clips and command markers. "
-							   "Loading leaves playback and command execution disabled.");
-			if (ImGui::CollapsingHeader("Campath files"))
-			{
-				auto &path = g_Hook_VClient_RenderView.m_CamPath;
-				if (ImGui::Button("Open path"))
-				{
-					g_OpenAll = false;
-					s_campathOpenDialog.SetTitle("Open path");
-					s_campathOpenDialog.Open();
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Open collection"))
-				{
-					g_OpenAll = true;
-					s_campathOpenDialog.SetTitle("Open collection");
-					s_campathOpenDialog.Open();
-				}
-				if (ImGui::Button("Choose path folder..."))
-				{
-					s_campathFolderDialog.SetTitle("Choose path save folder");
-					s_campathFolderDialog.SetDirectory(s_campathSaveDialog.GetDirectory());
-					s_campathFolderDialog.Open();
-				}
-				ImGui::TextWrapped("Path save folder: %s",
-								   s_campathSaveDialog.GetDirectory().u8string().c_str());
-				ImGui::TextDisabled("Save as chooses a new file; Save updates the current file.");
-				s_campathFolderDialog.Display();
-				if (s_campathFolderDialog.HasSelected())
-				{
-					auto folder = s_campathFolderDialog.GetSelected();
-					if (s_campathSaveDialog.SetDirectory(folder))
-					{
-						s_campathOpenDialog.SetDirectory(folder);
-						g_OverlayPaths.campathDir = folder.string();
-						ImGui::MarkIniSettingsDirty();
-					}
-					s_campathFolderDialog.ClearSelected();
-				}
-				if (ImGui::Button("Save path"))
-				{
-					const auto &file = g_Hook_VClient_RenderView.m_CamPaths.GetFileName();
-					if (file.empty())
-					{
-						g_SaveAll = false;
-						g_ExportClassic = false;
-						s_campathSaveDialog.Open();
-					}
-					else
-						SaveDocument(file.c_str(), false);
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Save path as"))
-				{
-					g_SaveAll = false;
-					g_ExportClassic = false;
-					s_campathSaveDialog.SetTitle("Save path as");
-					s_campathSaveDialog.Open();
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Save all"))
-				{
-					const auto &file = g_Hook_VClient_RenderView.m_CamPaths.GetCollectionFileName();
-					if (file.empty())
-					{
-						g_SaveAll = true;
-						g_ExportClassic = false;
-						s_campathSaveDialog.SetTitle("Save collection");
-						s_campathSaveDialog.Open();
-					}
-					else
-						SaveDocument(file.c_str(), true);
-				}
-				ImGui::SameLine();
-				if (ImGui::Button("Save all as"))
-				{
-					g_SaveAll = true;
-					g_ExportClassic = false;
-					s_campathSaveDialog.SetTitle("Save collection as");
-					s_campathSaveDialog.Open();
-				}
-				if (ImGui::Button("Export classic XML"))
-				{
-					g_ExportClassic = true;
-					s_campathSaveDialog.SetInputName("campath-classic.xml");
-					s_campathSaveDialog.SetTitle("Export classic sampled path");
-					s_campathSaveDialog.Open();
-				}
-				ImGui::SameLine();
-				ImGui::SetNextItemWidth(100);
-				ImGui::InputDouble("Sample FPS", &g_ExportFps, 0, 0, "%.0f");
-				g_ExportFps = std::isfinite(g_ExportFps) ? std::clamp(g_ExportFps, 1.0, 1000.0) : 120;
-				s_campathOpenDialog.Display();
-				s_campathSaveDialog.Display();
-				if (s_campathOpenDialog.HasSelected())
-				{
-					LoadDocument(s_campathOpenDialog.GetSelected().wstring().c_str(), g_OpenAll);
-					g_OverlayPaths.campathDir = s_campathOpenDialog.GetSelected().parent_path().string();
-					s_campathSaveDialog.SetDirectory(s_campathOpenDialog.GetSelected().parent_path());
-					ImGui::MarkIniSettingsDirty();
-					s_campathOpenDialog.ClearSelected();
-				}
-				if (s_campathSaveDialog.HasSelected())
-				{
-					auto file = s_campathSaveDialog.GetSelected();
-					if (!file.has_extension())
-						file += ".xml";
-					if (g_ExportClassic)
-						g_DocumentStatus =
-							MirvCam_Bake(file.wstring().c_str(), "campath",
-										 path.GetLowerBound() + path.GetOffset(),
-										 path.GetUpperBound() + path.GetOffset(), 1 / g_ExportFps)
-								? "Exported sampled classic XML. Editing data and savepoint retained."
-								: "Classic export failed (unplayable path, excessive sample count or "
-								  "unwritable "
-								  "file).";
-					else
-						SaveDocument(file.wstring().c_str(), g_SaveAll);
-					g_OverlayPaths.campathDir = file.parent_path().string();
-					s_campathOpenDialog.SetDirectory(file.parent_path());
-					ImGui::MarkIniSettingsDirty();
-					s_campathSaveDialog.ClearSelected();
-				}
 			}
-			if (ImGui::CollapsingHeader("Command track files"))
-				DrawCommandFiles();
-			DrawCinematicBakeControls("sequence");
-			for (const auto &camera : MirvCam_Cameras())
-				if (camera.Selected)
-				{
-					DrawCinematicBakeControls(std::to_string(camera.Id));
-					break;
-				}
+			ImGui::EndTabBar();
+		}
+		if (ImGui::BeginTabItem("Demos"))
+		{
+			DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());
 			ImGui::EndTabItem();
 		}
+		if (ImGui::BeginTabItem("Playback Tools"))
+		{
+			int playbackPlayhead = int(g_SequencerFrame);
+			int actualPlayhead = 0;
+			if (!SceneCachePreviewActive() && GetCurrentDemoTick(actualPlayhead))
+				playbackPlayhead = actualPlayhead;
+			if (ImGui::BeginTabBar("##playback_tools_tabs"))
+			{
+				DrawObserving();
+				if (ImGui::BeginTabItem("Demo fixes"))
+				{
+					DrawDemoFixesPanel();
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("Scene Cache"))
+				{
+					DrawSceneCacheMenu(playbackPlayhead);
+					ImGui::EndTabItem();
+				}
+				DrawPlayerRepairEditor(playbackPlayhead);
+				ImGui::EndTabBar();
+			}
+			ImGui::EndTabItem();
+		}
+		
 
 		// Recording tab (Source 1 specific)
-		if (ImGui::BeginTabItem("Recording"))
+		if (ImGui::BeginTabItem("Capture"))
 		{
 			ImGui::TextUnformatted(Recording::IsActive() ? "Recording is active" : "Recording is stopped");
    DrawRecordingLog();
@@ -10126,106 +10287,14 @@ void Draw()
 			ImGui::EndTabItem();
 		}
 
-		DrawObserving();
-		// Settings
-		if (ImGui::BeginTabItem("Settings"))
-		{
-			if (ImGui::Checkbox("Periodic recovery autosave", &g_Autosave))
-				ImGui::MarkIniSettingsDirty();
-			ImGui::TextDisabled(
-				"Unsaved work is also backed up on closing the overlay or loading another file.");
-			if (ImGui::InputDouble("Autosave interval (seconds)", &g_AutosaveSeconds))
-				ImGui::MarkIniSettingsDirty();
-			g_AutosaveSeconds =
-				std::isfinite(g_AutosaveSeconds) ? std::clamp(g_AutosaveSeconds, 5.0, 3600.0) : 30;
-			if (ImGui::Button("Refresh recovery backups"))
-				ScanRecovery();
-			ImGuiIO &io = ImGui::GetIO();
-			if (ImGui::Checkbox("Docking workspace", &g_Docking))
-				ImGui::MarkIniSettingsDirty();
-			ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
-			// UI scale (DPI) controls
-			float uiScaleTmp = g_UiScale;
-			ImGui::SetNextItemWidth(ImGui::CalcTextSize("000.00x").x +
-									ImGui::GetStyle().FramePadding.x * 6.0f);
-			if (ImGui::SliderFloat("UI scale", &uiScaleTmp, 0.50f, 2.00f, "%.2fx",
-								   ImGuiSliderFlags_AlwaysClamp))
-				g_UiScale = uiScaleTmp;
-			ImGui::SameLine();
-			if (ImGui::SmallButton("90%"))
-				g_UiScale = 0.90f;
-			ImGui::SameLine();
-			if (ImGui::SmallButton("100%"))
-				g_UiScale = 1.00f;
-			ImGui::SameLine();
-			if (ImGui::SmallButton("125%"))
-				g_UiScale = 1.25f;
-			ImGui::SameLine();
-			if (ImGui::SmallButton("150%"))
-				g_UiScale = 1.50f;
-			ImGui::SameLine();
-			if (ImGui::SmallButton("200%"))
-				g_UiScale = 2.00f;
-			static float savedScale = g_UiScale;
-			if (savedScale != g_UiScale)
-			{
-				savedScale = g_UiScale;
-				ImGui::MarkIniSettingsDirty();
-			}
-			float scale = g_UiScale;
-
-			// apply font-specific correction
-			if (g_FontChoice == 2)
-			{ // Sans
-				scale *= 1.2f;
-			}
-			else if (g_FontChoice == 3)
-			{ // Silly
-				scale *= 1.2f;
-			}
-			float snapped = floorf(scale * 16.0f + 0.5f) / 16.0f;
-			io.FontGlobalScale = snapped;
-
-			if (ImGui::Button("Open demo"))
-				OpenDemoPicker();
-
-			// UI Font picker
-			ImGui::SameLine();
-			{
-				const char *items[] = {"Default (ImGui)", "Monospace", "Sans Serif", "Silly"};
-				int prevChoice = g_FontChoice;
-
-				ImGui::SetNextItemWidth(ImGui::CalcTextSize("Default (ImGui)   ").x +
-										ImGui::GetStyle().FramePadding.x * 8.0f);
-				if (ImGui::Combo("UI Font", &g_FontChoice, items, (int)(sizeof(items) / sizeof(items[0]))))
-				{
-					ImFont *chosen = g_FontDefault;
-
-					if (g_FontChoice == 1)
-						chosen = g_FontMono ? g_FontMono : g_FontDefault; // Monospace
-					else if (g_FontChoice == 2)
-						chosen = g_FontSans ? g_FontSans : g_FontDefault; // Sans Serif
-					else if (g_FontChoice == 3)
-						chosen = g_FontSilly ? g_FontSilly : g_FontDefault; // Silly
-
-					ImGui::GetIO().FontDefault = chosen ? chosen : g_FontDefault;
-					ImGui::MarkIniSettingsDirty();
-				}
-
-				// If the user picked a font that wasn't found, inform them (non-intrusively).
-				if ((g_FontChoice == 1 && !g_FontMono) || (g_FontChoice == 2 && !g_FontSans) ||
-					(g_FontChoice == 3 && !g_FontSilly))
-				{
-					ImGui::SameLine();
-					ImGui::TextDisabled("(font not found, using Default)");
-				}
-			}
-			ImGui::EndTabItem();
-		}
+		
 
 		ImGui::EndTabBar();
 	}
 	ImGui::End();
+
+	DrawProjectWindow();
+	DrawSettingsWindow();
 
 	// Sequencer window (ImGui Neo Sequencer) – Source1 port of DX11 implementation
 	if (g_ShowSequencer)
