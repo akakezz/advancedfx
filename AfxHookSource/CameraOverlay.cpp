@@ -8029,6 +8029,40 @@ static void DrawCameraClipsPanel()
 	}
 	if(found==clips.end())g_SelectedCameraClip=~std::uint64_t(0);
 	const bool editing=found!=clips.end();
+	if (!ImGui::BeginTable("##camera_clip_editor_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+	{
+		ImGui::EndTabItem();
+		return;
+	}
+	ImGui::TableSetupColumn("Camera clips", ImGuiTableColumnFlags_WidthFixed, 270.0f);
+	ImGui::TableSetupColumn("Clip inspector", ImGuiTableColumnFlags_WidthStretch);
+	ImGui::TableNextRow();
+	ImGui::TableSetColumnIndex(0);
+	ImGui::TextUnformatted("Camera clip list");
+	ImGui::TextDisabled("%zu clips | select one to edit its source and transition", clips.size());
+	if (ImGui::BeginChild("##camera_clip_list", ImVec2(0, -92), true))
+	{
+		for (const auto &candidate : clips)
+		{
+			double startDemo = 0.0;
+			const bool haveTick = CinematicClock(candidate.Time, true, startDemo, SceneCachePreviewActive());
+			const std::string label = (haveTick ? ("Tick " + std::to_string(AdjustmentTick(startDemo, interval)) + " | ") : std::string()) +
+				CameraClipSourceName(candidate.Campath, candidate.Target) +
+				(candidate.Blend > 0.0 ? (" | " + std::to_string(candidate.Blend) + "s") : std::string()) +
+				"##camera_clip_" + std::to_string(candidate.Id);
+			ImGui::PushID(("camera_clip_item_" + std::to_string(candidate.Id)).c_str());
+			if (ImGui::Selectable(label.c_str(), candidate.Id == g_SelectedCameraClip))
+			{
+				g_SelectedCameraClip = candidate.Id;
+				g_SelectedSequenceModifier = ~std::uint64_t(0);
+				g_OpenCameraClips = true;
+			}
+			ImGui::PopID();
+		}
+		if (clips.empty())
+			ImGui::TextDisabled("No camera clips yet. Create one at the playhead.");
+	}
+	ImGui::EndChild();
 	if(editing && ImGui::Button("New clip"))
 	{
 		g_SelectedCameraClip=loaded=~std::uint64_t(0);
@@ -8059,6 +8093,9 @@ static void DrawCameraClipsPanel()
 			clipStatus = "Start tick set to playhead; choose a source and press Add camera clip.";
 		}
 	}
+	ImGui::TableSetColumnIndex(1);
+	ImGui::BeginChild("##camera_clip_inspector", ImVec2(0, 0), false);
+	if (found == clips.end()) ImGui::TextDisabled("Choose a camera clip from the list, or create one at the playhead.");
 	FocusClipField(ClipInspectorFocus::CameraStart);
 	if(ImGui::InputInt("Start tick", &tick)) musicalDraftDemo=-1.;
     textEditing |= ImGui::IsItemActive();
@@ -8335,6 +8372,8 @@ static void DrawCameraClipsPanel()
 		ImGui::TextWrapped("%s", clipStatus.c_str());
 	if (!mapping)
 		ImGui::TextDisabled("Demo tick mapping is unavailable.");
+ ImGui::EndChild();
+ ImGui::EndTable();
  ImGui::EndTabItem();
  }
  if (ImGui::BeginTabItem("Sequence adjustments", nullptr, adjustmentTabFlags))
