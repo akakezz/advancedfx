@@ -9496,7 +9496,22 @@ static void DrawDemoFixesPanel()
 static void DrawProjectWindow()
 {
 	if (!g_ShowProjectWindow) return;
-	ImGui::SetNextWindowSize(ImVec2(760, 640), ImGuiCond_FirstUseEver);
+	ImVec2 position(20.0f, 30.0f);
+	if (auto *studio = ImGui::FindWindowByName("HLAE Studio"))
+	{
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		const float right = studio->Pos.x + studio->Size.x + 12.0f;
+		const float below = studio->Pos.y + studio->Size.y + 12.0f;
+		if (right + 420.0f <= display.x)
+			position = ImVec2(right, studio->Pos.y);
+		else if (below + 640.0f <= display.y)
+			position = ImVec2(studio->Pos.x, below);
+		else
+			position = ImVec2((std::max)(0.0f, display.x - 420.0f),
+						  (std::max)(0.0f, display.y - 640.0f));
+	}
+	ImGui::SetNextWindowPos(position, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(ImVec2(420, 640), ImGuiCond_FirstUseEver);
 	if (ImGui::Begin("HLAE Project", &g_ShowProjectWindow))
 	{
 
@@ -9641,7 +9656,25 @@ static void DrawProjectWindow()
 static void DrawSettingsWindow()
 {
 	if (!g_ShowSettingsWindow) return;
-	ImGui::SetNextWindowSize(ImVec2(720, 600), ImGuiCond_FirstUseEver);
+	ImVec2 position(20.0f, 30.0f);
+	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	if (auto *project = ImGui::FindWindowByName("HLAE Project");
+		project && project->Active && project->Pos.y + project->Size.y + 360.0f <= display.y)
+		position = ImVec2(project->Pos.x, project->Pos.y + project->Size.y + 12.0f);
+	else if (auto *studio = ImGui::FindWindowByName("HLAE Studio"))
+	{
+		const float right = studio->Pos.x + studio->Size.x + 12.0f;
+		const float below = studio->Pos.y + studio->Size.y + 12.0f;
+		if (right + 420.0f <= display.x)
+			position = ImVec2(right, studio->Pos.y + 660.0f);
+		else if (below + 360.0f <= display.y)
+			position = ImVec2(studio->Pos.x, below);
+		else
+			position = ImVec2((std::max)(0.0f, display.x - 420.0f),
+						  (std::max)(0.0f, display.y - 360.0f));
+	}
+	ImGui::SetNextWindowPos(position, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(ImVec2(420, 360), ImGuiCond_FirstUseEver);
 	if (ImGui::Begin("HLAE Settings", &g_ShowSettingsWindow))
 	{
 
