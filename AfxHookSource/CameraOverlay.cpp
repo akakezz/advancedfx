@@ -6102,8 +6102,11 @@ static void DrawSceneCacheMenu(int playhead)
 	if (g_SceneCache.Count() > 1)
 		ImGui::TextDisabled("Retained: %.2f seconds (gaps may exist)",
 		                    g_SceneCache.Frames().back().DemoTime - g_SceneCache.Frames().front().DemoTime);
-	if (ImGui::CollapsingHeader("Capture", ImGuiTreeNodeFlags_DefaultOpen))
+	if (ImGui::BeginTabBar("##scene_cache_sections"))
 	{
+	if (ImGui::BeginTabItem("Capture setup"))
+	{
+
 		ImGui::TextDisabled("Choose categories; checked colors match the preview.");
 		if (ImGui::BeginTable("Scene capture categories", 2, ImGuiTableFlags_SizingStretchSame))
 		{
@@ -6221,9 +6224,12 @@ static void DrawSceneCacheMenu(int playhead)
 		if (ImGui::Button("Clear history"))
 			SceneClearHistory();
 		DrawOverlayHint("Play the actual demo forward to capture. Settings affect future frames.");
+	
+		ImGui::EndTabItem();
 	}
-	if (ImGui::CollapsingHeader("Preview", ImGuiTreeNodeFlags_DefaultOpen))
+	if (ImGui::BeginTabItem("Preview"))
 	{
+
 		DrawOverlayHint("Scrub cached history with the playhead or Right Ctrl + arrows / Home / End.");
 		if (ImGui::Checkbox("Smooth cached animation", &g_SceneSmoothAnimation))
 			SceneCacheFrame(false);
@@ -6330,9 +6336,12 @@ static void DrawSceneCacheMenu(int playhead)
 
 		if (g_ScenePreview && !SceneCacheView())
 			ImGui::TextDisabled("No recorded coverage at this playhead.");
+	
+		ImGui::EndTabItem();
 	}
-	if (ImGui::CollapsingHeader("Memory"))
+	if (ImGui::BeginTabItem("Memory"))
 	{
+
 		int budget = int(SceneCacheBudgetBytes() / 1048576);
 		if (ImGui::InputInt("Scene budget MiB", &budget))
 		{
@@ -6359,9 +6368,12 @@ static void DrawSceneCacheMenu(int playhead)
 		}
 		else
 			ImGui::TextDisabled("Record a short sample to estimate memory for longer captures.");
+	
+		ImGui::EndTabItem();
 	}
-	if (ImGui::CollapsingHeader("Diagnostics"))
+	if (ImGui::BeginTabItem("Diagnostics"))
 	{
+
 		ImGui::Text("Pose captures: %llu | Unavailable: %llu", g_ScenePoseCaptured, g_ScenePoseFailures);
 		ImGui::Text("Capture ms: last %.3f | mean %.3f | peak %.3f (%llu frames)", g_SceneCaptureMs,
 		            g_SceneCaptureFrames ? g_SceneCaptureTotalMs / g_SceneCaptureFrames : 0,
@@ -6393,6 +6405,10 @@ static void DrawSceneCacheMenu(int playhead)
 		if (g_ScenePreview)
 			if (auto status = std::atomic_load(&g_SceneModelStatus))
 				ImGui::TextWrapped("%s", status->c_str());
+	
+		ImGui::EndTabItem();
+	}
+		ImGui::EndTabBar();
 	}
 	ImGui::TextDisabled("Console: mirv_cache help");
 }
