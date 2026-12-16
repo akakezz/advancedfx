@@ -7828,7 +7828,8 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
  ImGui::TextDisabled("Independent clips affect the evaluated sequence, including transitions. Higher tracks apply last.");
  const auto definitions = MirvCam_Modifiers();
  auto clips = MirvCam_SequenceModifiers();
- if (found == clips.end()) g_SelectedSequenceModifier = ~std::uint64_t(0);
+ if (std::none_of(clips.begin(), clips.end(), [](const auto &clip) { return clip.Id == g_SelectedSequenceModifier; }))
+  g_SelectedSequenceModifier = ~std::uint64_t(0);
  const auto definition = std::find_if(definitions.begin(), definitions.end(), [](const auto &m){return m.Id == g_SelectedModifierDefinition;});
  if (!ImGui::BeginTable("##sequence_adjustment_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) { ImGui::PopID(); return; }
  ImGui::TableSetupColumn("Adjustments", ImGuiTableColumnFlags_WidthFixed, 265.0f);
@@ -7842,7 +7843,7 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
   {
    ImGui::PushID(std::to_string(m.Id).c_str());
    if (ImGui::Selectable(m.Name.c_str(), m.Id == g_SelectedModifierDefinition))
-   {g_SelectedModifierDefinition = m.Id; g_FocusModifierLibrary = true;}
+   {g_SelectedModifierDefinition = m.Id; g_FocusModifierLibrary = false;}
    ImGui::PopID();
   }
   ImGui::EndCombo();
@@ -7947,7 +7948,7 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
   if (ImGui::Button("Edit adjustment effect")) {g_SelectedModifierDefinition = found->Definition; g_FocusModifierLibrary = true;}
   ImGui::SameLine();
   if (ImGui::Button("Use chosen effect") && definition != definitions.end())
-  {clip.Definition = definition->Id; if (MirvCam_EditSequenceModifier(clip, nullptr)) g_FocusModifierLibrary = true;}
+  {clip.Definition = definition->Id; if (MirvCam_EditSequenceModifier(clip, nullptr)) g_DocumentStatus = "Adjustment effect updated.";}
   if (ImGui::Button("Deselect adjustment")) g_SelectedSequenceModifier = ~std::uint64_t(0);
  }
  else ImGui::TextDisabled("Select an adjustment clip to inspect its timing, fades and influence.");
