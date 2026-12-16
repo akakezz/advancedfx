@@ -2003,8 +2003,8 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	unsigned bit = 0;
 	for (bool value : {g_ScenePlayerModels, g_SceneProjectiles, g_SceneWeapons, g_SceneCosmetics,
 	                   g_SceneRagdolls, g_SceneGibs, g_SceneBuildings, g_SceneProps, g_SceneSmoothAnimation,
-	                   g_SceneDrawModels.load(), g_ShowSequencer, g_ShowCameraControl, g_ShowCurveEditor,
-	                   g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_NoStaticPropFade, g_DemoSmooth})
+	                   g_SceneDrawModels.load(), g_ShowProjectWindow, g_ShowSettingsWindow, g_ShowSequencer, g_ShowCameraControl,
+	                   g_ShowCurveEditor, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_NoStaticPropFade, g_DemoSmooth})
 	{
 		if (value)
 			bits |= 1ull << bit;
@@ -2451,6 +2451,8 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		option = &g_SceneProps;
 	if (key == "CacheSmooth")
 		option = &g_SceneSmoothAnimation;
+	if (key == "ShowProjectWindow") option = &g_ShowProjectWindow;
+	if (key == "ShowSettingsWindow") option = &g_ShowSettingsWindow;
 	if (key == "ShowSequencer")
 		option = &g_ShowSequencer;
 	if (key == "ShowCameraControl")
@@ -2682,6 +2684,8 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("CacheBoundsMissingOnly=%d\n", int(g_SceneDrawing.BoundsMissingOnly));
 	for (int i = 0; i < advancedfx::SceneCache::CategoryCount; ++i)
 		out_buf->appendf("CacheBoundCategory%d=%d\n", i, int(g_SceneDrawing.BoundCategories[i]));
+	out_buf->appendf("ShowProjectWindow=%d\n", int(g_ShowProjectWindow));
+	out_buf->appendf("ShowSettingsWindow=%d\n", int(g_ShowSettingsWindow));
 	out_buf->appendf("ShowSequencer=%d\n", int(g_ShowSequencer));
 	out_buf->appendf("ShowCameraControl=%d\n", int(g_ShowCameraControl));
 	out_buf->appendf("ShowCurveEditor=%d\n", int(g_ShowCurveEditor));
