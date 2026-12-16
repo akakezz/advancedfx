@@ -1372,6 +1372,11 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  {
  // Exercise the recording panels through their extracted production module.
  testRecording=false;
+ // Keep the extracted panels expanded while their controls are inspected.
+ const bool savedRecordLogOpen = g_OverlayPaths.recordLogOpen;
+ const bool savedRecordProfileOpen = g_OverlayPaths.recordProfileOpen;
+ g_OverlayPaths.recordLogOpen = true;
+ g_OverlayPaths.recordProfileOpen = true;
  advancedfx::RecordingLog::Get().Clear();
  const char logText[] = "sample encoder diagnostic";
  advancedfx::RecordingLog::Get().Append("test encoder", logText, sizeof(logText)-1);
@@ -1421,6 +1426,8 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  advancedfx::RecordingLog::Get().Read(readRevision,logEntries);
  check(logEntries.empty(),"Recording log clear action refreshes the extracted panel without stale entries");
  extraUi={};
+ g_OverlayPaths.recordLogOpen = savedRecordLogOpen;
+ g_OverlayPaths.recordProfileOpen = savedRecordProfileOpen;
  }
 ImGui::DestroyContext();std::cout<<checks<<" headless Paper overlay checks passed\n";
  }catch(const std::exception&e){std::cerr<<"After "<<checks<<" UI checks: "<<e.what()<<"\n";return 1;}}
