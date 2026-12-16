@@ -1438,6 +1438,7 @@ static std::uint64_t g_SelectedCameraClip = ~std::uint64_t(0);
 static std::uint64_t g_SelectedSequenceModifier = ~std::uint64_t(0);
 static std::uint64_t g_SelectedModifierDefinition = 0;
 static bool g_FocusModifierLibrary = false;
+static bool g_FocusSequenceModifierInspector = false;
 // One-shot inspector focus requests from the timeline context menus.
 enum class ClipInspectorFocus { None, CameraStart, CameraTransition, AdjustmentStart, AdjustmentEnd };
 static ClipInspectorFocus g_ClipInspectorFocus = ClipInspectorFocus::None;
@@ -6722,6 +6723,7 @@ static void DrawCommandFiles()
 }
 static void DrawCameraClipsPanel();
 static void DrawCameraModifierLibrary(bool showHeader);
+static void DrawSequenceModifierPanel(bool mapping, double demo, double interval, bool showHeader);
 // The Demo Library panel remains in this translation unit for now because it
 // shares private overlay state and Sequencer actions. Its persistence, search,
 // bookmarks, and collection UI are isolated here as a first decomposition step.
@@ -6732,20 +6734,50 @@ static void DrawSequencerDetails(int playhead)
 {
 	ApplyDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
 	auto &state = GetSequencerTimeline();
+	double demo = 0.0;
+	bool mapping = GetCurrentDemoTime(demo);
+	const auto scene = GetSceneCacheTimelineSnapshot();
+	if (scene.Preview)
+	{
+		demo = scene.Cursor;
+		mapping = scene.HasFrames;
+	}
+	const double interval = SceneTickInterval();
+	mapping = mapping && std::isfinite(interval) && interval > 0;
+	if (MirvCam_SequencePreviewActive())
+	{
+		double mapped = 0.0;
+		if (CinematicClock(MirvCam_SequencePreviewTime(), true, mapped, SceneCachePreviewActive()))
+			demo = mapped;
+		else
+			mapping = false;
+	}
+	else if (MirvCampathPreview_IsActive())
+	{
+		double mapped = 0.0;
+		if (CinematicClock(MirvCampathPreview_GetTime() + g_Hook_VClient_RenderView.m_CamPath.GetOffset(),
+							 true, mapped, SceneCachePreviewActive()))
+			demo = mapped;
+		else
+			mapping = false;
+	}
 	static ImGui::FileBrowser indexDialog(ImGuiFileBrowserFlags_CloseOnEsc |
 										  ImGuiFileBrowserFlags_EditPathString);
 	if (!ImGui::BeginTabBar("Sequencer details"))
 		return;
 	static bool restoreSequencerDetailsTab = true;
-	const int storedTab = std::clamp(g_OverlayPaths.demoLibrary.SequencerDetailsTab, 0, 5);
-	const int savedTab = storedTab == 2 ? 1 : storedTab == 3 ? 2 : 0;
-	const bool forcedTabSelection = g_OpenCameraClips || state.FocusCommands || state.FocusEvents;
+	const int storedTab = g_OverlayPaths.demoLibrary.SequencerDetailsTab;
+	const int savedTab = storedTab >= 100 && storedTab <= 103
+		? storedTab - 100
+		: storedTab == 2 ? 1 : storedTab == 3 ? 2 : 0;
+	const bool forcedTabSelection = g_OpenCameraClips || g_FocusSequenceModifierInspector ||
+		state.FocusCommands || state.FocusEvents;
 	const bool restoreTabNow = restoreSequencerDetailsTab && !forcedTabSelection;
 	auto rememberTab = [](int tab)
 	{
-		if (g_OverlayPaths.demoLibrary.SequencerDetailsTab != tab)
+		if (g_OverlayPaths.demoLibrary.SequencerDetailsTab != 100 + tab)
 		{
-			g_OverlayPaths.demoLibrary.SequencerDetailsTab = tab;
+			g_OverlayPaths.demoLibrary.SequencerDetailsTab = 100 + tab;
 			ImGui::MarkIniSettingsDirty();
 			SaveOverlayPreferences();
 		}
@@ -6761,6 +6793,15 @@ static void DrawSequencerDetails(int playhead)
 		ImGui::EndTabItem();
 	}
 	
+	if (ImGui::BeginTabItem("Sequence adjustments", nullptr,
+		(g_FocusSequenceModifierInspector || (restoreTabNow && savedTab == 3))
+			? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+	{
+		rememberTab(3);
+		g_FocusSequenceModifierInspector = false;
+		DrawSequenceModifierPanel(mapping, demo, interval, false);
+		ImGui::EndTabItem();
+	}
 	if (ImGui::BeginTabItem("Commands", nullptr,
 	        (state.FocusCommands || (restoreTabNow && savedTab == 1)) ? ImGuiTabItemFlags_SetSelected : 0))
 	{
@@ -7313,7 +7354,6 @@ static int FreeModifierTrack(const advancedfx::SequenceModifierClip &clip,
  }
  return -1;
 }
-static bool g_FocusSequenceModifierInspector = false;
 static void SelectSequenceModifier(const advancedfx::SequenceModifierClip &clip)
 {
  g_SelectedSequenceModifier = clip.Id;
@@ -7321,7 +7361,6 @@ static void SelectSequenceModifier(const advancedfx::SequenceModifierClip &clip)
  g_SelectedModifierDefinition = clip.Definition;
  g_FocusModifierLibrary = false;
  g_FocusSequenceModifierInspector = true;
- g_OpenCameraClips = true;
 }
 // Draw zero-duration fade handles too. Only Ctrl makes marker hit areas
 // interactive, so ordinary range drags and Alt-duplication are unchanged.
@@ -8041,10 +8080,8 @@ static void DrawCameraClipsPanel()
   if (CinematicClock(MirvCampathPreview_GetTime() + g_Hook_VClient_RenderView.m_CamPath.GetOffset(), true, mapped, SceneCachePreviewActive())) demo = mapped;
   else mapping = false;
  }
- // Camera clips, sequence adjustments and shared definitions are separate editing tasks.
+ // Camera clip sources and transition envelopes are edited here; sequence adjustments have their own Sequencer inspector.
  if (!ImGui::BeginTabBar("##camera_editor_sections")) return;
- ImGuiTabItemFlags adjustmentTabFlags = ImGuiTabItemFlags_None;
- if (g_FocusSequenceModifierInspector) { adjustmentTabFlags = ImGuiTabItemFlags_SetSelected; g_FocusSequenceModifierInspector = false; }
  if (ImGui::BeginTabItem("Camera clips"))
  {
 	auto clips = MirvCam_Clips();
@@ -8490,11 +8527,7 @@ static void DrawCameraClipsPanel()
  ImGui::EndTable();
  ImGui::EndTabItem();
  }
- if (ImGui::BeginTabItem("Sequence adjustments", nullptr, adjustmentTabFlags))
- {
-  DrawSequenceModifierPanel(mapping, demo, interval, false);
-  ImGui::EndTabItem();
- }
+ 
  
  ImGui::EndTabBar();
 }
