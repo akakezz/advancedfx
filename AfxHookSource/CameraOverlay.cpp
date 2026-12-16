@@ -10019,10 +10019,21 @@ void Draw()
 
 		// Recording tab (Source 1 specific)
 		if (ImGui::BeginTabItem("Capture"))
-		{
-			ImGui::TextUnformatted(Recording::IsActive() ? "Recording is active" : "Recording is stopped");
-   DrawRecordingLog();
-			// Shared: record path chooser
+		{ImGui::TextUnformatted(Recording::IsActive() ? "Recording is active" : "Recording is stopped");
+			ImGui::SameLine();
+			ImGui::BeginDisabled(Recording::IsActive() || !RecordingResolution::CanStart());
+			if (ImGui::Button("Start Recording")) Recording::Toggle();
+			ImGui::EndDisabled();
+			ImGui::SameLine();
+			ImGui::BeginDisabled(!Recording::IsActive());
+			if (ImGui::Button("Stop")) Recording::Toggle();
+			ImGui::EndDisabled();
+			const auto currentProfile = Recording::CurrentProfile();
+			if (ImGui::BeginTabBar("##capture_sections"))
+			{
+				if (ImGui::BeginTabItem("Output"))
+				{
+// Shared: record path chooser
 			static char s_recName[512] = {0};
 			static bool recInit = false;
 			static ImGui::FileBrowser dirDialog(
@@ -10098,7 +10109,35 @@ void Draw()
 					ShellExecuteW(nullptr, L"open", wPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 			}
 
-			ImGui::Separator();
+			
+if (RecordingPanelHeader("Output naming", 4, false))
+			{
+				ImGui::BeginDisabled(Recording::IsActive());
+				bool changed = false;
+				auto inputSetting = [&changed](const char *label, std::string &value, std::size_t maxLength = 512) {
+					char buffer[513] = {};
+					std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+					if (ImGui::InputText(label, buffer, (std::min)(sizeof(buffer), maxLength + 1))) {
+						value = buffer;
+						changed = true;
+					}
+				};
+				inputSetting("Folder name", g_OverlayPaths.recordFolderTemplate);
+				inputSetting("Video file name", g_OverlayPaths.recordVideoFileTemplate);
+				if (changed)
+				{
+					Recording::SetOutputTemplates(g_OverlayPaths.recordFolderTemplate.c_str(),
+						g_OverlayPaths.recordVideoFileTemplate.c_str());
+					ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+				}
+				DrawOverlayHint("Leave Folder name empty to save video files directly in the Record directory. A non-empty folder template creates or reuses that folder for recordings with the same expanded name. Folder tokens: {demo}, {map}, {startTick}, {date}, {time}. Video file tokens (resolved after stop): {index}, {demo}, {map}, {startTick}, {endTick}, {date}, {time}, {stream}. The index starts at 1 and increments within each destination folder. A nonempty {stream} adds an optional suffix such as _World, _reference, _color, or _alpha. Video extensions are retained automatically, so enter a base name without an extension. Image sequences automatically get a dedicated folder named from the video file template; frame filenames remain numbered. Existing files and folders are never overwritten.");
+				ImGui::EndDisabled();
+			}
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("Capture"))
+				{
+ImGui::Separator();
 			ImGui::SetNextItemWidth(110);
 			if (ImGui::InputText("Capture FPS (input)", g_RecordFps, sizeof(g_RecordFps),
 				ImGuiInputTextFlags_CharsDecimal))
@@ -10233,15 +10272,32 @@ void Draw()
 				SaveOverlayPreferences();
 			}
 
-			{
-				// Other Source 1 games workflow (screen recording)
+			// Other Source 1 games workflow (screen recording)
 				ImGui::Separator();
 				if (ImGui::SmallButton("Apply pre-load tweaks"))
 				{
 					Afx_ExecClientCmd("engine_no_focus_sleep 0; snd_mute_losefocus 0");
 				}
 
-				// Separate TF2 passes share the existing capture clock and profile registry.
+				
+bool gpuCapture=Recording::GpuCaptureEnabled();
+                ImGui::BeginDisabled(Recording::IsActive() || Recording::SeparateConfigured());
+                if (ImGui::Checkbox("GPU capture (experimental)", &gpuCapture))
+                {
+                 Recording::SetGpuCaptureEnabled(gpuCapture);
+                 g_OverlayPaths.recordGpuCapture = gpuCapture;
+                 g_OverlayPaths.recordGpuCaptureKnown = true;
+                 ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+                }
+                ImGui::EndDisabled();
+                ImGui::TextWrapped("Screen color only; unsupported devices/profiles use CPU. See recording log.");
+
+				
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("Passes"))
+				{
+// Separate TF2 passes share the existing capture clock and profile registry.
     if (RecordingPanelHeader("Separate recording passes", 3, false)) {
      const bool editable = Recording::SeparatePassSupported() && !Recording::IsActive();
      if (!editable) ImGui::BeginDisabled();
@@ -10318,16 +10374,12 @@ void Draw()
 					}
 				}
 				ImGui::EndDisabled();
-				const auto currentProfile = Recording::CurrentProfile();
-				if (ImGui::BeginCombo("Record screen profile", currentProfile.c_str()))
-				{
-					for (const auto &name : Recording::GetProfiles())
-						if (ImGui::Selectable(name.c_str(), name == currentProfile))
-							Recording::SetProfile(name.c_str());
-					ImGui::EndCombo();
+				
+					ImGui::EndTabItem();
 				}
-				ImGui::TextWrapped("Includes built-in and custom mirv_streams settings. The menu always reads the active profile.");
-				bool wavAudio = Recording::WavAudioEnabled();
+				if (ImGui::BeginTabItem("Audio"))
+				{
+bool wavAudio = Recording::WavAudioEnabled();
 				ImGui::BeginDisabled(Recording::IsActive());
 				if (ImGui::Checkbox("Record separate WAV audio", &wavAudio))
 				{
@@ -10352,55 +10404,31 @@ void Draw()
 					ImGui::EndDisabled();
 					DrawOverlayHint("The merged file keeps the container selected by the screen recording profile (an explicit FFmpeg -f option takes precedence over its filename extension). HLAE tries lossless FLAC, ALAC, then copying the original WAV audio stream. The video is copied without re-encoding. If the container cannot accept a lossless audio stream, the original video and WAV are kept.");
 				}
-				DrawRecordingProfileEditor(Recording::CurrentProfile(), g_RecordFps);
-			if (RecordingPanelHeader("Output naming", 4, false))
-			{
-				ImGui::BeginDisabled(Recording::IsActive());
-				bool changed = false;
-				auto inputSetting = [&changed](const char *label, std::string &value, std::size_t maxLength = 512) {
-					char buffer[513] = {};
-					std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
-					if (ImGui::InputText(label, buffer, (std::min)(sizeof(buffer), maxLength + 1))) {
-						value = buffer;
-						changed = true;
-					}
-				};
-				inputSetting("Folder name", g_OverlayPaths.recordFolderTemplate);
-				inputSetting("Video file name", g_OverlayPaths.recordVideoFileTemplate);
-				if (changed)
-				{
-					Recording::SetOutputTemplates(g_OverlayPaths.recordFolderTemplate.c_str(),
-						g_OverlayPaths.recordVideoFileTemplate.c_str());
-					ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
+				
+					ImGui::EndTabItem();
 				}
-				DrawOverlayHint("Leave Folder name empty to save video files directly in the Record directory. A non-empty folder template creates or reuses that folder for recordings with the same expanded name. Folder tokens: {demo}, {map}, {startTick}, {date}, {time}. Video file tokens (resolved after stop): {index}, {demo}, {map}, {startTick}, {endTick}, {date}, {time}, {stream}. The index starts at 1 and increments within each destination folder. A nonempty {stream} adds an optional suffix such as _World, _reference, _color, or _alpha. Video extensions are retained automatically, so enter a base name without an extension. Image sequences automatically get a dedicated folder named from the video file template; frame filenames remain numbered. Existing files and folders are never overwritten.");
-				ImGui::EndDisabled();
+				if (ImGui::BeginTabItem("Profiles"))
+				{
+				if (ImGui::BeginCombo("Record screen profile", currentProfile.c_str()))
+				{
+					for (const auto &name : Recording::GetProfiles())
+						if (ImGui::Selectable(name.c_str(), name == currentProfile))
+							Recording::SetProfile(name.c_str());
+					ImGui::EndCombo();
+				}
+				ImGui::TextWrapped("Includes built-in and custom mirv_streams settings. The menu always reads the active profile.");
+				DrawRecordingProfileEditor(Recording::CurrentProfile(), g_RecordFps);
+					ImGui::EndTabItem();
+				}
+				if (ImGui::BeginTabItem("Diagnostics"))
+				{
+					DrawRecordingLog();
+					ImGui::TextDisabled("Encoder timings, warnings and per-stream output diagnostics.");
+					ImGui::EndTabItem();
+				}
+				ImGui::EndTabBar();
 			}
-
-                bool gpuCapture=Recording::GpuCaptureEnabled();
-                ImGui::BeginDisabled(Recording::IsActive() || Recording::SeparateConfigured());
-                if (ImGui::Checkbox("GPU capture (experimental)", &gpuCapture))
-                {
-                 Recording::SetGpuCaptureEnabled(gpuCapture);
-                 g_OverlayPaths.recordGpuCapture = gpuCapture;
-                 g_OverlayPaths.recordGpuCaptureKnown = true;
-                 ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
-                }
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("Screen color only; unsupported devices/profiles use CPU. See recording log.");
-
-				ImGui::Separator();
-				ImGui::BeginDisabled(Recording::IsActive() || !RecordingResolution::CanStart());
-				if (ImGui::Button("Start Recording"))
-					Recording::Toggle();
-				ImGui::EndDisabled();
-				ImGui::SameLine();
-				if (ImGui::Button("Stop") && Recording::IsActive())
-					Recording::Toggle();
-			}
-
-			ImGui::EndTabItem();
-		}
+			ImGui::EndTabItem();}
 
 		
 
