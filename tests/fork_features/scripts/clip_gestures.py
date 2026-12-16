@@ -10,7 +10,10 @@ import os
 
 root = Path(__file__).resolve().parents[3]
 s = (root / 'AfxHookSource/CameraOverlay.cpp').read_text()
-focus = s[s.index('enum class ClipInspectorFocus'):s.index('static bool g_ShowTransitionGuide')]
+focus_state_at = s.index('static bool g_FocusSequenceModifierInspector = false;')
+focus_state_end = s.index('\n', focus_state_at) + 1
+focus_state = s[focus_state_at:focus_state_end]
+focus = focus_state + s[s.index('enum class ClipInspectorFocus'):s.index('static bool g_ShowTransitionGuide')]
 code = s[s.index('static int FreeModifierTrack('):s.index('static void DrawTransitionTrajectoryGraph(')]
 fixture = r'''
 #include "shared/CameraRig.h"
