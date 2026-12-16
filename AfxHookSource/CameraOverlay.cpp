@@ -6721,6 +6721,7 @@ static void DrawCommandFiles()
 		}
 }
 static void DrawCameraClipsPanel();
+static void DrawCameraModifierLibrary(bool showHeader);
 // The Demo Library panel remains in this translation unit for now because it
 // shares private overlay state and Sequencer actions. Its persistence, search,
 // bookmarks, and collection UI are isolated here as a first decomposition step.
@@ -8043,9 +8044,7 @@ static void DrawCameraClipsPanel()
  // Camera clips, sequence adjustments and shared definitions are separate editing tasks.
  if (!ImGui::BeginTabBar("##camera_editor_sections")) return;
  ImGuiTabItemFlags adjustmentTabFlags = ImGuiTabItemFlags_None;
- ImGuiTabItemFlags effectTabFlags = ImGuiTabItemFlags_None;
  if (g_FocusSequenceModifierInspector) { adjustmentTabFlags = ImGuiTabItemFlags_SetSelected; g_FocusSequenceModifierInspector = false; }
- if (g_FocusModifierLibrary) effectTabFlags = ImGuiTabItemFlags_SetSelected;
  if (ImGui::BeginTabItem("Camera clips"))
  {
 	auto clips = MirvCam_Clips();
@@ -8307,129 +8306,177 @@ static void DrawCameraClipsPanel()
 	{
 		auto clip = *found;
 		auto definitions = MirvCam_Modifiers();
-		if (definitions.empty())
-			ImGui::TextDisabled("Create shared effects in Camera modifiers below.");
-		if (ImGui::BeginCombo("Link modifier", "Choose shared modifier"))
+		static std::uint64_t inspectorClipId = ~std::uint64_t(0);
+		static int selectedInstance = -1;
+		if (inspectorClipId != clip.Id)
 		{
-			for (const auto &m : definitions)
+			inspectorClipId = clip.Id;
+			selectedInstance = clip.Modifiers.empty() ? -1 : 0;
+		}
+		if (selectedInstance >= static_cast<int>(clip.Modifiers.size()))
+			selectedInstance = clip.Modifiers.empty() ? -1 : static_cast<int>(clip.Modifiers.size()) - 1;
+
+		ImGui::TextDisabled("Effect instances belong to this camera clip. Shared definitions are managed in Editor > Effects.");
+		if (ImGui::BeginTable("##clip_effect_instance_layout", 2,
+							  ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+		{
+			ImGui::TableSetupColumn("Applied effects", ImGuiTableColumnFlags_WidthFixed, 180.0f);
+			ImGui::TableSetupColumn("Instance inspector", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableNextRow();
+			ImGui::TableSetColumnIndex(0);
+			if (ImGui::BeginCombo("Link modifier", "Choose shared modifier"))
 			{
-				ImGui::PushID(std::to_string(m.Id).c_str());
-				if (ImGui::Selectable(m.Name.c_str()))
+				for (const auto &definition : definitions)
 				{
-					advancedfx::CameraClipModifier link;
-					link.Id = m.Id;
-					auto next = std::next(found);
-					link.End = next != clips.end() ? next->Time - clip.Time : (std::max)(1.0, clip.Blend);
-					if (m.Settings.End > m.Settings.Begin)
+					ImGui::PushID(std::to_string(definition.Id).c_str());
+					if (ImGui::Selectable(definition.Name.c_str()))
 					{
-						link.FadeIn =
-							std::clamp(m.Settings.FadeIn / (m.Settings.End - m.Settings.Begin) * link.End,
-									   0.0, link.End);
-						link.FadeOut =
-							std::clamp(m.Settings.FadeOut / (m.Settings.End - m.Settings.Begin) * link.End,
-									   0.0, link.End);
+						advancedfx::CameraClipModifier link;
+						link.Id = definition.Id;
+						auto next = std::next(found);
+						link.End = next != clips.end() ? next->Time - clip.Time : (std::max)(1.0, clip.Blend);
+						if (definition.Settings.End > definition.Settings.Begin)
+						{
+							link.FadeIn = std::clamp(
+								definition.Settings.FadeIn / (definition.Settings.End - definition.Settings.Begin) * link.End,
+								0.0, link.End);
+							link.FadeOut = std::clamp(
+								definition.Settings.FadeOut / (definition.Settings.End - definition.Settings.Begin) * link.End,
+								0.0, link.End);
+						}
+						auto existing = std::find_if(clip.Modifiers.begin(), clip.Modifiers.end(),
+							[&](const auto &candidate) { return candidate.Id == definition.Id; });
+						if (existing == clip.Modifiers.end())
+						{
+							clip.Modifiers.push_back(link);
+							selectedInstance = static_cast<int>(clip.Modifiers.size()) - 1;
+						}
+						else
+						{
+							existing->Enabled = true;
+							if (existing->Influence == 0) existing->Influence = 1;
+							selectedInstance = static_cast<int>(existing - clip.Modifiers.begin());
+						}
+						if (MirvCam_EditClip(clip))
+							g_DocumentStatus = "Effect linked to selected camera clip.";
+						else
+							g_DocumentStatus = "Could not link modifier (64-instance limit).";
 					}
-					auto existing = std::find_if(clip.Modifiers.begin(), clip.Modifiers.end(),
-												 [&](const auto &l) { return l.Id == m.Id; });
-					if (existing == clip.Modifiers.end())
-						clip.Modifiers.push_back(link);
-					else
-					{
-						existing->Enabled = true;
-						if (existing->Influence == 0)
-							existing->Influence = 1;
-					}
-					if (!MirvCam_EditClip(clip))
-						g_DocumentStatus = "Could not link modifier (64-instance limit).";
+					ImGui::PopID();
 				}
-				ImGui::PopID();
+				ImGui::EndCombo();
 			}
-			ImGui::EndCombo();
+			if (ImGui::BeginChild("##clip_effect_instance_list", ImVec2(0, -32), true))
+			{
+				for (std::size_t index = 0; index < clip.Modifiers.size(); ++index)
+				{
+					const auto &instance = clip.Modifiers[index];
+					const auto definition = std::find_if(definitions.begin(), definitions.end(),
+						[&](const auto &candidate) { return candidate.Id == instance.Id; });
+					const std::string label = (definition == definitions.end() ? "Missing effect" : definition->Name) +
+						std::string(instance.Enabled ? "" : " [disabled]") + "##clip_effect_" + std::to_string(instance.Id);
+					if (ImGui::Selectable(label.c_str(), selectedInstance == static_cast<int>(index)))
+						selectedInstance = static_cast<int>(index);
+				}
+				if (clip.Modifiers.empty())
+					ImGui::TextDisabled("No effects linked to this clip.");
+			}
+			ImGui::EndChild();
+			ImGui::TextDisabled("%zu applied", clip.Modifiers.size());
+
+			ImGui::TableSetColumnIndex(1);
+			ImGui::BeginChild("##clip_effect_instance_inspector", ImVec2(0, 0), false);
+			if (selectedInstance >= 0 && selectedInstance < static_cast<int>(clip.Modifiers.size()))
+			{
+				auto &link = clip.Modifiers[static_cast<std::size_t>(selectedInstance)];
+				const auto definition = std::find_if(definitions.begin(), definitions.end(),
+					[&](const auto &candidate) { return candidate.Id == link.Id; });
+				ImGui::TextUnformatted(definition == definitions.end() ? "Missing shared effect" : definition->Name.c_str());
+				bool changed = ImGui::Checkbox("Enabled", &link.Enabled);
+				float influence = static_cast<float>(link.Influence);
+				if (ImGui::SliderFloat("Influence", &influence, 0, 1, "%.2f"))
+				{
+					link.Influence = influence;
+					changed = true;
+				}
+				double clipDemo = 0;
+				CinematicClock(clip.Time, true, clipDemo, SceneCachePreviewActive());
+				int beginTick = static_cast<int>(std::llround((clipDemo + link.Begin) / interval));
+				int endTick = static_cast<int>(std::llround((clipDemo + link.End) / interval));
+				int fadeIn = static_cast<int>(std::llround(link.FadeIn / interval));
+				int fadeOut = static_cast<int>(std::llround(link.FadeOut / interval));
+				ImGui::BeginDisabled(!mapping);
+				if (ImGui::InputInt("Modifier start tick", &beginTick, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue))
+				{
+					link.Begin = beginTick * interval - clipDemo;
+					changed = true;
+				}
+				if (ImGui::InputInt("Modifier end tick", &endTick, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue))
+				{
+					link.End = endTick * interval - clipDemo;
+					changed = true;
+				}
+				if (ImGui::InputInt("Fade in (ticks)", &fadeIn, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue))
+				{
+					link.FadeIn = fadeIn * interval;
+					changed = true;
+				}
+				if (ImGui::InputInt("Fade out (ticks)", &fadeOut, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue))
+				{
+					link.FadeOut = fadeOut * interval;
+					changed = true;
+				}
+				ImGui::EndDisabled();
+				if (ImGui::Button("Up") && selectedInstance > 0)
+				{
+					std::swap(clip.Modifiers[static_cast<std::size_t>(selectedInstance)],
+						clip.Modifiers[static_cast<std::size_t>(selectedInstance - 1)]);
+					--selectedInstance;
+					changed = true;
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Down") && selectedInstance + 1 < static_cast<int>(clip.Modifiers.size()))
+				{
+					std::swap(clip.Modifiers[static_cast<std::size_t>(selectedInstance)],
+						clip.Modifiers[static_cast<std::size_t>(selectedInstance + 1)]);
+					++selectedInstance;
+					changed = true;
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Convert to adjustment clip"))
+				{
+					advancedfx::SequenceModifierClip next;
+					next.Begin = clip.Time + link.Begin;
+					next.End = clip.Time + link.End;
+					const int track = FreeModifierTrack(next, MirvCam_SequenceModifiers());
+					if (track >= 0 && MirvCam_ConvertClipModifier(clip.Id, static_cast<std::size_t>(selectedInstance), track, next))
+					{
+						SelectSequenceModifier(next);
+						clipStatus = "Converted: adjustment now affects the whole composite, including transitions.";
+						changed = false;
+					}
+					else
+						clipStatus = "Conversion rejected: no free track or invalid timing.";
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Unlink"))
+				{
+					clip.Modifiers.erase(clip.Modifiers.begin() + selectedInstance);
+					selectedInstance = clip.Modifiers.empty() ? -1 :
+						(std::min)(selectedInstance, static_cast<int>(clip.Modifiers.size()) - 1);
+					changed = true;
+				}
+				if (changed && !MirvCam_EditClip(clip))
+					g_DocumentStatus = "Invalid modifier range or fades; previous values retained.";
+				ImGui::TextDisabled("Timing and fades are relative to this camera clip. Convert an instance to a sequence adjustment when it should affect the entire composite.");
+			}
+			else
+				ImGui::TextDisabled("Select an applied effect to inspect its influence, timing and fades.");
+			ImGui::EndChild();
+			ImGui::EndTable();
 		}
-		for (size_t i = 0; i < clip.Modifiers.size(); ++i)
-		{
-			ImGui::PushID(int(i));
-			auto &link = clip.Modifiers[i];
-			auto definition = std::find_if(definitions.begin(), definitions.end(),
-										   [&](const auto &m) { return m.Id == link.Id; });
-			ImGui::TextUnformatted(definition == definitions.end() ? "Missing modifier"
-																   : definition->Name.c_str());
-			bool changed = ImGui::Checkbox("Enabled", &link.Enabled);
-			float influence = float(link.Influence);
-			if (ImGui::SliderFloat("Influence", &influence, 0, 1, "%.2f"))
-			{
-				link.Influence = influence;
-				changed = true;
-			}
-			double clipDemo = 0;
-			CinematicClock(clip.Time, true, clipDemo, SceneCachePreviewActive());
-			int beginTick = int(std::llround((clipDemo + link.Begin) / interval));
-			int endTick = int(std::llround((clipDemo + link.End) / interval));
-			int fadeIn = int(std::llround(link.FadeIn / interval)),
-				fadeOut = int(std::llround(link.FadeOut / interval));
-			ImGui::BeginDisabled(!mapping);
-			if (ImGui::InputInt("Modifier start tick", &beginTick, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue))
-			{
-				link.Begin = beginTick * interval - clipDemo;
-				changed = true;
-			}
-			if (ImGui::InputInt("Modifier end tick", &endTick, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue))
-			{
-				link.End = endTick * interval - clipDemo;
-				changed = true;
-			}
-			if (ImGui::InputInt("Fade in (ticks)", &fadeIn, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue))
-			{
-				link.FadeIn = fadeIn * interval;
-				changed = true;
-			}
-			if (ImGui::InputInt("Fade out (ticks)", &fadeOut, 1, 100, ImGuiInputTextFlags_EnterReturnsTrue))
-			{
-				link.FadeOut = fadeOut * interval;
-				changed = true;
-			}
-			ImGui::EndDisabled();
-			if (ImGui::Button("Up") && i)
-			{
-				std::swap(clip.Modifiers[i], clip.Modifiers[i - 1]);
-				changed = true;
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Down") && i + 1 < clip.Modifiers.size())
-			{
-				std::swap(clip.Modifiers[i], clip.Modifiers[i + 1]);
-				changed = true;
-			}
-			ImGui::SameLine();
-   if (ImGui::Button("Convert to adjustment clip"))
-   {
-    advancedfx::SequenceModifierClip next;
-    next.Begin = clip.Time + link.Begin; next.End = clip.Time + link.End;
-    const int track = FreeModifierTrack(next, MirvCam_SequenceModifiers());
-    if (track >= 0 && MirvCam_ConvertClipModifier(clip.Id, i, track, next))
-    {
-     SelectSequenceModifier(next);
-     clipStatus = "Converted: adjustment now affects the whole composite, including transitions.";
-     ImGui::PopID();
-     break;
-    }
-    clipStatus = "Conversion rejected: no free track or invalid timing.";
-   }
-   ImGui::SameLine();
-			if (ImGui::Button("Unlink"))
-			{
-				clip.Modifiers.erase(clip.Modifiers.begin() + i);
-				changed = true;
-			}
-			if (changed && !MirvCam_EditClip(clip))
-				g_DocumentStatus = "Invalid modifier range or fades; previous values retained.";
-			ImGui::PopID();
-			if (changed)
-				break;
-		}
-		ImGui::TextDisabled(
-			"Legacy ranges follow their parent clip. Ctrl-drag fade markers, even at zero duration. Convert to affect the entire sequence; this may change transition behavior.");
 	}
+	
 	ImGui::TextWrapped(
 		"Camera edit points and transition envelopes are independent. Envelopes may overlap: a later "
 		"transition blends from the prior composite, and Freeze outgoing captures it at the boundary. "
@@ -8448,12 +8495,7 @@ static void DrawCameraClipsPanel()
   DrawSequenceModifierPanel(mapping, demo, interval, false);
   ImGui::EndTabItem();
  }
- if (ImGui::BeginTabItem("Effect definitions", nullptr, effectTabFlags))
- {
-  g_FocusModifierLibrary = false;
-  DrawCameraModifierLibrary(false);
-  ImGui::EndTabItem();
- }
+ 
  ImGui::EndTabBar();
 }
 static void DrawSharedCollisionOptions(MirvCameraCollisionSettings *value=nullptr,
@@ -9897,7 +9939,8 @@ void Draw()
 	if (ImGui::Button("Preferences")) g_ShowSettingsWindow = true;
 	if (ImGui::BeginTabBar("##hlae_tabs"))
 	{
-		if (ImGui::BeginTabItem("Editor"))
+		if (ImGui::BeginTabItem("Editor", nullptr,
+			(g_FocusCameras || g_FocusModifierLibrary) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
 		{
 			if (ImGui::BeginTabBar("##editor_tabs"))
 			{
@@ -10034,6 +10077,12 @@ void Draw()
 		}
 
 		DrawCamerasTab();
+				if (ImGui::BeginTabItem("Effects", nullptr,
+						g_FocusModifierLibrary ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+				{
+					DrawCameraModifierLibrary(false);
+					ImGui::EndTabItem();
+				}
 				ImGui::EndTabBar();
 			}
 			ImGui::EndTabItem();
