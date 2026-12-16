@@ -7776,7 +7776,7 @@ static void DrawTransitionTrajectoryGraph(std::array<double, 3> &handleOut,
 	ImGui::TextDisabled("Projected offset handles: %s. Dashed in-world preview shows the actual path.", planes[plane]);
 }
 
-static void DrawCameraModifierLibrary();
+static void DrawCameraModifierLibrary(bool showHeader = true);
 static void DrawSequenceModifierPanel(bool mapping, double demo, double interval, bool showHeader = true)
 {
  // Reveal on selection, but allow the user to collapse the section again.
@@ -8389,7 +8389,7 @@ static bool CameraModifierHasDefaultName(const std::string &name, CamPath::Modif
 	return !suffix.empty() && suffix[0] != '0' &&
 		   std::all_of(suffix.begin(), suffix.end(), [](char c) { return c >= '0' && c <= '9'; });
 }
-static void DrawCameraModifierLibrary(bool showHeader = true)
+static void DrawCameraModifierLibrary(bool showHeader)
 {
 	if (g_FocusModifierLibrary) { if (showHeader) ImGui::SetNextItemOpen(true, ImGuiCond_Always); g_FocusModifierLibrary = false; }
 	if (showHeader && !ImGui::CollapsingHeader("Camera modifiers")) return;
