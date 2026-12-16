@@ -5792,7 +5792,11 @@ static void DrawPlayerRepairEditor(int playhead)
 	ImGui::TextWrapped("Experimental player repair changes position and eye angles during playback. "
 	                   "It does not rewrite the demo or repair animation/bone poses.");
 	ImGui::Separator();
-	ImGui::TextUnformatted("1. Record the player's movement");
+		if (ImGui::BeginTabBar("##player_repair_steps"))
+	{
+		if (ImGui::BeginTabItem("Collect"))
+		{
+ImGui::TextUnformatted("1. Record the player's movement");
 	ImGui::TextWrapped("Choose a player, start collection, and play through the glitch with good movement "
 	                   "before and after it. Starting a new collection replaces previous samples and marks.");
 	char previewName[64];
@@ -5897,8 +5901,12 @@ static void DrawPlayerRepairEditor(int playhead)
 		                : "Could not save repair.";
 		saveDialog.ClearSelected();
 	}
-	ImGui::Separator();
-	ImGui::TextUnformatted("2. Mark the bad samples");
+				ImGui::EndTabItem();
+		}
+		if (ImGui::BeginTabItem("Mark & inspect"))
+		{
+			ImGui::Separator();
+ImGui::TextUnformatted("2. Mark the bad samples");
 	ImGui::TextWrapped("Drag on the Player repair timeline row, or select one sample below. "
 	                   "Use separate small repairs for scattered glitches to preserve good movement.");
 	ImGui::Checkbox("Follow demo tick in samples", &ui.Follow);
@@ -6036,9 +6044,13 @@ static void DrawPlayerRepairEditor(int playhead)
 			ImGui::PopID();
 		}
 	}
-	ImGui::EndDisabled();
-	ImGui::Separator();
-	ImGui::TextUnformatted("3. Compare during playback");
+		ImGui::EndDisabled();
+			ImGui::EndTabItem();
+		}
+		if (ImGui::BeginTabItem("Compare"))
+		{
+			ImGui::Separator();
+ImGui::TextUnformatted("3. Compare during playback");
 	if (auto range = PlayerRepairComparisonRange())
 		ImGui::Text("Comparison: ticks %d..%d (starts 66 ticks earlier)", range->First, range->Last);
 	ImGui::TextWrapped("Comparison seeks before the marked range and plays automatically. "
@@ -6062,6 +6074,10 @@ static void DrawPlayerRepairEditor(int playhead)
 	ImGui::TextWrapped("Changing marks or switching repair ON/OFF does not rebuild past movement. "
 	                   "Compare again after each edit. Changed updates confirm numeric substitution, "
 	                   "not the quality of the rendered result.");
+			ImGui::EndTabItem();
+		}
+		ImGui::EndTabBar();
+	}
 	if (!ui.Status.empty())
 		ImGui::TextWrapped("%s", ui.Status.c_str());
 	DrawPlayerAngleDiagnostic(playhead);
