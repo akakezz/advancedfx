@@ -3766,23 +3766,36 @@ static void DrawModifierControls(CamPath &path)
 	{
 		g_ModifierSelection = std::clamp(g_ModifierSelection, 0, (int)modifiers.size() - 1);
 		ImGui::TextUnformatted("Modifier stack: top is applied first, bottom last (indices start at 0).");
-		if (ImGui::BeginListBox(
-				"##modifier_stack",
-				ImVec2(-FLT_MIN,
-					   ImGui::GetTextLineHeightWithSpacing() * (std::min)(4, (int)modifiers.size()) + 8)))
+		if (ImGui::BeginTable("##path_range_modifier_editor", 2,
+							  ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
 		{
-			for (size_t i = 0; i < modifiers.size(); ++i)
+			ImGui::TableSetupColumn("Stack", ImGuiTableColumnFlags_WidthFixed, 112.0f);
+			ImGui::TableSetupColumn("Selected modifier", ImGuiTableColumnFlags_WidthStretch);
+			ImGui::TableNextRow();
+			ImGui::TableSetColumnIndex(0);
+			ImGui::TextDisabled("Stack order");
+			if (ImGui::BeginListBox("##modifier_stack", ImVec2(-FLT_MIN, 142.0f)))
 			{
-				const auto label = std::to_string(i) + ": " + CamPath::ModifierTypeName(modifiers[i].Type) +
-								   (modifiers[i].Enabled ? "" : " (disabled)");
-				ImGui::PushStyleColor(ImGuiCol_Text, ModifierColor(i, modifiers[i].Enabled));
-				if (ImGui::Selectable(label.c_str(), (int)i == g_ModifierSelection))
-					g_ModifierSelection = (int)i;
-				ImGui::PopStyleColor();
+				for (size_t i = 0; i < modifiers.size(); ++i)
+				{
+					const auto label = std::to_string(i + 1) + ": " + CamPath::ModifierTypeName(modifiers[i].Type) +
+								   (modifiers[i].Enabled ? "" : " (off)");
+					ImGui::PushID(static_cast<int>(i));
+					ImGui::PushStyleColor(ImGuiCol_Text, ModifierColor(i, modifiers[i].Enabled));
+					if (ImGui::Selectable(label.c_str(), static_cast<int>(i) == g_ModifierSelection))
+						g_ModifierSelection = static_cast<int>(i);
+					ImGui::PopStyleColor();
+					if (ImGui::IsItemHovered())
+						ImGui::SetTooltip("%zu: %s%s", i + 1, CamPath::ModifierTypeName(modifiers[i].Type),
+										  modifiers[i].Enabled ? "" : " (disabled)");
+					ImGui::PopID();
+				}
+				ImGui::EndListBox();
 			}
-			ImGui::EndListBox();
-		}
-		auto &m = modifiers[g_ModifierSelection];
+			ImGui::TextDisabled("%zu / 64", modifiers.size());
+			ImGui::TableSetColumnIndex(1);
+			ImGui::BeginChild("##path_range_modifier_inspector", ImVec2(0, 0), false);
+			auto &m = modifiers[g_ModifierSelection];
 		int type = (int)m.Type;
 		bool changed = ImGui::Combo("Modifier type", &type, types, (int)CamPath::ModifierType::Count);
 		if (changed)
@@ -3942,7 +3955,10 @@ static void DrawModifierControls(CamPath &path)
 		if (changed && !path.SetModifiers(modifiers))
 			g_DocumentStatus = "Modifier edit rejected: check range, fade lengths, frequency and amplitude.";
 		g_ModifierFields.Revision = path.GetRevision();
-	}
+			ImGui::EndChild();
+			ImGui::EndTable();
+		}
+}
 	ImGui::TextWrapped("Modifiers affect only their shaded range, including holds when covered. "
 					   "Smooth/spring channel strengths use 0..1. The "
 					   "dim graph is the authored curve; the bright graph includes modifiers. Seeds give "
