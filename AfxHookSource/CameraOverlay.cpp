@@ -10155,7 +10155,7 @@ if (RecordingPanelHeader("Output naming", 4, false))
 			}
 					ImGui::EndTabItem();
 				}
-				if (ImGui::BeginTabItem("Capture"))
+				if (ImGui::BeginTabItem("Recording"))
 				{
 ImGui::Separator();
 			ImGui::SetNextItemWidth(110);
