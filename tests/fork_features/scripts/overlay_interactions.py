@@ -57,6 +57,7 @@ const char *MirvTime_Tf2CinematicStatus(){return "Unavailable in headless overla
 #include <codecvt>
 #include <locale>
 #include "AfxHookSource/CameraOverlay.h"
+namespace AfxHookSource { namespace CameraOverlay { static bool g_FocusSequenceModifierInspector = false; } }
 #include "AfxHookSource/CameraOverlayRecording.h"
 #include "AfxHookSource/CameraOverlayPlayerRepairTrack.h"
 #include "AfxHookSource/CameraOverlayWorkRangeTrack.h"
