@@ -4313,16 +4313,17 @@ static void DrawCurveEditor()
 
 		ImGui::Separator();
 		ImGui::SeparatorText("Curve Editor");
-		DrawInterpolationSettings(g_Hook_VClient_RenderView.m_CamPath);
-		DrawSpeedControls();
-		DrawModifierControls(g_Hook_VClient_RenderView.m_CamPath);
-		if (ImGui::CollapsingHeader("Selected key inspector"))
+		if (!ImGui::BeginTable("##campath_graph_layout", 2,
+							   ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
 		{
-			ImGui::BeginChild("Key values", ImVec2(0, 180), true);
-			DrawKeyInspector();
-			ImGui::EndChild();
+			ImGui::End();
+			return;
 		}
-		// Removed channel selector; editing is driven by visibility checkboxes and optional focus
+		ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthFixed, 350.0f);
+		ImGui::TableNextRow();
+		ImGui::TableSetColumnIndex(0);
+		// The graph and its navigation controls remain in the main editing pane.
 		ImGui::Checkbox("Normalized", &g_CurveNormalize);
 		ImGui::SameLine();
 		ImGui::TextDisabled("|");
@@ -5454,6 +5455,20 @@ static void DrawCurveEditor()
 			ImGui::TextDisabled("Add evaluable keys, or a held pose. Classic Cubic needs four keys.");
 		}
 	}
+		ImGui::TableSetColumnIndex(1);
+		if (ImGui::BeginChild("##campath_graph_inspector", ImVec2(0, 0), false))
+		{
+			ImGui::TextUnformatted("Path settings");
+			DrawInterpolationSettings(g_Hook_VClient_RenderView.m_CamPath);
+			DrawSpeedControls();
+			DrawModifierControls(g_Hook_VClient_RenderView.m_CamPath);
+			if (ImGui::CollapsingHeader("Selected key inspector", ImGuiTreeNodeFlags_DefaultOpen))
+			{
+				DrawKeyInspector();
+			}
+		}
+		ImGui::EndChild();
+		ImGui::EndTable();
 	ImGui::End();
 }
 // Demo events and command-marker details share the existing sequencer renderer.
