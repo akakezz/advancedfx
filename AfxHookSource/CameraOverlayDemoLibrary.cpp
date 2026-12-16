@@ -2912,6 +2912,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     // Diagnostics remain library-wide; interactive search catalogs are scoped
     // separately after the user selects a source root below.
     const auto diagnosticEventCatalog = library.EventCatalog();
+    const auto entries = library.Entries();
+    const auto roots = library.Roots();
     const ImVec4 demoLibraryAccent(0.40f, 0.69f, 0.91f, 1.0f);
     const ImVec4 bookmarkAccent(0.91f, 0.71f, 0.39f, 1.0f);
     if (!ImGui::BeginTabBar("##demo_library_sections")) return;
@@ -2987,8 +2989,6 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         folderDialog.ClearSelected();
     }
 
-    const auto entries = library.Entries();
-    const auto roots = library.Roots();
     std::string bookmarkRootSignature;
     for (const auto &root : roots)
     {

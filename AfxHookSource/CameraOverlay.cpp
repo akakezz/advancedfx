@@ -7828,10 +7828,6 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
  ImGui::TextDisabled("Independent clips affect the evaluated sequence, including transitions. Higher tracks apply last.");
  const auto definitions = MirvCam_Modifiers();
  auto clips = MirvCam_SequenceModifiers();
- auto ImGui::EndChild();
- ImGui::TableSetColumnIndex(1);
- ImGui::BeginChild("##sequence_adjustment_inspector", ImVec2(0, 0), false);
- found = std::find_if(clips.begin(), clips.end(), [](const auto &c){return c.Id == g_SelectedSequenceModifier;});
  if (found == clips.end()) g_SelectedSequenceModifier = ~std::uint64_t(0);
  const auto definition = std::find_if(definitions.begin(), definitions.end(), [](const auto &m){return m.Id == g_SelectedModifierDefinition;});
  if (!ImGui::BeginTable("##sequence_adjustment_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) { ImGui::PopID(); return; }
@@ -7882,7 +7878,10 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
   const std::string label = "Track " + std::to_string(clip.Track + 1) + ": " + (m == definitions.end() ? "Missing modifier" : m->Name) + "##adjustment_" + std::to_string(clip.Id);
   if (ImGui::Selectable(label.c_str(), clip.Id == g_SelectedSequenceModifier)) SelectSequenceModifier(clip);
  }
- found = std::find_if(clips.begin(), clips.end(), [](const auto &c){return c.Id == g_SelectedSequenceModifier;});
+ ImGui::EndChild();
+ ImGui::TableSetColumnIndex(1);
+ ImGui::BeginChild("##sequence_adjustment_inspector", ImVec2(0, 0), false);
+ auto found = std::find_if(clips.begin(), clips.end(), [](const auto &c){return c.Id == g_SelectedSequenceModifier;});
  if (found != clips.end())
  {
   auto clip = *found;
