@@ -10019,8 +10019,8 @@ void Draw()
 		}
 
 		DrawCamerasTab();
+				ImGui::EndTabBar();
 			}
-			ImGui::EndTabBar();
 		}
 		if (ImGui::BeginTabItem("Demos"))
 		{
