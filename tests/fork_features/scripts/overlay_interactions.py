@@ -611,8 +611,23 @@ bool SetCursorPos(int x,int y){++OsCalls;Physical={x,y};return true;}bool Screen
 cursor_code=cursor_preamble+owner+hooks+'bool CursorMessage(UINT msg, LPARAM lParam){'+message+'return false;}\n}\n'
 test=r'''
 int checks=0;void check(bool b,const char*m){++checks;if(!b)throw std::runtime_error(m);}
+void checkImGuiScopes(const char*phase){
+ auto *ctx=ImGui::GetCurrentContext();
+ std::ostringstream detail;
+ detail<<phase<<": ImGui scope stacks: windows="<<ctx->CurrentWindowStack.Size
+       <<", currentWindow="<<(ctx->CurrentWindow?ctx->CurrentWindow->Name:"<none>")
+       <<", tables="<<(ctx->CurrentTable?ctx->CurrentTable->ID:0)
+       <<", tableTemp="<<ctx->TablesTempDataStacked
+       <<", tabBars="<<ctx->CurrentTabBarStack.Size
+       <<", currentTabBar="<<(ctx->CurrentTabBar?ctx->CurrentTabBar->ID:0)
+       <<", popups="<<ctx->BeginPopupStack.Size;
+ check(ctx->CurrentWindowStack.Size==0&&ctx->CurrentWindow==nullptr,detail.str().c_str());
+ check(ctx->CurrentTable==nullptr&&ctx->TablesTempDataStacked==0,detail.str().c_str());
+ check(ctx->CurrentTabBarStack.Size==0&&ctx->CurrentTabBar==nullptr,detail.str().c_str());
+ check(ctx->BeginPopupStack.Size==0,detail.str().c_str());
+}
 std::function<void()> extraUi;
-static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;if(debugFrameCount%50==0)std::cerr<<"DEBUG FRAME "<<debugFrameCount<<"\\n";auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();widgetOwners.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();ImGui::Render();check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
+static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;if(debugFrameCount%50==0)std::cerr<<"DEBUG FRAME "<<debugFrameCount<<"\\n";auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();widgetOwners.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();checkImGuiScopes("before Render");ImGui::Render();checkImGuiScopes("after Render");check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
 void button(const char*l){
  if(!widgets.count(l)){
   std::ostringstream detail;detail<<"Missing UI control: "<<l;
@@ -2051,7 +2066,7 @@ demo_event_track_test_source=out/'CameraOverlayDemoEventTrack_test.cpp'
 instrumented_demo_event_track = demo_event_track_source.replace('ImGui::NeoTimelineSpan(', 'trackSpan(')
 demo_event_track_test_source.write_text('#include <imgui.h>\n' + track_span_observer + instrumented_demo_event_track)
 source=out/'overlay_test.cpp';source.write_text(preamble+render_code+cursor_code+preview_api+marker_observer+marker_clock+demo_time+fix_api+pov_api+repair_api+fix_command+collision_code+s+cache_native_command+native+view+test)
-cmd=['g++','-std=c++17','-O0','-g','-DIMGUI_DEBUG_PARANOID','-Dabstract=','-include',str(root/'tests/fork_features/support/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(recording_module_test_source),str(player_repair_track_test_source),str(work_range_track_test_source),str(command_marker_track_test_source),str(demo_event_track_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
+cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/fork_features/support/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(recording_module_test_source),str(player_repair_track_test_source),str(work_range_track_test_source),str(command_marker_track_test_source),str(demo_event_track_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
 if args.sanitize:cmd[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 p=subprocess.run(cmd,capture_output=True,text=True);(out/'build.log').write_text(p.stdout+p.stderr)
 if p.returncode:print(p.stderr[-6500:]);raise SystemExit(p.returncode)
