@@ -1995,7 +1995,7 @@ its command editor. Drag it horizontally to change its tick without moving
 camera keys. Right-click a marker to seek to its tick or use the lead-in.
 Editing or dragging does not execute the command immediately.
 
-In the Campath tab, **Choose path folder...** selects a directory for path and
+In **Project tools**, **Choose path folder...** selects a directory for path and
 collection file dialogs. The folder is displayed and remembered across sessions.
 **Save path as** / **Save all as** choose a new destination; **Save path** /
 **Save all** continue to update their current files. The folder browser also
@@ -2100,7 +2100,7 @@ Input release or focus handoff stops an active scrub rate.
 
 ### Player, projectile and attached model poses
 
-In the sequencer's **Scene Cache → Capture** section, enable **Player models**
+In **Playback Tools → Scene Cache → Capture setup**, enable **Player models**
 (default scope: all players). **Player filter (optional)** can narrow player
 bodies and held gear to any set of players. Enable **Projectiles**, **Weapons**,
 **Cosmetics** and the other categories as wanted, then **Start recording** and play
@@ -3725,7 +3725,7 @@ against the unrelated live positions of doors or entities.
 
 ### Camera interaction and collision overrides
 
-Global collision settings remain the defaults. In **Editor → Cameras → Attached camera collision**,
+Global collision settings remain the defaults. In **Editor → Cameras → Collision**,
 **Use per-camera collision override** lets selected cameras use their own clearance,
 return, subject-distance and recovery settings. Disable it to inherit the globals.
 Overrides participate in undo/redo and project format 8; older projects still load.
