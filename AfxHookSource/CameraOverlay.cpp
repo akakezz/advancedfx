@@ -5557,7 +5557,30 @@ static void DrawEditorInspectorWindow()
 {
 	if (!g_ShowEditorInspector)
 		return;
-	ImGui::SetNextWindowSize(ImVec2(430, 760), ImGuiCond_FirstUseEver);
+
+	const ImVec2 inspectorSize(430.0f, 760.0f);
+	if (!g_Docking)
+	{
+		// Keep the floating Inspector beside Studio instead of letting ImGui's
+		// default first-use placement cover the Studio toolbar.
+		ImVec2 position(20.0f, 30.0f);
+		if (auto *studio = ImGui::FindWindowByName("HLAE Studio"))
+		{
+			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			const float right = studio->Pos.x + studio->Size.x + 12.0f;
+			const float left = studio->Pos.x - inspectorSize.x - 12.0f;
+			if (right + inspectorSize.x <= display.x)
+				position = ImVec2(right, studio->Pos.y);
+			else if (left >= 0.0f)
+				position = ImVec2(left, studio->Pos.y);
+			else
+				position = ImVec2(
+					(std::max)(0.0f, display.x - inspectorSize.x),
+					(std::max)(0.0f, (std::min)(studio->Pos.y, display.y - inspectorSize.y)));
+		}
+		ImGui::SetNextWindowPos(position, ImGuiCond_FirstUseEver);
+	}
+	ImGui::SetNextWindowSize(inspectorSize, ImGuiCond_FirstUseEver);
 	if (ImGui::Begin("HLAE Inspector", &g_ShowEditorInspector, ImGuiWindowFlags_NoCollapse))
 	{
 		auto &path = g_Hook_VClient_RenderView.m_CamPath;
@@ -11084,7 +11107,6 @@ bool wavAudio = Recording::WavAudioEnabled();
 	}
 	ImGui::End();
 
-	DrawProjectWindow();
 	DrawSettingsWindow();
 
 	// Sequencer window (ImGui Neo Sequencer) – Source1 port of DX11 implementation
@@ -12534,6 +12556,9 @@ bool wavAudio = Recording::WavAudioEnabled();
 	DrawDemoPicker();
 	DrawCurveEditor();
 	DrawEditorInspectorWindow();
+	// Project tools share the utility column with the Inspector. Draw them last
+	// so an opened utility window is interactive rather than hidden underneath.
+	DrawProjectWindow();
 	if (g_GestureStart)
 	{
 		g_GestureOwner = document.GetId(document.GetActive());
