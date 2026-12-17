@@ -4385,20 +4385,15 @@ static void DrawCurveEditor()
 	{
 
 		ImGui::SeparatorText("Campath Graph");
-		if (!ImGui::BeginTable("##campath_graph_layout", 2,
-							   ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
-		{
-			ImGui::End();
-			return;
-		}
-		ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableSetupColumn("View", ImGuiTableColumnFlags_WidthFixed, 190.0f);
-		ImGui::TableNextRow();
-
-		// Keep graph navigation and visibility controls in a compact side rail;
-		// the large column is reserved for the graph canvas itself.
-		ImGui::TableSetColumnIndex(1);
-		if (ImGui::BeginChild("##campath_graph_view_controls", ImVec2(0, 0), false,
+		// Keep the independently scrolling controls in a side rail. Use child
+		// windows rather than a table so switching dock tabs cannot leave a stale
+		// table scope around the graph's interactive child window.
+		static float graphControlsWidth = 190.0f;
+		const float graphAvailWidth = ImGui::GetContentRegionAvail().x;
+		const float graphMaxControlsWidth =
+			(std::max)(140.0f, (std::min)(320.0f, graphAvailWidth - 100.0f));
+		graphControlsWidth = std::clamp(graphControlsWidth, 140.0f, graphMaxControlsWidth);
+		if (ImGui::BeginChild("##campath_graph_view_controls", ImVec2(graphControlsWidth, 0), false,
 							  ImGuiWindowFlags_AlwaysVerticalScrollbar))
 		{
 			ImGui::TextUnformatted("Graph view");
@@ -4409,24 +4404,19 @@ static void DrawCurveEditor()
 			ImGui::SeparatorText("Channels");
 			const char *channelLabels[] = {"X##show", "Y##show", "Z##show", "FOV##show",
 											   "Pitch##show", "Yaw##show", "Roll##show"};
-			if (ImGui::BeginTable("##campath_graph_channels", 2, ImGuiTableFlags_SizingStretchSame))
+			for (int ch = 0; ch < 7; ++ch)
 			{
-				for (int ch = 0; ch < 7; ++ch)
+				if (ch % 2 != 0)
+					ImGui::SameLine();
+				ImGui::Checkbox(channelLabels[ch], &g_CurveShow[ch]);
+				if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
 				{
-					if (ch % 2 == 0)
-						ImGui::TableNextRow();
-					ImGui::TableNextColumn();
-					ImGui::Checkbox(channelLabels[ch], &g_CurveShow[ch]);
-					if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
-					{
-						g_CurveFocusChannel = (g_CurveFocusChannel == ch ? -1 : ch);
-						if (g_CurveFocusChannel == ch)
-							g_CurveShow[ch] = true;
-					}
-					if (!g_CurveShow[ch] && g_CurveFocusChannel == ch)
-						g_CurveFocusChannel = -1;
+					g_CurveFocusChannel = (g_CurveFocusChannel == ch ? -1 : ch);
+					if (g_CurveFocusChannel == ch)
+						g_CurveShow[ch] = true;
 				}
-				ImGui::EndTable();
+				if (!g_CurveShow[ch] && g_CurveFocusChannel == ch)
+					g_CurveFocusChannel = -1;
 			}
 			ImGui::TextWrapped("Right-click a channel to focus. Wheel zooms time; Ctrl+wheel zooms values; middle-drag pans.");
 			if (ImGui::IsItemHovered())
@@ -4472,7 +4462,30 @@ static void DrawCurveEditor()
 		}
 		ImGui::EndChild();
 
-		ImGui::TableSetColumnIndex(0);
+		// A draggable splitter preserves the adjustable side-rail layout without
+		// keeping a table open around the graph canvas and its child window.
+		ImGui::SameLine(0.0f, 4.0f);
+		const float splitterHeight = ImGui::GetContentRegionAvail().y;
+		ImGui::InvisibleButton("##campath_graph_splitter", ImVec2(4.0f, splitterHeight));
+		const bool splitterHovered = ImGui::IsItemHovered();
+		const bool splitterActive = ImGui::IsItemActive();
+		if (splitterHovered || splitterActive)
+			ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+		const ImVec2 splitterMin = ImGui::GetItemRectMin();
+		const ImVec2 splitterMax = ImGui::GetItemRectMax();
+		const ImU32 splitterColor = ImGui::GetColorU32(
+			splitterActive ? ImGuiCol_SeparatorActive
+						  : splitterHovered ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator);
+		ImGui::GetWindowDrawList()->AddRectFilled(
+			ImVec2((splitterMin.x + splitterMax.x) * 0.5f - 1.0f, splitterMin.y),
+			ImVec2((splitterMin.x + splitterMax.x) * 0.5f + 1.0f, splitterMax.y), splitterColor);
+		if (splitterHovered)
+			ImGui::SetTooltip("Drag to resize the graph view rail.");
+		if (splitterActive)
+			graphControlsWidth =
+				std::clamp(graphControlsWidth + ImGui::GetIO().MouseDelta.x, 140.0f, graphMaxControlsWidth);
+		ImGui::SameLine(0.0f, 4.0f);
+
 		SyncGraphSelection(g_Hook_VClient_RenderView.m_CamPath);
 		// Keep cache fresh (standalone)
 		if (!g_CurveCache.valid || g_CurveCache.times.size() != g_Hook_VClient_RenderView.m_CamPath.GetSize())
@@ -5489,7 +5502,6 @@ static void DrawCurveEditor()
 		{
 			ImGui::TextDisabled("Add evaluable keys, or a held pose. Classic Cubic needs four keys.");
 		}
-		ImGui::EndTable();
 	}
 	ImGui::End();
 }

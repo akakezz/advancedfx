@@ -77,7 +77,10 @@ central editing surface. The detail area separates:
 - **Sequence adjustments** — timing, fades, influence and shared effect selection
   for sequence-level adjustments.
 - **Commands** — a command-marker list beside the selected marker inspector.
-- **Events** — the active demo's indexed events and event details.
+
+Indexed demo events no longer have a separate Sequencer detail page. Selecting
+an event marker routes to **Demos → Current demo**, where the event browser and
+details are presented alongside the active demo's filters.
 
 Open **Campath Graph** from the same Window menu. The graph has a selected-key
 inspector, while path range modifiers have a separate stack and selected-modifier
