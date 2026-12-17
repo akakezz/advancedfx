@@ -65,13 +65,22 @@ namespace AfxHookSource
 {
 namespace CameraOverlay
 {
-// Secondary help stays out of the normal editing flow. Hovering the small
-// marker reveals the full explanation without permanently lengthening forms.
+// Keep secondary guidance compact. The marker shares the preceding row when
+// there is room; the full explanation remains available on hover.
 static void DrawOverlayHint(const char *text)
 {
 	if (!text || !*text)
 		return;
-	ImGui::TextDisabled("[?]");
+
+	const ImVec2 itemMin = ImGui::GetItemRectMin();
+	const ImVec2 itemMax = ImGui::GetItemRectMax();
+	const float contentRight = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+	const float markerWidth = ImGui::CalcTextSize("?").x + ImGui::GetStyle().ItemSpacing.x;
+	if (itemMax.x > itemMin.x && itemMax.y > itemMin.y &&
+		itemMax.x + markerWidth <= contentRight)
+		ImGui::SameLine();
+
+	ImGui::TextDisabled("?");
 	if (ImGui::IsItemHovered())
 		ImGui::SetTooltip("%s", text);
 }
@@ -5569,6 +5578,9 @@ static void DrawEditorInspectorWindow()
 	ImGui::SetNextWindowSize(inspectorSize, ImGuiCond_FirstUseEver);
 	if (ImGui::Begin("HLAE Inspector", &g_ShowEditorInspector, ImGuiWindowFlags_NoCollapse))
 	{
+		if (ImGui::BeginChild("##inspector_workspace_scroll", ImVec2(0, 0), false,
+			ImGuiWindowFlags_AlwaysVerticalScrollbar))
+		{
 		auto &path = g_Hook_VClient_RenderView.m_CamPath;
 		std::vector<double> selectedKeys;
 		for (auto key = path.GetBegin(); key != path.GetEnd(); ++key)
@@ -5677,6 +5689,8 @@ static void DrawEditorInspectorWindow()
 			ImGui::EndTabBar();
 		}
 		ImGui::TextWrapped("%s", g_DocumentStatus.c_str());
+		}
+		ImGui::EndChild();
 	}
 	ImGui::End();
 }
@@ -9343,10 +9357,27 @@ static void DrawSharedCameraInspectorContents()
 			previousName = found->Name;
 			snprintf(name, sizeof(name), "%s", found->Name.c_str());
 		}
-		bool rename =
-			ImGui::InputText("Camera name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
-		ImGui::SameLine();
-		rename = ImGui::Button("Rename camera") || rename;
+		const float renameButtonWidth = ImGui::CalcTextSize("Rename camera").x +
+			2.0f * ImGui::GetStyle().FramePadding.x;
+		const float nameLabelWidth = ImGui::CalcTextSize("Camera name").x +
+			ImGui::GetStyle().ItemInnerSpacing.x;
+		const float availableWidth = ImGui::GetContentRegionAvail().x;
+		const float nameInputWidth = availableWidth - nameLabelWidth -
+			ImGui::GetStyle().ItemSpacing.x - renameButtonWidth;
+		bool rename = false;
+		if (nameInputWidth >= 96.0f)
+		{
+			ImGui::SetNextItemWidth(nameInputWidth);
+			rename = ImGui::InputText("Camera name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+			ImGui::SameLine();
+			rename = ImGui::Button("Rename camera") || rename;
+		}
+		else
+		{
+			ImGui::SetNextItemWidth(-1.0f);
+			rename = ImGui::InputText("Camera name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+			rename = ImGui::Button("Rename camera") || rename;
+		}
 		if (rename)
 			g_DocumentStatus = MirvCam_RenameCamera(selected, name)
 								   ? "Camera renamed."
@@ -10300,12 +10331,16 @@ static void DrawStudioDockSpace()
 	ImGui::SetNextWindowSize(viewport->WorkSize);
 	ImGui::SetNextWindowViewport(viewport->ID);
 
-	constexpr ImGuiDockNodeFlags dockspaceFlags = ImGuiDockNodeFlags_PassthruCentralNode;
+	// Keep the empty center transparent and pass input through during normal
+	// gameplay. While a window is being dragged, make the center a real drop
+	// target so floating windows can dock into otherwise-empty viewport areas.
+	const bool draggingWindow = ImGui::GetCurrentContext()->MovingWindow != nullptr;
+	const ImGuiDockNodeFlags dockspaceFlags =
+		draggingWindow ? ImGuiDockNodeFlags_None : ImGuiDockNodeFlags_PassthruCentralNode;
 	ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
 		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
-		ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
-	if (dockspaceFlags & ImGuiDockNodeFlags_PassthruCentralNode)
-		hostFlags |= ImGuiWindowFlags_NoBackground;
+		ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
+		ImGuiWindowFlags_NoBackground;
 
 	char label[32];
 	ImFormatString(label, IM_ARRAYSIZE(label), "DockSpaceViewport_%08X", viewport->ID);
@@ -10318,7 +10353,9 @@ static void DrawStudioDockSpace()
 	// Use the same ID as DockSpaceOverViewport(), and build before submitting the node.
 	const ImGuiID dockspaceId = ImGui::GetID("DockSpace");
 	InitializeStudioDockLayout(dockspaceId, viewport);
+	ImGui::PushStyleColor(ImGuiCol_DockingEmptyBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 	ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), dockspaceFlags);
+	ImGui::PopStyleColor();
 	ImGui::End();
 }
 
@@ -10460,11 +10497,6 @@ void Draw()
 		HistoryUndo(ImGui::GetIO().KeyShift);
 
 	DrawStudioDockSpace();
-	// Diagnostic watermark
-	ImGui::GetForegroundDrawList()->AddText(
-		ImVec2(8, 8), IM_COL32(255, 255, 255, 255),
-		"HLAE Studio | F8 closes | RMB outside panels moves camera", nullptr);
-
 	if (!s_campathDialogsInit)
 	{
 		s_campathOpenDialog.SetTitle("Open Campath");
@@ -10556,6 +10588,9 @@ void Draw()
 	if (ImGui::Button("Project tools")) g_ShowProjectWindow = true;
 	ImGui::SameLine();
 	if (ImGui::Button("Preferences")) g_ShowSettingsWindow = true;
+	if (ImGui::BeginChild("##studio_workspace_scroll", ImVec2(0, 0), false,
+		ImGuiWindowFlags_AlwaysVerticalScrollbar))
+	{
 	if (ImGui::BeginTabBar("##hlae_tabs"))
 	{
 		if (ImGui::BeginTabItem("Editor", nullptr,
@@ -11204,6 +11239,8 @@ bool wavAudio = Recording::WavAudioEnabled();
 
 		ImGui::EndTabBar();
 	}
+	}
+	ImGui::EndChild();
 	}
 	ImGui::End();
 

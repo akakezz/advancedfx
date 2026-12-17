@@ -116,6 +116,17 @@ above its focused sections:
 - **Profiles** — recording profile selection and editing.
 - **Diagnostics** — recording log and timing information.
 
+## Scrolling, help and docking
+
+The Studio workspace pages and shared Inspector contexts use dedicated vertical
+scroll regions so long forms remain usable without moving their window chrome or
+workspace navigation. Individual lists retain their own scroll areas. Help
+markers are compact and inline when space permits, with the full explanation
+shown on hover. The dockspace center remains transparent during normal use and
+becomes an active drop target while an ImGui window is being dragged, allowing
+windows to dock into empty regions without permanently intercepting the game
+viewport.
+
 ## Layout status and remaining work
 
 The redesign has established the four workspaces, separated several overloaded
