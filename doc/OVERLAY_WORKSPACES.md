@@ -20,8 +20,9 @@ the Studio window can retain its 420-pixel minimum; normal-height displays use a
 30% Sequencer pane. **Studio** and **Campath Graph** share the central editing
 area as tabs, while the persistent **HLAE Inspector** keeps a separate right-hand
 column. This gives the graph the full working width when selected instead of
-squeezing it into a third column. Smaller viewports keep the tools floating, and the Studio window's initial size and
-minimum constraints shrink to fit the available work area. Existing user dock layouts are preserved; users can move and resize the windows,
+squeezing it into a third column. Smaller viewports keep the tools floating. Studio, Sequencer, Campath Graph,
+Inspector, Project and Settings windows derive their first-use dimensions and
+resize limits from the available work area. Existing user dock layouts are preserved; users can move and resize the windows,
 and the arrangement is saved in ImGui's existing layout file. Empty central regions
 remain transparent and pass input through while idle, but become valid docking
 targets during a window drag and its release frame.
