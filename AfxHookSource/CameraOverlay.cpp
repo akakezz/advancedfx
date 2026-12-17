@@ -10945,40 +10945,22 @@ void Draw()
 					}
 					SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 : 5);
 				};
-				auto selectEditorPage = [&](const char *label, int page, const ImVec2 &size)
+				auto selectEditorPage = [&](const char *label, int page)
 				{
-					// Selectable uses a zero width to fill the available space; unlike Button,
-					// it does not interpret a negative width as an available-width request.
+					// Keep the navigation target full-width at every UI scale. Selectable
+					// uses zero width to fill the available space (unlike Button).
 					if (ImGui::Selectable(label, g_OverlayPaths.editorWorkspaceTab == page,
-						ImGuiSelectableFlags_None, size))
+						ImGuiSelectableFlags_None, ImVec2(0.0f, 0.0f)))
 						setEditorPage(page);
 				};
-				const char *resourceNavigationLabels[] = {"Campath", "Cameras", "Effects"};
-				const bool inlineResourceNavigation = stackResources &&
-					OverlayButtonRowFits(resourceNavigationLabels, IM_ARRAYSIZE(resourceNavigationLabels));
-				if (inlineResourceNavigation)
-				{
-					auto navigationSize = [&](const char *label)
-					{
-						return ImVec2(ImGui::CalcTextSize(label).x +
-							2.0f * editorStyle.FramePadding.x, 0.0f);
-					};
-					selectEditorPage("Campath", 0, navigationSize("Campath"));
-					ImGui::SameLine();
-					selectEditorPage("Cameras", 1, navigationSize("Cameras"));
-					ImGui::SameLine();
-					selectEditorPage("Effects", 2, navigationSize("Effects"));
-					ImGui::TextDisabled("%s | %s", resourceCameraCountLabel.c_str(),
-						resourceEffectCountLabel.c_str());
-				}
-				else
-				{
-					selectEditorPage("Campath", 0, ImVec2(0.0f, 0.0f));
-					selectEditorPage("Cameras", 1, ImVec2(0.0f, 0.0f));
-					ImGui::TextDisabled("%s", resourceCameraCountLabel.c_str());
-					selectEditorPage("Effects", 2, ImVec2(0.0f, 0.0f));
-					ImGui::TextDisabled("%s", resourceEffectCountLabel.c_str());
-				}
+				// Keep all resource destinations above the scroll-heavy path controls.
+				// The stacked layout clips this pane to a fixed height, so navigation
+				// placed after the path list can overlap the editor pane and lose hits.
+				selectEditorPage("Campath", 0);
+				selectEditorPage("Cameras", 1);
+				ImGui::TextDisabled("%s", resourceCameraCountLabel.c_str());
+				selectEditorPage("Effects", 2);
+				ImGui::TextDisabled("%s", resourceEffectCountLabel.c_str());
 				ImGui::Separator();
 				ImGui::TextDisabled("Paths");
 				auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;

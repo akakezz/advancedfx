@@ -39,10 +39,11 @@ Graph remain separate ImGui windows, but participate in the Studio dockspace.
 The Editor uses a persistent **Resources** rail beside the active editor pane.
 The rail contains the named Campath paths plus navigation to **Cameras** and
 **Effects**. Its width follows the available Studio area, while the path list
-scrolls independently. In the stacked layout, Campath, Cameras and Effects use a
-compact horizontal navigation row above the path controls so all three workspace
-destinations remain immediately reachable. New, duplicate and remove actions use
-the rail's full width so their labels remain accessible in compact layouts. Path selection switches the
+scrolls independently. Campath, Cameras and Effects stay as full-width
+navigation targets above the path controls at every UI scale. Keeping navigation
+ahead of the scroll-heavy path list also prevents it from being clipped when the
+Resources rail stacks above the editor. New, duplicate and remove actions use the
+rail's full width so their labels remain accessible in compact layouts. Path selection switches the
 active path and returns to Campath. The selected editor page is remembered in
 overlay preferences.
 
