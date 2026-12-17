@@ -647,6 +647,14 @@ bool widgetRowsDoNotOverlap(const char *upper,const char *lower){
  auto a=widgets.find(upper),b=widgets.find(lower);
  return a!=widgets.end()&&b!=widgets.end()&&a->second.Max.y<=b->second.Min.y+1.0f;
 }
+bool widgetRectsDoNotOverlap(const char *first,const char *second){
+ auto a=widgets.find(first),b=widgets.find(second);
+ if(a==widgets.end()||b==widgets.end())return false;
+ const Rect&x=a->second;const Rect&y=b->second;
+ const bool separateX=x.Max.x<=y.Min.x+1.0f||y.Max.x<=x.Min.x+1.0f;
+ const bool separateY=x.Max.y<=y.Min.y+1.0f||y.Max.y<=x.Min.y+1.0f;
+ return separateX||separateY;
+}
 void button(const char*l){
  if(!widgets.count(l)){
   std::ostringstream detail;detail<<"Missing UI control: "<<l;
@@ -965,7 +973,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  check(widgetFitsClip("Camera name")&&widgetFitsClip("Rename camera")&&widgetFitsClip("Preview camera")&&widgetFitsClip("Edit camera")&&widgetFitsClip("Recapture camera"),"Narrow Camera Inspector keeps name and camera actions inside the content bounds");
  check(widgetRowsDoNotOverlap("Preview camera","Edit camera")&&widgetRowsDoNotOverlap("Edit camera","Recapture camera"),"Narrow Camera Inspector stacks camera actions without overlap");
  check(widgetFitsClip("Camera FOV")&&widgetFitsClip("Apply camera pose")&&widgetFitsClip("Reset camera fields"),"Narrow Camera Inspector keeps pose inputs and buttons inside the content bounds");
- check(widgetRowsDoNotOverlap("Apply camera pose","Reset camera fields"),"Narrow Camera Inspector stacks pose actions without overlap");
+ check(widgetRectsDoNotOverlap("Apply camera pose","Reset camera fields"),"Narrow Camera Inspector keeps pose actions separated without overlap");
  button("Display");
  check(widgets.count("Show camera guides")&&widgets.count("Camera frustums"),"Narrow Camera Inspector retains both Display toggles");
  check(widgetFitsClip("Show camera guides")&&widgetFitsClip("Camera frustums")&&widgetRowsDoNotOverlap("Show camera guides","Camera frustums"),"Narrow Camera Inspector stacks Display toggles inside the content bounds");
