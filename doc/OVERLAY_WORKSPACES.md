@@ -15,19 +15,21 @@ The main **HLAE Studio** window has four primary workspaces:
 
 On first launch with docking enabled and a game viewport of at least 1100×680,
 the default arrangement places **HLAE Studio** in the main area and
-**HLAE Sequencer** below it. At viewport heights below 760 pixels, the Sequencer
-gets 38% of the height so the Studio window can retain its 420-pixel minimum;
-normal-height displays use a 30% Sequencer pane. At widths of 1500 pixels or more,
-**Campath Graph** gets a right-side pane; at narrower supported widths, Graph
-shares the main area as a tab rather than being squeezed beside its inspector.
-Smaller viewports keep the tools floating. Existing dock layouts are preserved;
-users can move and resize the windows, and the arrangement is saved in ImGui's
-existing layout file.
+**HLAE Sequencer** below it. At viewport heights below 760 pixels, the Sequencer gets 38% of the height so
+the Studio window can retain its 420-pixel minimum; normal-height displays use a
+30% Sequencer pane. **Studio** and **Campath Graph** share the central editing
+area as tabs, while the persistent **HLAE Inspector** keeps a separate right-hand
+column. This gives the graph the full working width when selected instead of
+squeezing it into a third column. Smaller viewports keep the tools floating.
+Existing user dock layouts are preserved; users can move and resize the windows,
+and the arrangement is saved in ImGui's existing layout file.
 
-**Project tools** and **Preferences** open separate utility windows. The Project
-menu can open Project tools; the Window menu controls Project, Settings, Sequencer,
-Campath Graph, Mirv Camera and Gizmo. Sequencer and Graph remain separate ImGui
-windows, but participate in the Studio dockspace.
+The **Project** menu exposes cinematic-project Open/Save, campath path and
+collection file actions, classic XML export, and sequence/camera baking. **Project
+tools** remains available for the detailed file workflow and bake-range controls.
+**Preferences** opens its own utility window. The **Window** menu controls Project,
+Settings, Sequencer, Campath Graph, Inspector, Mirv Camera and Gizmo. Sequencer and
+Graph remain separate ImGui windows, but participate in the Studio dockspace.
 
 ## Editor
 
@@ -121,11 +123,13 @@ A dockable four-window layout now brings Studio, Sequencer, Campath Graph and
 the persistent **HLAE Inspector** together. At wide resolutions, the Inspector
 has its own right-hand pane; at narrower supported widths, Studio and Graph share
 a tabbed editing area while the Inspector retains a separate column.
-The shared Inspector now follows Path/Keyframe, Camera, Command, Camera clip,
+The shared Inspector follows Path/Keyframe, Camera, Command, Camera clip,
 Adjustment and shared Effect-definition contexts. The Editor > Effects view owns
 the reusable-definition list and preset creation; selecting a definition opens its
-properties in HLAE Inspector > Effect. Further visual consistency work, responsive
-layout checks and in-game interaction testing remain necessary.
+properties in HLAE Inspector > Effect. Keyframe locks and pose fields use compact
+grids, Graph channel visibility wraps instead of relying on a long horizontal
+chain, and secondary explanations use hover help markers. Responsive in-game
+verification at different sizes and UI scales remains necessary.
 
 Existing editing behavior and saved preferences are intended to remain available
 through the reorganization. Automated headless interaction tests cover selected

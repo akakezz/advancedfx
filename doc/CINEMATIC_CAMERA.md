@@ -24,10 +24,15 @@ mirv_overlay 0
 ```
 
 F8 toggles the whole workspace. The main **HLAE Studio** window is organized into
-**Editor**, **Demos**, **Playback Tools** and **Capture**. Project and Settings are
-separate utility windows; Sequencer, Campath Graph, Mirv Camera and Gizmo remain
-independent tools opened from the Studio **Window** menu. See
-[Overlay workspaces](OVERLAY_WORKSPACES.md) for the current navigation map.
+**Editor**, **Demos**, **Playback Tools** and **Capture**. The **Project** menu
+provides cinematic-project Open/Save, campath path and collection file actions,
+classic XML export, and sequence/camera bake access; **Project tools** contains the
+detailed file workflow and editable bake ranges. Project and Settings are separate
+utility windows; Sequencer, Campath Graph, Inspector, Mirv Camera and Gizmo remain
+dockable tools opened from the Studio **Window** menu. Studio and Graph share the
+central dock area as tabs in the default layout, with Sequencer below and the
+persistent Inspector to the right. See [Overlay workspaces](OVERLAY_WORKSPACES.md)
+for the current navigation map.
 
 Source menus, the console and Shift+F2 demo UI retain priority. Enable the free
 camera in Camera Control, then hold **right mouse outside panels** to move it with

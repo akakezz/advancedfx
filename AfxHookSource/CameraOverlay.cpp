@@ -65,14 +65,15 @@ namespace AfxHookSource
 {
 namespace CameraOverlay
 {
-// Informative text keeps the muted visual hierarchy but wraps in narrow panels.
+// Secondary help stays out of the normal editing flow. Hovering the small
+// marker reveals the full explanation without permanently lengthening forms.
 static void DrawOverlayHint(const char *text)
 {
-	ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-	ImGui::PushTextWrapPos(0.0f);
-	ImGui::TextUnformatted(text);
-	ImGui::PopTextWrapPos();
-	ImGui::PopStyleColor();
+	if (!text || !*text)
+		return;
+	ImGui::TextDisabled("[?]");
+	if (ImGui::IsItemHovered())
+		ImGui::SetTooltip("%s", text);
 }
 static std::atomic_bool g_Open{false}, g_MouseLook{false};
 static std::recursive_mutex g_SceneMutex;
@@ -1992,6 +1993,8 @@ static ImGui::FileBrowser s_campathFolderDialog(
 	ImGuiFileBrowserFlags_CreateNewDir);
 static bool s_campathDialogsInit = false;
 static bool g_OpenAll = false, g_SaveAll = false, g_ExportClassic = false;
+static bool g_FocusCampathFiles = false;
+static std::string g_FocusCinematicBakePanel;
 static double g_ExportFps = 120;
 
 // Preferences share the existing ImGui settings file. Demo identities and running
@@ -3200,15 +3203,29 @@ static void DrawKeyInspector()
 	for (const auto &key : keys)
 		if (key.second.Selected)
 			selected.push_back(key.first);
-	ImGui::Checkbox("Lock key times", &g_LockKeyTimes);
+	ImGui::SeparatorText("Edit locks");
 	const char *lockNames[] = {"X", "Y", "Z", "FOV", "Pitch", "Yaw", "Roll"};
-	for (int ch = 0; ch < 7; ++ch)
+	if (ImGui::BeginTable("##key_channel_locks", 4, ImGuiTableFlags_SizingStretchSame))
 	{
-		ImGui::PushID(ch);
-		if (ch)
-			ImGui::SameLine();
-		ImGui::Checkbox(lockNames[ch], &g_CurveLocked[ch]);
-		ImGui::PopID();
+		ImGui::TableNextRow();
+		ImGui::TableNextColumn();
+		ImGui::Checkbox("Lock key times", &g_LockKeyTimes);
+		for (int ch = 0; ch < 3; ++ch)
+		{
+			ImGui::TableNextColumn();
+			ImGui::PushID(ch);
+			ImGui::Checkbox(lockNames[ch], &g_CurveLocked[ch]);
+			ImGui::PopID();
+		}
+		ImGui::TableNextRow();
+		for (int ch = 3; ch < 7; ++ch)
+		{
+			ImGui::TableNextColumn();
+			ImGui::PushID(ch);
+			ImGui::Checkbox(lockNames[ch], &g_CurveLocked[ch]);
+			ImGui::PopID();
+		}
+		ImGui::EndTable();
 	}
 	ImGui::TextDisabled("Checked channels are locked for editor pose edits.");
 	if (selected.empty())
@@ -3224,6 +3241,7 @@ static void DrawKeyInspector()
 	int tick = 0;
 	const bool haveTick = GetDemoTickFromClientTime(g_MirvTime.GetTime(), time + path.GetOffset(), tick);
 	double newTime = time;
+	ImGui::SeparatorText("Timing");
 	ImGui::BeginDisabled(g_LockKeyTimes);
 	bool changed = ImGui::InputDouble("Arrival (path seconds)", &newTime, 0, 0, "%.6f",
 									  ImGuiInputTextFlags_EnterReturnsTrue);
@@ -3249,10 +3267,12 @@ static void DrawKeyInspector()
 		else
 			g_DocumentStatus = "Arrival conflicts with another key or hold release; edit rejected.";
 	}
-	const char *labels[] = {"X (units)",	   "Y (units)",		"Z (units)",	 "FOV (degrees)",
+	const char *labels[] = {"X (units)", "Y (units)", "Z (units)", "FOV (degrees)",
 							"Pitch (degrees)", "Yaw (degrees)", "Roll (degrees)"};
-	for (int ch = 0; ch < 7; ++ch)
+	ImGui::SeparatorText("Pose");
+	auto drawPoseChannel = [&](int ch)
 	{
+		ImGui::PushID(ch);
 		ImGui::BeginDisabled(g_CurveLocked[ch]);
 		double value = CamPath::GetChannelValue(first->second, (CamPath::Channel)ch), newValue = value;
 		if (ImGui::InputDouble(labels[ch], &newValue, 0, 0, "%.6f", ImGuiInputTextFlags_EnterReturnsTrue) &&
@@ -3261,14 +3281,26 @@ static void DrawKeyInspector()
 			for (auto &key : keys)
 				if (key.second.Selected)
 					CamPath::SetChannelValue(key.second, (CamPath::Channel)ch,
-											 CamPath::GetChannelValue(key.second, (CamPath::Channel)ch) +
-												 newValue - value);
+						CamPath::GetChannelValue(key.second, (CamPath::Channel)ch) + newValue - value);
 			if (!path.ReplaceKeys(keys))
 				g_DocumentStatus = "Pose edit conflicts with a neighbouring hold.";
 		}
 		ImGui::EndDisabled();
+		ImGui::PopID();
+	};
+	if (ImGui::BeginTable("##key_pose_values", 2, ImGuiTableFlags_SizingStretchSame))
+	{
+		ImGui::TableNextRow();
+		ImGui::TableSetColumnIndex(0);
+		ImGui::TextDisabled("Position");
+		for (int ch = 0; ch < 3; ++ch) drawPoseChannel(ch);
+		ImGui::TableSetColumnIndex(1);
+		ImGui::TextDisabled("Lens and orientation");
+		for (int ch = 3; ch < 7; ++ch) drawPoseChannel(ch);
+		ImGui::EndTable();
 	}
 
+	ImGui::SeparatorText("Hold");
 	ImGui::BeginDisabled(g_LockKeyTimes);
 	double duration = first->second.HoldDuration;
 	bool setHold =
@@ -3301,8 +3333,7 @@ static void DrawKeyInspector()
 				path.SetTangentMode((CamPath::Channel)ch, true, true, CamPath::TM_AUTO);
 				path.SetTangentWeight((CamPath::Channel)ch, true, true, 1, 1);
 			}
-	DrawOverlayHint("Graph: right-click a channel checkbox to focus; drag keys; Shift locks an axis; Alt "
-						"snaps time to ticks. Handles: Shift changes weight; Alt breaks alignment.");
+	DrawOverlayHint("Drag graph keys to edit selected channels. Shift constrains the axis; Alt snaps time to ticks. On handles, Shift moves selected handles, Ctrl changes length only, and Alt breaks alignment. Esc cancels an edit.");
 }
 static void DrawSpeedProfile(CamPath &path)
 {
@@ -4375,81 +4406,36 @@ static void DrawCurveEditor()
 		ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableNextRow();
 		ImGui::TableSetColumnIndex(0);
-		// The graph and its navigation controls remain in the main editing pane.
+		// Channel visibility wraps in a grid instead of forming a long
+		// horizontal chain that becomes cramped in a docked editor.
 		ImGui::Checkbox("Normalized", &g_CurveNormalize);
-		ImGui::SameLine();
-		ImGui::TextDisabled("|");
-		// Checkboxes with right-click focus toggle
-		ImGui::SameLine();
-		ImGui::Checkbox("X##show", &g_CurveShow[0]);
-		if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Normalize each channel against its visible range. Disable to use the focused channel's value scale.");
+		ImGui::SeparatorText("Channels");
+		const char *channelLabels[] = {"X##show", "Y##show", "Z##show", "FOV##show",
+										   "Pitch##show", "Yaw##show", "Roll##show"};
+		if (ImGui::BeginTable("##campath_graph_channels", 4, ImGuiTableFlags_SizingStretchSame))
 		{
-			g_CurveFocusChannel = (g_CurveFocusChannel == 0 ? -1 : 0);
-			if (g_CurveFocusChannel == 0)
-				g_CurveShow[0] = true;
+			for (int ch = 0; ch < 7; ++ch)
+			{
+				if (ch % 4 == 0)
+					ImGui::TableNextRow();
+				ImGui::TableNextColumn();
+				ImGui::Checkbox(channelLabels[ch], &g_CurveShow[ch]);
+				if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+				{
+					g_CurveFocusChannel = (g_CurveFocusChannel == ch ? -1 : ch);
+					if (g_CurveFocusChannel == ch)
+						g_CurveShow[ch] = true;
+				}
+				if (!g_CurveShow[ch] && g_CurveFocusChannel == ch)
+					g_CurveFocusChannel = -1;
+			}
+			ImGui::EndTable();
 		}
-		if (!g_CurveShow[0] && g_CurveFocusChannel == 0)
-			g_CurveFocusChannel = -1;
-		ImGui::SameLine();
-		ImGui::Checkbox("Y##show", &g_CurveShow[1]);
-		if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
-		{
-			g_CurveFocusChannel = (g_CurveFocusChannel == 1 ? -1 : 1);
-			if (g_CurveFocusChannel == 1)
-				g_CurveShow[1] = true;
-		}
-		if (!g_CurveShow[1] && g_CurveFocusChannel == 1)
-			g_CurveFocusChannel = -1;
-		ImGui::SameLine();
-		ImGui::Checkbox("Z##show", &g_CurveShow[2]);
-		if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
-		{
-			g_CurveFocusChannel = (g_CurveFocusChannel == 2 ? -1 : 2);
-			if (g_CurveFocusChannel == 2)
-				g_CurveShow[2] = true;
-		}
-		if (!g_CurveShow[2] && g_CurveFocusChannel == 2)
-			g_CurveFocusChannel = -1;
-		ImGui::SameLine();
-		ImGui::Checkbox("FOV##show", &g_CurveShow[3]);
-		if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
-		{
-			g_CurveFocusChannel = (g_CurveFocusChannel == 3 ? -1 : 3);
-			if (g_CurveFocusChannel == 3)
-				g_CurveShow[3] = true;
-		}
-		if (!g_CurveShow[3] && g_CurveFocusChannel == 3)
-			g_CurveFocusChannel = -1;
-		ImGui::SameLine();
-		ImGui::Checkbox("Pitch##show", &g_CurveShow[4]);
-		if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
-		{
-			g_CurveFocusChannel = (g_CurveFocusChannel == 4 ? -1 : 4);
-			if (g_CurveFocusChannel == 4)
-				g_CurveShow[4] = true;
-		}
-		if (!g_CurveShow[4] && g_CurveFocusChannel == 4)
-			g_CurveFocusChannel = -1;
-		ImGui::SameLine();
-		ImGui::Checkbox("Yaw##show", &g_CurveShow[5]);
-		if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
-		{
-			g_CurveFocusChannel = (g_CurveFocusChannel == 5 ? -1 : 5);
-			if (g_CurveFocusChannel == 5)
-				g_CurveShow[5] = true;
-		}
-		if (!g_CurveShow[5] && g_CurveFocusChannel == 5)
-			g_CurveFocusChannel = -1;
-		ImGui::SameLine();
-		ImGui::Checkbox("Roll##show", &g_CurveShow[6]);
-		if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
-		{
-			g_CurveFocusChannel = (g_CurveFocusChannel == 6 ? -1 : 6);
-			if (g_CurveFocusChannel == 6)
-				g_CurveShow[6] = true;
-		}
-		if (!g_CurveShow[6] && g_CurveFocusChannel == 6)
-			g_CurveFocusChannel = -1;
+		ImGui::TextDisabled("Right-click a channel to focus. Wheel zooms time; Ctrl+wheel zooms values; middle-drag pans.");
+		if (ImGui::IsItemHovered())
+			ImGui::SetTooltip("Shift+drag handles moves selected channel handles. Ctrl changes length only; Alt breaks handle alignment. Esc cancels an edit.");
 		if (ImGui::Button("Fit graph"))
 		{
 			g_CurveTimeZoom = 1.0;
@@ -6779,9 +6765,49 @@ static void DrawCinematicFileButtons()
 	if (!g_CinematicFileStatus.empty())
 		ImGui::TextWrapped("%s", g_CinematicFileStatus.c_str());
 }
+static void RequestOpenCampath(bool all)
+{
+	g_ShowProjectWindow = true;
+	g_FocusCampathFiles = true;
+	g_OpenAll = all;
+	s_campathOpenDialog.SetTitle(all ? "Open collection" : "Open path");
+	s_campathOpenDialog.Open();
+}
+static void RequestSaveCampath(bool all, bool saveAs)
+{
+	g_ShowProjectWindow = true;
+	g_FocusCampathFiles = true;
+	g_SaveAll = all;
+	g_ExportClassic = false;
+	const auto &file = all
+		? g_Hook_VClient_RenderView.m_CamPaths.GetCollectionFileName()
+		: g_Hook_VClient_RenderView.m_CamPaths.GetFileName();
+	if (!saveAs && !file.empty())
+	{
+		SaveDocument(file.c_str(), all);
+		return;
+	}
+	s_campathSaveDialog.SetTitle(all ? "Save collection" : (saveAs ? "Save path as" : "Save path"));
+	s_campathSaveDialog.Open();
+}
+static void RequestExportClassicCampath()
+{
+	g_ShowProjectWindow = true;
+	g_FocusCampathFiles = true;
+	g_SaveAll = false;
+	g_ExportClassic = true;
+	s_campathSaveDialog.SetInputName("campath-classic.xml");
+	s_campathSaveDialog.SetTitle("Export classic sampled path");
+	s_campathSaveDialog.Open();
+}
 static void DrawCinematicBakeControls(const std::string &source)
 {
 	const bool sequence = source == "sequence";
+	if (g_FocusCinematicBakePanel == source)
+	{
+		ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+		g_FocusCinematicBakePanel.clear();
+	}
 	if (!ImGui::CollapsingHeader(sequence ? "Export sequence as classic campath"
 										  : "Export selected camera as classic campath"))
 		return;
@@ -9915,6 +9941,11 @@ static void DrawProjectWindow()
 			DrawCinematicFileButtons();
 			ImGui::TextWrapped("Cinematic projects include paths, cameras, clips and command markers. "
 							   "Loading leaves playback and command execution disabled.");
+			if (g_FocusCampathFiles)
+			{
+				ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+				g_FocusCampathFiles = false;
+			}
 			if (ImGui::CollapsingHeader("Campath files"))
 			{
 				auto &path = g_Hook_VClient_RenderView.m_CamPath;
@@ -10179,7 +10210,7 @@ static void ApplyOverlayFontScale()
 
 static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewport)
 {
-	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion >= 2)
+	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion >= 3)
 		return;
 	// Leave smaller game windows floating; forcing three panes there would make
 	// both the Studio inspector and the timeline unnecessarily cramped.
@@ -10190,7 +10221,7 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	if (root && (root->ChildNodes[0] || root->ChildNodes[1] || root->Windows.Size > 0))
 	{
 		// An existing user layout always wins over the first-run arrangement.
-		g_OverlayPaths.studioDockLayoutVersion = 2;
+		g_OverlayPaths.studioDockLayoutVersion = 3;
 		SaveOverlayPreferences();
 		return;
 	}
@@ -10199,37 +10230,22 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
 	ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
 
-	ImGuiID sequencerNode = 0, inspectorNode = 0;
+	ImGuiID sequencerNode = 0, inspectorNode = 0, editorNode = 0;
 	const float sequencerHeight = viewport->WorkSize.y < 760.0f ? 0.38f : 0.30f;
-	if (viewport->WorkSize.x >= 1500.0f)
-	{
-		ImGuiID graphNode = 0, editorNode = 0;
-		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.29f, &inspectorNode, &editorNode);
-		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Right, 0.36f, &graphNode, &editorNode);
-		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
-		ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
-		ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
-		ImGui::DockBuilderDockWindow("Campath Graph", graphNode);
-		ImGui::DockBuilderDockWindow("HLAE Inspector", inspectorNode);
-	}
-	else
-	{
-		ImGuiID editorNode = 0;
-		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.34f, &inspectorNode, &editorNode);
-		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
-		// At narrower widths Studio and Graph share the editor area as tabs;
-		// the shared Inspector retains its own column.
-		ImGui::DockBuilderDockWindow("Campath Graph", editorNode);
-		ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
-		ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
-		ImGui::DockBuilderDockWindow("HLAE Inspector", inspectorNode);
-	}
+	ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.30f, &inspectorNode, &editorNode);
+	ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
+	// Studio and Graph are alternate editors in the central workspace. The
+	// Inspector remains visible in its own column, with Sequencer below.
+	ImGui::DockBuilderDockWindow("Campath Graph", editorNode);
+	ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
+	ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
+	ImGui::DockBuilderDockWindow("HLAE Inspector", inspectorNode);
 	ImGui::DockBuilderFinish(dockspaceId);
 
 	g_ShowSequencer = true;
 	g_ShowCurveEditor = true;
 	g_ShowEditorInspector = true;
-	g_OverlayPaths.studioDockLayoutVersion = 2;
+	g_OverlayPaths.studioDockLayoutVersion = 3;
 	ImGui::MarkIniSettingsDirty();
 	SaveOverlayPreferences();
 }
@@ -10407,7 +10423,7 @@ void Draw()
 	// Diagnostic watermark
 	ImGui::GetForegroundDrawList()->AddText(
 		ImVec2(8, 8), IM_COL32(255, 255, 255, 255),
-		"HLAE Camera Overlay | F8 closes | RMB outside panels moves camera", nullptr);
+		"HLAE Studio | F8 closes | RMB outside panels moves camera", nullptr);
 
 	if (!s_campathDialogsInit)
 	{
@@ -10428,7 +10444,50 @@ void Draw()
 	{
 		if (ImGui::BeginMenu("Project"))
 		{
-			if (ImGui::MenuItem("Open project tools")) g_ShowProjectWindow = true;
+			if (ImGui::MenuItem("Open cinematic project..."))
+			{
+				g_CinematicFileAction = 2;
+				g_ShowProjectWindow = true;
+			}
+			if (ImGui::MenuItem("Save cinematic project..."))
+			{
+				g_CinematicFileAction = 1;
+				g_ShowProjectWindow = true;
+			}
+			ImGui::Separator();
+			if (ImGui::BeginMenu("Campath files"))
+			{
+				if (ImGui::MenuItem("Open path...")) RequestOpenCampath(false);
+				if (ImGui::MenuItem("Open collection...")) RequestOpenCampath(true);
+				ImGui::Separator();
+				if (ImGui::MenuItem("Save path")) RequestSaveCampath(false, false);
+				if (ImGui::MenuItem("Save path as...")) RequestSaveCampath(false, true);
+				if (ImGui::MenuItem("Save all paths")) RequestSaveCampath(true, false);
+				if (ImGui::MenuItem("Save all paths as...")) RequestSaveCampath(true, true);
+				ImGui::Separator();
+				if (ImGui::MenuItem("Export classic campath XML...")) RequestExportClassicCampath();
+				ImGui::EndMenu();
+			}
+			if (ImGui::BeginMenu("Bake"))
+			{
+				if (ImGui::MenuItem("Bake camera sequence..."))
+				{
+					g_ShowProjectWindow = true;
+					g_FocusCinematicBakePanel = "sequence";
+				}
+				auto camerasForMenu = MirvCam_Cameras();
+				auto selectedCameraForMenu = std::find_if(camerasForMenu.begin(), camerasForMenu.end(),
+					[](const auto &camera) { return camera.Selected; });
+				const bool haveSelectedCamera = selectedCameraForMenu != camerasForMenu.end();
+				if (ImGui::MenuItem("Bake selected camera...", nullptr, false, haveSelectedCamera))
+				{
+					g_ShowProjectWindow = true;
+					g_FocusCinematicBakePanel = std::to_string(selectedCameraForMenu->Id);
+				}
+				ImGui::EndMenu();
+			}
+			ImGui::Separator();
+			if (ImGui::MenuItem("Project tools...")) g_ShowProjectWindow = true;
 			ImGui::EndMenu();
 		}
 		if (ImGui::BeginMenu("Window"))
