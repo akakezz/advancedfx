@@ -4384,87 +4384,95 @@ static void DrawCurveEditor()
 	if (ImGui::Begin("Campath Graph", &g_ShowCurveEditor))
 	{
 
-		ImGui::Separator();
-		ImGui::SeparatorText("Curve Editor");
-		if (!ImGui::BeginTable("##campath_graph_layout", 1,
-							   ImGuiTableFlags_BordersInnerV))
+		ImGui::SeparatorText("Campath Graph");
+		if (!ImGui::BeginTable("##campath_graph_layout", 2,
+							   ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
 		{
 			ImGui::End();
 			return;
 		}
 		ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("View", ImGuiTableColumnFlags_WidthFixed, 190.0f);
 		ImGui::TableNextRow();
-		ImGui::TableSetColumnIndex(0);
-		// Channel visibility wraps in a grid instead of forming a long
-		// horizontal chain that becomes cramped in a docked editor.
-		ImGui::Checkbox("Normalized", &g_CurveNormalize);
-		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Normalize each channel against its visible range. Disable to use the focused channel's value scale.");
-		ImGui::SeparatorText("Channels");
-		const char *channelLabels[] = {"X##show", "Y##show", "Z##show", "FOV##show",
-										   "Pitch##show", "Yaw##show", "Roll##show"};
-		if (ImGui::BeginTable("##campath_graph_channels", 4, ImGuiTableFlags_SizingStretchSame))
-		{
-			for (int ch = 0; ch < 7; ++ch)
-			{
-				if (ch % 4 == 0)
-					ImGui::TableNextRow();
-				ImGui::TableNextColumn();
-				ImGui::Checkbox(channelLabels[ch], &g_CurveShow[ch]);
-				if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
-				{
-					g_CurveFocusChannel = (g_CurveFocusChannel == ch ? -1 : ch);
-					if (g_CurveFocusChannel == ch)
-						g_CurveShow[ch] = true;
-				}
-				if (!g_CurveShow[ch] && g_CurveFocusChannel == ch)
-					g_CurveFocusChannel = -1;
-			}
-			ImGui::EndTable();
-		}
-		ImGui::TextDisabled("Right-click a channel to focus. Wheel zooms time; Ctrl+wheel zooms values; middle-drag pans.");
-		if (ImGui::IsItemHovered())
-			ImGui::SetTooltip("Shift+drag handles moves selected channel handles. Ctrl changes length only; Alt breaks handle alignment. Esc cancels an edit.");
-		if (ImGui::Button("Fit graph"))
-		{
-			g_CurveTimeZoom = 1.0;
-			g_CurveTimeCenter = 0.5;
-			g_CurveValueScale = 1.0f;
-			g_CurveValueOffset = 0.0f;
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("Frame selected"))
-		{
-			auto &path = g_Hook_VClient_RenderView.m_CamPath;
-			double a = 0, b = 0;
-			bool found = false;
-			for (auto key = path.GetBegin(); key != path.GetEnd(); ++key)
-				if (key.GetValue().Selected)
-				{
-					if (!found)
-					{
-						a = key.GetTime();
-						found = true;
-					}
-					b = key.GetTime() + key.GetValue().HoldDuration;
-				}
-			if (found && path.GetDuration() > 0)
-			{
-				const double span = (std::max)(path.GetDuration() * 0.02, b - a) * 1.3;
-				g_CurveTimeZoom = std::clamp(path.GetDuration() / span, 1.0, 10000.0);
-				g_CurveTimeCenter = ((a + b) * 0.5 - path.GetLowerBound()) / path.GetDuration();
-				g_CurveValueScale = 1;
-				g_CurveValueOffset = 0;
-				g_FrameSelectedValues = true;
-			}
-		}
-		ImGui::SameLine();
-		if (ImGui::Button("Delete selected keys"))
-			g_Hook_VClient_RenderView.m_CamPath.DeleteSelected();
-		DrawOverlayHint("Wheel: zoom time | Ctrl+wheel: zoom values | MMB: pan | Shift+handle: selected "
-							"handles | Esc: cancel drag");
-		DrawOverlayHint("Time axis: demo tick / path seconds. Circles: Auto. Squares: Manual / baked.");
 
+		// Keep graph navigation and visibility controls in a compact side rail;
+		// the large column is reserved for the graph canvas itself.
+		ImGui::TableSetColumnIndex(1);
+		if (ImGui::BeginChild("##campath_graph_view_controls", ImVec2(0, 0), false,
+							  ImGuiWindowFlags_AlwaysVerticalScrollbar))
+		{
+			ImGui::TextUnformatted("Graph view");
+			ImGui::Separator();
+			ImGui::Checkbox("Normalized", &g_CurveNormalize);
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Normalize each channel against its visible range. Disable to use the focused channel's value scale.");
+			ImGui::SeparatorText("Channels");
+			const char *channelLabels[] = {"X##show", "Y##show", "Z##show", "FOV##show",
+											   "Pitch##show", "Yaw##show", "Roll##show"};
+			if (ImGui::BeginTable("##campath_graph_channels", 2, ImGuiTableFlags_SizingStretchSame))
+			{
+				for (int ch = 0; ch < 7; ++ch)
+				{
+					if (ch % 2 == 0)
+						ImGui::TableNextRow();
+					ImGui::TableNextColumn();
+					ImGui::Checkbox(channelLabels[ch], &g_CurveShow[ch]);
+					if (ImGui::IsItemClicked(ImGuiMouseButton_Right))
+					{
+						g_CurveFocusChannel = (g_CurveFocusChannel == ch ? -1 : ch);
+						if (g_CurveFocusChannel == ch)
+							g_CurveShow[ch] = true;
+					}
+					if (!g_CurveShow[ch] && g_CurveFocusChannel == ch)
+						g_CurveFocusChannel = -1;
+				}
+				ImGui::EndTable();
+			}
+			ImGui::TextWrapped("Right-click a channel to focus. Wheel zooms time; Ctrl+wheel zooms values; middle-drag pans.");
+			if (ImGui::IsItemHovered())
+				ImGui::SetTooltip("Shift+drag handles moves selected channel handles. Ctrl changes length only; Alt breaks handle alignment. Esc cancels an edit.");
+			if (ImGui::Button("Fit graph", ImVec2(-1, 0)))
+			{
+				g_CurveTimeZoom = 1.0;
+				g_CurveTimeCenter = 0.5;
+				g_CurveValueScale = 1.0f;
+				g_CurveValueOffset = 0.0f;
+			}
+			if (ImGui::Button("Frame selected", ImVec2(-1, 0)))
+			{
+				auto &path = g_Hook_VClient_RenderView.m_CamPath;
+				double a = 0, b = 0;
+				bool found = false;
+				for (auto key = path.GetBegin(); key != path.GetEnd(); ++key)
+					if (key.GetValue().Selected)
+					{
+						if (!found)
+						{
+							a = key.GetTime();
+							found = true;
+						}
+						b = key.GetTime() + key.GetValue().HoldDuration;
+					}
+				if (found && path.GetDuration() > 0)
+				{
+					const double span = (std::max)(path.GetDuration() * 0.02, b - a) * 1.3;
+					g_CurveTimeZoom = std::clamp(path.GetDuration() / span, 1.0, 10000.0);
+					g_CurveTimeCenter = ((a + b) * 0.5 - path.GetLowerBound()) / path.GetDuration();
+					g_CurveValueScale = 1;
+					g_CurveValueOffset = 0;
+					g_FrameSelectedValues = true;
+				}
+			}
+			if (ImGui::Button("Delete selected keys", ImVec2(-1, 0)))
+				g_Hook_VClient_RenderView.m_CamPath.DeleteSelected();
+
+			DrawOverlayHint("Time axis: demo tick / path seconds. Circles: Auto. Squares: Manual / baked.");
+			ImGui::Separator();
+			ImGui::TextWrapped("Keyframe properties are edited in HLAE Inspector > Path.");
+		}
+		ImGui::EndChild();
+
+		ImGui::TableSetColumnIndex(0);
 		SyncGraphSelection(g_Hook_VClient_RenderView.m_CamPath);
 		// Keep cache fresh (standalone)
 		if (!g_CurveCache.valid || g_CurveCache.times.size() != g_Hook_VClient_RenderView.m_CamPath.GetSize())

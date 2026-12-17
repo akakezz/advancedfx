@@ -1080,7 +1080,7 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  io.DisplaySize=ImVec2(1600,1400);ImGui::SetWindowSize("Campath Graph",ImVec2(1000,1000));ImGui::SetWindowFocus("Campath Graph");
  path.Clear();path.PositionInterpMethod_set(CamPath::DI_CUSTOM);path.RotationInterpMethod_set(CamPath::QI_CUSTOM);path.FovInterpMethod_set(CamPath::DI_CUSTOM);
  path.Add(10,CamPathValue(0,0,0,0,0,0,90));path.Add(11,CamPathValue(50,0,0,0,20,0,90));path.Add(12,CamPathValue(100,0,0,0,40,0,90));FinishEdit();frame();frame();
- check(widgets.count("Frame selected")&&widgets.count("Delete selected keys")&&widgets.count("Rotation"),"Graph exposes framing, deletion and explicit rotation mode");
+ check(widgets.count("Frame selected")&&widgets.count("Delete selected keys")&&widgets.count("Rotation"),"Graph exposes framing, deletion and explicit rotation mode");check(widgetOwners.at("Fit graph").find("campath_graph_view_controls")!=std::string::npos&&widgetOwners.at("Normalized").find("campath_graph_view_controls")!=std::string::npos,"Graph view controls live in the dedicated side rail");check(graphRect.Max.x-graphRect.Min.x>300.0f,"Graph canvas retains a broad main editing area beside the controls");
 
  // Box selection retains distinct channels, not just whole-pose selected flags.
  auto crossScene=path.CaptureState();auto crossKeys=crossScene.Keys;crossKeys.at(10).Fov=20;crossKeys.at(11).Fov=80;crossKeys.at(12).Fov=20;for(auto&key:crossKeys)key.second.Selected=false;path.ReplaceKeys(crossKeys);g_GraphChannels.clear();g_GraphSelectionRevision=~0ull;FinishEdit();
