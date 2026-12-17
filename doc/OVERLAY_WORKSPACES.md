@@ -15,11 +15,14 @@ The main **HLAE Studio** window has four primary workspaces:
 
 On first launch with docking enabled and a game viewport of at least 1100×680,
 the default arrangement places **HLAE Studio** in the main area and
-**HLAE Sequencer** below it. At widths of 1500 pixels or more, **Campath Graph**
-gets a right-side pane; at narrower supported widths, Graph shares the main area
-as a tab rather than being squeezed beside its inspector. Smaller viewports keep
-the tools floating. Existing dock layouts are preserved; users can move and resize
-the windows, and the arrangement is saved in ImGui's existing layout file.
+**HLAE Sequencer** below it. At viewport heights below 760 pixels, the Sequencer
+gets 38% of the height so the Studio window can retain its 420-pixel minimum;
+normal-height displays use a 30% Sequencer pane. At widths of 1500 pixels or more,
+**Campath Graph** gets a right-side pane; at narrower supported widths, Graph
+shares the main area as a tab rather than being squeezed beside its inspector.
+Smaller viewports keep the tools floating. Existing dock layouts are preserved;
+users can move and resize the windows, and the arrangement is saved in ImGui's
+existing layout file.
 
 **Project tools** and **Preferences** open separate utility windows. The Project
 menu can open Project tools; the Window menu controls Project, Settings, Sequencer,

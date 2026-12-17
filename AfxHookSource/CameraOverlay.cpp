@@ -9943,11 +9943,12 @@ static void InitializeStudioDockLayout()
 	ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->Size);
 
 	ImGuiID sequencerNode = 0;
+	const float sequencerHeight = viewport->Size.y < 760.0f ? 0.38f : 0.30f;
 	if (viewport->Size.x >= 1500.0f)
 	{
 		ImGuiID graphNode = 0, editorNode = 0;
 		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.40f, &graphNode, &editorNode);
-		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, 0.30f, &sequencerNode, &editorNode);
+		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
 		ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
 		ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
 		ImGui::DockBuilderDockWindow("Campath Graph", graphNode);
@@ -9955,7 +9956,7 @@ static void InitializeStudioDockLayout()
 	else
 	{
 		ImGuiID editorNode = 0;
-		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Down, 0.30f, &sequencerNode, &editorNode);
+		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
 		// On narrower displays the graph shares the editor area as a tab instead
 		// of squeezing its own 350-pixel inspector into a narrow side pane.
 		ImGui::DockBuilderDockWindow("Campath Graph", editorNode);
