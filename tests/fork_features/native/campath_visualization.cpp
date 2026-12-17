@@ -27,6 +27,28 @@ static void CheckSamples(CamPath &p, double begin, double end, size_t budget, do
 }
 int main()
 {
+    CamPath activePath;
+    CamPathCollection collection(activePath);
+    assert(collection.GetCount() == 1);
+    assert(collection.GetUserPathCount() == 0);
+    assert(collection.IsImplicitEmptyPlaceholder(0));
+    assert(collection.NewPath());
+    assert(collection.GetUserPathCount() == 1);
+    assert(!collection.IsImplicitEmptyPlaceholder(0));
+    assert(collection.GetName(0) == "Path 1");
+    assert(collection.Remove(0));
+    assert(collection.GetUserPathCount() == 0);
+    assert(collection.IsImplicitEmptyPlaceholder(0));
+
+    CamPath authoredPath;
+    CamPathCollection authoredCollection(authoredPath);
+    assert(authoredCollection.GetUserPathCount() == 0);
+    authoredPath.Add(0, CamPathValue(0,0,0,0,0,0,90));
+    assert(authoredCollection.GetUserPathCount() == 1);
+    authoredCollection.Observe();
+    assert(authoredCollection.GetUserPathCount() == 1);
+    assert(!authoredCollection.IsImplicitEmptyPlaceholder(0));
+
     CamPath path; Linear(path);
     path.Add(0, CamPathValue(0,0,0,0,0,0,90));
     auto key = CamPathValue(500,0,0,0,0,0,90);

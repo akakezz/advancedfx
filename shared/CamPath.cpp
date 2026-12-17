@@ -4614,6 +4614,14 @@ bool SamePathContent(const CamPath::State &a, const CamPath::State &b)
 	}
 	return true;
 }
+bool EmptyDefaultPathState(const CamPath::State &state)
+{
+	static const CamPath::State empty = [] {
+		CamPath path;
+		return path.CaptureState();
+	}();
+	return SamePathContent(state, empty);
+}
 rapidxml::xml_node<> *CloneOwnedNode(rapidxml::xml_document<> &doc, const rapidxml::xml_node<> *source)
 {
 	auto *copy =
@@ -4636,7 +4644,7 @@ std::string UniquePathName(const CamPathCollection &paths)
 		const auto candidate = "Path " + std::to_string(i);
 		bool exists = false;
 		for (size_t j = 0; j < paths.GetCount(); ++j)
-			if (paths.GetName(j) == candidate)
+			if (!paths.IsImplicitEmptyPlaceholder(j) && paths.GetName(j) == candidate)
 				exists = true;
 		if (!exists)
 			return candidate;
@@ -4645,7 +4653,8 @@ std::string UniquePathName(const CamPathCollection &paths)
 } // namespace
 CamPathCollection::CamPathCollection(CamPath &active) : m_ActivePath(active)
 {
-	m_Paths.push_back({m_NextId++, "Path 1", std::make_shared<CamPath::State>(active.CaptureState()), {}});
+	m_Paths.push_back({m_NextId++, "Path 1", std::make_shared<CamPath::State>(active.CaptureState()),
+				   {}, false, false, true, true});
 	m_Saved = CaptureState();
 }
 const std::shared_ptr<const CamPath::State> &CamPathCollection::CurrentState() const
@@ -4656,6 +4665,21 @@ const std::shared_ptr<const CamPath::State> &CamPathCollection::CurrentState() c
 		m_LastActiveRevision = m_ActivePath.GetRevision();
 	}
 	return m_CurrentState;
+}
+bool CamPathCollection::IsImplicitEmptyPlaceholder(size_t index) const
+{
+	if (index >= m_Paths.size() || !m_Paths[index].Placeholder)
+		return false;
+	const auto &state = index == m_ActiveIndex ? CurrentState() : m_Paths[index].Data;
+	return state && EmptyDefaultPathState(*state);
+}
+size_t CamPathCollection::GetUserPathCount() const
+{
+	size_t count = 0;
+	for (size_t i = 0; i < m_Paths.size(); ++i)
+		if (!IsImplicitEmptyPlaceholder(i))
+			++count;
+	return count;
 }
 void CamPathCollection::Sync()
 {
@@ -4692,7 +4716,7 @@ bool CamPathCollection::SameContent(const State &a, const State &b)
 	for (size_t i = 0; i < a.Paths.size(); ++i)
 		if (a.Paths[i].Id != b.Paths[i].Id || a.Paths[i].Name != b.Paths[i].Name ||
 			a.Paths[i].Muted != b.Paths[i].Muted || a.Paths[i].Solo != b.Paths[i].Solo ||
-			a.Paths[i].Visible != b.Paths[i].Visible ||
+			a.Paths[i].Visible != b.Paths[i].Visible || a.Paths[i].Placeholder != b.Paths[i].Placeholder ||
 			(a.Paths[i].Data != b.Paths[i].Data && !SamePathContent(*a.Paths[i].Data, *b.Paths[i].Data)))
 			return false;
 	return true;
@@ -4705,7 +4729,7 @@ bool CamPathCollection::NameAvailable(const std::string &name, size_t except) co
 		if (ch < 32)
 			return false;
 	for (size_t i = 0; i < m_Paths.size(); ++i)
-		if (i != except && !_stricmp(name.c_str(), m_Paths[i].Name.c_str()))
+		if (i != except && !IsImplicitEmptyPlaceholder(i) && !_stricmp(name.c_str(), m_Paths[i].Name.c_str()))
 			return false;
 	return true;
 }
@@ -4725,8 +4749,11 @@ bool CamPathCollection::Select(size_t index)
 }
 bool CamPathCollection::NewPath(const std::string &name, bool duplicate)
 {
+	if (m_Paths[m_ActiveIndex].Placeholder && !IsImplicitEmptyPlaceholder(m_ActiveIndex))
+		m_Paths[m_ActiveIndex].Placeholder = false;
+	const bool reusePlaceholder = m_Paths.size() == 1 && IsImplicitEmptyPlaceholder(0);
 	const auto title = name.empty() ? UniquePathName(*this) : name;
-	if (m_Paths.size() >= 128 || !NameAvailable(title, m_Paths.size()))
+	if ((m_Paths.size() >= 128 && !reusePlaceholder) || !NameAvailable(title, m_ActiveIndex))
 		return false;
 	Sync();
 	auto state = m_ActivePath.CaptureState();
@@ -4740,9 +4767,21 @@ bool CamPathCollection::NewPath(const std::string &name, bool duplicate)
 		state.SpeedProfile.clear();
 		state.Modifiers.clear();
 	}
-	m_Paths.push_back({m_NextId++, title, std::make_shared<CamPath::State>(std::move(state)), {}});
-	m_Paths.back().Muted = duplicate;
-	m_Paths.back().Solo = false;
+	if (reusePlaceholder)
+	{
+		m_Paths[0].Name = title;
+		m_Paths[0].Data = std::make_shared<CamPath::State>(state);
+		m_Paths[0].FileName.clear();
+		m_Paths[0].Muted = duplicate;
+		m_Paths[0].Solo = false;
+		m_Paths[0].Visible = true;
+		m_Paths[0].Placeholder = false;
+		m_ActivePath.RestoreState(state);
+		Notify();
+		return true;
+	}
+	m_Paths.push_back({m_NextId++, title, std::make_shared<CamPath::State>(std::move(state)),
+				   {}, false, duplicate, true, false});
 	return Select(m_Paths.size() - 1);
 }
 bool CamPathCollection::Rename(const std::string &name)
@@ -4750,6 +4789,7 @@ bool CamPathCollection::Rename(const std::string &name)
 	if (!NameAvailable(name, m_ActiveIndex))
 		return false;
 	m_Paths[m_ActiveIndex].Name = name;
+	m_Paths[m_ActiveIndex].Placeholder = false;
 	Notify();
 	return true;
 }
@@ -4765,8 +4805,11 @@ bool CamPathCollection::Remove(size_t index)
 		m_ActivePath.RestoreState(empty.CaptureState());
 		m_ActivePath.Enabled_set(enabled);
 		m_Paths[0].FileName.clear();
+		m_Paths[0].Name = "Path 1";
 		m_Paths[0].Muted = m_Paths[0].Solo = false;
 		m_Paths[0].Visible = true;
+		m_Paths[0].Placeholder = true;
+		m_Paths[0].Data = std::make_shared<CamPath::State>(empty.CaptureState());
 		Notify();
 		return true;
 	}
@@ -4812,6 +4855,7 @@ bool CamPathCollection::SetFlags(size_t index, bool muted, bool solo, bool visib
 	entry.Muted = muted;
 	entry.Solo = solo;
 	entry.Visible = visible;
+	entry.Placeholder = false;
 	m_ActivePath.Changed(false);
 	return true;
 }
@@ -4944,6 +4988,7 @@ bool CamPathCollection::SaveOne(const wchar_t *fileName)
 		return false;
 	}
 	m_Paths[m_ActiveIndex].FileName = fileName;
+	m_Paths[m_ActiveIndex].Placeholder = false;
 	MarkSaved(false);
 	return true;
 }
@@ -4990,6 +5035,7 @@ bool CamPathCollection::LoadOne(const wchar_t *fileName)
 	m_ActivePath.Enabled_set(enabled);
 	m_Paths[m_ActiveIndex].Name = name;
 	m_Paths[m_ActiveIndex].FileName = fileName;
+	m_Paths[m_ActiveIndex].Placeholder = false;
 	SetFlags(m_ActiveIndex, muted, solo, visible);
 	Notify();
 	MarkSaved(false);
@@ -5001,11 +5047,23 @@ bool CamPathCollection::SaveAll(const wchar_t *fileName, bool recovery)
 	rapidxml::xml_document<> doc;
 	auto *root = doc.allocate_node(rapidxml::node_element, "campaths");
 	root->append_attribute(doc.allocate_attribute("version", "1"));
-	root->append_attribute(
-		doc.allocate_attribute("active", doc.allocate_string(std::to_string(state.Active).c_str())));
-	doc.append_node(root);
-	for (const auto &entry : state.Paths)
+	size_t serializedActive = 0, serializedIndex = 0;
+	for (size_t i = 0; i < state.Paths.size(); ++i)
 	{
+		if (IsImplicitEmptyPlaceholder(i))
+			continue;
+		if (i == state.Active)
+			serializedActive = serializedIndex;
+		++serializedIndex;
+	}
+	root->append_attribute(
+		doc.allocate_attribute("active", doc.allocate_string(std::to_string(serializedActive).c_str())));
+	doc.append_node(root);
+	for (size_t i = 0; i < state.Paths.size(); ++i)
+	{
+		if (IsImplicitEmptyPlaceholder(i))
+			continue;
+		const auto &entry = state.Paths[i];
 		CamPath path;
 		path.RestoreState(*entry.Data);
 		std::string xml;
@@ -5111,7 +5169,16 @@ bool CamPathCollection::LoadAll(const wchar_t *fileName, bool recovery)
 	{
 		return false;
 	}
-	if (state.Paths.empty() || state.Active >= state.Paths.size())
+	if (state.Paths.empty())
+	{
+		if (state.Active != 0)
+			return false;
+		CamPath empty;
+		state.Paths.push_back({1, "Path 1",
+			std::make_shared<CamPath::State>(empty.CaptureState()), {}, false, false, true, true});
+		state.Active = 0;
+	}
+	if (state.Active >= state.Paths.size())
 		return false;
 	RestoreState(state);
 	if (recovery)
@@ -5151,6 +5218,8 @@ void CamPathCollection::PushHistory(std::vector<State> &history, const State &st
 }
 void CamPathCollection::Observe()
 {
+	if (m_Paths[m_ActiveIndex].Placeholder && !IsImplicitEmptyPlaceholder(m_ActiveIndex))
+		m_Paths[m_ActiveIndex].Placeholder = false;
 	auto state = CaptureState();
 	if (!m_HistoryReady)
 	{

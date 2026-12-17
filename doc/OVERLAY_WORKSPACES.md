@@ -37,18 +37,19 @@ Graph remain separate ImGui windows, but participate in the Studio dockspace.
 ## Editor
 
 The Editor uses a persistent **Resources** rail beside the active editor pane.
-The rail contains the named Campath paths plus navigation to **Cameras** and
-**Effects**. Its width follows the available Studio area, while the path list
-scrolls independently. Campath, Cameras and Effects stay as full-width
-navigation targets above the path controls at every UI scale. Keeping navigation
-ahead of the scroll-heavy path list also prevents it from being clipped when the
-Resources rail stacks above the editor. New, duplicate and remove actions use the
-rail's full width so their labels remain accessible in compact layouts. Path selection switches the
+The rail contains navigation to **Campath**, **Cameras** and **Effects**, each
+with a muted count beneath it. Their resource lists live in the corresponding
+editor page: Campath owns the path list and New/Duplicate/Remove actions, Cameras
+owns the camera manager, and Effects owns the reusable definitions. The rail
+therefore remains navigation-only at every UI scale, while each page keeps its
+own resource list and actions together. Path selection switches the
 active path and returns to Campath. The selected editor page is remembered in
 overlay preferences.
 
-- **Campath** contains path capture, playback, display and collision controls.
-  Interpolation, speed and path effects are edited in the shared Path Inspector
+- **Campath** contains the path manager, path capture, playback, display and
+  collision controls. An untouched document starts with zero visible paths; the
+  legacy empty editing target is promoted to **Path 1** when the user creates or
+  authors a path. Interpolation, speed and path effects are edited in the shared Path Inspector
   rather than duplicated in the central form. Path flags and display toggles use
   separate rows; point and key action groups share a row only when their measured
   widths fit, otherwise they stack. Its remaining nested section selection is

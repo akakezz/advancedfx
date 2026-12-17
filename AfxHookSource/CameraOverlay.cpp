@@ -10896,17 +10896,19 @@ void Draw()
 			const ImGuiStyle &editorStyle = ImGui::GetStyle();
 			const std::size_t resourceCameraCount = MirvCam_Cameras().size();
 			const std::size_t resourceEffectCount = MirvCam_Modifiers().size();
+			auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;
+			const std::string resourcePathCountLabel =
+				std::to_string(resourcePaths.GetUserPathCount()) + " paths";
 			const std::string resourceCameraCountLabel =
 				std::to_string(resourceCameraCount) + " cameras";
 			const std::string resourceEffectCountLabel =
 				std::to_string(resourceEffectCount) + " definitions";
-			const char *resourceItemLabels[] = {
-				"Resources", "Campath", "Paths", "Cameras", "Effects",
-				"New path", "Duplicate path", "Remove path"
-			};
+			const char *resourceItemLabels[] = {"Resources", "Campath", "Cameras", "Effects"};
 			float resourceLabelWidth = 0.0f;
 			for (const char *label : resourceItemLabels)
 				resourceLabelWidth = (std::max)(resourceLabelWidth, ImGui::CalcTextSize(label).x);
+			resourceLabelWidth = (std::max)(resourceLabelWidth,
+				ImGui::CalcTextSize(resourcePathCountLabel.c_str()).x);
 			resourceLabelWidth = (std::max)(resourceLabelWidth,
 				ImGui::CalcTextSize(resourceCameraCountLabel.c_str()).x);
 			resourceLabelWidth = (std::max)(resourceLabelWidth,
@@ -10957,57 +10959,12 @@ void Draw()
 				// The stacked layout clips this pane to a fixed height, so navigation
 				// placed after the path list can overlap the editor pane and lose hits.
 				selectEditorPage("Campath", 0);
+				ImGui::TextDisabled("%s", resourcePathCountLabel.c_str());
 				selectEditorPage("Cameras", 1);
 				ImGui::TextDisabled("%s", resourceCameraCountLabel.c_str());
 				selectEditorPage("Effects", 2);
 				ImGui::TextDisabled("%s", resourceEffectCountLabel.c_str());
 				ImGui::Separator();
-				ImGui::TextDisabled("Paths");
-				auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;
-				const float pathRowHeight = ImGui::GetTextLineHeightWithSpacing();
-				const float pathListHeight = (std::max)(2.0f * pathRowHeight,
-					(std::min)(6.0f * pathRowHeight, ImGui::GetContentRegionAvail().y * 0.32f));
-				if (ImGui::BeginChild("##editor_path_resources", ImVec2(0, pathListHeight), true,
-					ImGuiWindowFlags_HorizontalScrollbar))
-				{
-					for (size_t i = 0; i < resourcePaths.GetCount(); ++i)
-					{
-						ImGui::PushID(static_cast<int>(i));
-						const std::string label = resourcePaths.GetName(i) + (resourcePaths.IsDirty(i) ? " *" : "");
-						const float pathItemWidth = (std::max)(ImGui::GetContentRegionAvail().x,
-							ImGui::CalcTextSize(label.c_str()).x + 2.0f * editorStyle.FramePadding.x);
-						if (ImGui::Selectable(label.c_str(), i == resourcePaths.GetActive(),
-							ImGuiSelectableFlags_None, ImVec2(pathItemWidth, 0)))
-						{
-							const double clientTime = MirvCampathPreview_GetTime() +
-								g_Hook_VClient_RenderView.m_CamPath.GetOffset();
-							g_CurveKeyDrag = false;
-							resourcePaths.Select(i);
-							if (MirvCampathPreview_IsActive())
-								MirvCampathPreview_SetTime(clientTime - g_Hook_VClient_RenderView.m_CamPath.GetOffset());
-							setEditorPage(0);
-						}
-						if (ImGui::IsItemHovered())
-							ImGui::SetTooltip("%s", label.c_str());
-						ImGui::PopID();
-					}
-				}
-				ImGui::EndChild();
-				if (ImGui::Button("New path", ImVec2(-FLT_MIN, 0)))
-				{
-					resourcePaths.NewPath();
-					setEditorPage(0);
-				}
-				if (ImGui::Button("Duplicate path", ImVec2(-FLT_MIN, 0)))
-				{
-					resourcePaths.NewPath({}, true);
-					setEditorPage(0);
-				}
-				if (ImGui::Button("Remove path", ImVec2(-FLT_MIN, 0)))
-				{
-					resourcePaths.Remove(resourcePaths.GetActive());
-					setEditorPage(0);
-				}
 
 				}
 				ImGui::EndChild();
@@ -11018,7 +10975,65 @@ void Draw()
 				{
 				if (g_OverlayPaths.editorWorkspaceTab == 0)
 				{
-			DrawDocumentControls();
+					ImGui::TextUnformatted("Paths");
+					ImGui::SameLine();
+					ImGui::TextDisabled("%s", resourcePathCountLabel.c_str());
+					const float pathRowHeight = ImGui::GetTextLineHeightWithSpacing();
+					const float pathListHeight = (std::max)(2.0f * pathRowHeight,
+						(std::min)(4.0f * pathRowHeight, ImGui::GetContentRegionAvail().y * 0.24f));
+					if (ImGui::BeginChild("##campath_path_manager", ImVec2(0.0f, pathListHeight), true,
+						ImGuiWindowFlags_HorizontalScrollbar))
+					{
+						if (resourcePaths.GetUserPathCount() == 0)
+							ImGui::TextDisabled("No paths yet. Create a path to begin editing.");
+						for (size_t i = 0; i < resourcePaths.GetCount(); ++i)
+						{
+							if (resourcePaths.IsImplicitEmptyPlaceholder(i))
+								continue;
+							ImGui::PushID(static_cast<int>(i));
+							const std::string label = resourcePaths.GetName(i) + (resourcePaths.IsDirty(i) ? " *" : "");
+							const float pathItemWidth = (std::max)(ImGui::GetContentRegionAvail().x,
+								ImGui::CalcTextSize(label.c_str()).x + 2.0f * editorStyle.FramePadding.x);
+							if (ImGui::Selectable(label.c_str(), i == resourcePaths.GetActive(),
+								ImGuiSelectableFlags_None, ImVec2(pathItemWidth, 0.0f)))
+							{
+								const double clientTime = MirvCampathPreview_GetTime() +
+									g_Hook_VClient_RenderView.m_CamPath.GetOffset();
+								g_CurveKeyDrag = false;
+								resourcePaths.Select(i);
+								if (MirvCampathPreview_IsActive())
+									MirvCampathPreview_SetTime(clientTime -
+										g_Hook_VClient_RenderView.m_CamPath.GetOffset());
+							}
+							if (ImGui::IsItemHovered())
+								ImGui::SetTooltip("%s", label.c_str());
+							ImGui::PopID();
+						}
+					}
+					ImGui::EndChild();
+					const char *pathActions[] = {"New path", "Duplicate path", "Remove path"};
+					const bool pathActionsFit = OverlayButtonRowFits(pathActions, IM_ARRAYSIZE(pathActions));
+					if (ImGui::Button("New path"))
+					{
+						resourcePaths.NewPath();
+						setEditorPage(0);
+					}
+					if (pathActionsFit) ImGui::SameLine();
+					ImGui::BeginDisabled(resourcePaths.GetUserPathCount() == 0);
+					if (ImGui::Button("Duplicate path"))
+					{
+						resourcePaths.NewPath({}, true);
+						setEditorPage(0);
+					}
+					if (pathActionsFit) ImGui::SameLine();
+					if (ImGui::Button("Remove path"))
+					{
+						resourcePaths.Remove(resourcePaths.GetActive());
+						setEditorPage(0);
+					}
+					ImGui::EndDisabled();
+					ImGui::Separator();
+				DrawDocumentControls();
 			ImGui::TextDisabled("Path interpolation, speed and path effects are edited in HLAE Inspector > Path.");
 			ImGui::Separator();
 			if (ImGui::BeginTabBar("##campath_editor_sections"))

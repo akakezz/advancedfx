@@ -767,6 +767,8 @@ class CamPathCollection
 		std::shared_ptr<const CamPath::State> Data;
 		std::wstring FileName;
 		bool Muted = false, Solo = false, Visible = true;
+		// Internal empty legacy path, hidden until it becomes an authored resource.
+		bool Placeholder = false;
 	};
 	struct State
 	{
@@ -780,6 +782,8 @@ class CamPathCollection
 	{
 		return m_Paths.size();
 	}
+	size_t GetUserPathCount() const;
+	bool IsImplicitEmptyPlaceholder(size_t index) const;
 	size_t GetActive() const
 	{
 		return m_ActiveIndex;
