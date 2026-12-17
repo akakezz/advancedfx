@@ -117,14 +117,17 @@ clip effects, command markers, sequence adjustments and graph modifiers.
 The Demo Library, Scene Cache, Player Repair and Capture workflows are also split
 into focused views.
 
-A dockable three-pane starting layout now brings Studio, Sequencer and
-Campath Graph together, with a responsive tabbed fallback at narrower widths.
-The pieces are still separate ImGui windows rather than one fully unified Editor:
-resource lists and inspectors are local to their editing tools, and selection
-does not yet drive one shared inspector across paths, cameras, clips, commands and
-effects. Some Campath and camera settings also retain their existing grouped
-property forms. Further visual consistency work, responsive layout checks and
-in-game interaction testing remain necessary.
+A dockable four-window layout now brings Studio, Sequencer, Campath Graph and
+the persistent **HLAE Inspector** together. At wide resolutions, the Inspector
+has its own right-hand pane; at narrower supported widths, Studio and Graph share
+a tabbed editing area while the Inspector retains a separate column.
+The shared Inspector now follows active Path versus selected Keyframe context.
+Camera, camera-clip, clip-effect-instance, shared-effect-definition, sequence-
+adjustment and command-marker properties still need to migrate into this same
+window. The camera and clip editors currently retain their local inspectors until
+their behavior is moved without losing editing actions or selection semantics.
+Further visual consistency work, responsive layout checks and in-game interaction
+testing remain necessary.
 
 Existing editing behavior and saved preferences are intended to remain available
 through the reorganization. Automated headless interaction tests cover selected

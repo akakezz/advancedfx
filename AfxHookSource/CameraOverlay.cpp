@@ -1842,6 +1842,7 @@ void SceneCacheConsole(advancedfx::ICommandArgs *args)
 		                    int(std::floor(g_SceneCache.Frames().back().DemoTime / SceneTickInterval())));
 }
 static bool g_ShowCurveEditor = false, g_FocusGraph = false;
+static bool g_ShowEditorInspector = true;
 static float g_CurvePadding = 26.0f;
 static float g_CurveValueScale = 1.0f;
 // View transforms are independent of camera data and undo history.
@@ -2005,7 +2006,7 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	for (bool value : {g_ScenePlayerModels, g_SceneProjectiles, g_SceneWeapons, g_SceneCosmetics,
 	                   g_SceneRagdolls, g_SceneGibs, g_SceneBuildings, g_SceneProps, g_SceneSmoothAnimation,
 	                   g_SceneDrawModels.load(), g_ShowProjectWindow, g_ShowSettingsWindow, g_ShowSequencer, g_ShowCameraControl,
-	                   g_ShowCurveEditor, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_NoStaticPropFade, g_DemoSmooth})
+	                   g_ShowCurveEditor, g_ShowEditorInspector, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_NoStaticPropFade, g_DemoSmooth})
 	{
 		if (value)
 			bits |= 1ull << bit;
@@ -2420,7 +2421,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "StudioDockLayoutVersion")
 	{
-		g_OverlayPaths.studioDockLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, 1);
+		g_OverlayPaths.studioDockLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, 2);
 		return;
 	}
 	if (key == "CampathEditorTab")
@@ -2475,6 +2476,8 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		option = &g_ShowCameraControl;
 	if (key == "ShowCurveEditor")
 		option = &g_ShowCurveEditor;
+	if (key == "ShowEditorInspector")
+		option = &g_ShowEditorInspector;
 	if (key == "ShowGizmo")
 		option = &g_ShowGizmo;
 	if (key == "CameraGuides") option=&g_ShowCameraGuides;
@@ -2707,6 +2710,7 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("ShowSequencer=%d\n", int(g_ShowSequencer));
 	out_buf->appendf("ShowCameraControl=%d\n", int(g_ShowCameraControl));
 	out_buf->appendf("ShowCurveEditor=%d\n", int(g_ShowCurveEditor));
+	out_buf->appendf("ShowEditorInspector=%d\n", int(g_ShowEditorInspector));
 	out_buf->appendf("ShowGizmo=%d\n", int(g_ShowGizmo));
 	out_buf->appendf("PreviewHud=%d\n", int(g_PreviewHudEnabled));
 	out_buf->appendf("CameraGuides=%d\nCameraFrustums=%d\n",int(g_ShowCameraGuides),int(g_CameraFrustums));
@@ -4351,15 +4355,13 @@ static void DrawCurveEditor()
 
 		ImGui::Separator();
 		ImGui::SeparatorText("Curve Editor");
-		if (!ImGui::BeginTable("##campath_graph_layout", 2,
-							   ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+		if (!ImGui::BeginTable("##campath_graph_layout", 1,
+							   ImGuiTableFlags_BordersInnerV))
 		{
 			ImGui::End();
 			return;
 		}
 		ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthFixed,
-			std::clamp(ImGui::GetContentRegionAvail().x * 0.34f, 260.0f, 350.0f));
 		ImGui::TableNextRow();
 		ImGui::TableSetColumnIndex(0);
 		// The graph and its navigation controls remain in the main editing pane.
@@ -5494,20 +5496,42 @@ static void DrawCurveEditor()
 			ImGui::TextDisabled("Add evaluable keys, or a held pose. Classic Cubic needs four keys.");
 		}
 	}
-		ImGui::TableSetColumnIndex(1);
-		if (ImGui::BeginChild("##campath_graph_inspector", ImVec2(0, 0), false))
-		{
-			ImGui::TextUnformatted("Path settings");
-			DrawInterpolationSettings(g_Hook_VClient_RenderView.m_CamPath);
-			DrawSpeedControls();
-			DrawModifierControls(g_Hook_VClient_RenderView.m_CamPath);
-			if (ImGui::CollapsingHeader("Selected key inspector", ImGuiTreeNodeFlags_DefaultOpen))
-			{
-				DrawKeyInspector();
-			}
-		}
-		ImGui::EndChild();
 		ImGui::EndTable();
+	ImGui::End();
+}
+
+static void DrawEditorInspectorWindow()
+{
+	if (!g_ShowEditorInspector)
+		return;
+	ImGui::SetNextWindowSize(ImVec2(430, 760), ImGuiCond_FirstUseEver);
+	if (ImGui::Begin("HLAE Inspector", &g_ShowEditorInspector, ImGuiWindowFlags_NoCollapse))
+	{
+		auto &path = g_Hook_VClient_RenderView.m_CamPath;
+		bool hasSelectedKey = false;
+		for (auto key = path.GetBegin(); key != path.GetEnd(); ++key)
+			if (key.GetValue().Selected)
+				{
+					hasSelectedKey = true;
+					break;
+				}
+
+		ImGui::TextUnformatted("Inspector");
+		ImGui::Separator();
+		if (hasSelectedKey)
+		{
+			ImGui::TextUnformatted("Keyframe");
+			DrawKeyInspector();
+		}
+		else
+		{
+			ImGui::TextUnformatted("Path");
+			DrawInterpolationSettings(path);
+			DrawSpeedControls();
+			DrawModifierControls(path);
+		}
+		ImGui::TextWrapped("%s", g_DocumentStatus.c_str());
+	}
 	ImGui::End();
 }
 // Demo events and command-marker details share the existing sequencer renderer.
@@ -9926,7 +9950,7 @@ static void ApplyOverlayFontScale()
 
 static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewport)
 {
-	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion != 0)
+	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion >= 2)
 		return;
 	// Leave smaller game windows floating; forcing three panes there would make
 	// both the Studio inspector and the timeline unnecessarily cramped.
@@ -9937,7 +9961,7 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	if (root && (root->ChildNodes[0] || root->ChildNodes[1] || root->Windows.Size > 0))
 	{
 		// An existing user layout always wins over the first-run arrangement.
-		g_OverlayPaths.studioDockLayoutVersion = 1;
+		g_OverlayPaths.studioDockLayoutVersion = 2;
 		SaveOverlayPreferences();
 		return;
 	}
@@ -9946,32 +9970,37 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
 	ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
 
-	ImGuiID sequencerNode = 0;
+	ImGuiID sequencerNode = 0, inspectorNode = 0;
 	const float sequencerHeight = viewport->WorkSize.y < 760.0f ? 0.38f : 0.30f;
-	if (viewport->Size.x >= 1500.0f)
+	if (viewport->WorkSize.x >= 1500.0f)
 	{
 		ImGuiID graphNode = 0, editorNode = 0;
-		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.40f, &graphNode, &editorNode);
+		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.29f, &inspectorNode, &editorNode);
+		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Right, 0.36f, &graphNode, &editorNode);
 		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
 		ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
 		ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
 		ImGui::DockBuilderDockWindow("Campath Graph", graphNode);
+		ImGui::DockBuilderDockWindow("HLAE Inspector", inspectorNode);
 	}
 	else
 	{
 		ImGuiID editorNode = 0;
-		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
-		// On narrower displays the graph shares the editor area as a tab instead
-		// of squeezing its own 350-pixel inspector into a narrow side pane.
+		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.34f, &inspectorNode, &editorNode);
+		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
+		// At narrower widths Studio and Graph share the editor area as tabs;
+		// the shared Inspector retains its own column.
 		ImGui::DockBuilderDockWindow("Campath Graph", editorNode);
 		ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
 		ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
+		ImGui::DockBuilderDockWindow("HLAE Inspector", inspectorNode);
 	}
 	ImGui::DockBuilderFinish(dockspaceId);
 
 	g_ShowSequencer = true;
 	g_ShowCurveEditor = true;
-	g_OverlayPaths.studioDockLayoutVersion = 1;
+	g_ShowEditorInspector = true;
+	g_OverlayPaths.studioDockLayoutVersion = 2;
 	ImGui::MarkIniSettingsDirty();
 	SaveOverlayPreferences();
 }
@@ -10180,6 +10209,7 @@ void Draw()
 			ImGui::Separator();
 			ImGui::MenuItem("Sequencer", nullptr, &g_ShowSequencer);
 			ImGui::MenuItem("Campath Graph", nullptr, &g_ShowCurveEditor);
+			ImGui::MenuItem("Inspector", nullptr, &g_ShowEditorInspector);
 			ImGui::MenuItem("Mirv Camera", nullptr, &g_ShowCameraControl);
 			ImGui::MenuItem("Gizmo", nullptr, &g_ShowGizmo);
 			ImGui::EndMenu();
@@ -12296,6 +12326,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 
 	DrawDemoPicker();
 	DrawCurveEditor();
+	DrawEditorInspectorWindow();
 	if (g_GestureStart)
 	{
 		g_GestureOwner = document.GetId(document.GetActive());
