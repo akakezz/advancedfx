@@ -14,7 +14,10 @@ focus_state_at = s.index('static bool g_FocusSequenceModifierInspector = false;'
 focus_state_end = s.index('\n', focus_state_at) + 1
 focus_state = s[focus_state_at:focus_state_end]
 focus = focus_state + s[s.index('enum class ClipInspectorFocus'):s.index('static bool g_ShowTransitionGuide')]
-code = s[s.index('static int FreeModifierTrack('):s.index('static void DrawTransitionTrajectoryGraph(')]
+helpers_after = s.index('static void DrawWorkRangeControls(')
+code_start = s.index('static int FreeModifierTrack(', helpers_after)
+code_end = s.index('static void DrawTransitionTrajectoryGraph(', code_start)
+code = s[code_start:code_end]
 fixture = r'''
 #include "shared/CameraRig.h"
 #include <algorithm>
