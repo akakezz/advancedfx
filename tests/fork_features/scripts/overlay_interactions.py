@@ -333,12 +333,24 @@ bool RemoveProfile(const char*name){initializeProfiles();for(const auto &entry:r
 }}}
 template<class T> struct CapturedMap : std::map<std::string,T> { T& at(const std::string &key) { auto found=this->find(key);if(found==this->end())throw std::runtime_error("Missing captured control: "+key);return found->second; } };
 struct Rect{ImVec2 Min,Max;};CapturedMap<Rect>widgets;CapturedMap<int>intValues;
+bool debugProjectTools=false, projectToolsActivated=false;
 bool trackDouble(const char*l,double*v,double step=0,double fast=0,const char*format="%.6f",ImGuiInputTextFlags flags=0){bool b=ImGui::InputDouble(l,v,step,fast,format,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 bool trackFloat(const char*l,float*v,float step=0,float fast=0,const char*format="%.3f",ImGuiInputTextFlags flags=0){bool b=ImGui::InputFloat(l,v,step,fast,format,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 bool trackTree(const char*l){bool b=ImGui::TreeNode(l);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 bool trackHeader(const char*l,ImGuiTreeNodeFlags flags=0){bool b=ImGui::CollapsingHeader(l,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 bool trackCheckbox(const char*l,bool*v){bool b=ImGui::Checkbox(l,v);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackButton(const char*l,const ImVec2&s=ImVec2(0,0)){bool b=ImGui::Button(l,s);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
+bool trackButton(const char*l,const ImVec2&s=ImVec2(0,0)){
+ bool b=ImGui::Button(l,s);
+ const ImVec2 itemMin=ImGui::GetItemRectMin(),itemMax=ImGui::GetItemRectMax();
+ if(debugProjectTools&&std::string(l)=="Project tools"){
+  auto *current=GImGui?GImGui->CurrentWindow:nullptr;
+  auto *hovered=GImGui?GImGui->HoveredWindow:nullptr;
+  const auto &io=ImGui::GetIO();
+  std::cerr<<"DEBUG PROJECT HIT mouse=("<<io.MousePos.x<<","<<io.MousePos.y<<") rect=("<<itemMin.x<<","<<itemMin.y<<".."<<itemMax.x<<","<<itemMax.y<<") hovered="<<ImGui::IsItemHovered()<<" active="<<ImGui::IsItemActive()<<" clicked="<<b<<" current="<<(current?current->Name:"<none>")<<" hoveredWindow="<<(hovered?hovered->Name:"<none>")<<" activeId="<<(GImGui?GImGui->ActiveId:0)<<" hoveredId="<<(GImGui?GImGui->HoveredId:0)<<" mouseDown="<<io.MouseDown[0]<<"\\n";
+  projectToolsActivated=projectToolsActivated||b;
+ }
+ widgets[l]={itemMin,itemMax};return b;
+}
 bool trackSeekMenuItem(const char*l){bool b=ImGui::MenuItem(l);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 bool trackTab(const char*l,bool*p=nullptr,ImGuiTabItemFlags f=0){bool b=ImGui::BeginTabItem(l,p,f);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
 ImGuiWindow *findActiveComboPopup(){if(!GImGui||GImGui->OpenPopupStack.empty())return nullptr;auto *window=GImGui->OpenPopupStack.back().Window;return window&&window->Active?window:nullptr;}
@@ -589,7 +601,15 @@ test=r'''
 int checks=0;void check(bool b,const char*m){++checks;if(!b)throw std::runtime_error(m);}
 std::function<void()> extraUi;
 static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;if(debugFrameCount%50==0)std::cerr<<"DEBUG FRAME "<<debugFrameCount<<"\\n";auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();ImGui::Render();check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
-void button(const char*l){std::cerr<<"DEBUG BUTTON "<<l<<" FRAME "<<debugFrameCount<<"\\n";if(!widgets.count(l))throw std::runtime_error(std::string("Missing UI control: ")+l);auto r=widgets.at(l);ImVec2 p((r.Min.x+r.Max.x)/2,(r.Min.y+r.Max.y)/2);frame(p,false);frame(p,true);frame(p,false);frame();}
+void button(const char*l){
+ const bool debug=std::string(l)=="Project tools";
+ if(debug){debugProjectTools=true;projectToolsActivated=false;}
+ std::cerr<<"DEBUG BUTTON "<<l<<" FRAME "<<debugFrameCount<<"\\n";
+ if(!widgets.count(l))throw std::runtime_error(std::string("Missing UI control: ")+l);
+ auto r=widgets.at(l);ImVec2 p((r.Min.x+r.Max.x)/2,(r.Min.y+r.Max.y)/2);
+ frame(p,false);frame(p,true);frame(p,false);frame();
+ if(debug){std::cerr<<"DEBUG PROJECT RESULT activated="<<projectToolsActivated<<"\\n";debugProjectTools=false;}
+}
 Tf2FixClientClass *povClasses=nullptr;
 Tf2FixClientClass *PovGetClasses(void*){return povClasses;}
 float repairReceived=0;void RepairOriginal(const Tf2FixProxyData*d,void*,void*out){repairReceived=d->Value.Float;if(out)*static_cast<float*>(out)=repairReceived;}
