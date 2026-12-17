@@ -10322,7 +10322,8 @@ auto &path = g_Hook_VClient_RenderView.m_CamPath;
 ImGui::Separator();
 
 			ImGui::TextDisabled("Sequencer, graph and camera tools are available from the Window menu.");
-}
+			ImGui::EndTabItem();
+		}
 
 		DrawCamerasTab();
 				if (ImGui::BeginTabItem("Effects", nullptr,
