@@ -36,12 +36,11 @@ The Editor contains three tabs:
 - **Campath** keeps path capture and playback controls in **Path**, with separate
   **Path display**, **Camera collision** and **Interpolation settings** tabs. Its
   selected section is remembered between sessions.
-- **Cameras** uses a camera list beside a category-based inspector for the selected
-  camera. Pose, attachment, motion, aiming, transitions, collision, display and
-  legacy effects have separate inspector tabs. The selected tab is saved
-  with the other overlay preferences. The camera-specific tabs show selection
-  guidance when no camera is selected, while global transitions and collision
-  settings remain available.
+- **Cameras** is the camera resource list. Add, rename, select, batch-select,
+  preview and remove cameras here. Selecting a camera switches the shared Inspector
+  to its category-based Camera context, with Pose, Attachment, Motion, Aiming,
+  Transitions, Collision, Display and legacy effects. Global transitions and
+  collision settings remain available when no camera is selected.
 - **Effects** manages reusable shared camera-effect definitions and presets.
 
 Camera clips are edited in the Sequencer's **Camera clips** details tab rather
@@ -121,10 +120,9 @@ A dockable four-window layout now brings Studio, Sequencer, Campath Graph and
 the persistent **HLAE Inspector** together. At wide resolutions, the Inspector
 has its own right-hand pane; at narrower supported widths, Studio and Graph share
 a tabbed editing area while the Inspector retains a separate column.
-The shared Inspector now follows active Path versus selected Keyframe context.
-Camera, camera-clip, clip-effect-instance, shared-effect-definition, sequence-
-adjustment and command-marker properties still need to migrate into this same
-window. The camera and clip editors currently retain their local inspectors until
+The shared Inspector now follows Path/Keyframe and Camera contexts. Camera clips,
+clip-effect instances, shared-effect definitions, sequence adjustments and command
+markers still need to migrate into this same window. The camera and clip editors currently retain their local inspectors until
 their behavior is moved without losing editing actions or selection semantics.
 Further visual consistency work, responsive layout checks and in-game interaction
 testing remain necessary.

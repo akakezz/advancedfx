@@ -75,6 +75,7 @@ struct OverlayPathsSettings
 	int cameraInspectorTab = 0;
 	int studioDockLayoutVersion = 0;
 	int campathEditorTab = 0;
+	int editorInspectorContext = 0; // 0 = Path/Keyframe, 1 = Camera.
 
 	// An optional folder template controls grouping; otherwise videos go directly
 	// to the recording root. Both templates are saved in the ImGui INI.
