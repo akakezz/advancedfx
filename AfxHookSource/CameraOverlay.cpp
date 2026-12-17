@@ -9918,17 +9918,15 @@ static void ApplyOverlayFontScale()
 	ImGui::GetIO().FontGlobalScale = snapped;
 }
 
-static void InitializeStudioDockLayout()
+static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewport)
 {
 	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion != 0)
 		return;
-	ImGuiViewport *viewport = ImGui::GetMainViewport();
 	// Leave smaller game windows floating; forcing three panes there would make
 	// both the Studio inspector and the timeline unnecessarily cramped.
-	if (!viewport || viewport->Size.x < 1100.0f || viewport->Size.y < 680.0f)
+	if (!viewport || viewport->WorkSize.x < 1100.0f || viewport->WorkSize.y < 680.0f)
 		return;
 
-	const ImGuiID dockspaceId = viewport->ID;
 	ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspaceId);
 	if (root && (root->ChildNodes[0] || root->ChildNodes[1] || root->Windows.Size > 0))
 	{
@@ -9940,10 +9938,10 @@ static void InitializeStudioDockLayout()
 
 	ImGui::DockBuilderRemoveNode(dockspaceId);
 	ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
-	ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->Size);
+	ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->WorkSize);
 
 	ImGuiID sequencerNode = 0;
-	const float sequencerHeight = viewport->Size.y < 760.0f ? 0.38f : 0.30f;
+	const float sequencerHeight = viewport->WorkSize.y < 760.0f ? 0.38f : 0.30f;
 	if (viewport->Size.x >= 1500.0f)
 	{
 		ImGuiID graphNode = 0, editorNode = 0;
@@ -9970,6 +9968,38 @@ static void InitializeStudioDockLayout()
 	g_OverlayPaths.studioDockLayoutVersion = 1;
 	ImGui::MarkIniSettingsDirty();
 	SaveOverlayPreferences();
+}
+
+static void DrawStudioDockSpace()
+{
+	if (!g_Docking)
+		return;
+
+	ImGuiViewport *viewport = ImGui::GetMainViewport();
+	ImGui::SetNextWindowPos(viewport->WorkPos);
+	ImGui::SetNextWindowSize(viewport->WorkSize);
+	ImGui::SetNextWindowViewport(viewport->ID);
+
+	constexpr ImGuiDockNodeFlags dockspaceFlags = ImGuiDockNodeFlags_PassthruCentralNode;
+	ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
+		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
+		ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus;
+	if (dockspaceFlags & ImGuiDockNodeFlags_PassthruCentralNode)
+		hostFlags |= ImGuiWindowFlags_NoBackground;
+
+	char label[32];
+	ImFormatString(label, IM_ARRAYSIZE(label), "DockSpaceViewport_%08X", viewport->ID);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+	ImGui::Begin(label, nullptr, hostFlags);
+	ImGui::PopStyleVar(3);
+
+	// Use the same ID as DockSpaceOverViewport(), and build before submitting the node.
+	const ImGuiID dockspaceId = ImGui::GetID("DockSpace");
+	InitializeStudioDockLayout(dockspaceId, viewport);
+	ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), dockspaceFlags);
+	ImGui::End();
 }
 
 void Draw()
@@ -10109,11 +10139,7 @@ void Draw()
 	if (ImGui::GetIO().KeyCtrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Z, false))
 		HistoryUndo(ImGui::GetIO().KeyShift);
 
-	if (g_Docking)
-	{
-		ImGui::DockSpaceOverViewport(ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
-		InitializeStudioDockLayout();
-	}
+	DrawStudioDockSpace();
 	// Diagnostic watermark
 	ImGui::GetForegroundDrawList()->AddText(
 		ImVec2(8, 8), IM_COL32(255, 255, 255, 255),

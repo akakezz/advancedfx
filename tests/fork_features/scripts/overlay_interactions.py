@@ -890,6 +890,7 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  g_Docking=true;io.ConfigFlags|=ImGuiConfigFlags_DockingEnable;g_OverlayPaths.studioDockLayoutVersion=0;frame();frame();
   auto *studioDock=ImGui::FindWindowByName("HLAE Studio");auto *sequencerDock=ImGui::FindWindowByName("HLAE Sequencer");auto *graphDock=ImGui::FindWindowByName("Campath Graph");
   check(studioDock&&sequencerDock&&graphDock&&studioDock->DockId&&sequencerDock->DockId&&graphDock->DockId,"Studio, Sequencer and Campath Graph dock into the default editor workspace");
+  check(studioDock&&sequencerDock&&graphDock&&studioDock->DockNode&&sequencerDock->DockNode&&graphDock->DockNode&&studioDock->DockNode->RootNode==sequencerDock->DockNode->RootNode&&studioDock->DockNode->RootNode==graphDock->DockNode->RootNode,"Docked editor windows share the same viewport dockspace root");
   check(g_OverlayPaths.studioDockLayoutVersion==1,"Default dock layout initializes only once and is persisted");
   check(ImGui::GetDrawData()->TotalVtxCount>0,"Docked workspace renders through the same UI");g_Docking=false;g_ShowSequencer=g_ShowCameraControl=g_ShowGizmo=false;frame();frame();
 
