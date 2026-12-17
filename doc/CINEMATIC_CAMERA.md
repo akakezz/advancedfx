@@ -1768,7 +1768,7 @@ point. This is a workaround, not an automatic seek-handling fix.
 
 ## Recording, files and settings
 
-The Recording tab now reads the live HLAE recording settings registry, including
+**Capture → Profiles** reads the live HLAE recording settings registry, including
 user-created profiles, and shows the current screen profile even when configured
 from the console. Encoder presets are no longer hard-coded in the UI. Capture FPS
 remains an editable text field with no preset buttons; it sets both
@@ -1798,8 +1798,8 @@ profile restore across sessions from `%APPDATA%\HLAE\RecordingProfiles.txt`.
 Console and overlay edits save the same registry automatically. FFmpeg, FFmpegEx,
 sampler, multi-output and interleave dependencies are preserved. Invalid files are
 left intact and automatic overwriting is suppressed; move the file aside and restart
-to reset profile preferences. TF2 pass selections and the Recording tab's other
-options are stored separately in `AfxHookSource_imgui.ini`.
+to reset profile preferences. TF2 pass selections and the Capture workspace's other options are stored
+separately in `AfxHookSource_imgui.ini`.
 
 For example, Capture FPS **480** with a sampler configured for Output FPS **60**
 gives a nominal **8:1 capture-to-output frame ratio**. The sampler's exposure
@@ -1809,11 +1809,11 @@ but indirect dependency cycles are rejected. A selected custom preset can
 be deleted once switched back to `afxDefault`, provided no other profiles
 still reference it.
 
-Recording-tab preferences persist in AfxHookSource_imgui.ini, including the
-capture FPS text, start/stop hotkey, behavior checkboxes, resolution preset and
-custom dimensions, preview-fit choice, HUD/GPU/screen controls, TF2 cinematic
-time and separate-pass settings, audio options, output naming template, and the
-expanded/collapsed state of each Recording panel. Profile definitions and the
+Capture preferences persist in AfxHookSource_imgui.ini, including the capture
+FPS text, start/stop hotkey, behavior checkboxes, resolution preset and custom
+dimensions, preview-fit choice, HUD/GPU/screen controls, TF2 cinematic time and
+separate-pass settings, audio options, output naming template, and the expanded/
+collapsed state of its sections. Profile definitions and the
 selected profile remain in RecordingProfiles.txt. The editor does not change
 the HLAE sampler implementation or force a Source game to render more frames
 than the engine can produce.
@@ -1836,8 +1836,8 @@ depends on the required Source interfaces, compatible depth support and the
 selected output profile; unsupported setup is rejected instead of silently
 producing a misleading pass.
 
-The Recording tab uses Source 1 screen recording through `mirv_streams`. Choose a
-record directory, FPS and screen profile. TGA, HLAE's built-in FFmpeg profiles,
+**Capture → Recording** uses Source 1 screen recording through `mirv_streams`.
+Choose a record directory, FPS and screen profile. TGA, HLAE's built-in FFmpeg profiles,
 ProRes and x264/x265 profiles are available. Start Recording closes the overlay;
 reopen it with F8 to stop. Recording uses the chosen screen profile directly.
 FFmpeg profiles require HLAE's normal FFmpeg installation.
@@ -2270,8 +2270,8 @@ mirv_cache record 1
 mirv_cache range off
 ```
 
-The Scene Cache tab reports capture last/mean/peak milliseconds, unique retained
-poses and cumulative unchanged-pose reuse. Record a short representative sample
+**Playback Tools → Scene Cache** reports capture last/mean/peak milliseconds,
+unique retained poses and cumulative unchanged-pose reuse. Record a short representative sample
 to see observed payload growth, estimated duration within the memory budget and
 an estimate for the chosen range. These are estimates of retained CPU payload,
 not total game memory. More active players/projectiles or changed capture
@@ -3501,7 +3501,7 @@ midpoint; the reported missing-motion case still needs its current XML to isolat
 
 ### Experimental TF2 separate recording passes
 
-The Recording tab's **Separate recording passes** section enables a complementary
+**Capture → Passes** enables a complementary
 Base / world output plus selected Players, Viewmodel, HUD and Depth outputs.
 Selecting an isolate enables Base by default. Base contains the remaining scene;
 normal recording remains unchanged until separate outputs are configured.
@@ -3591,7 +3591,7 @@ Duplicating this preset preserves its separate RGB-only options in the editor.
 Existing custom copies retain their own options and must be edited or copied again
 to pick up this change. The built-in name uses the new settings after restarting.
 
-The Recording tab contains a scrollable **Recording log / timings** with a **Clear log**
+**Capture → Diagnostics** contains a scrollable **Recording log / timings** with a **Clear log**
 button. It shows each output's expanded command, encoder stderr and exit code,
 labelled with the output path so simultaneous pass failures can be distinguished.
 New messages follow the bottom while you are already there; scrolling up preserves
