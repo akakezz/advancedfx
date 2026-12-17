@@ -621,7 +621,14 @@ void checkImGuiScopes(const char*phase){
        <<", tabBars="<<ctx->CurrentTabBarStack.Size
        <<", currentTabBar="<<(ctx->CurrentTabBar?1:0)
        <<", popups="<<ctx->BeginPopupStack.Size;
- check(ctx->CurrentWindowStack.Size==0&&ctx->CurrentWindow==nullptr,detail.str().c_str());
+ // NewFrame() opens ImGui's implicit Debug##Default fallback window. It is
+ // the only valid window scope before Render(); Render()/EndFrame() closes it.
+ const bool beforeRender=std::string(phase)=="before Render";
+ const bool expectedWindowState=beforeRender
+     ? ctx->CurrentWindowStack.Size==1&&ctx->CurrentWindow!=nullptr&&
+           std::string(ctx->CurrentWindow->Name)=="Debug##Default"
+     : ctx->CurrentWindowStack.Size==0&&ctx->CurrentWindow==nullptr;
+ check(expectedWindowState,detail.str().c_str());
  check(ctx->CurrentTable==nullptr&&ctx->TablesTempDataStacked==0,detail.str().c_str());
  check(ctx->CurrentTabBarStack.Size==0&&ctx->CurrentTabBar==nullptr,detail.str().c_str());
  check(ctx->BeginPopupStack.Size==0,detail.str().c_str());
