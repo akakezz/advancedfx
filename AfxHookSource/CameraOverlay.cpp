@@ -2413,6 +2413,11 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		g_SequencerPathMode = std::clamp(std::atoi(val.c_str()), 0, 2);
 		return;
 	}
+	if (key == "CameraInspectorTab")
+	{
+		g_OverlayPaths.cameraInspectorTab = std::clamp(std::atoi(val.c_str()), 0, 7);
+		return;
+	}
 	if (key == "CacheTrailSeconds")
 	{
 		char *end = nullptr;
@@ -2685,6 +2690,7 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("CacheBoundsMissingOnly=%d\n", int(g_SceneDrawing.BoundsMissingOnly));
 	for (int i = 0; i < advancedfx::SceneCache::CategoryCount; ++i)
 		out_buf->appendf("CacheBoundCategory%d=%d\n", i, int(g_SceneDrawing.BoundCategories[i]));
+	out_buf->appendf("CameraInspectorTab=%d\n", g_OverlayPaths.cameraInspectorTab);
 	out_buf->appendf("ShowProjectWindow=%d\n", int(g_ShowProjectWindow));
 	out_buf->appendf("ShowSettingsWindow=%d\n", int(g_ShowSettingsWindow));
 	out_buf->appendf("ShowSequencer=%d\n", int(g_ShowSequencer));
@@ -8964,6 +8970,25 @@ static void DrawCamerasTab()
 	ImGui::TableSetColumnIndex(1);
 	ImGui::BeginChild("##camera_inspector", ImVec2(0, 0), false);
 	if (found == cameras.end()) ImGui::TextDisabled("Select a camera from the list to inspect its settings.");
+	if (!ImGui::BeginTabBar("##camera_inspector_sections"))
+	{
+		ImGui::EndChild();
+		ImGui::EndTable();
+		ImGui::EndTabItem();
+		return;
+	}
+	auto beginInspectorTab = [](const char *label, int tab)
+	{
+		const bool active = ImGui::BeginTabItem(label, nullptr,
+			g_OverlayPaths.cameraInspectorTab == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
+		if (active && g_OverlayPaths.cameraInspectorTab != tab)
+		{
+			g_OverlayPaths.cameraInspectorTab = tab;
+			ImGui::MarkIniSettingsDirty();
+			SaveOverlayPreferences();
+		}
+		return active;
+	};
 	if (found != cameras.end())
 	{
 		ImGui::BeginDisabled(selectedIds.size() != 1);
@@ -9012,70 +9037,8 @@ static void DrawCamerasTab()
 								   ? "Camera recaptured."
 								   : "Camera could not be recaptured; its target is unavailable.";
 
-		if (!found->Modifiers.empty() && ImGui::CollapsingHeader("Legacy camera modifier stack"))
-		{
-			auto definitions = MirvCam_Modifiers();
-			if (selectedIds.size() == 1)
-			{
-				for (size_t i = 0; i < found->Modifiers.size(); ++i)
-				{
-					auto links = found->Modifiers;
-					auto &link = links[i];
-					ImGui::PushID(int(i));
-					auto definition = std::find_if(definitions.begin(), definitions.end(),
-												   [&](const auto &m) { return m.Id == link.Id; });
-					ImGui::TextUnformatted(definition == definitions.end() ? "Missing modifier"
-																		   : definition->Name.c_str());
-					bool changed = ImGui::Checkbox("Enabled", &link.Enabled);
-					ImGui::SameLine();
-					float influence = float(link.Influence);
-					if (ImGui::SliderFloat("Influence", &influence, 0, 1, "%.2f"))
-					{
-						link.Influence = influence;
-						changed = true;
-					}
-					if (ImGui::Button("Up") && i)
-					{
-						std::swap(links[i], links[i - 1]);
-						changed = true;
-					}
-					ImGui::SameLine();
-					if (ImGui::Button("Down") && i + 1 < links.size())
-					{
-						std::swap(links[i], links[i + 1]);
-						changed = true;
-					}
-					ImGui::SameLine();
-					if (ImGui::Button("Unlink"))
-					{
-						links.erase(links.begin() + i);
-						changed = true;
-					}
-					ImGui::SameLine();
-					if (ImGui::Button("Make independent") && definition != definitions.end())
-					{
-						auto copy = *definition;
-						copy.Id = 0;
-						copy.Name += " copy";
-						MirvCam_EditCameras({selected},
-											[&](auto id)
-											{
-												if (!MirvCam_SetModifier(copy))
-													return false;
-												links[i].Id = copy.Id;
-												return MirvCam_SetModifierLinks(id, links);
-											});
-					}
-					if (changed)
-						MirvCam_SetModifierLinks(selected, links);
-					ImGui::PopID();
-				}
-			}
-			DrawOverlayHint("Legacy links are retained for project compatibility. New effects belong to "
-								"clips. These links affect camera preview and "
-								"sequence playback; free-camera editing shows the base pose.");
-		}
-		if (ImGui::CollapsingHeader("Camera pose"))
+		
+		if (beginInspectorTab("Camera pose", 0))
 		{
 			static std::uint64_t poseId = ~std::uint64_t(0);
 			static double position[3]{}, angles[3]{}, fov = 90;
@@ -9163,8 +9126,10 @@ static void DrawCamerasTab()
 				readPose();
 			ImGui::TextDisabled(
 				"World position and angles. Attached cameras keep their target and attachment mode.");
-		}
-		if (ImGui::CollapsingHeader("Attachment"))
+		
+			ImGui::EndTabItem();
+}
+		if (beginInspectorTab("Attachment", 1))
 		{
 			static std::uint64_t attachmentId = ~std::uint64_t(0);
 			static int entity = -1, mode = 0;
@@ -9215,8 +9180,10 @@ static void DrawCamerasTab()
 			ImGui::EndDisabled();
 			ImGui::TextWrapped("Bone accepts -1, an index, or a name. Apply changes this camera without "
 							   "creating another. Return to live playback to change targets.");
-		}
-		if (ImGui::CollapsingHeader("Motion"))
+		
+			ImGui::EndTabItem();
+}
+		if (beginInspectorTab("Motion", 2))
 		{
 			static std::uint64_t motionId = ~std::uint64_t(0);
 			static advancedfx::CameraMotion motion;
@@ -9334,8 +9301,10 @@ static void DrawCamerasTab()
 				ImGui::PopTextWrapPos();
 				ImGui::EndTooltip();
 			}
-		}
-		if (ImGui::CollapsingHeader("Aiming"))
+		
+			ImGui::EndTabItem();
+}
+		if (beginInspectorTab("Aiming", 3))
 		{
 			auto aimCommand = [&](const char *option, const std::string &value)
 			{
@@ -9387,9 +9356,11 @@ static void DrawCamerasTab()
 			}
 			ImGui::TextWrapped("Press Enter to save target fields. A world point replaces entity tracking. Active "
 							   "aiming overrides the saved angles, keeping the camera's position.");
-		}
+		
+			ImGui::EndTabItem();
+}
 	}
-	if (ImGui::CollapsingHeader("Transitions"))
+	if (beginInspectorTab("Transitions", 4))
 	{
 		static double transitionSeconds = 1;
 		static std::uint64_t destination = ~std::uint64_t(0);
@@ -9429,9 +9400,11 @@ static void DrawCamerasTab()
 			Afx_ExecClientCmd(command);
 		}
 		ImGui::EndDisabled();
-	}
+	
+			ImGui::EndTabItem();
+}
 
- if(ImGui::CollapsingHeader("Attached camera collision")){
+ if (beginInspectorTab("Attached camera collision", 5)){
   bool overrideCollision=found!=cameras.end() && found->CollisionOverride.has_value();
   if(found!=cameras.end() && ImGui::Checkbox("Use per-camera collision override",&overrideCollision)){
    const auto defaults=MirvCameraCollisionGet();
@@ -9462,15 +9435,85 @@ static void DrawCamerasTab()
   if(dirty)commit(collision);
   if(found!=cameras.end() && found->CollisionDebug)ImGui::TextWrapped("Collision: %s%s",found->CollisionBlocked?"no subject-sized gap":"clear camera hull",found->CollisionAnchorEmbedded?"; anchor hull overlaps geometry":"");
   ImGui::TextWrapped("Cameras inherit global settings unless overridden. Overrides belong to selected cameras; freecam/campath remain global. Cached preview never traces the live world.");
- }
-	if (ImGui::CollapsingHeader("Display"))
+ 
+			ImGui::EndTabItem();
+}
+	if (beginInspectorTab("Display", 6))
 	{
 		ImGui::Checkbox("Show camera guides", &g_ShowCameraGuides);
 		ImGui::SameLine();
 		ImGui::Checkbox("Camera frustums", &g_CameraFrustums);
 		ImGui::TextDisabled(
 			"Selected: gold. Other cameras: purple. Unavailable: gray. Hidden during HLAE recording.");
+	
+			ImGui::EndTabItem();
+}
+	if (found != cameras.end() && !found->Modifiers.empty() && beginInspectorTab("Legacy camera modifier stack", 7))
+		{
+			auto definitions = MirvCam_Modifiers();
+			if (selectedIds.size() == 1)
+			{
+				for (size_t i = 0; i < found->Modifiers.size(); ++i)
+				{
+					auto links = found->Modifiers;
+					auto &link = links[i];
+					ImGui::PushID(int(i));
+					auto definition = std::find_if(definitions.begin(), definitions.end(),
+												   [&](const auto &m) { return m.Id == link.Id; });
+					ImGui::TextUnformatted(definition == definitions.end() ? "Missing modifier"
+																		   : definition->Name.c_str());
+					bool changed = ImGui::Checkbox("Enabled", &link.Enabled);
+					ImGui::SameLine();
+					float influence = float(link.Influence);
+					if (ImGui::SliderFloat("Influence", &influence, 0, 1, "%.2f"))
+					{
+						link.Influence = influence;
+						changed = true;
+					}
+					if (ImGui::Button("Up") && i)
+					{
+						std::swap(links[i], links[i - 1]);
+						changed = true;
+					}
+					ImGui::SameLine();
+					if (ImGui::Button("Down") && i + 1 < links.size())
+					{
+						std::swap(links[i], links[i + 1]);
+						changed = true;
+					}
+					ImGui::SameLine();
+					if (ImGui::Button("Unlink"))
+					{
+						links.erase(links.begin() + i);
+						changed = true;
+					}
+					ImGui::SameLine();
+					if (ImGui::Button("Make independent") && definition != definitions.end())
+					{
+						auto copy = *definition;
+						copy.Id = 0;
+						copy.Name += " copy";
+						MirvCam_EditCameras({selected},
+											[&](auto id)
+											{
+												if (!MirvCam_SetModifier(copy))
+													return false;
+												links[i].Id = copy.Id;
+												return MirvCam_SetModifierLinks(id, links);
+											});
+					}
+					if (changed)
+						MirvCam_SetModifierLinks(selected, links);
+					ImGui::PopID();
+				}
+			}
+			DrawOverlayHint("Legacy links are retained for project compatibility. New effects belong to "
+								"clips. These links affect camera preview and "
+								"sequence playback; free-camera editing shows the base pose.");
+		
+		ImGui::EndTabItem();
 	}
+	ImGui::EndTabBar();
 	ImGui::TextDisabled(
 		"Ctrl-click selects multiple cameras; Shift-click selects a range. During preview, selection "
 		"switches the view. Tab switches Cameras/Keys.");

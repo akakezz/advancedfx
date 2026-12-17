@@ -72,6 +72,7 @@ struct OverlayPathsSettings
 {
 	std::string campathDir, recordBrowseDir, recordOutputDir, demoDir;
 	DemoLibraryOverlaySettings demoLibrary;
+	int cameraInspectorTab = 0;
 
 	// An optional folder template controls grouping; otherwise videos go directly
 	// to the recording root. Both templates are saved in the ImGui INI.

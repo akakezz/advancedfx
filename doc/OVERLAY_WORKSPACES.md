@@ -24,9 +24,10 @@ The Editor contains three tabs:
 
 - **Campath** holds path capture, playback/preview, interpolation and path display.
   Camera collision and path-level controls remain available here.
-- **Cameras** uses a camera list beside an inspector for the selected camera.
-  The inspector retains the existing camera sections, including pose, attachment,
-  motion, aiming, transitions, collision and display.
+- **Cameras** uses a camera list beside a category-based inspector for the selected
+  camera. Pose, attachment, motion, aiming, transitions, collision, display and
+  legacy modifier links have separate inspector tabs. The selected tab is saved
+  with the other overlay preferences.
 - **Effects** manages reusable shared camera-effect definitions and presets.
 
 Camera clips are edited in the Sequencer's **Camera clips** details tab rather
