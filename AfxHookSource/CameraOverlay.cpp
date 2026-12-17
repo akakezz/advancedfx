@@ -3146,9 +3146,7 @@ static void DrawDocumentControls()
 	bool muted = paths.IsMuted(paths.GetActive()), solo = paths.IsSolo(paths.GetActive()),
 		 visible = paths.IsVisible(paths.GetActive());
 	bool flagsChanged = ImGui::Checkbox("Disable playback", &muted);
-	ImGui::SameLine();
 	flagsChanged |= ImGui::Checkbox("Play only marked paths", &solo);
-	ImGui::SameLine();
 	flagsChanged |= ImGui::Checkbox("Visible in world", &visible);
 	if (flagsChanged)
 		paths.SetFlags(paths.GetActive(), muted, solo, visible);
@@ -10862,7 +10860,7 @@ void Draw()
 								: g_Hook_VClient_RenderView.m_CamPath.GetSize()
 									? "Preview: keys (Tab: cameras, when available)"
 									: "Preview: cameras");
-			if(ImGui::Button("Manage cameras"))g_FocusCameras=true;
+			if(ImGui::Button("Manage cameras", ImVec2(-FLT_MIN, 0)))g_FocusCameras=true;
 // Info
 			size_t cpCount = g_Hook_VClient_RenderView.m_CamPath.GetSize();
 			if (cpCount > 0)
@@ -10892,17 +10890,19 @@ void Draw()
 			{
 				g_Hook_VClient_RenderView.m_CamPath.Enabled_set(campathEnabled);
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Add point"))
+			const char *pointActions[] = {"Add point", "Clear", "Goto Start"};
+			const bool pointActionsInline = OverlayButtonRowFits(pointActions, IM_ARRAYSIZE(pointActions));
+			const ImVec2 pointActionSize = pointActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+			if (ImGui::Button("Add point", pointActionSize))
 				PreviewCapture(false);
-			ImGui::SameLine();
-			if (ImGui::Button("Clear"))
+			if (pointActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Clear", pointActionSize))
 			{
 				g_Hook_VClient_RenderView.m_CamPath.SelectNone();
 				g_Hook_VClient_RenderView.m_CamPath.Clear();
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Goto Start"))
+			if (pointActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Goto Start", pointActionSize))
 			{
 				if (g_Hook_VClient_RenderView.m_CamPath.GetSize() > 0)
 				{
@@ -10916,13 +10916,16 @@ void Draw()
 				}
 			}
 
-			if (ImGui::Button("Replace selected"))
+			const char *keyActions[] = {"Replace selected", "Select all keys", "Anchor selection here"};
+			const bool keyActionsInline = OverlayButtonRowFits(keyActions, IM_ARRAYSIZE(keyActions));
+			const ImVec2 keyActionSize = keyActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+			if (ImGui::Button("Replace selected", keyActionSize))
 				PreviewCapture(true);
-			ImGui::SameLine();
-			if (ImGui::Button("Select all keys"))
+			if (keyActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Select all keys", keyActionSize))
 				PreviewSelectAll();
-			ImGui::SameLine();
-			if (ImGui::Button("Anchor selection here"))
+			if (keyActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Anchor selection here", keyActionSize))
 				PreviewAnchor();
 			DrawSeekSettings();
 ImGui::TextDisabled("Demo playback preferences are available under Playback Tools.");
@@ -10941,13 +10944,11 @@ float labelHeight = g_CampathDrawer.GetDrawKeyframeIndex();
 					g_CampathDrawer.SetDrawNames(names);
 					ImGui::MarkIniSettingsDirty();
 				}
-				ImGui::SameLine();
 				if (ImGui::Checkbox("Hold labels", &holds))
 				{
 					g_CampathDrawer.SetDrawHolds(holds);
 					ImGui::MarkIniSettingsDirty();
 				}
-				ImGui::SameLine();
 				if (ImGui::Checkbox("Segment durations", &durations))
 				{
 					g_CampathDrawer.SetDrawDurations(durations);
