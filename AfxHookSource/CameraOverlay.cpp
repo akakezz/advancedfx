@@ -8918,7 +8918,8 @@ static void DrawCameraClipsPanel()
 	ImGui::TableSetColumnIndex(0);
 	ImGui::TextUnformatted("Camera clip list");
 	ImGui::TextDisabled("%zu clips | select one to edit its source and transition", clips.size());
-	if (ImGui::BeginChild("##camera_clip_list", ImVec2(0, -92), true))
+	const float cameraClipListHeight = (std::max)(60.0f, ImGui::GetContentRegionAvail().y - 92.0f);
+	if (ImGui::BeginChild("##camera_clip_list", ImVec2(0, cameraClipListHeight), true))
 	{
 		for (const auto &candidate : clips)
 		{
