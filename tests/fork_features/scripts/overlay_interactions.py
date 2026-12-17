@@ -752,7 +752,11 @@ button("Camera modifier preset");auto *cameraPresetPopup=findActiveComboPopup();
 button("Camera modifiers");extraUi={};frame();
 button("Camera");frame();
 check(!widgets.count("Project and export"),"Camera editor keeps project IO in its separate utility window");
-check(widgets.count("Transitions")&&widgets.count("Display"),"Camera Inspector exposes the shared transition and display sections");button("Project tools");check(testCameras.empty()&&widgets.count("Export sequence as classic campath")&&widgets.count("Campath files"),"Project utility window groups native projects, classic paths and whole-sequence export");
+check(widgets.count("Transitions")&&widgets.count("Display"),"Camera Inspector exposes the shared transition and display sections");button("Project tools");
+check(g_ShowProjectWindow && ImGui::FindWindowByName("HLAE Project") && ImGui::FindWindowByName("HLAE Project")->WasActive,"Project tools opens its separate utility window");
+check(testCameras.empty(),"Opening Project tools does not modify camera resources");
+check(widgets.count("Campath files"),"Project utility exposes the Campath files section");
+check(widgets.count("Export sequence as classic campath"),"Project utility exposes whole-sequence export");
  button("Export sequence as classic campath");const int earlyBakeEnd=intValues.at("Bake end tick");advancedfx::CameraClip bakeFirst,bakeLast;bakeFirst.Time=10000;bakeLast.Time=10010;testCameraClips={bakeFirst,bakeLast};frame();check(intValues.at("Bake end tick")>earlyBakeEnd,"Default sequence export range follows clips created after opening export");
  auto bakeEndRect=widgets.at("Bake end tick");ImVec2 bakeEndPoint(bakeEndRect.Min.x+25,(bakeEndRect.Min.y+bakeEndRect.Max.y)/2);frame(bakeEndPoint);frame(bakeEndPoint,true);frame(bakeEndPoint,false);io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_A,true);frame();io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);io.AddInputCharactersUTF8("12345");frame();io.AddKeyEvent(ImGuiKey_Enter,true);frame();io.AddKeyEvent(ImGuiKey_Enter,false);frame();testCameraClips.back().Time=10020;frame();check(intValues.at("Bake end tick")==12345,"Authored export ranges survive sequence changes");testCameraClips.clear();button("Use sequence range");button("Export sequence as classic campath");
  // The Project utility is deliberately independent and may remain open. Hide it
