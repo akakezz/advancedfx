@@ -1037,6 +1037,9 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  g_Docking=true;io.ConfigFlags|=ImGuiConfigFlags_DockingEnable;g_OverlayPaths.studioDockLayoutVersion=0;frame();frame();
   auto *studioDock=ImGui::FindWindowByName("HLAE Studio");auto *sequencerDock=ImGui::FindWindowByName("HLAE Sequencer");auto *graphDock=ImGui::FindWindowByName("Campath Graph");auto *inspectorDock=ImGui::FindWindowByName("HLAE Inspector");
   check(studioDock&&sequencerDock&&graphDock&&inspectorDock&&studioDock->DockId&&sequencerDock->DockId&&graphDock->DockId&&inspectorDock->DockId,"Studio, Sequencer, Campath Graph and Inspector dock into the default editor workspace");
+  check(StudioDockspaceFlagsForInteraction(false,false)==ImGuiDockNodeFlags_PassthruCentralNode,"Idle dockspace passes gameplay input through its empty center");
+  check(StudioDockspaceFlagsForInteraction(true,false)==ImGuiDockNodeFlags_None,"Dockspace accepts a drop into an empty center while a window is dragged");
+  check(StudioDockspaceFlagsForInteraction(false,true)==ImGuiDockNodeFlags_None,"Empty-center dock target stays active on the mouse-release frame");
   auto dockRoot=[](ImGuiDockNode*node){while(node&&node->ParentNode)node=node->ParentNode;return node;};
   check(studioDock&&sequencerDock&&graphDock&&inspectorDock&&studioDock->DockNode&&sequencerDock->DockNode&&graphDock->DockNode&&inspectorDock->DockNode&&dockRoot(studioDock->DockNode)==dockRoot(sequencerDock->DockNode)&&dockRoot(studioDock->DockNode)==dockRoot(graphDock->DockNode)&&dockRoot(studioDock->DockNode)==dockRoot(inspectorDock->DockNode),"Docked editor windows share the same viewport dockspace root");
   check(g_OverlayPaths.studioDockLayoutVersion==3,"Default dock layout initializes once using the current layout version");

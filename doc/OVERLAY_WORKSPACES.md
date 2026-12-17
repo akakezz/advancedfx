@@ -22,7 +22,9 @@ area as tabs, while the persistent **HLAE Inspector** keeps a separate right-han
 column. This gives the graph the full working width when selected instead of
 squeezing it into a third column. Smaller viewports keep the tools floating.
 Existing user dock layouts are preserved; users can move and resize the windows,
-and the arrangement is saved in ImGui's existing layout file.
+and the arrangement is saved in ImGui's existing layout file. Empty central regions
+remain transparent and pass input through while idle, but become valid docking
+targets during a window drag and its release frame.
 
 The **Project** menu exposes cinematic-project Open/Save, campath path and
 collection file actions, classic XML export, and sequence/camera baking. **Project

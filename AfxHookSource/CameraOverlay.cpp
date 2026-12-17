@@ -10300,6 +10300,16 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	SaveOverlayPreferences();
 }
 
+static ImGuiDockNodeFlags StudioDockspaceFlagsForInteraction(bool draggingWindow, bool mouseReleased)
+{
+	// The central node normally passes input through to the game. It must become
+	// a real target while dragging, and remain active on the release frame so
+	// ImGui can complete a drop into an otherwise-empty region.
+	return draggingWindow || mouseReleased
+		? ImGuiDockNodeFlags_None
+		: ImGuiDockNodeFlags_PassthruCentralNode;
+}
+
 static void DrawStudioDockSpace()
 {
 	if (!g_Docking)
@@ -10311,12 +10321,10 @@ static void DrawStudioDockSpace()
 	ImGui::SetNextWindowViewport(viewport->ID);
 
 	// Keep the empty center transparent and pass input through during normal
-	// gameplay. While a window is being dragged, make the center a real drop
-	// target so floating windows can dock into otherwise-empty viewport areas.
+	// gameplay. Activate it as a drop target only during the drag/release frames.
 	const ImGuiContext *context = ImGui::GetCurrentContext();
-	const bool draggingWindow = context->MovingWindow != nullptr || ImGui::GetIO().MouseReleased[0];
-	const ImGuiDockNodeFlags dockspaceFlags =
-		draggingWindow ? ImGuiDockNodeFlags_None : ImGuiDockNodeFlags_PassthruCentralNode;
+	const ImGuiDockNodeFlags dockspaceFlags = StudioDockspaceFlagsForInteraction(
+		context && context->MovingWindow != nullptr, ImGui::GetIO().MouseReleased[0]);
 	ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
 		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
 		ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
