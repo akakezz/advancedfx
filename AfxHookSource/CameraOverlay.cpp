@@ -7521,7 +7521,6 @@ static void DrawSharedCameraClipInspectorContents()
 					else
 						clipStatus = "Conversion rejected: no free track or invalid timing.";
 				}
-				ImGui::SameLine();
 				if (ImGui::Button("Unlink"))
 				{
 					clip.Modifiers.erase(clip.Modifiers.begin() + selectedInstance);

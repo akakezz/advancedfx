@@ -645,6 +645,14 @@ void button(const char*l){
         <<"; hovered="<<t.Hovered<<"; active="<<t.Active<<"; clicked="<<t.Clicked
         <<"; currentWindow="<<t.CurrentWindow<<"; hoveredWindow="<<t.HoveredWindow
         <<"; activeId="<<t.ActiveId<<"; hoveredId="<<t.HoveredId<<"; mouseDown="<<t.MouseDown;
+  if(auto*targetWindow=ImGui::FindWindowByName(t.CurrentWindow.c_str()))
+   detail<<"; targetWindowClip=("<<targetWindow->ClipRect.Min.x<<","<<targetWindow->ClipRect.Min.y
+         <<".."<<targetWindow->ClipRect.Max.x<<","<<targetWindow->ClipRect.Max.y<<")"
+         <<"; targetWindowPos=("<<targetWindow->Pos.x<<","<<targetWindow->Pos.y<<")"
+         <<"; targetWindowSize=("<<targetWindow->Size.x<<","<<targetWindow->Size.y<<")";
+  for(const auto&entry:widgets)if(entry.second.Id==t.HoveredId)
+   detail<<"; hoveredItem='"<<entry.first<<"' hoveredItemRect=("<<entry.second.Min.x<<","<<entry.second.Min.y
+         <<".."<<entry.second.Max.x<<","<<entry.second.Max.y<<")";
   expectedItemId=0;check(false,detail.str().c_str());
  }
  if(std::string(l)=="Project tools"){
