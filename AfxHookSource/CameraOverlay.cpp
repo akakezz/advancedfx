@@ -8991,15 +8991,21 @@ static void DrawCamerasTab()
 		ImGui::EndTabItem();
 		return;
 	}
+	static bool restoreCameraInspectorTab = true;
 	auto beginInspectorTab = [](const char *label, int tab)
 	{
+		const bool restore = restoreCameraInspectorTab && g_OverlayPaths.cameraInspectorTab == tab;
 		const bool active = ImGui::BeginTabItem(label, nullptr,
-			g_OverlayPaths.cameraInspectorTab == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
-		if (active && g_OverlayPaths.cameraInspectorTab != tab)
+			restore ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
+		if (active)
 		{
-			g_OverlayPaths.cameraInspectorTab = tab;
-			ImGui::MarkIniSettingsDirty();
-			SaveOverlayPreferences();
+			restoreCameraInspectorTab = false;
+			if (g_OverlayPaths.cameraInspectorTab != tab)
+			{
+				g_OverlayPaths.cameraInspectorTab = tab;
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+			}
 		}
 		return active;
 	};
@@ -10205,15 +10211,21 @@ void Draw()
 			ImGui::Separator();
 			if (ImGui::BeginTabBar("##campath_editor_sections"))
 			{
+				static bool restoreCampathEditorTab = true;
 				auto beginCampathTab = [](const char *label, int tab)
 				{
+					const bool restore = restoreCampathEditorTab && g_OverlayPaths.campathEditorTab == tab;
 					const bool active = ImGui::BeginTabItem(label, nullptr,
-						g_OverlayPaths.campathEditorTab == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
-					if (active && g_OverlayPaths.campathEditorTab != tab)
+						restore ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
+					if (active)
 					{
-						g_OverlayPaths.campathEditorTab = tab;
-						ImGui::MarkIniSettingsDirty();
-						SaveOverlayPreferences();
+						restoreCampathEditorTab = false;
+						if (g_OverlayPaths.campathEditorTab != tab)
+						{
+							g_OverlayPaths.campathEditorTab = tab;
+							ImGui::MarkIniSettingsDirty();
+							SaveOverlayPreferences();
+						}
 					}
 					return active;
 				};
