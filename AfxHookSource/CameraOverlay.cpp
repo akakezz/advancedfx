@@ -5565,32 +5565,37 @@ static void DrawEditorInspectorWindow()
 		for (auto key = path.GetBegin(); key != path.GetEnd(); ++key)
 			if (key.GetValue().Selected)
 				selectedKeys.push_back(key.GetTime());
+		// A selection-driven context change is explicit and can occur while the
+		// Inspector is hidden. Preserve it for this first visible frame instead
+		// of allowing stale selection snapshots to immediately replace it.
+		const bool preservePendingContext = g_EditorInspectorContextPending;
 		static std::vector<double> previousKeySelection;
 		if (selectedKeys != previousKeySelection)
 		{
 			previousKeySelection = selectedKeys;
-			SetEditorInspectorContext(0);
+			if (!preservePendingContext)
+				SetEditorInspectorContext(0);
 		}
 		auto &sequencerState = GetSequencerTimeline();
 		static unsigned long long previousCommand = 0;
 		if (sequencerState.SelectedCommand != previousCommand)
 		{
 			previousCommand = sequencerState.SelectedCommand;
-			if (previousCommand)
+			if (!preservePendingContext && previousCommand)
 				SetEditorInspectorContext(2);
 		}
 		static std::uint64_t previousCameraClip = ~std::uint64_t(0);
 		if (g_SelectedCameraClip != previousCameraClip)
 		{
 			previousCameraClip = g_SelectedCameraClip;
-			if (previousCameraClip != ~std::uint64_t(0))
+			if (!preservePendingContext && previousCameraClip != ~std::uint64_t(0))
 				SetEditorInspectorContext(3);
 		}
 		static std::uint64_t previousAdjustment = ~std::uint64_t(0);
 		if (g_SelectedSequenceModifier != previousAdjustment)
 		{
 			previousAdjustment = g_SelectedSequenceModifier;
-			if (previousAdjustment != ~std::uint64_t(0))
+			if (!preservePendingContext && previousAdjustment != ~std::uint64_t(0))
 				SetEditorInspectorContext(4);
 		}
 
