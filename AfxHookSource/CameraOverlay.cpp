@@ -874,6 +874,7 @@ static void DrawSceneCoverage()
 	ImGui::EndNeoTimeLine();
 }
 static bool g_Docking = true;
+static bool g_OverlayDockTabCaptureRequested = false;
 // Recording options remain independent of the active overlay tab.
 static char g_RecordFps[64] = "60";
 static bool g_RecordAutoResume = true, g_RecordAutoPause = true;
@@ -1034,6 +1035,8 @@ void SetOpen(bool value)
 	if (value && !g_Open && g_RecordAutoStopOnOpen && Recording::IsActive())
 		g_RecordTogglePending.store(true);
 	const bool wasOpen = g_Open.load();
+	if (value && !wasOpen && g_Docking)
+		g_OverlayDockTabCaptureRequested = true;
 	if (!value)
 	{
 		FinishEdit();
@@ -1484,6 +1487,13 @@ static bool g_ShowSequencer = false;
 static bool g_FocusStudioOnFirstDockLayout = false;
 static bool g_StudioDockTabMigrationPending = false;
 static bool g_StudioDockInitialTabSelectionPending = false;
+struct OverlayDockTabSelection
+{
+	ImGuiID NodeId = 0;
+	ImGuiID TabId = 0;
+};
+static std::vector<OverlayDockTabSelection> g_OverlayDockTabsToRestore;
+static bool g_OverlayDockTabRestorePending = false;
 static constexpr int kStudioDockLayoutVersion = 4;
 static bool g_ShowProjectWindow = false, g_ShowSettingsWindow = false;
 static bool g_ShowCameraControl = false;
@@ -10649,6 +10659,32 @@ static void DrawStudioDockSpace(bool keepAliveOnly = false)
 	if (!keepAliveOnly)
 		InitializeStudioDockLayout(dockspaceId, viewport);
 
+	// A tab bar may be rebuilt when docked windows reappear. Dear ImGui 1.89.9
+	// auto-selects the last newly-added tab in that case. Snapshot the user's
+	// selected tab IDs before DockSpace() updates the nodes, then restore those
+	// IDs after every docked window has been submitted (without restoring focus).
+	if (!keepAliveOnly && g_OverlayDockTabCaptureRequested)
+	{
+		g_OverlayDockTabCaptureRequested = false;
+		g_OverlayDockTabsToRestore.clear();
+		if (!g_StudioDockInitialTabSelectionPending && !g_StudioDockTabMigrationPending)
+		{
+			auto captureNode = [&](auto &&self, ImGuiDockNode *node) -> void
+			{
+				if (!node)
+					return;
+				const ImGuiID selectedTab = node->TabBar && node->TabBar->SelectedTabId
+					? node->TabBar->SelectedTabId : node->SelectedTabId;
+				if (selectedTab)
+					g_OverlayDockTabsToRestore.push_back({node->ID, selectedTab});
+				self(self, node->ChildNodes[0]);
+				self(self, node->ChildNodes[1]);
+			};
+			captureNode(captureNode, ImGui::DockBuilderGetNode(dockspaceId));
+			g_OverlayDockTabRestorePending = !g_OverlayDockTabsToRestore.empty();
+		}
+	}
+
 	ImGui::PushStyleColor(ImGuiCol_DockingEmptyBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 	ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), dockspaceFlags);
 	ImGui::PopStyleColor();
@@ -13291,6 +13327,32 @@ bool wavAudio = Recording::WavAudioEnabled();
 		}
 		g_StudioDockTabMigrationPending = false;
 		g_StudioDockInitialTabSelectionPending = false;
+	}
+	if (g_OverlayDockTabRestorePending)
+	{
+		bool restoredAny = false;
+		for (const OverlayDockTabSelection &selection : g_OverlayDockTabsToRestore)
+		{
+			ImGuiDockNode *node = ImGui::DockBuilderGetNode(selection.NodeId);
+			ImGuiWindow *window = ImGui::FindWindowByID(selection.TabId);
+			if (!node || !window || window->DockNode != node)
+				continue;
+			node->SelectedTabId = selection.TabId;
+			if (node->TabBar)
+				node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = selection.TabId;
+			restoredAny = true;
+		}
+		// Selection and keyboard focus are deliberately separate: restoring a
+		// tab must not activate that window or steal focus from the game.
+		if (restoredAny)
+		{
+			ImGui::MarkIniSettingsDirty();
+			ImGuiIO &io = ImGui::GetIO();
+			if (io.IniFilename && *io.IniFilename)
+				ImGui::SaveIniSettingsToDisk(io.IniFilename);
+		}
+		g_OverlayDockTabsToRestore.clear();
+		g_OverlayDockTabRestorePending = false;
 	}
 	if (g_GestureStart)
 	{
