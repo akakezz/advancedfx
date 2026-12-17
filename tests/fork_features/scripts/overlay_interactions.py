@@ -1039,7 +1039,7 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
   check(studioDock&&sequencerDock&&graphDock&&inspectorDock&&studioDock->DockId&&sequencerDock->DockId&&graphDock->DockId&&inspectorDock->DockId,"Studio, Sequencer, Campath Graph and Inspector dock into the default editor workspace");
   auto dockRoot=[](ImGuiDockNode*node){while(node&&node->ParentNode)node=node->ParentNode;return node;};
   check(studioDock&&sequencerDock&&graphDock&&inspectorDock&&studioDock->DockNode&&sequencerDock->DockNode&&graphDock->DockNode&&inspectorDock->DockNode&&dockRoot(studioDock->DockNode)==dockRoot(sequencerDock->DockNode)&&dockRoot(studioDock->DockNode)==dockRoot(graphDock->DockNode)&&dockRoot(studioDock->DockNode)==dockRoot(inspectorDock->DockNode),"Docked editor windows share the same viewport dockspace root");
-  check(g_OverlayPaths.studioDockLayoutVersion==1,"Default dock layout initializes only once and is persisted");
+  check(g_OverlayPaths.studioDockLayoutVersion==3,"Default dock layout initializes once using the current layout version");
   check(ImGui::GetDrawData()->TotalVtxCount>0,"Docked workspace renders through the same UI");
   // Exercise changing the selected tab, not merely building the initial dock tree.
   auto focusDockWindow=[&](ImGuiWindow *target,const char *name,const char *message){
