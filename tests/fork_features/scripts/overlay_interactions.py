@@ -333,6 +333,7 @@ bool RemoveProfile(const char*name){initializeProfiles();for(const auto &entry:r
 }}}
 template<class T> struct CapturedMap : std::map<std::string,T> { T& at(const std::string &key) { auto found=this->find(key);if(found==this->end())throw std::runtime_error("Missing captured control: "+key);return found->second; } };
 struct Rect{ImVec2 Min,Max;ImGuiID Id=0;};CapturedMap<Rect>widgets;CapturedMap<int>intValues;
+std::map<std::string,std::string> widgetOwners;
 ImGuiID expectedItemId=0;
 bool expectedItemClicked=false;
 struct ItemTrace{ImVec2 Mouse{},Min{},Max{};bool Hovered=false,Active=false,Clicked=false,MouseDown=false;ImGuiID ActiveId=0,HoveredId=0;std::string CurrentWindow,HoveredWindow;};
@@ -340,6 +341,8 @@ ItemTrace expectedItemTrace;
 void trackItem(const char*l,bool activated=false){
  ImGuiID id=ImGui::GetItemID();ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
  widgets[l]={min,max,id};
+ ImGuiWindow *root=GImGui&&GImGui->CurrentWindow?GImGui->CurrentWindow->RootWindow:nullptr;
+ widgetOwners[l]=root?root->Name:"";
  const bool hovered=ImGui::IsItemHovered(),active=ImGui::IsItemActive();
  const bool clicked=ImGui::IsItemClicked(ImGuiMouseButton_Left);
  if(id==expectedItemId){
@@ -609,7 +612,7 @@ cursor_code=cursor_preamble+owner+hooks+'bool CursorMessage(UINT msg, LPARAM lPa
 test=r'''
 int checks=0;void check(bool b,const char*m){++checks;if(!b)throw std::runtime_error(m);}
 std::function<void()> extraUi;
-static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;if(debugFrameCount%50==0)std::cerr<<"DEBUG FRAME "<<debugFrameCount<<"\\n";auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();ImGui::Render();check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
+static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;if(debugFrameCount%50==0)std::cerr<<"DEBUG FRAME "<<debugFrameCount<<"\\n";auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();widgetOwners.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();ImGui::Render();check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
 void button(const char*l){
  if(!widgets.count(l)){
   std::ostringstream detail;detail<<"Missing UI control: "<<l;
@@ -631,6 +634,8 @@ void button(const char*l){
     detail<<" ["<<entry.first<<"]";
   throw std::runtime_error(detail.str());
  }
+ const std::string owner=widgetOwners.count(l)?widgetOwners.at(l):std::string();
+ if(!owner.empty()){ImGui::SetWindowFocus(owner.c_str());frame();}
  const Rect target=widgets.at(l);if(!target.Id)throw std::runtime_error(std::string("Control has no ImGui ID: ")+l);
  const ImVec2 p((target.Min.x+target.Max.x)/2,(target.Min.y+target.Max.y)/2);
  expectedItemId=target.Id;expectedItemClicked=false;
