@@ -10922,8 +10922,10 @@ void Draw()
 				};
 				auto selectEditorPage = [&](const char *label, int page)
 				{
+					// Selectable uses a zero width to fill the available space; unlike Button,
+					// it does not interpret a negative width as an available-width request.
 					if (ImGui::Selectable(label, g_OverlayPaths.editorWorkspaceTab == page,
-						ImGuiSelectableFlags_None, ImVec2(-FLT_MIN, 0)))
+						ImGuiSelectableFlags_None, ImVec2(0.0f, 0.0f)))
 						setEditorPage(page);
 				};
 				selectEditorPage("Campath", 0);
