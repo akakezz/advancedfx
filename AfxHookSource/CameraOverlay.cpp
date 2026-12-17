@@ -3168,7 +3168,13 @@ static void DrawDocumentControls()
 	{
 		ImGui::Separator();
 		ImGui::Text("%u recovery backup(s) available", (unsigned)g_RecoveryCandidates.size());
-		if (ImGui::Button("Recover latest backup"))
+		const ImGuiStyle &recoveryStyle = ImGui::GetStyle();
+		const float recoveryButtonsWidth = ImGui::CalcTextSize("Recover latest backup").x +
+			ImGui::CalcTextSize("Discard latest backup").x + 4.0f * recoveryStyle.FramePadding.x +
+			recoveryStyle.ItemSpacing.x;
+		const bool recoveryButtonsInline = ImGui::GetContentRegionAvail().x >= recoveryButtonsWidth;
+		const ImVec2 recoveryButtonSize = recoveryButtonsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+		if (ImGui::Button("Recover latest backup", recoveryButtonSize))
 		{
 			const auto backup = g_RecoveryCandidates.front();
 			UpdateRecovery(true);
@@ -3180,8 +3186,8 @@ static void DrawDocumentControls()
 			else
 				g_DocumentStatus = "The recovery backup could not be read; current work was retained.";
 		}
-		ImGui::SameLine();
-		if (ImGui::Button("Discard latest backup"))
+		if (recoveryButtonsInline) ImGui::SameLine();
+		if (ImGui::Button("Discard latest backup", recoveryButtonSize))
 		{
 			std::error_code error;
 			std::filesystem::remove(g_RecoveryCandidates.front(), error);
@@ -8985,28 +8991,111 @@ static void DrawCameraClipsPanel()
 
  ImGui::EndTabBar();
 }
-static void DrawSharedCollisionOptions(MirvCameraCollisionSettings *value=nullptr,
- const std::function<bool(const MirvCameraCollisionSettings&)> &commit={})
-{
- auto collision=value?*value:MirvCameraCollisionGet();bool dirty=false;
- dirty|=ImGui::Checkbox("Ignore local player",&collision.IgnoreLocal);
- dirty|=ImGui::Checkbox("Collide with other players",&collision.Players);
- dirty|=ImGui::Checkbox("Slide along obstacles",&collision.Slide);
- dirty|=ImGui::InputDouble("Camera clearance (units)",&collision.Radius,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
- dirty|=ImGui::InputDouble("Collision return half-life (s)",&collision.ReturnHalfLife,0,0,"%.3f",ImGuiInputTextFlags_EnterReturnsTrue);
- dirty|=ImGui::InputDouble("Maximum return speed (units/s)",&collision.ReturnSpeed,0,0,"%.1f",ImGuiInputTextFlags_EnterReturnsTrue);
- if(dirty){if(commit)commit(collision);else MirvCameraCollisionSet(collision);}
- if(value)*value=collision;
-}
-
 static bool OverlayButtonRowFits(const char *const *labels, std::size_t count)
 {
  const ImGuiStyle &style = ImGui::GetStyle();
  float required = count > 1 ? style.ItemSpacing.x * float(count - 1) : 0.0f;
  for (std::size_t i = 0; i < count; ++i)
   required += ImGui::CalcTextSize(labels[i]).x + 2.0f * style.FramePadding.x;
+ required += (std::max)(1.0f, style.FramePadding.x * 0.25f);
  return ImGui::GetContentRegionAvail().x >= required;
 }
+
+template <typename Draw>
+static bool OverlayLabeledField(const char *label, float minimumControlWidth, Draw draw)
+{
+ const ImGuiStyle &style = ImGui::GetStyle();
+ const float availableWidth = ImGui::GetContentRegionAvail().x;
+ const float labelWidth = ImGui::CalcTextSize(label).x + style.ItemInnerSpacing.x;
+ const float defaultWidth = ImGui::CalcItemWidth();
+ if (defaultWidth + labelWidth <= availableWidth + 1.0f)
+  return draw(label);
+ const float fittedWidth = availableWidth - labelWidth - style.ItemInnerSpacing.x;
+ if (fittedWidth >= minimumControlWidth)
+ {
+  ImGui::SetNextItemWidth(fittedWidth);
+  return draw(label);
+ }
+ ImGui::TextWrapped("%s", label);
+ ImGui::PushID(label);
+ ImGui::SetNextItemWidth(-FLT_MIN);
+ const std::string hiddenLabel = std::string("##overlay_field:") + label;
+ const bool changed = draw(hiddenLabel.c_str());
+ ImGui::PopID();
+ return changed;
+}
+static bool OverlayInputDouble(const char *label, double *value, double step=0.0,
+ double stepFast=0.0, const char *format="%.6f", ImGuiInputTextFlags flags=0)
+{
+ const float minimumWidth=(std::max)(72.0f*g_UiScale,4.5f*ImGui::GetFontSize());
+ return OverlayLabeledField(label,minimumWidth,[&](const char *itemLabel)
+ { return ImGui::InputDouble(itemLabel,value,step,stepFast,format,flags); });
+}
+static bool OverlayInputInt(const char *label,int *value,int step=1,int stepFast=100,
+ ImGuiInputTextFlags flags=0)
+{
+ const float minimumWidth=(std::max)(64.0f*g_UiScale,4.0f*ImGui::GetFontSize());
+ return OverlayLabeledField(label,minimumWidth,[&](const char *itemLabel)
+ { return ImGui::InputInt(itemLabel,value,step,stepFast,flags); });
+}
+static bool OverlayInputText(const char *label,char *buffer,std::size_t bufferSize,
+ ImGuiInputTextFlags flags=0)
+{
+ const float minimumWidth=(std::max)(96.0f*g_UiScale,5.0f*ImGui::GetFontSize());
+ return OverlayLabeledField(label,minimumWidth,[&](const char *itemLabel)
+ { return ImGui::InputText(itemLabel,buffer,bufferSize,flags); });
+}
+static bool OverlayInputScalarN(const char *label,ImGuiDataType dataType,void *values,int components,
+ const void *step=nullptr,const void *stepFast=nullptr,const char *format=nullptr,
+ ImGuiInputTextFlags flags=0)
+{
+ const float minimumWidth=(std::max)(150.0f*g_UiScale,6.5f*ImGui::GetFontSize());
+ return OverlayLabeledField(label,minimumWidth,[&](const char *itemLabel)
+ { return ImGui::InputScalarN(itemLabel,dataType,values,components,step,stepFast,format,flags); });
+}
+static bool OverlayCombo(const char *label,int *currentItem,const char *const items[],
+ int itemCount,int popupMaxHeight=-1)
+{
+ const float minimumWidth=(std::max)(100.0f*g_UiScale,5.0f*ImGui::GetFontSize());
+ return OverlayLabeledField(label,minimumWidth,[&](const char *itemLabel)
+ { return ImGui::Combo(itemLabel,currentItem,items,itemCount,popupMaxHeight); });
+}
+static bool OverlaySliderFloat(const char *label,float *value,float minimum,float maximum,
+ const char *format="%.3f",ImGuiSliderFlags flags=0)
+{
+ const float minimumWidth=(std::max)(100.0f*g_UiScale,5.0f*ImGui::GetFontSize());
+ return OverlayLabeledField(label,minimumWidth,[&](const char *itemLabel)
+ { return ImGui::SliderFloat(itemLabel,value,minimum,maximum,format,flags); });
+}
+static bool OverlayCheckbox(const char *label,bool *value)
+{
+ const ImGuiStyle &style=ImGui::GetStyle();
+ const float required=ImGui::GetFrameHeight()+style.ItemInnerSpacing.x+ImGui::CalcTextSize(label).x;
+ if(required<=ImGui::GetContentRegionAvail().x) return ImGui::Checkbox(label,value);
+ ImGui::PushID(label);
+ const bool changed=ImGui::Checkbox("##value",value);
+ ImGui::SameLine();
+ ImGui::TextWrapped("%s",label);
+ const bool labelClicked=ImGui::IsItemClicked();
+ ImGui::PopID();
+ if(labelClicked) *value=!*value;
+ return changed||labelClicked;
+}
+
+static void DrawSharedCollisionOptions(MirvCameraCollisionSettings *value=nullptr,
+ const std::function<bool(const MirvCameraCollisionSettings&)> &commit={})
+{
+ auto collision=value?*value:MirvCameraCollisionGet();bool dirty=false;
+ dirty|=OverlayCheckbox("Ignore local player",&collision.IgnoreLocal);
+ dirty|=OverlayCheckbox("Collide with other players",&collision.Players);
+ dirty|=OverlayCheckbox("Slide along obstacles",&collision.Slide);
+ dirty|=OverlayInputDouble("Camera clearance (units)",&collision.Radius,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
+ dirty|=OverlayInputDouble("Collision return half-life (s)",&collision.ReturnHalfLife,0,0,"%.3f",ImGuiInputTextFlags_EnterReturnsTrue);
+ dirty|=OverlayInputDouble("Maximum return speed (units/s)",&collision.ReturnSpeed,0,0,"%.1f",ImGuiInputTextFlags_EnterReturnsTrue);
+ if(dirty){if(commit)commit(collision);else MirvCameraCollisionSet(collision);}
+ if(value)*value=collision;
+}
+
 static std::string CameraModifierLabel(const MirvCameraModifier &modifier,
 									   const std::vector<MirvCameraModifier> &definitions)
 {
@@ -9050,7 +9139,7 @@ static void DrawCameraModifierLibrary(bool showHeader)
 	const char *cameraPresets[] = {"Handheld","Impact shake","Oscillation","Subtle handheld","Heavy handheld","Gentle drift","FOV punch","Recoil","Dolly","Slide","Roll / bank","FOV soft bounds","Pitch soft bounds","Half roll","Widen FOV"};
 	const char *cameraPresetIds[] = {"handheld","impact",nullptr,"subtle-handheld","heavy-handheld","camera-drift","zoom-punch","recoil","dolly","slide","bank","fov-safe","pitch-safe","reduce-roll","widen-fov"};
 	ImGui::SetNextItemWidth(-1);
-	ImGui::Combo("Camera modifier preset", &cameraPreset, cameraPresets, IM_ARRAYSIZE(cameraPresets));
+	OverlayCombo("Camera modifier preset", &cameraPreset, cameraPresets, IM_ARRAYSIZE(cameraPresets));
 	if (ImGui::Button("Create modifier from preset", ImVec2(-1, 0)))
 	{
 		MirvCameraModifier preset; preset.Name = cameraPresets[cameraPreset]; bool ok = true;
@@ -9127,7 +9216,7 @@ static void DrawSharedCameraModifierInspectorContents()
 																			   : 0;
 		const char *types[] = {"Noise / shake", "Oscillation", "Value limits", "Value remap"};
 		const auto oldType = draft.Settings.Type;
-		if (ImGui::Combo("Modifier type", &type, types, 4))
+		if (OverlayCombo("Modifier type", &type, types, 4))
 		{
 			draft.Settings.Type = type == 3	  ? CamPath::ModifierType::Remap
 								  : type == 2 ? CamPath::ModifierType::Limits
@@ -9155,35 +9244,35 @@ static void DrawSharedCameraModifierInspectorContents()
 			}
 		}
 		auto &m = draft.Settings;
-		ImGui::Checkbox("Modifier enabled", &m.Enabled);
+		OverlayCheckbox("Modifier enabled", &m.Enabled);
 		if (m.Type == CamPath::ModifierType::Limits)
 		{
-			ImGui::InputDouble("Lower bound", &m.Lower); textEditing |= ImGui::IsItemActive();
-			ImGui::InputDouble("Upper bound", &m.Upper); textEditing |= ImGui::IsItemActive();
-			ImGui::InputDouble("Softness", &m.Softness); textEditing |= ImGui::IsItemActive();
+			OverlayInputDouble("Lower bound", &m.Lower); textEditing |= ImGui::IsItemActive();
+			OverlayInputDouble("Upper bound", &m.Upper); textEditing |= ImGui::IsItemActive();
+			OverlayInputDouble("Softness", &m.Softness); textEditing |= ImGui::IsItemActive();
 		}
 		if (m.Type == CamPath::ModifierType::Remap)
 		{
-			ImGui::InputDouble("Scale", &m.Scale); textEditing |= ImGui::IsItemActive();
-			ImGui::InputDouble("Offset", &m.Offset); textEditing |= ImGui::IsItemActive();
-			ImGui::InputDouble("Pivot", &m.Pivot); textEditing |= ImGui::IsItemActive();
+			OverlayInputDouble("Scale", &m.Scale); textEditing |= ImGui::IsItemActive();
+			OverlayInputDouble("Offset", &m.Offset); textEditing |= ImGui::IsItemActive();
+			OverlayInputDouble("Pivot", &m.Pivot); textEditing |= ImGui::IsItemActive();
 		}
 		ImGui::BeginDisabled(m.Type == CamPath::ModifierType::Limits ||
 							 m.Type == CamPath::ModifierType::Remap);
-		ImGui::Checkbox("Camera space", &m.CameraSpace);
+		OverlayCheckbox("Camera space", &m.CameraSpace);
 		ImGui::EndDisabled();
-		ImGui::InputDouble("Strength", &m.Strength); textEditing |= ImGui::IsItemActive();
-		ImGui::InputDouble("Frequency (Hz)", &m.Frequency); textEditing |= ImGui::IsItemActive();
-		ImGui::InputDouble("Phase (cycles)", &m.Phase); textEditing |= ImGui::IsItemActive();
+		OverlayInputDouble("Strength", &m.Strength); textEditing |= ImGui::IsItemActive();
+		OverlayInputDouble("Frequency (Hz)", &m.Frequency); textEditing |= ImGui::IsItemActive();
+		OverlayInputDouble("Phase (cycles)", &m.Phase); textEditing |= ImGui::IsItemActive();
 		ImGui::InputScalar("Octaves", ImGuiDataType_U32, &m.Octaves); textEditing |= ImGui::IsItemActive();
-		ImGui::InputDouble("Roughness", &m.Roughness); textEditing |= ImGui::IsItemActive();
+		OverlayInputDouble("Roughness", &m.Roughness); textEditing |= ImGui::IsItemActive();
 		DrawModifierEnvelope(m, selected);
 		ImGui::TextDisabled("Gesture presets use camera-space forward, right and up axes.");
 		DrawOverlayHint("Gesture presets start with zero frequency and phase 0.25; edit the strength envelope to shape movement. Clip timing and fades are edited in the Sequencer.");
 		ImGui::InputScalar("Seed", ImGuiDataType_U32, &m.Seed); textEditing |= ImGui::IsItemActive();
-		ImGui::InputScalarN("Position amplitude (X/Y/Z)", ImGuiDataType_Double, m.Amplitude, 3); textEditing |= ImGui::IsItemActive();
-		ImGui::InputDouble("FOV amplitude", &m.Amplitude[3]); textEditing |= ImGui::IsItemActive();
-		ImGui::InputScalarN("Angle amplitude (pitch/yaw/roll)", ImGuiDataType_Double, m.Amplitude + 4, 3); textEditing |= ImGui::IsItemActive();
+		OverlayInputScalarN("Position amplitude (X/Y/Z)", ImGuiDataType_Double, m.Amplitude, 3); textEditing |= ImGui::IsItemActive();
+		OverlayInputDouble("FOV amplitude", &m.Amplitude[3]); textEditing |= ImGui::IsItemActive();
+		OverlayInputScalarN("Angle amplitude (pitch/yaw/roll)", ImGuiDataType_Double, m.Amplitude + 4, 3); textEditing |= ImGui::IsItemActive();
   if (!textEditing && (draft.Name != baseline.Name || !(draft.Settings == baseline.Settings)))
   {
    if (MirvCam_SetModifierLive(draft, &gesture))
@@ -9371,6 +9460,88 @@ static void DrawSharedCameraInspectorContents()
 	{ return MirvCam_EditCameras(selectedIds, edit); };
 	ImGui::BeginChild("##shared_camera_inspector", ImVec2(0, 0), false);
 	if (found == cameras.end()) ImGui::TextDisabled("Select a camera from the list to inspect its settings.");
+	if (found != cameras.end())
+	{
+			ImGui::BeginDisabled(selectedIds.size() != 1);
+			static std::uint64_t nameId = ~std::uint64_t(0);
+			static std::string previousName;
+			static char name[129]{};
+			if (nameId != selected || previousName != found->Name)
+			{
+				nameId = selected;
+				previousName = found->Name;
+				snprintf(name, sizeof(name), "%s", found->Name.c_str());
+			}
+			const float renameButtonWidth = ImGui::CalcTextSize("Rename camera").x +
+				2.0f * ImGui::GetStyle().FramePadding.x;
+			const float nameLabelWidth = ImGui::CalcTextSize("Camera name").x +
+				ImGui::GetStyle().ItemInnerSpacing.x;
+			const float availableWidth = ImGui::GetContentRegionAvail().x;
+			const float nameInputWidth = availableWidth - nameLabelWidth -
+				ImGui::GetStyle().ItemSpacing.x - renameButtonWidth;
+			bool rename = false;
+			if (nameInputWidth >= 96.0f)
+			{
+				ImGui::SetNextItemWidth(nameInputWidth);
+				rename = ImGui::InputText("Camera name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+				ImGui::SameLine();
+				rename = ImGui::Button("Rename camera") || rename;
+			}
+			else
+			{
+				// Put the action on its own row in narrow Inspectors.
+				const float inputWidth = availableWidth - nameLabelWidth -
+					ImGui::GetStyle().ItemInnerSpacing.x;
+				if (inputWidth >= (std::max)(64.0f * g_UiScale, 4.0f * ImGui::GetFontSize()))
+				{
+					ImGui::SetNextItemWidth(inputWidth);
+					rename = ImGui::InputText("Camera name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+				}
+				else
+				{
+					ImGui::TextUnformatted("Camera name");
+					ImGui::PushID("camera_name");
+					ImGui::SetNextItemWidth(-FLT_MIN);
+					rename = ImGui::InputText("##value", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
+					ImGui::PopID();
+				}
+				if (ImGui::Button("Rename camera", ImVec2(-FLT_MIN, 0)))
+					rename = true;
+			}
+			if (rename)
+				g_DocumentStatus = MirvCam_RenameCamera(selected, name)
+									   ? "Camera renamed."
+									   : "Use a unique, nonnumeric camera name (1..128 bytes).";
+	
+			ImGui::EndDisabled();
+			if (selectedIds.size() > 1)
+				ImGui::TextWrapped("Edits apply to all selected cameras; unchanged fields keep their values.");
+				DrawOverlayHint("Recapture applies the full current view to every selected camera.");
+			const char *previewActionLabel = MirvCam_SequenceEnabled() ? "Preview sequence" : "Preview camera";
+			const char *cameraActions[] = {previewActionLabel, "Edit camera", "Recapture camera"};
+			const bool cameraActionsInline = OverlayButtonRowFits(cameraActions, IM_ARRAYSIZE(cameraActions));
+			const ImVec2 cameraActionSize = cameraActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+			if (ImGui::Button(previewActionLabel, cameraActionSize))
+			{
+				if (MirvCam_SequenceEnabled()) MirvCampathPreview_SetActive(true);
+				else MirvCam_CameraAction("preview", selected);
+			}
+			if (cameraActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Edit camera", cameraActionSize))
+			{
+				if (MirvCam_CameraAction("edit", selected))
+				{
+					MirvCam_SetRigNavigation(true);
+					g_DocumentStatus = "Reframe with the free camera, then Recapture camera.";
+				}
+			}
+			if (cameraActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Recapture camera", cameraActionSize))
+				g_DocumentStatus = editSelected([](auto id) { return MirvCam_CameraAction("capture", id); })
+								   ? "Camera recaptured."
+								   : "Camera could not be recaptured; its target is unavailable.";
+		ImGui::Separator();
+	}
 	if (!ImGui::BeginTabBar("##camera_inspector_sections"))
 	{
 		ImGui::EndChild();
@@ -9396,75 +9567,6 @@ static void DrawSharedCameraInspectorContents()
 	};
 	if (found != cameras.end())
 	{
-		ImGui::BeginDisabled(selectedIds.size() != 1);
-		static std::uint64_t nameId = ~std::uint64_t(0);
-		static std::string previousName;
-		static char name[129]{};
-		if (nameId != selected || previousName != found->Name)
-		{
-			nameId = selected;
-			previousName = found->Name;
-			snprintf(name, sizeof(name), "%s", found->Name.c_str());
-		}
-		const float renameButtonWidth = ImGui::CalcTextSize("Rename camera").x +
-			2.0f * ImGui::GetStyle().FramePadding.x;
-		const float nameLabelWidth = ImGui::CalcTextSize("Camera name").x +
-			ImGui::GetStyle().ItemInnerSpacing.x;
-		const float availableWidth = ImGui::GetContentRegionAvail().x;
-		const float nameInputWidth = availableWidth - nameLabelWidth -
-			ImGui::GetStyle().ItemSpacing.x - renameButtonWidth;
-		bool rename = false;
-		if (nameInputWidth >= 96.0f)
-		{
-			ImGui::SetNextItemWidth(nameInputWidth);
-			rename = ImGui::InputText("Camera name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
-			ImGui::SameLine();
-			rename = ImGui::Button("Rename camera") || rename;
-		}
-		else
-		{
-			// Put the action on its own row in narrow Inspectors.
-			const float inputWidth = (std::max)(64.0f,
-				availableWidth - nameLabelWidth - ImGui::GetStyle().ItemInnerSpacing.x);
-			ImGui::SetNextItemWidth(inputWidth);
-			rename = ImGui::InputText("Camera name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
-			if (ImGui::Button("Rename camera", ImVec2(-FLT_MIN, 0)))
-				rename = true;
-		}
-		if (rename)
-			g_DocumentStatus = MirvCam_RenameCamera(selected, name)
-								   ? "Camera renamed."
-								   : "Use a unique, nonnumeric camera name (1..128 bytes).";
-
-		ImGui::EndDisabled();
-		if (selectedIds.size() > 1)
-			ImGui::TextDisabled("Edits apply to all selected cameras; unchanged fields keep their values.");
-			DrawOverlayHint("Recapture applies the full current view to every selected camera.");
-		const char *previewActionLabel = MirvCam_SequenceEnabled() ? "Preview sequence" : "Preview camera";
-		const char *cameraActions[] = {previewActionLabel, "Edit camera", "Recapture camera"};
-		const bool cameraActionsInline = OverlayButtonRowFits(cameraActions, IM_ARRAYSIZE(cameraActions));
-		const ImVec2 cameraActionSize = cameraActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
-		if (ImGui::Button(previewActionLabel, cameraActionSize))
-		{
-			if (MirvCam_SequenceEnabled()) MirvCampathPreview_SetActive(true);
-			else MirvCam_CameraAction("preview", selected);
-		}
-		if (cameraActionsInline) ImGui::SameLine();
-		if (ImGui::Button("Edit camera", cameraActionSize))
-		{
-			if (MirvCam_CameraAction("edit", selected))
-			{
-				MirvCam_SetRigNavigation(true);
-				g_DocumentStatus = "Reframe with the free camera, then Recapture camera.";
-			}
-		}
-		if (cameraActionsInline) ImGui::SameLine();
-		if (ImGui::Button("Recapture camera", cameraActionSize))
-			g_DocumentStatus = editSelected([](auto id) { return MirvCam_CameraAction("capture", id); })
-							   ? "Camera recaptured."
-							   : "Camera could not be recaptured; its target is unavailable.";
-
-		
 		if (beginInspectorTab("Camera pose", 0))
 		{
 			static std::uint64_t poseId = ~std::uint64_t(0);
@@ -9488,11 +9590,11 @@ static void DrawSharedCameraInspectorContents()
 			};
 			if (poseId != selected || (!poseDirty && !ImGui::IsAnyItemActive()))
 				readPose();
-			poseDirty |= ImGui::InputScalarN("Position (X/Y/Z)", ImGuiDataType_Double, position, 3, nullptr,
+			poseDirty |= OverlayInputScalarN("Position (X/Y/Z)", ImGuiDataType_Double, position, 3, nullptr,
 											 nullptr, "%.3f");
-			poseDirty |= ImGui::InputScalarN("Angles (pitch/yaw/roll)", ImGuiDataType_Double, angles, 3,
+			poseDirty |= OverlayInputScalarN("Angles (pitch/yaw/roll)", ImGuiDataType_Double, angles, 3,
 											 nullptr, nullptr, "%.3f");
-			poseDirty |= ImGui::InputDouble("Camera FOV", &fov, 0, 0, "%.3f");
+			poseDirty |= OverlayInputDouble("Camera FOV", &fov, 0, 0, "%.3f");
 			const char *poseActions[] = {"Apply camera pose", "Reset camera fields"};
 			const bool poseActionsInline = OverlayButtonRowFits(poseActions, IM_ARRAYSIZE(poseActions));
 			const ImVec2 poseActionSize = poseActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
@@ -9581,10 +9683,10 @@ static void DrawSharedCameraInspectorContents()
 							  found->BoneName.empty() ? std::to_string(found->BoneIndex).c_str()
 													  : found->BoneName.c_str());
 			}
-			ImGui::InputInt("Attachment entity", &entity);
-			ImGui::InputText("Attachment bone", bone, sizeof(bone));
+			OverlayInputInt("Attachment entity", &entity);
+			OverlayInputText("Attachment bone", bone, sizeof(bone));
 			const char *modes[] = {"Bone", "Entity", "Aligned", "World"};
-			ImGui::Combo("Attachment mode", &mode, modes, 4);
+			OverlayCombo("Attachment mode", &mode, modes, 4);
 			ImGui::BeginDisabled(SceneCachePreviewActive());
 			if (ImGui::Button("Apply attachment"))
 				g_DocumentStatus =
@@ -9639,7 +9741,7 @@ static void DrawSharedCameraInspectorContents()
 				? (std::min)(180.0f, motionAvailableWidth - presetLabelWidth - motionStyle.ItemSpacing.x - presetApplyWidth)
 				: (std::max)(64.0f, motionAvailableWidth - presetLabelWidth);
 			ImGui::SetNextItemWidth(presetWidth);
-			ImGui::Combo("Motion preset", &followPreset, followPresets, 3);
+			OverlayCombo("Motion preset", &followPreset, followPresets, 3);
 			if (motionPresetInline) ImGui::SameLine();
 			if (ImGui::Button("Apply motion preset",
 				motionPresetInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0)))
@@ -9650,32 +9752,32 @@ static void DrawSharedCameraInspectorContents()
 				motion = preset;
 			}
 			ImGui::BeginDisabled(found->AttachMode == 3); // World heading remains fixed.
-			motionDirty |= ImGui::Checkbox("Preserve subject framing", &motion.PreserveFraming);
+			motionDirty |= OverlayCheckbox("Preserve subject framing", &motion.PreserveFraming);
 			ImGui::EndDisabled();
-			motionDirty |= ImGui::InputDouble("Follow half-life (s)", &motion.FollowHalfLife, 0, 0, "%.3f");
+			motionDirty |= OverlayInputDouble("Follow half-life (s)", &motion.FollowHalfLife, 0, 0, "%.3f");
    if(ImGui::IsItemHovered())ImGui::SetTooltip("Smooths entity root translation. Bone and orbit half-lives control the other motion channels; zero keeps that channel rigid.");
 			motionDirty |=
-				ImGui::InputDouble("Follow bone half-life (s)", &motion.BoneHalfLife, 0, 0, "%.3f");
+				OverlayInputDouble("Follow bone half-life (s)", &motion.BoneHalfLife, 0, 0, "%.3f");
 			motionDirty |=
-				ImGui::InputDouble("Follow turn-rate limit (deg/s)", &motion.TurnRate, 0, 0, "%.1f");
+				OverlayInputDouble("Follow turn-rate limit (deg/s)", &motion.TurnRate, 0, 0, "%.1f");
 			motionDirty |=
-				ImGui::InputDouble("Follow orbit half-life (s)", &motion.RotationHalfLife, 0, 0, "%.3f");
-			motionDirty |= ImGui::InputDouble("Maximum follow lag", &motion.MaxDistance, 0, 0, "%.1f");
+				OverlayInputDouble("Follow orbit half-life (s)", &motion.RotationHalfLife, 0, 0, "%.3f");
+			motionDirty |= OverlayInputDouble("Maximum follow lag", &motion.MaxDistance, 0, 0, "%.1f");
 			motionDirty |=
-				ImGui::InputDouble("Teleport reset distance", &motion.TeleportDistance, 0, 0, "%.1f");
-			motionDirty |= ImGui::InputDouble("Orbit speed (deg/s)", &motion.OrbitSpeed, 0, 0, "%.3f");
+				OverlayInputDouble("Teleport reset distance", &motion.TeleportDistance, 0, 0, "%.1f");
+			motionDirty |= OverlayInputDouble("Orbit speed (deg/s)", &motion.OrbitSpeed, 0, 0, "%.3f");
 			ImGui::Indent();
 			if (ImGui::CollapsingHeader("Bone influence and framing limits"))
 			{
 				motionDirty |=
-					ImGui::InputDouble("Framing margin (0..0.45)", &motion.FramingMargin, 0, 0, "%.3f");
-				motionDirty |= ImGui::InputDouble("Bone position influence (0..1)",
+					OverlayInputDouble("Framing margin (0..0.45)", &motion.FramingMargin, 0, 0, "%.3f");
+				motionDirty |= OverlayInputDouble("Bone position influence (0..1)",
 												  &motion.BonePositionInfluence, 0, 0, "%.3f");
-				motionDirty |= ImGui::InputDouble("Bone rotation influence (0..1)",
+				motionDirty |= OverlayInputDouble("Bone rotation influence (0..1)",
 												  &motion.BoneRotationInfluence, 0, 0, "%.3f");
-				motionDirty |= ImGui::InputDouble("Bone displacement soft limit (units)",
+				motionDirty |= OverlayInputDouble("Bone displacement soft limit (units)",
 												  &motion.BonePositionLimit, 0, 0, "%.2f");
-				motionDirty |= ImGui::InputDouble("Bone rotation soft limit (degrees)",
+				motionDirty |= OverlayInputDouble("Bone rotation soft limit (degrees)",
 												  &motion.BoneRotationLimit, 0, 0, "%.2f");
 			}
 			ImGui::Unindent();
@@ -9771,27 +9873,27 @@ static void DrawSharedCameraInspectorContents()
 				ImGui::TextWrapped("Using a mirv_calcs source. Choosing an entity or world point replaces it. Custom "
 								   "aim sources currently require live playback.");
 			bool active = found->AimActive, snap = found->AimSnap;
-			if (ImGui::Checkbox("Aim at target", &active))
+			if (OverlayCheckbox("Aim at target", &active))
 				aimCommand("active", active ? "1" : "0");
-			if (ImGui::Checkbox("Snap to target", &snap))
+			if (OverlayCheckbox("Snap to target", &snap))
 				aimCommand("snapTo", snap ? "1" : "0");
 			int entity = found->AimEntity;
-			if (ImGui::InputInt("Aim entity", &entity, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue))
+			if (OverlayInputInt("Aim entity", &entity, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue))
 				aimCommand("entityIndex", std::to_string(entity));
 			auto point = found->AimPoint, offset = found->AimOffset;
-			if (ImGui::InputScalarN("Aim world point", ImGuiDataType_Double, point.data(), 3, nullptr, nullptr, "%.3f",
+			if (OverlayInputScalarN("Aim world point", ImGuiDataType_Double, point.data(), 3, nullptr, nullptr, "%.3f",
 									ImGuiInputTextFlags_EnterReturnsTrue))
 				aimCommand("point abs", triple(point));
-			if (ImGui::InputScalarN("Aim target offset", ImGuiDataType_Double, offset.data(), 3, nullptr, nullptr,
+			if (OverlayInputScalarN("Aim target offset", ImGuiDataType_Double, offset.data(), 3, nullptr, nullptr,
 									"%.3f", ImGuiInputTextFlags_EnterReturnsTrue))
 				aimCommand("offset", triple(offset));
 			if (!snap)
 			{
 				double velocity = found->AimVelocity, acceleration = found->AimAcceleration;
-				if (ImGui::InputDouble("Aim velocity limit", &velocity, 0, 0, "%.3f",
+				if (OverlayInputDouble("Aim velocity limit", &velocity, 0, 0, "%.3f",
 									   ImGuiInputTextFlags_EnterReturnsTrue))
 					aimCommand("velLimit", std::to_string(velocity));
-				if (ImGui::InputDouble("Aim acceleration limit", &acceleration, 0, 0, "%.3f",
+				if (OverlayInputDouble("Aim acceleration limit", &acceleration, 0, 0, "%.3f",
 									   ImGuiInputTextFlags_EnterReturnsTrue))
 					aimCommand("accelLimit", std::to_string(acceleration));
 				if (SceneCachePreviewActive())
@@ -9830,7 +9932,7 @@ static void DrawSharedCameraInspectorContents()
 	{
 		static double transitionSeconds = 1;
 		static std::uint64_t destination = ~std::uint64_t(0);
-		ImGui::InputDouble("Transition duration (s)", &transitionSeconds, 0, 0, "%.3f");
+		OverlayInputDouble("Transition duration (s)", &transitionSeconds, 0, 0, "%.3f");
 		if (!std::isfinite(transitionSeconds))
 			transitionSeconds = 0;
 		transitionSeconds = std::clamp(transitionSeconds, 0.0, 3600.0);
@@ -9873,7 +9975,7 @@ static void DrawSharedCameraInspectorContents()
  if (beginInspectorTab("Collision", 5)){
   ImGui::TextUnformatted("Attached camera collision");
   bool overrideCollision=found!=cameras.end() && found->CollisionOverride.has_value();
-  if(found!=cameras.end() && ImGui::Checkbox("Use per-camera collision override",&overrideCollision)){
+  if(found!=cameras.end() && OverlayCheckbox("Use per-camera collision override",&overrideCollision)){
    const auto defaults=MirvCameraCollisionGet();
    editSelected([&](auto id){return MirvCam_EditCollision(id,overrideCollision?std::optional<MirvCameraCollisionSettings>(defaults):std::nullopt);});
   }
@@ -9893,12 +9995,12 @@ static void DrawSharedCameraInspectorContents()
   ImGui::TextDisabled(overrideCollision?"Editing selected camera overrides.":"Editing global collision defaults.");
   DrawSharedCollisionOptions(&collision,commit);
   bool dirty=false;
-  dirty|=ImGui::InputDouble("Minimum subject distance (units)",&collision.SubjectClearance,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
-  dirty|=ImGui::InputDouble("Attached near-plane depth (0 disables)",&collision.NearPlane,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
-  dirty|=ImGui::Checkbox("Draw collision diagnostics",&collision.Debug);
-  dirty|=ImGui::Checkbox("Enable attached collision",&collision.Attached);
-  dirty|=ImGui::InputDouble("Attached collision soft zone (units)",&collision.AttachedSoftDistance,0,0,"%.1f",ImGuiInputTextFlags_EnterReturnsTrue);
-  dirty|=ImGui::InputDouble("Blocked recovery cut delay (s)",&collision.FollowRecoveryDelay,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
+  dirty|=OverlayInputDouble("Minimum subject distance (units)",&collision.SubjectClearance,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
+  dirty|=OverlayInputDouble("Attached near-plane depth (0 disables)",&collision.NearPlane,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
+  dirty|=OverlayCheckbox("Draw collision diagnostics",&collision.Debug);
+  dirty|=OverlayCheckbox("Enable attached collision",&collision.Attached);
+  dirty|=OverlayInputDouble("Attached collision soft zone (units)",&collision.AttachedSoftDistance,0,0,"%.1f",ImGuiInputTextFlags_EnterReturnsTrue);
+  dirty|=OverlayInputDouble("Blocked recovery cut delay (s)",&collision.FollowRecoveryDelay,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
   if(dirty)commit(collision);
   if(found!=cameras.end() && found->CollisionDebug)ImGui::TextWrapped("Collision: %s%s",found->CollisionBlocked?"no subject-sized gap":"clear camera hull",found->CollisionAnchorEmbedded?"; anchor hull overlaps geometry":"");
   DrawOverlayHint("Cameras inherit global settings unless overridden. Freecam and campath always use global collision settings. Cached preview does not trace the live world.");
@@ -9907,8 +10009,8 @@ static void DrawSharedCameraInspectorContents()
 }
 	if (beginInspectorTab("Display", 6))
 	{
-		ImGui::Checkbox("Show camera guides", &g_ShowCameraGuides);
-		ImGui::Checkbox("Camera frustums", &g_CameraFrustums);
+		OverlayCheckbox("Show camera guides", &g_ShowCameraGuides);
+		OverlayCheckbox("Camera frustums", &g_CameraFrustums);
 		ImGui::TextDisabled(
 			"Selected: gold. Other cameras: purple. Unavailable: gray. Hidden during HLAE recording.");
 	
@@ -9928,9 +10030,9 @@ static void DrawSharedCameraInspectorContents()
 												   [&](const auto &m) { return m.Id == link.Id; });
 					ImGui::TextUnformatted(definition == definitions.end() ? "Missing modifier"
 																		   : definition->Name.c_str());
-					bool changed = ImGui::Checkbox("Enabled", &link.Enabled);
+					bool changed = OverlayCheckbox("Enabled", &link.Enabled);
 					float influence = float(link.Influence);
-					if (ImGui::SliderFloat("Influence", &influence, 0, 1, "%.2f"))
+					if (OverlaySliderFloat("Influence", &influence, 0, 1, "%.2f"))
 					{
 						link.Influence = influence;
 						changed = true;
@@ -10705,17 +10807,41 @@ void Draw()
 		}
 		ImGui::EndMenuBar();
 	}
-	if (ImGui::Button("Undo"))
-		HistoryUndo(false);
-	ImGui::SameLine();
-	if (ImGui::Button("Redo"))
-		HistoryUndo(true);
-	ImGui::SameLine();
-	ImGui::TextDisabled("Session edit #%llu", static_cast<unsigned long long>(CinematicSessionEditIndex()));
-	ImGui::SameLine();
-	if (ImGui::Button("Project tools")) g_ShowProjectWindow = true;
-	ImGui::SameLine();
-	if (ImGui::Button("Preferences")) g_ShowSettingsWindow = true;
+	const std::string studioSessionEditLabel =
+		"Session edit #" + std::to_string(CinematicSessionEditIndex());
+	const float studioToolbarRequiredWidth =
+		ImGui::CalcTextSize("Undo").x + ImGui::CalcTextSize("Redo").x +
+		ImGui::CalcTextSize("Project tools").x + ImGui::CalcTextSize("Preferences").x +
+		8.0f * ImGui::GetStyle().FramePadding.x + 4.0f * ImGui::GetStyle().ItemSpacing.x +
+		ImGui::CalcTextSize(studioSessionEditLabel.c_str()).x;
+	if (ImGui::GetContentRegionAvail().x >= studioToolbarRequiredWidth)
+	{
+		if (ImGui::Button("Undo")) HistoryUndo(false);
+		ImGui::SameLine();
+		if (ImGui::Button("Redo")) HistoryUndo(true);
+		ImGui::SameLine();
+		ImGui::TextDisabled("%s", studioSessionEditLabel.c_str());
+		ImGui::SameLine();
+		if (ImGui::Button("Project tools")) g_ShowProjectWindow = true;
+		ImGui::SameLine();
+		if (ImGui::Button("Preferences")) g_ShowSettingsWindow = true;
+	}
+	else
+	{
+		const char *historyActions[] = {"Undo", "Redo"};
+		const bool historyActionsInline = OverlayButtonRowFits(historyActions, IM_ARRAYSIZE(historyActions));
+		const ImVec2 historyButtonSize = historyActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+		if (ImGui::Button("Undo", historyButtonSize)) HistoryUndo(false);
+		if (historyActionsInline) ImGui::SameLine();
+		if (ImGui::Button("Redo", historyButtonSize)) HistoryUndo(true);
+		ImGui::TextDisabled("Session edit #%llu", static_cast<unsigned long long>(CinematicSessionEditIndex()));
+		const char *windowActions[] = {"Project tools", "Preferences"};
+		const bool windowActionsInline = OverlayButtonRowFits(windowActions, IM_ARRAYSIZE(windowActions));
+		const ImVec2 windowButtonSize = windowActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+		if (ImGui::Button("Project tools", windowButtonSize)) g_ShowProjectWindow = true;
+		if (windowActionsInline) ImGui::SameLine();
+		if (ImGui::Button("Preferences", windowButtonSize)) g_ShowSettingsWindow = true;
+	}
 	if (ImGui::BeginChild("##studio_workspace_scroll", ImVec2(0, 0), false,
 		ImGuiWindowFlags_AlwaysVerticalScrollbar))
 	{
@@ -10741,16 +10867,44 @@ void Draw()
 			}
 
 			const float editorContentWidth = ImGui::GetContentRegionAvail().x;
-			if (ImGui::BeginTable("##editor_resources_layout", 2,
-				ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp,
-				ImVec2(0, 0)))
+			const float editorAvailableHeight = ImGui::GetContentRegionAvail().y;
+			const ImGuiStyle &editorStyle = ImGui::GetStyle();
+			const char *resourceItemLabels[] = {
+				"Campath", "Cameras", "Effects", "New path", "Duplicate path", "Remove path"
+			};
+			float resourceLabelWidth = 0.0f;
+			for (const char *label : resourceItemLabels)
+				resourceLabelWidth = (std::max)(resourceLabelWidth, ImGui::CalcTextSize(label).x);
+			const float resourceActionWidth = resourceLabelWidth +
+				2.0f * editorStyle.FramePadding.x + 2.0f * editorStyle.CellPadding.x +
+				2.0f * editorStyle.WindowPadding.x + editorStyle.ScrollbarSize + 8.0f;
+			const float minimumEditorWidth = 300.0f * g_UiScale;
+			// Stack the resource rail before it can starve the editor pane.
+			const bool stackResources = editorContentWidth <
+				resourceActionWidth + minimumEditorWidth + editorStyle.ItemSpacing.x;
+			const float resourcesRailWidth = (std::min)(
+				(std::max)(resourceActionWidth, editorContentWidth * 0.30f),
+				(std::max)(0.0f, editorContentWidth - minimumEditorWidth));
+			const float stackedResourcesHeight = (std::min)(
+				editorAvailableHeight * 0.46f,
+				(std::max)(140.0f * g_UiScale, editorAvailableHeight * 0.34f));
+			const ImGuiTableFlags resourcesLayoutFlags = ImGuiTableFlags_SizingStretchProp |
+				(stackResources ? ImGuiTableFlags_BordersInnerH : ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV);
+			const int resourcesLayoutColumns = stackResources ? 1 : 2;
+			if (ImGui::BeginTable("##editor_resources_layout_v2", resourcesLayoutColumns,
+				resourcesLayoutFlags, ImVec2(0, 0)))
 			{
-				// Keep a readable resource rail without starving the editor pane.
-				const float resourcesRailWidth = std::clamp(editorContentWidth * 0.27f, 136.0f, 210.0f);
-				ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthFixed, resourcesRailWidth);
-				ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch);
+				if (stackResources)
+					ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthStretch);
+				else
+				{
+					ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthFixed, resourcesRailWidth);
+					ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch);
+				}
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
+				if (ImGui::BeginChild("##editor_resources_pane", ImVec2(0, stackResources ? stackedResourcesHeight : 0.0f), false))
+				{
 				ImGui::TextUnformatted("Resources");
 				ImGui::Separator();
 				auto setEditorPage = [](int page)
@@ -10773,8 +10927,8 @@ void Draw()
 				ImGui::TextDisabled("Paths");
 				auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;
 				const float pathRowHeight = ImGui::GetTextLineHeightWithSpacing();
-				const float pathListHeight = (std::max)(4.0f * pathRowHeight,
-					ImGui::GetContentRegionAvail().y * 0.34f);
+				const float pathListHeight = (std::max)(2.0f * pathRowHeight,
+					(std::min)(6.0f * pathRowHeight, ImGui::GetContentRegionAvail().y * 0.32f));
 				if (ImGui::BeginChild("##editor_path_resources", ImVec2(0, pathListHeight), true))
 				{
 					for (size_t i = 0; i < resourcePaths.GetCount(); ++i)
@@ -10818,8 +10972,16 @@ void Draw()
 				ImGui::TextDisabled("%zu cameras", MirvCam_Cameras().size());
 				selectEditorPage("Effects", 2);
 				ImGui::TextDisabled("%zu definitions", MirvCam_Modifiers().size());
+				}
+				ImGui::EndChild();
 
-				ImGui::TableSetColumnIndex(1);
+				if (stackResources)
+				{
+					ImGui::TableNextRow();
+					ImGui::TableSetColumnIndex(0);
+				}
+				else
+					ImGui::TableSetColumnIndex(1);
 				if (g_OverlayPaths.editorWorkspaceTab == 0)
 				{
 			DrawDocumentControls();

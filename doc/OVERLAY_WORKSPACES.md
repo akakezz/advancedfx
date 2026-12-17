@@ -144,9 +144,18 @@ above its focused sections:
 
 The Studio workspace pages and shared Inspector contexts use dedicated vertical
 scroll regions so long forms remain usable without moving their window chrome or
-workspace navigation. The Resources rail, Cameras manager and Camera Inspector
-adapt button rows to their available width: controls stay together when they fit
-and wrap or stack when they do not. Individual lists retain their own scroll areas.
+workspace navigation. The Resources rail sizes itself from the active scaled
+font and control padding rather than fixed pixel widths, and scrolls as a whole
+when its contents exceed the available height. When the window becomes too
+narrow to leave a useful editor pane beside Resources, the rail moves above the
+editor instead of squeezing its controls. The path list retains an independent
+scroll area. The Cameras manager and Camera Inspector adapt button rows to
+their available width: controls stay together when they fit and wrap or stack
+when they do not. The Studio toolbar and recovery actions also wrap into
+separate rows when their combined captions no longer fit. Camera naming and
+shared camera actions sit above the Camera Inspector subtabs, and long field
+labels move above inputs when a side-by-side layout would clip either the label
+or the control.
 Help
 markers are compact and inline when space permits, with the full explanation
 shown on hover. Long guidance in path editing, camera clips, camera controls,
