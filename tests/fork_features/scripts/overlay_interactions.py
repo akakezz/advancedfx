@@ -1034,6 +1034,12 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  path.SelectAll();g_RecoveryNextSave=0;UpdateRecovery(false);check(recoveryWrites==firstRecovery,"Selection changes do not rewrite recovery data");
  path.SetFov(71);g_RecoveryNextSave=0;UpdateRecovery(false);check(recoveryWrites==firstRecovery+1,"New camera edits refresh recovery on the next interval");g_Autosave=false;
  check(LoadDocument(save.wstring().c_str(),true)&&path.CaptureState().Keys==saved.Keys,"Document load uses the same named paths");check(!g_RecoveryCandidates.empty(),"Loading another document retains a backup of prior unsaved work");std::filesystem::remove(save);
+ {
+  const auto compact=CalculateStudioWindowSizing(ImVec2(10,20),ImVec2(640,480));
+  const auto normal=CalculateStudioWindowSizing(ImVec2(0,0),ImVec2(1600,1000));
+  check(compact.Position.x>=10&&compact.Position.y>=20&&compact.Position.x+compact.InitialSize.x<=650&&compact.Position.y+compact.InitialSize.y<=500&&compact.MinSize.x<=compact.InitialSize.x&&compact.MinSize.y<=compact.InitialSize.y&&compact.InitialSize.x<=compact.MaxSize.x&&compact.InitialSize.y<=compact.MaxSize.y,"Studio window sizing and constraints fit compact game viewports");
+  check(normal.InitialSize.x==1120&&normal.InitialSize.y==740&&normal.MinSize.x==680&&normal.MinSize.y==420,"Studio retains its intended first-use size on normal viewports");
+ }
  g_Docking=true;io.ConfigFlags|=ImGuiConfigFlags_DockingEnable;g_OverlayPaths.studioDockLayoutVersion=0;frame();frame();
   auto *studioDock=ImGui::FindWindowByName("HLAE Studio");auto *sequencerDock=ImGui::FindWindowByName("HLAE Sequencer");auto *graphDock=ImGui::FindWindowByName("Campath Graph");auto *inspectorDock=ImGui::FindWindowByName("HLAE Inspector");
   check(studioDock&&sequencerDock&&graphDock&&inspectorDock&&studioDock->DockId&&sequencerDock->DockId&&graphDock->DockId&&inspectorDock->DockId,"Studio, Sequencer, Campath Graph and Inspector dock into the default editor workspace");
