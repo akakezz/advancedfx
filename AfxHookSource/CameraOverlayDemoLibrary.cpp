@@ -1892,7 +1892,17 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
     ImGui::PushID(scope ? scope : "collection_quick_add");
     ImGui::Separator();
     ImGui::TextUnformatted("Add to collection");
-    ImGui::SetNextItemWidth(235.0f);
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float addMomentWidth = ImGui::CalcTextSize("Add moment").x + 2.0f * style.FramePadding.x;
+    const float newCollectionWidth = ImGui::CalcTextSize("New collection...").x +
+        2.0f * style.FramePadding.x;
+    const float actionSpacing = style.ItemSpacing.x;
+    const float actionWidth = addMomentWidth + newCollectionWidth + actionSpacing;
+    const float availableWidth = ImGui::GetContentRegionAvail().x;
+    const float comboWidth = availableWidth - actionWidth - 2.0f * actionSpacing;
+    const bool pickerRowFits = comboWidth >= 130.0f;
+    const bool actionRowFits = actionWidth <= availableWidth;
+    ImGui::SetNextItemWidth(pickerRowFits ? comboWidth : -1.0f);
     if (ImGui::BeginCombo("##collection_target", preview))
     {
         for (const auto &collection : collections)
@@ -1900,7 +1910,8 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
                 ui.SelectedCollectionId = collection.Id;
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    if (pickerRowFits)
+        ImGui::SameLine();
     ImGui::BeginDisabled(ui.SelectedCollectionId == 0);
     if (ImGui::Button("Add moment"))
     {
@@ -1910,7 +1921,8 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
         quickActionPerformed = true;
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    if (actionRowFits)
+        ImGui::SameLine();
     if (ImGui::Button("New collection..."))
         ImGui::OpenPopup("##quick_create_collection");
 
