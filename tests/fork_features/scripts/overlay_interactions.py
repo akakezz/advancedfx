@@ -341,7 +341,7 @@ void trackItem(const char*l,bool activated=false){
  ImGuiID id=ImGui::GetItemID();ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
  widgets[l]={min,max,id};
  const bool hovered=ImGui::IsItemHovered(),active=ImGui::IsItemActive();
- const bool clicked=activated||ImGui::IsItemClicked(ImGuiMouseButton_Left);
+ const bool clicked=ImGui::IsItemClicked(ImGuiMouseButton_Left);
  if(id==expectedItemId){
   if(clicked)expectedItemClicked=true;
   const auto&io=ImGui::GetIO();
