@@ -8522,7 +8522,7 @@ static void DrawCameraClipsPanel()
 					++selectedInstance;
 					changed = true;
 				}
-				ImGui::SameLine();
+				ImGui::NewLine();
 				if (ImGui::Button("Convert to adjustment clip"))
 				{
 					advancedfx::SequenceModifierClip next;
