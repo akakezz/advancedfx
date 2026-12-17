@@ -1870,7 +1870,14 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
     const auto selected = std::find_if(collections.begin(), collections.end(), [&](const auto &collection) {
         return collection.Id == ui.SelectedCollectionId;
     });
-    const char *preview = selected == collections.end() ? "Choose collection..." : selected->Name.c_str();
+    if (selected == collections.end() && !collections.empty())
+        ui.SelectedCollectionId = collections.front().Id;
+    const auto activeCollection = std::find_if(collections.begin(), collections.end(), [&](const auto &collection) {
+        return collection.Id == ui.SelectedCollectionId;
+    });
+    const char *preview = activeCollection == collections.end()
+        ? "Choose collection..." : activeCollection->Name.c_str();
+    bool quickActionPerformed = false;
 
     ImGui::PushID(scope ? scope : "collection_quick_add");
     ImGui::Separator();
@@ -1890,6 +1897,7 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
         AddDemoCollectionReference(ui.SelectedCollectionId, file, sourceRoot,
             advancedfx::DemoCollections::ReferenceKind::Moment, origin,
             tick, -1, title, map, totalTicks, interval);
+        quickActionPerformed = true;
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
@@ -1918,10 +1926,14 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
                 AddDemoCollectionReference(collectionId, file, sourceRoot,
                     advancedfx::DemoCollections::ReferenceKind::Moment, origin,
                     tick, -1, title, map, totalTicks, interval);
+                quickActionPerformed = true;
                 ImGui::CloseCurrentPopup();
             }
             else
+            {
                 ui.Status = error;
+                quickActionPerformed = true;
+            }
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -1929,7 +1941,7 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    if (!ui.Status.empty())
+    if (quickActionPerformed && !ui.Status.empty())
         ImGui::TextDisabled("%s", ui.Status.c_str());
     ImGui::PopID();
 }

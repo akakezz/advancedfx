@@ -135,14 +135,13 @@ providing the range-selection surface.
 ## Capture
 
 The **Capture** workspace keeps recording status and Start/Stop controls visible
-above its focused sections:
-
-- **Output** — recording destination and naming.
-- **Recording** — capture configuration.
-- **Passes** — isolated/reference pass settings.
-- **Audio** — audio output and merge options.
-- **Profiles** — recording profile selection and editing.
-- **Diagnostics** — recording log and timing information.
+above one vertically scrollable settings page. A compact row of jump links takes
+the user directly to each section without hiding the others behind exclusive tabs.
+The sections are collapsible: **Output** and **Recording** start open, while the
+less frequently changed **Passes**, **Audio**, **Profiles** and **Diagnostics**
+start closed. Opening a jump target also expands that section and scrolls it into
+view. This keeps related settings accessible together without making the full
+page overwhelming.
 
 ## Scrolling, help and docking
 
