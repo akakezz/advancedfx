@@ -10931,22 +10931,23 @@ void Draw()
 			// Give the Resources rail its own directly-sized child window. In a
 			// table cell, full-width Selectables can inherit a collapsed inner
 			// content width at elevated UI scales even when the column is wide.
+			auto setEditorPage = [](int page)
+			{
+				if (g_OverlayPaths.editorWorkspaceTab != page)
+				{
+					g_OverlayPaths.editorWorkspaceTab = page;
+					ImGui::MarkIniSettingsDirty();
+					SaveOverlayPreferences();
+				}
+				SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 : 5);
+			};
 			if (ImGui::BeginChild("##editor_resources_pane",
 				ImVec2(stackResources ? 0.0f : resourcesRailWidth,
 					stackResources ? stackedResourcesHeight : 0.0f), false))
 				{
 				ImGui::TextUnformatted("Resources");
 				ImGui::Separator();
-				auto setEditorPage = [](int page)
-				{
-					if (g_OverlayPaths.editorWorkspaceTab != page)
-					{
-						g_OverlayPaths.editorWorkspaceTab = page;
-						ImGui::MarkIniSettingsDirty();
-						SaveOverlayPreferences();
-					}
-					SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 : 5);
-				};
+
 				auto selectEditorPage = [&](const char *label, int page)
 				{
 					// Keep the navigation target full-width at every UI scale. Selectable
