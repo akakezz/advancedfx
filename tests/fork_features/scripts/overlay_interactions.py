@@ -981,6 +981,17 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  check(widgetRowsDoNotOverlap("Preview camera","Edit camera")&&widgetRowsDoNotOverlap("Edit camera","Recapture camera"),"Narrow Camera Inspector stacks camera actions without overlap");
  check(widgetFitsClip("Camera FOV")&&widgetFitsClip("Apply camera pose")&&widgetFitsClip("Reset camera fields"),"Narrow Camera Inspector keeps pose inputs and buttons inside the content bounds");
  const float cameraTestScale=g_UiScale;g_UiScale=2.0f;
+ // Exercise the Editor resource rail before the separate Inspector high-DPI
+ // assertions below, so a failure in those controls cannot mask rail regressions.
+ auto *studioRailWindow=ImGui::FindWindowByName("HLAE Studio");
+ check(studioRailWindow!=nullptr,"Studio window is available for high-DPI resource-rail checks");
+ const ImVec2 originalStudioRailSize=studioRailWindow?studioRailWindow->Size:ImVec2(1120,740);
+ ImGui::SetWindowSize("HLAE Studio",ImVec2(940,760),ImGuiCond_Always);frame();frame();
+ button("Campath");check(widgetFitsClip("Campath")&&widgetTextFits("Campath"),"2x UI scale keeps the full Campath resource item visible");
+ button("Cameras");check(widgetFitsClip("Cameras")&&widgetTextFits("Cameras"),"2x UI scale keeps the full Cameras resource item visible");
+ button("Effects");check(widgetFitsClip("Effects")&&widgetTextFits("Effects"),"2x UI scale keeps the full Effects resource item visible");
+ button("Cameras");
+ ImGui::SetWindowSize("HLAE Studio",originalStudioRailSize,ImGuiCond_Always);frame();frame();
  ImGui::SetWindowSize("HLAE Inspector",ImVec2(420,760),ImGuiCond_Always);frame();frame();
  check(widgetFitsClip("Preview camera")&&widgetFitsClip("Edit camera")&&widgetFitsClip("Recapture camera"),"2x UI scale keeps Camera actions inside the Inspector bounds");
  check(widgetTextFits("Preview camera")&&widgetTextFits("Edit camera")&&widgetTextFits("Recapture camera"),"2x UI scale preserves full Camera action captions");

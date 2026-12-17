@@ -145,12 +145,11 @@ above its focused sections:
 The Studio workspace pages and shared Inspector contexts use dedicated vertical
 scroll regions so long forms remain usable without moving their window chrome or
 workspace navigation. The Resources rail measures its navigation and action
-captions using the active font and control padding rather than fixed pixel
-widths. Its column is not manually shrinkable and does not load stale saved
-column widths, preventing the path, Cameras and Effects entries from being
-narrowed until their captions are clipped. When the window becomes too narrow
-to leave a useful editor pane beside Resources, the rail moves above the editor
-instead of squeezing its controls. The path list retains an independent scroll
+captions using the active font and control padding, then assigns that width to a
+non-resizable fixed-fit table column. The Editor column stretches into the
+remaining space. When the window becomes too narrow to leave a useful editor
+pane beside Resources, the rail moves above the editor instead of squeezing its
+controls. The path list retains an independent scroll
 area; unusually long path names can be reached with that list's horizontal
 scrollbar. The Cameras manager and Camera Inspector adapt button rows to
 their available width: controls stay together when they fit and wrap or stack

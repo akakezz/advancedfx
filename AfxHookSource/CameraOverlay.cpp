@@ -10901,9 +10901,10 @@ void Draw()
 			const float stackedResourcesHeight = (std::min)(
 				editorAvailableHeight * 0.46f,
 				(std::max)(140.0f * g_UiScale, editorAvailableHeight * 0.34f));
-			// Resource navigation is content-sized rather than user-shrunk. Avoid
-			// retaining table widths from an earlier UI scale or window geometry.
-			const ImGuiTableFlags resourcesLayoutFlags = ImGuiTableFlags_SizingStretchProp |
+			// Keep the measured Resources width as a fixed-fit table column. The Editor
+			// column stretches into the remaining space; the rail switches to a
+			// stacked row before the fixed width can starve the editor.
+			const ImGuiTableFlags resourcesLayoutFlags = ImGuiTableFlags_SizingFixedFit |
 				ImGuiTableFlags_NoSavedSettings |
 				(stackResources ? ImGuiTableFlags_BordersInnerH : ImGuiTableFlags_BordersInnerV);
 			const int resourcesLayoutColumns = stackResources ? 1 : 2;
@@ -10914,7 +10915,9 @@ void Draw()
 					ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthStretch);
 				else
 				{
-					ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthFixed, resourcesRailWidth);
+					ImGui::TableSetupColumn("Resources",
+						ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize,
+						resourcesRailWidth);
 					ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch);
 				}
 				ImGui::TableNextRow();
