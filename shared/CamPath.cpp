@@ -4694,6 +4694,12 @@ void CamPathCollection::Notify()
 CamPathCollection::State CamPathCollection::CaptureState() const
 {
 	State state{m_ActiveIndex, m_Paths};
+	for (size_t i = 0; i < state.Paths.size(); ++i)
+	{
+		const auto &data = i == state.Active ? CurrentState() : state.Paths[i].Data;
+		if (state.Paths[i].Placeholder && data && !EmptyDefaultPathState(*data))
+			state.Paths[i].Placeholder = false;
+	}
 	state.Paths[state.Active].Data = CurrentState();
 	return state;
 }
