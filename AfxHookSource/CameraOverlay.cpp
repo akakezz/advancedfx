@@ -9832,8 +9832,7 @@ static void DrawSharedCameraInspectorContents()
   dirty|=ImGui::InputDouble("Blocked recovery cut delay (s)",&collision.FollowRecoveryDelay,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
   if(dirty)commit(collision);
   if(found!=cameras.end() && found->CollisionDebug)ImGui::TextWrapped("Collision: %s%s",found->CollisionBlocked?"no subject-sized gap":"clear camera hull",found->CollisionAnchorEmbedded?"; anchor hull overlaps geometry":"");
-  ImGui::TextDisabled(overrideCollision ? "Collision overrides belong to the selected camera." : "Editing global collision defaults.");
-	DrawOverlayHint("Cameras inherit global settings unless overridden. Freecam and campath always use global collision settings. Cached preview does not trace the live world.");
+  DrawOverlayHint("Cameras inherit global settings unless overridden. Freecam and campath always use global collision settings. Cached preview does not trace the live world.");
  
 			ImGui::EndTabItem();
 }
