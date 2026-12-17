@@ -10869,15 +10869,28 @@ void Draw()
 			const float editorContentWidth = ImGui::GetContentRegionAvail().x;
 			const float editorAvailableHeight = ImGui::GetContentRegionAvail().y;
 			const ImGuiStyle &editorStyle = ImGui::GetStyle();
+			const std::size_t resourceCameraCount = MirvCam_Cameras().size();
+			const std::size_t resourceEffectCount = MirvCam_Modifiers().size();
+			const std::string resourceCameraCountLabel =
+				std::to_string(resourceCameraCount) + " cameras";
+			const std::string resourceEffectCountLabel =
+				std::to_string(resourceEffectCount) + " definitions";
 			const char *resourceItemLabels[] = {
-				"Campath", "Cameras", "Effects", "New path", "Duplicate path", "Remove path"
+				"Resources", "Campath", "Paths", "Cameras", "Effects",
+				"New path", "Duplicate path", "Remove path"
 			};
 			float resourceLabelWidth = 0.0f;
 			for (const char *label : resourceItemLabels)
 				resourceLabelWidth = (std::max)(resourceLabelWidth, ImGui::CalcTextSize(label).x);
+			resourceLabelWidth = (std::max)(resourceLabelWidth,
+				ImGui::CalcTextSize(resourceCameraCountLabel.c_str()).x);
+			resourceLabelWidth = (std::max)(resourceLabelWidth,
+				ImGui::CalcTextSize(resourceEffectCountLabel.c_str()).x);
+			// This is the minimum column width needed by the outer Resources child.
+			// Path-name rows handle longer names with their own horizontal scrollbar.
 			const float resourceActionWidth = resourceLabelWidth +
 				2.0f * editorStyle.FramePadding.x + 2.0f * editorStyle.CellPadding.x +
-				2.0f * editorStyle.WindowPadding.x + editorStyle.ScrollbarSize + 8.0f;
+				2.0f * editorStyle.WindowPadding.x + editorStyle.ScrollbarSize + 12.0f;
 			const float minimumEditorWidth = 300.0f * g_UiScale;
 			// Stack the resource rail before it can starve the editor pane.
 			const bool stackResources = editorContentWidth <
@@ -10888,10 +10901,13 @@ void Draw()
 			const float stackedResourcesHeight = (std::min)(
 				editorAvailableHeight * 0.46f,
 				(std::max)(140.0f * g_UiScale, editorAvailableHeight * 0.34f));
+			// Resource navigation is content-sized rather than user-shrunk. Avoid
+			// retaining table widths from an earlier UI scale or window geometry.
 			const ImGuiTableFlags resourcesLayoutFlags = ImGuiTableFlags_SizingStretchProp |
-				(stackResources ? ImGuiTableFlags_BordersInnerH : ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV);
+				ImGuiTableFlags_NoSavedSettings |
+				(stackResources ? ImGuiTableFlags_BordersInnerH : ImGuiTableFlags_BordersInnerV);
 			const int resourcesLayoutColumns = stackResources ? 1 : 2;
-			if (ImGui::BeginTable("##editor_resources_layout_v2", resourcesLayoutColumns,
+			if (ImGui::BeginTable("##editor_resources_layout_v3", resourcesLayoutColumns,
 				resourcesLayoutFlags, ImVec2(0, 0)))
 			{
 				if (stackResources)
@@ -10929,14 +10945,17 @@ void Draw()
 				const float pathRowHeight = ImGui::GetTextLineHeightWithSpacing();
 				const float pathListHeight = (std::max)(2.0f * pathRowHeight,
 					(std::min)(6.0f * pathRowHeight, ImGui::GetContentRegionAvail().y * 0.32f));
-				if (ImGui::BeginChild("##editor_path_resources", ImVec2(0, pathListHeight), true))
+				if (ImGui::BeginChild("##editor_path_resources", ImVec2(0, pathListHeight), true,
+					ImGuiWindowFlags_HorizontalScrollbar))
 				{
 					for (size_t i = 0; i < resourcePaths.GetCount(); ++i)
 					{
 						ImGui::PushID(static_cast<int>(i));
 						const std::string label = resourcePaths.GetName(i) + (resourcePaths.IsDirty(i) ? " *" : "");
+						const float pathItemWidth = (std::max)(ImGui::GetContentRegionAvail().x,
+							ImGui::CalcTextSize(label.c_str()).x + 2.0f * editorStyle.FramePadding.x);
 						if (ImGui::Selectable(label.c_str(), i == resourcePaths.GetActive(),
-							ImGuiSelectableFlags_None, ImVec2(-FLT_MIN, 0)))
+							ImGuiSelectableFlags_None, ImVec2(pathItemWidth, 0)))
 						{
 							const double clientTime = MirvCampathPreview_GetTime() +
 								g_Hook_VClient_RenderView.m_CamPath.GetOffset();
@@ -10969,9 +10988,9 @@ void Draw()
 				}
 				ImGui::Separator();
 				selectEditorPage("Cameras", 1);
-				ImGui::TextDisabled("%zu cameras", MirvCam_Cameras().size());
+				ImGui::TextDisabled("%s", resourceCameraCountLabel.c_str());
 				selectEditorPage("Effects", 2);
-				ImGui::TextDisabled("%zu definitions", MirvCam_Modifiers().size());
+				ImGui::TextDisabled("%s", resourceEffectCountLabel.c_str());
 				}
 				ImGui::EndChild();
 

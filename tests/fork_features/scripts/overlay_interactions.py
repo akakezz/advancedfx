@@ -1008,7 +1008,8 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  const ImVec2 originalStudioSize=studioLayoutWindow?studioLayoutWindow->Size:ImVec2(1120,740);
  ImGui::SetWindowSize("HLAE Studio",ImVec2(680,580),ImGuiCond_Always);frame();frame();
  check(widgets.count("New path")&&widgets.count("Duplicate path")&&widgets.count("Remove path")&&widgets.count("Cameras")&&widgets.count("Effects"),"Compact Editor keeps path actions and resource navigation available");
- check(widgetFitsClip("New path")&&widgetFitsClip("Duplicate path")&&widgetFitsClip("Remove path")&&widgetFitsClip("Cameras")&&widgetFitsClip("Effects"),"Compact Editor resource rail keeps its path and navigation controls within bounds");
+ check(widgetFitsClip("New path")&&widgetFitsClip("Duplicate path")&&widgetFitsClip("Remove path")&&widgetFitsClip("Campath")&&widgetFitsClip("Cameras")&&widgetFitsClip("Effects"),"Compact Editor resource rail keeps its path and navigation controls within bounds");
+ check(widgetTextFits("Campath")&&widgetTextFits("Cameras")&&widgetTextFits("Effects"),"Compact Editor resource navigation keeps each full label visible");
  check(widgetTextFits("New path")&&widgetTextFits("Duplicate path")&&widgetTextFits("Remove path"),"Compact Editor resource buttons reserve room for their full captions");
  check(widgetRowsDoNotOverlap("New path","Duplicate path")&&widgetRowsDoNotOverlap("Duplicate path","Remove path"),"Compact Editor stacks path actions without overlap");
  const float originalUiScale=g_UiScale;g_UiScale=2.0f;
@@ -1029,7 +1030,23 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  check(widgetFitsClip("Create modifier from preset")&&widgetFitsClip("New modifier")&&widgetFitsClip("Duplicate modifier"),"2x UI scale keeps Effects page buttons inside the stacked Editor pane");
  check(widgetTextFits("Create modifier from preset")&&widgetTextFits("New modifier")&&widgetTextFits("Duplicate modifier"),"2x UI scale preserves full Effects page button captions");
  if(resourcesPane){ImGui::SetScrollY(resourcesPane,0);frame();}
- button("Campath");g_UiScale=originalUiScale;ImGui::SetWindowSize("HLAE Studio",ImVec2(680,580),ImGuiCond_Always);frame();frame();
+ button("Campath");
+ const std::string longResourcePathName =
+  "A deliberately long campath path name that must remain accessible in the resource list";
+ auto &resourcePathFixture=g_Hook_VClient_RenderView.m_CamPaths;
+ resourcePathFixture.NewPath(longResourcePathName);
+ frame();frame();
+ const size_t longResourcePathIndex=resourcePathFixture.GetActive();
+ const std::string longResourcePathLabel=resourcePathFixture.GetName(longResourcePathIndex)+
+  (resourcePathFixture.IsDirty(longResourcePathIndex)?" *":"");
+ auto *pathResourceWindow=ImGui::FindWindowByName("##editor_path_resources");
+ check(widgets.count(longResourcePathLabel)&&widgetTextFits(longResourcePathLabel.c_str()),
+  "Long path resource names retain their full selectable width");
+ check(pathResourceWindow&&pathResourceWindow->ScrollMax.x>0,
+  "Long path resource names use horizontal scrolling instead of clipping");
+ resourcePathFixture.Remove(resourcePathFixture.GetActive());
+ frame();
+ g_UiScale=originalUiScale;ImGui::SetWindowSize("HLAE Studio",ImVec2(680,580),ImGuiCond_Always);frame();frame();
  check(widgets.count("Campath enabled")&&widgets.count("Add point")&&widgets.count("Clear")&&widgets.count("Goto Start")&&widgets.count("Replace selected")&&widgets.count("Select all keys")&&widgets.count("Anchor selection here"),"Compact Campath editor retains its basic and key actions");
  check(widgetFitsClip("Campath enabled")&&widgetFitsClip("Add point")&&widgetFitsClip("Clear")&&widgetFitsClip("Goto Start")&&widgetFitsClip("Replace selected")&&widgetFitsClip("Select all keys")&&widgetFitsClip("Anchor selection here"),"Compact Campath editor keeps action controls inside the editor pane");
  check(widgetRowsDoNotOverlap("Campath enabled","Add point")&&widgetRowsDoNotOverlap("Goto Start","Replace selected"),"Compact Campath editor keeps checkbox and action groups on separate rows");
