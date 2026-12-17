@@ -25,10 +25,12 @@ Inspector, Project and Settings windows derive their first-use dimensions and
 resize limits from the available work area. Existing user dock layouts are preserved; users can move and resize the windows,
 and the arrangement, including each dock node's selected tab, is saved in
 ImGui's existing layout file. The dockspace remains alive in a non-rendering
-keep-alive mode while the overlay is closed. On reopening, the overlay snapshots
-each node's selected tab before docked windows are resubmitted, then restores the
-tabs and the previously focused docked window after submission. This prevents
-ImGui's new-tab auto-selection from replacing the user's selection. When upgrading an existing layout, the
+keep-alive mode while the overlay is closed. Closing the overlay clears ImGui's
+navigation focus without changing any dock node's selected tab. This matters
+because the pinned ImGui docking code otherwise lets a stale focused window
+override a node's selected tab when the overlay is shown again. Reopening does
+not force focus to Studio, Campath Graph or another window; the dock node keeps
+the tab the user last selected. When upgrading an existing layout, the
 one-time v4 migration changes the selected tab from **Campath Graph** to **HLAE
 Studio** only when those two windows still share a dock node and Graph is the
 selected tab; other selected tabs and the user's dock arrangement are preserved. The migration marker is read at the same version it writes, so this default-tab adjustment is not repeated on later launches. Empty central regions
