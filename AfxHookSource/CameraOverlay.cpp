@@ -5609,7 +5609,10 @@ static void DrawEditorInspectorWindow()
 					g_OverlayPaths.editorInspectorContext == context;
 				const bool active = ImGui::BeginTabItem(label, nullptr,
 					restore ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
-				if (active)
+				// While a programmatic context is pending, the previously active tab
+				// may still report active for this frame. It must not replace the
+				// requested context or consume the pending selection.
+				if (active && (!g_EditorInspectorContextPending || restore))
 				{
 					if (g_OverlayPaths.editorInspectorContext != context)
 					{
