@@ -616,10 +616,10 @@ void checkImGuiScopes(const char*phase){
  std::ostringstream detail;
  detail<<phase<<": ImGui scope stacks: windows="<<ctx->CurrentWindowStack.Size
        <<", currentWindow="<<(ctx->CurrentWindow?ctx->CurrentWindow->Name:"<none>")
-       <<", tables="<<(ctx->CurrentTable?ctx->CurrentTable->ID:0)
+       <<", tables="<<(ctx->CurrentTable?1:0)
        <<", tableTemp="<<ctx->TablesTempDataStacked
        <<", tabBars="<<ctx->CurrentTabBarStack.Size
-       <<", currentTabBar="<<(ctx->CurrentTabBar?ctx->CurrentTabBar->ID:0)
+       <<", currentTabBar="<<(ctx->CurrentTabBar?1:0)
        <<", popups="<<ctx->BeginPopupStack.Size;
  check(ctx->CurrentWindowStack.Size==0&&ctx->CurrentWindow==nullptr,detail.str().c_str());
  check(ctx->CurrentTable==nullptr&&ctx->TablesTempDataStacked==0,detail.str().c_str());
