@@ -9374,6 +9374,29 @@ static void DrawCamerasTab()
 			ImGui::EndTabItem();
 }
 	}
+	else
+	{
+		if (beginInspectorTab("Camera pose", 0))
+		{
+			ImGui::TextDisabled("Select a camera from the list to edit its pose.");
+			ImGui::EndTabItem();
+		}
+		if (beginInspectorTab("Attachment", 1))
+		{
+			ImGui::TextDisabled("Select a camera from the list to edit its attachment.");
+			ImGui::EndTabItem();
+		}
+		if (beginInspectorTab("Motion", 2))
+		{
+			ImGui::TextDisabled("Select an attached camera to edit follow and orbit motion.");
+			ImGui::EndTabItem();
+		}
+		if (beginInspectorTab("Aiming", 3))
+		{
+			ImGui::TextDisabled("Select a camera from the list to edit its aiming target.");
+			ImGui::EndTabItem();
+		}
+	}
 	if (beginInspectorTab("Transitions", 4))
 	{
 		static double transitionSeconds = 1;
