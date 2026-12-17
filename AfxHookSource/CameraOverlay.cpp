@@ -2418,6 +2418,11 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		g_OverlayPaths.cameraInspectorTab = std::clamp(std::atoi(val.c_str()), 0, 7);
 		return;
 	}
+	if (key == "StudioDockLayoutVersion")
+	{
+		g_OverlayPaths.studioDockLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, 1);
+		return;
+	}
 	if (key == "CacheTrailSeconds")
 	{
 		char *end = nullptr;
@@ -2690,7 +2695,8 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("CacheBoundsMissingOnly=%d\n", int(g_SceneDrawing.BoundsMissingOnly));
 	for (int i = 0; i < advancedfx::SceneCache::CategoryCount; ++i)
 		out_buf->appendf("CacheBoundCategory%d=%d\n", i, int(g_SceneDrawing.BoundCategories[i]));
-	out_buf->appendf("CameraInspectorTab=%d\n", g_OverlayPaths.cameraInspectorTab);
+	out_buf->appendf("CameraInspectorTab=%d\nStudioDockLayoutVersion=%d\n",
+		g_OverlayPaths.cameraInspectorTab, g_OverlayPaths.studioDockLayoutVersion);
 	out_buf->appendf("ShowProjectWindow=%d\n", int(g_ShowProjectWindow));
 	out_buf->appendf("ShowSettingsWindow=%d\n", int(g_ShowSettingsWindow));
 	out_buf->appendf("ShowSequencer=%d\n", int(g_ShowSequencer));
@@ -4347,7 +4353,8 @@ static void DrawCurveEditor()
 			return;
 		}
 		ImGui::TableSetupColumn("Graph", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthFixed, 350.0f);
+		ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthFixed,
+			std::clamp(ImGui::GetContentRegionAvail().x * 0.34f, 260.0f, 350.0f));
 		ImGui::TableNextRow();
 		ImGui::TableSetColumnIndex(0);
 		// The graph and its navigation controls remain in the main editing pane.
@@ -8167,7 +8174,8 @@ static void DrawCameraClipsPanel()
 		ImGui::EndTabItem();
 		return;
 	}
-	ImGui::TableSetupColumn("Camera clips", ImGuiTableColumnFlags_WidthFixed, 270.0f);
+	ImGui::TableSetupColumn("Camera clips", ImGuiTableColumnFlags_WidthFixed,
+			std::clamp(ImGui::GetContentRegionAvail().x * 0.26f, 180.0f, 270.0f));
 	ImGui::TableSetupColumn("Clip inspector", ImGuiTableColumnFlags_WidthStretch);
 	ImGui::TableNextRow();
 	ImGui::TableSetColumnIndex(0);
@@ -8826,7 +8834,8 @@ static void DrawCamerasTab()
 		ImGui::EndTabItem();
 		return;
 	}
-	ImGui::TableSetupColumn("Camera list", ImGuiTableColumnFlags_WidthFixed, 250.0f);
+	ImGui::TableSetupColumn("Camera list", ImGuiTableColumnFlags_WidthFixed,
+			std::clamp(ImGui::GetContentRegionAvail().x * 0.24f, 165.0f, 250.0f));
 	ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthStretch);
 	ImGui::TableNextRow();
 	ImGui::TableSetColumnIndex(0);
@@ -9880,6 +9889,59 @@ static void ApplyOverlayFontScale()
 	ImGui::GetIO().FontGlobalScale = snapped;
 }
 
+static void InitializeStudioDockLayout()
+{
+	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion != 0)
+		return;
+	ImGuiViewport *viewport = ImGui::GetMainViewport();
+	// Leave smaller game windows floating; forcing three panes there would make
+	// both the Studio inspector and the timeline unnecessarily cramped.
+	if (!viewport || viewport->Size.x < 1100.0f || viewport->Size.y < 680.0f)
+		return;
+
+	const ImGuiID dockspaceId = viewport->ID;
+	ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspaceId);
+	if (root && (root->ChildNodes[0] || root->ChildNodes[1] || root->Windows.Size > 0))
+	{
+		// An existing user layout always wins over the first-run arrangement.
+		g_OverlayPaths.studioDockLayoutVersion = 1;
+		SaveOverlayPreferences();
+		return;
+	}
+
+	ImGui::DockBuilderRemoveNode(dockspaceId);
+	ImGui::DockBuilderAddNode(dockspaceId, ImGuiDockNodeFlags_DockSpace);
+	ImGui::DockBuilderSetNodeSize(dockspaceId, viewport->Size);
+
+	ImGuiID sequencerNode = 0;
+	if (viewport->Size.x >= 1500.0f)
+	{
+		ImGuiID graphNode = 0, editorNode = 0;
+		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.34f, &graphNode, &editorNode);
+		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, 0.30f, &sequencerNode, &editorNode);
+		ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
+		ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
+		ImGui::DockBuilderDockWindow("Campath Graph", graphNode);
+	}
+	else
+	{
+		ImGuiID editorNode = 0;
+		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Down, 0.30f, &sequencerNode, &editorNode);
+		// On narrower displays the graph shares the editor area as a tab instead
+		// of squeezing its own 350-pixel inspector into a narrow side pane.
+		ImGui::DockBuilderDockWindow("Campath Graph", editorNode);
+		ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
+		ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
+	}
+	ImGui::DockBuilderFinish(dockspaceId);
+
+	g_ShowSequencer = true;
+	g_ShowCurveEditor = true;
+	g_OverlayPaths.studioDockLayoutVersion = 1;
+	ImGui::MarkIniSettingsDirty();
+	SaveOverlayPreferences();
+}
+
 void Draw()
 {
 	ApplyOverlayFontScale();
@@ -10018,7 +10080,10 @@ void Draw()
 		HistoryUndo(ImGui::GetIO().KeyShift);
 
 	if (g_Docking)
+	{
 		ImGui::DockSpaceOverViewport(ImGui::GetMainViewport(), ImGuiDockNodeFlags_PassthruCentralNode);
+		InitializeStudioDockLayout();
+	}
 	// Diagnostic watermark
 	ImGui::GetForegroundDrawList()->AddText(
 		ImVec2(8, 8), IM_COL32(255, 255, 255, 255),

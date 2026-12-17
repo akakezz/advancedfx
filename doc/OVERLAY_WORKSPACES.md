@@ -13,10 +13,17 @@ The main **HLAE Studio** window has four primary workspaces:
 - **Playback Tools** — Observing, demo playback fixes, Scene Cache and Player repair.
 - **Capture** — recording output, capture settings, passes, audio, profiles and diagnostics.
 
+On a sufficiently wide display, first launch with docking enabled arranges
+**HLAE Studio** in the main area, **HLAE Sequencer** below it and **Campath Graph**
+on the right. At narrower supported widths, Graph shares the main area as a tab
+instead of forcing a narrow graph beside its own inspector. Existing dock layouts
+are preserved; users can move and resize the windows, and the arrangement is saved
+in ImGui's existing layout file.
+
 **Project tools** and **Preferences** open separate utility windows. The Project
 menu can open Project tools; the Window menu controls Project, Settings, Sequencer,
-Campath Graph, Mirv Camera and Gizmo. The Sequencer and Campath Graph are still
-separate windows rather than embedded views inside the Studio window.
+Campath Graph, Mirv Camera and Gizmo. Sequencer and Graph remain separate ImGui
+windows, but participate in the Studio dockspace.
 
 ## Editor
 
