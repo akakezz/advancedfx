@@ -1478,6 +1478,7 @@ static CampathCtx g_LastCampathCtx;
 static bool g_ShowSequencer = false;
 static bool g_FocusStudioOnFirstDockLayout = false;
 static bool g_StudioDockTabMigrationPending = false;
+static constexpr int kStudioDockLayoutVersion = 4;
 static bool g_ShowProjectWindow = false, g_ShowSettingsWindow = false;
 static bool g_ShowCameraControl = false;
 static bool g_ShowGizmo = false;
@@ -2478,7 +2479,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "StudioDockLayoutVersion")
 	{
-		g_OverlayPaths.studioDockLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, 3);
+		g_OverlayPaths.studioDockLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, kStudioDockLayoutVersion);
 		return;
 	}
 	if (key == "CampathEditorTab")
@@ -10513,7 +10514,7 @@ static void ApplyOverlayFontScale()
 
 static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewport)
 {
-	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion >= 4)
+	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion >= kStudioDockLayoutVersion)
 		return;
 	// Leave smaller game windows floating; forcing three panes there would make
 	// both the Studio inspector and the timeline unnecessarily cramped.
@@ -10526,7 +10527,7 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 		// Never rebuild an existing layout. Upgrade the selected-tab behavior once
 		// for existing layouts created before we explicitly selected the Studio tab.
 		g_StudioDockTabMigrationPending = true;
-		g_OverlayPaths.studioDockLayoutVersion = 4;
+		g_OverlayPaths.studioDockLayoutVersion = kStudioDockLayoutVersion;
 		SaveOverlayPreferences();
 		return;
 	}
@@ -10558,7 +10559,7 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	g_ShowSequencer = true;
 	g_ShowCurveEditor = true;
 	g_ShowEditorInspector = true;
-	g_OverlayPaths.studioDockLayoutVersion = 4;
+	g_OverlayPaths.studioDockLayoutVersion = kStudioDockLayoutVersion;
 	ImGui::MarkIniSettingsDirty();
 	SaveOverlayPreferences();
 }
