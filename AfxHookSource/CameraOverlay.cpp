@@ -6111,145 +6111,179 @@ ImGui::TextUnformatted("1. Record the player's movement");
 		if (ImGui::BeginTabItem("Mark & inspect"))
 		{
 			ImGui::Separator();
-ImGui::TextUnformatted("2. Mark the bad samples");
-	ImGui::TextWrapped("Drag on the Player repair timeline row, or select one sample below. "
-	                   "Use separate small repairs for scattered glitches to preserve good movement.");
-	ImGui::Checkbox("Follow demo tick in samples", &ui.Follow);
-	if (ui.Follow)
-		ui.Tick = playhead;
-	ImGui::SetNextItemWidth(120);
-	ImGui::InputInt("Inspect sample tick", &ui.Tick);
-	ui.Tick = (std::max)(0, ui.Tick);
-	auto selected = model.Samples().lower_bound(ui.Tick);
-	if (selected == model.Samples().end() && !model.Samples().empty())
-		selected = std::prev(model.Samples().end());
-	if (ImGui::Button("Previous sample"))
-	{
-		if (selected != model.Samples().begin())
-		{
-			--selected;
-			ui.Tick = selected->first;
-			ui.Follow = false;
-		}
-	}
-	ImGui::SameLine();
-	if (ImGui::Button("Next sample"))
-	{
-		if (selected != model.Samples().end())
-		{
-			auto next = std::next(selected);
-			if (next != model.Samples().end())
+			ImGui::TextUnformatted("2. Mark the bad samples");
+			DrawOverlayHint("Use the Player repair timeline row to mark a bad interval, or inspect individual samples here. Keep separate repairs small so good movement stays untouched.");
+			if (ImGui::BeginTable("##player_repair_inspector_layout", 2,
+								  ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV |
+								  ImGuiTableFlags_SizingStretchSame))
 			{
-				selected = next;
-				ui.Tick = selected->first;
-				ui.Follow = false;
+				ImGui::TableSetupColumn("Sample inspector", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableSetupColumn("Repair range", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableNextRow();
+
+				// Left: inspect the original sample and its proposed replacement.
+				ImGui::TableSetColumnIndex(0);
+				ImGui::SeparatorText("Sample inspector");
+				ImGui::Checkbox("Follow demo tick in samples", &ui.Follow);
+				if (ui.Follow)
+					ui.Tick = playhead;
+				ImGui::SetNextItemWidth(120);
+				ImGui::InputInt("Inspect sample tick", &ui.Tick);
+				ui.Tick = (std::max)(0, ui.Tick);
+				auto selected = model.Samples().lower_bound(ui.Tick);
+				if (selected == model.Samples().end() && !model.Samples().empty())
+					selected = std::prev(model.Samples().end());
+				if (ImGui::Button("Previous sample"))
+				{
+					if (selected != model.Samples().begin())
+					{
+						--selected;
+						ui.Tick = selected->first;
+						ui.Follow = false;
+					}
+				}
+				ImGui::SameLine();
+				if (ImGui::Button("Next sample"))
+				{
+					if (selected != model.Samples().end())
+					{
+						auto next = std::next(selected);
+						if (next != model.Samples().end())
+						{
+							selected = next;
+							ui.Tick = selected->first;
+							ui.Follow = false;
+						}
+					}
+				}
+				if (selected != model.Samples().end())
+				{
+					ImGui::Text("Sample tick %d | position %.3f %.3f %.3f | pitch/yaw %.3f %.3f",
+								selected->first, selected->second.Value[0], selected->second.Value[1],
+								selected->second.Value[2], selected->second.Value[3], selected->second.Value[4]);
+					auto repaired = selected->second.Value;
+					std::string reason;
+					unsigned mask = model.Evaluate(selected->first, repaired, &reason);
+					if (mask)
+						ImGui::Text("Replacement: position %.3f %.3f %.3f | pitch/yaw %.3f %.3f",
+									repaired[0], repaired[1], repaired[2], repaired[3], repaired[4]);
+					if (!reason.empty())
+						ImGui::TextWrapped("%s", reason.c_str());
+					if (ImGui::Button("Use sample as repair range"))
+					{
+						ui.First = ui.Last = selected->first;
+						ui.Follow = false;
+						ui.Tick = selected->first;
+					}
+				}
+				else
+					ImGui::TextDisabled("No recorded samples. Collect movement before marking repairs.");
+
+				// Right: configure an exclusion/reconstruction range.
+				ImGui::TableSetColumnIndex(1);
+				ImGui::SeparatorText("Repair range");
+				ImGui::BeginDisabled(MirvFix_PlayerRepairCollecting());
+				ImGui::SetNextItemWidth(120);
+				ImGui::InputInt("Exclude first tick", &ui.First);
+				ImGui::SameLine();
+				if (ImGui::Button("Start at playhead"))
+					ui.First = playhead;
+				ImGui::SetNextItemWidth(120);
+				ImGui::InputInt("Exclude last tick", &ui.Last);
+				ImGui::SameLine();
+				if (ImGui::Button("End at playhead"))
+					ui.Last = playhead;
+				const char *channels[] = {"Position", "Eye angles", "Position + eye angles"};
+				ImGui::Combo("Repair channels", &ui.Channels, channels, 3);
+				ImGui::Checkbox("Smooth bounded reconstruction", &ui.Smooth);
+				if (ImGui::Button("Exclude marked player samples"))
+				{
+					advancedfx::PlayerRepair::Range range;
+					range.First = ui.First;
+					range.Last = ui.Last;
+					range.Mask = ui.Channels == 0 ? 7 : ui.Channels == 1 ? 24 : 31;
+					range.Smooth = ui.Smooth;
+					auto first = model.Samples().lower_bound(range.First);
+					ui.Status = first != model.Samples().end() && first->first <= range.Last &&
+									model.Exclude(range)
+									? "Marked for repair. Check Ready/Blocked below, then Compare repaired."
+									: "No recorded sample in range, overlapping channels, or invalid tick range.";
+				}
+				if (ImGui::Button("Undo player repair"))
+					model.Undo(false);
+				ImGui::SameLine();
+				if (ImGui::Button("Redo player repair"))
+					model.Undo(true);
+				ImGui::EndDisabled();
+
+				UpdatePlayerRepairReports();
+				ImGui::TableNextRow();
+
+				// Marked ranges scroll independently of sample details and range controls.
+				ImGui::TableSetColumnIndex(0);
+				ImGui::SeparatorText("Marked repairs");
+				if (!model.GetEdits().Ranges.empty())
+					DrawOverlayHint("Amber timeline spans are blocked or partly blocked; hover a span for anchor details.");
+				if (ImGui::BeginChild("##player_repair_marked_ranges", ImVec2(0, 190), true))
+				{
+					for (size_t i = 0; i < model.GetEdits().Ranges.size(); ++i)
+					{
+						const auto &range = model.GetEdits().Ranges[i];
+						ImGui::PushID(int(i));
+						ImGui::Text("%zu: ticks %d..%d | %s | %s", i, range.First, range.Last,
+									range.Mask == 7 ? "position" : range.Mask == 24 ? "eye angles" : "both",
+									range.Smooth ? "smooth" : "linear");
+						ImGui::TextWrapped("%s", ui.TimelineTrack.RangeReports()[i].c_str());
+						ImGui::BeginDisabled(MirvFix_PlayerRepairCollecting());
+						if (ImGui::SmallButton("Use for comparison"))
+						{
+							ui.First = range.First;
+							ui.Last = range.Last;
+						}
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Remove exclusion"))
+						{
+							model.RemoveRange(i);
+							ImGui::EndDisabled();
+							ImGui::PopID();
+							break;
+						}
+						ImGui::EndDisabled();
+						ImGui::PopID();
+					}
+				}
+				ImGui::EndChild();
+
+				// Protected discontinuities prevent interpolation across real jumps.
+				ImGui::TableSetColumnIndex(1);
+				ImGui::SeparatorText("Discontinuities");
+				if (ImGui::CollapsingHeader("Advanced repair boundaries"))
+				{
+					DrawOverlayHint("A discontinuity protects an intentional teleport or jump. It blocks repair across that tick; it does not mark a bad sample.");
+					ImGui::BeginDisabled(MirvFix_PlayerRepairCollecting());
+					ImGui::SetNextItemWidth(120);
+					ImGui::InputInt("Maximum bridge (ticks)", &model.MaxBridgeTicks);
+					model.MaxBridgeTicks = (std::clamp)(model.MaxBridgeTicks, 1, 100000);
+					ImGui::Text("Boundary tick: %d (Inspect sample tick above)", ui.Tick);
+					if (ImGui::Button("Toggle discontinuity at sample"))
+						model.ToggleCut(ui.Tick);
+					for (int cut : model.GetEdits().Cuts)
+					{
+						ImGui::PushID(cut);
+						ImGui::Text("Protected discontinuity at tick %d", cut);
+						ImGui::SameLine();
+						if (ImGui::SmallButton("Remove boundary"))
+						{
+							model.ToggleCut(cut);
+							ImGui::PopID();
+							break;
+						}
+						ImGui::PopID();
+					}
+					ImGui::EndDisabled();
+				}
+				ImGui::EndTable();
 			}
-		}
-	}
-	if (selected != model.Samples().end())
-	{
-		ImGui::Text("Sample tick %d | position %.3f %.3f %.3f | pitch/yaw %.3f %.3f", selected->first,
-		            selected->second.Value[0], selected->second.Value[1], selected->second.Value[2],
-		            selected->second.Value[3], selected->second.Value[4]);
-		auto repaired = selected->second.Value;
-		std::string reason;
-		unsigned mask = model.Evaluate(selected->first, repaired, &reason);
-		if (mask)
-			ImGui::Text("Replacement: position %.3f %.3f %.3f | pitch/yaw %.3f %.3f", repaired[0],
-			            repaired[1], repaired[2], repaired[3], repaired[4]);
-		if (!reason.empty())
-			ImGui::TextWrapped("%s", reason.c_str());
-		if (ImGui::Button("Select this sample"))
-		{
-			ui.First = ui.Last = selected->first;
-			ui.Follow = false;
-			ui.Tick = selected->first;
-		}
-	}
-	ImGui::BeginDisabled(MirvFix_PlayerRepairCollecting());
-	ImGui::SetNextItemWidth(120);
-	ImGui::InputInt("Exclude first tick", &ui.First);
-	ImGui::SameLine();
-	if (ImGui::Button("Start at playhead"))
-		ui.First = playhead;
-	ImGui::SetNextItemWidth(120);
-	ImGui::InputInt("Exclude last tick", &ui.Last);
-	ImGui::SameLine();
-	if (ImGui::Button("End at playhead"))
-		ui.Last = playhead;
-	const char *channels[] = {"Position", "Eye angles", "Position + eye angles"};
-	ImGui::Combo("Repair channels", &ui.Channels, channels, 3);
-	ImGui::Checkbox("Smooth bounded reconstruction", &ui.Smooth);
-	if (ImGui::Button("Exclude marked player samples"))
-	{
-		advancedfx::PlayerRepair::Range range;
-		range.First = ui.First;
-		range.Last = ui.Last;
-		range.Mask = ui.Channels == 0 ? 7 : ui.Channels == 1 ? 24 : 31;
-		range.Smooth = ui.Smooth;
-		auto first = model.Samples().lower_bound(range.First);
-		ui.Status = first != model.Samples().end() && first->first <= range.Last && model.Exclude(range)
-		                ? "Marked for repair. Check Ready/Blocked below, then Compare repaired."
-		                : "No recorded sample in range, overlapping channels, or invalid tick range.";
-	}
-	if (ImGui::Button("Undo player repair"))
-		model.Undo(false);
-	ImGui::SameLine();
-	if (ImGui::Button("Redo player repair"))
-		model.Undo(true);
-	UpdatePlayerRepairReports();
-	if (!model.GetEdits().Ranges.empty())
-		DrawOverlayHint("Amber spans are blocked or partly blocked; hover for anchor details.");
-	for (size_t i = 0; i < model.GetEdits().Ranges.size(); ++i)
-	{
-		const auto &r = model.GetEdits().Ranges[i];
-		ImGui::PushID(int(i));
-		if (ImGui::SmallButton("Use for comparison"))
-		{
-			ui.First = r.First;
-			ui.Last = r.Last;
-		}
-		ImGui::SameLine();
-		ImGui::Text("%zu: ticks %d..%d | %s | %s", i, r.First, r.Last,
-		            r.Mask == 7    ? "position"
-		            : r.Mask == 24 ? "eye angles"
-		                           : "both",
-		            r.Smooth ? "smooth" : "linear");
-		ImGui::SameLine();
-		if (ImGui::SmallButton("Remove exclusion"))
-		{
-			model.RemoveRange(i);
-			ImGui::PopID();
-			break;
-		}
-		ImGui::TextWrapped("%s", ui.TimelineTrack.RangeReports()[i].c_str());
-		ImGui::PopID();
-	}
-	if (ImGui::CollapsingHeader("Advanced repair boundaries"))
-	{
-		ImGui::TextWrapped("A discontinuity protects a real teleport or other intentional jump. "
-		                   "It BLOCKS repair across that tick; it does not exclude a bad sample.");
-		ImGui::SetNextItemWidth(120);
-		ImGui::InputInt("Maximum bridge (ticks)", &model.MaxBridgeTicks);
-		model.MaxBridgeTicks = (std::clamp)(model.MaxBridgeTicks, 1, 100000);
-		ImGui::Text("Boundary tick: %d (Inspect sample tick above)", ui.Tick);
-		if (ImGui::Button("Toggle discontinuity at sample"))
-			model.ToggleCut(ui.Tick);
-		for (int cut : model.GetEdits().Cuts)
-		{
-			ImGui::PushID(cut);
-			ImGui::Text("Protected discontinuity at tick %d", cut);
-			ImGui::SameLine();
-			if (ImGui::SmallButton("Remove boundary"))
-			{
-				model.ToggleCut(cut);
-				ImGui::PopID();
-				break;
-			}
-			ImGui::PopID();
-		}
-	}
-		ImGui::EndDisabled();
 			ImGui::EndTabItem();
 		}
 		if (ImGui::BeginTabItem("Compare"))

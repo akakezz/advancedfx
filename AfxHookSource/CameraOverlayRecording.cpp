@@ -18,11 +18,11 @@ namespace CameraOverlay
 
 static void DrawRecordingHint(const char *text)
 {
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextUnformatted(text);
-    ImGui::PopTextWrapPos();
-    ImGui::PopStyleColor();
+    if (!text || !*text)
+        return;
+    ImGui::TextDisabled("[?]");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", text);
 }
 
 // The profile editor reads the *same* live registry as mirv_streams. Draft
