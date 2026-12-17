@@ -10344,6 +10344,29 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	SaveOverlayPreferences();
 }
 
+struct StudioWindowSizing
+{
+	ImVec2 Position;
+	ImVec2 InitialSize;
+	ImVec2 MinSize;
+	ImVec2 MaxSize;
+};
+
+static StudioWindowSizing CalculateStudioWindowSizing(const ImVec2 &workPos, const ImVec2 &workSize)
+{
+	const float width = (std::max)(1.0f, workSize.x);
+	const float height = (std::max)(1.0f, workSize.y);
+	const ImVec2 maxSize(width, height);
+	const ImVec2 initialSize(
+		(std::max)(1.0f, (std::min)(1120.0f, width - 40.0f)),
+		(std::max)(1.0f, (std::min)(740.0f, height - 60.0f)));
+	const ImVec2 minSize((std::min)(680.0f, initialSize.x), (std::min)(420.0f, initialSize.y));
+	const ImVec2 position(
+		workPos.x + (std::min)(20.0f, (width - initialSize.x) * 0.5f),
+		workPos.y + (std::min)(30.0f, (height - initialSize.y) * 0.5f));
+	return {position, initialSize, minSize, maxSize};
+}
+
 static ImGuiDockNodeFlags StudioDockspaceFlagsForInteraction(bool draggingWindow, bool mouseReleased)
 {
 	// The central node normally passes input through to the game. It must become
@@ -10540,9 +10563,12 @@ void Draw()
 
 	ImGuizmo::BeginFrame();
 	g_CamerasTabActive = false;
-	ImGui::SetNextWindowPos(ImVec2(20, 30), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSize(ImVec2(1120, 740), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSizeConstraints(ImVec2(680, 420), ImVec2(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y - 40));
+	const ImGuiViewport *studioViewport = ImGui::GetMainViewport();
+	const StudioWindowSizing studioSizing =
+		CalculateStudioWindowSizing(studioViewport->WorkPos, studioViewport->WorkSize);
+	ImGui::SetNextWindowPos(studioSizing.Position, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(studioSizing.InitialSize, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints(studioSizing.MinSize, studioSizing.MaxSize);
 	if (ImGui::Begin("HLAE Studio", nullptr, ImGuiWindowFlags_MenuBar))
 	{
 	if (ImGui::BeginMenuBar())
