@@ -4369,6 +4369,39 @@ static inline double S1_ClientTime()
 {
 	return g_MirvTime.GetTime();
 }
+struct OverlayFloatingWindowSizing
+{
+	ImVec2 Position;
+	ImVec2 InitialSize;
+	ImVec2 MinSize;
+	ImVec2 MaxSize;
+};
+
+static OverlayFloatingWindowSizing CalculateOverlayFloatingWindowSizing(
+	const ImVec2 &workPos, const ImVec2 &workSize,
+	const ImVec2 &preferredPosition, const ImVec2 &preferredSize,
+	const ImVec2 &preferredMinSize, const ImVec2 &margin)
+{
+	const float width = (std::max)(1.0f, workSize.x);
+	const float height = (std::max)(1.0f, workSize.y);
+	const ImVec2 availableSize(
+		(std::max)(1.0f, width - 2.0f * margin.x),
+		(std::max)(1.0f, height - 2.0f * margin.y));
+	const ImVec2 initialSize(
+		(std::max)(1.0f, (std::min)(preferredSize.x, availableSize.x)),
+		(std::max)(1.0f, (std::min)(preferredSize.y, availableSize.y)));
+	const ImVec2 minSize(
+		(std::min)(preferredMinSize.x, initialSize.x),
+		(std::min)(preferredMinSize.y, initialSize.y));
+	const ImVec2 position(
+		std::clamp(preferredPosition.x, workPos.x, workPos.x + width - initialSize.x),
+		std::clamp(preferredPosition.y, workPos.y, workPos.y + height - initialSize.y));
+	const ImVec2 maxSize(
+		(std::max)(1.0f, workPos.x + width - position.x),
+		(std::max)(1.0f, workPos.y + height - position.y));
+	return {position, initialSize, minSize, maxSize};
+}
+
 static void DrawCurveEditor()
 {
 	if (!g_ShowCurveEditor)
@@ -10378,39 +10411,6 @@ static StudioWindowSizing CalculateStudioWindowSizing(const ImVec2 &workPos, con
 	const ImVec2 maxSize(
 		(std::max)(1.0f, width - (position.x - workPos.x)),
 		(std::max)(1.0f, height - (position.y - workPos.y)));
-	return {position, initialSize, minSize, maxSize};
-}
-
-struct OverlayFloatingWindowSizing
-{
-	ImVec2 Position;
-	ImVec2 InitialSize;
-	ImVec2 MinSize;
-	ImVec2 MaxSize;
-};
-
-static OverlayFloatingWindowSizing CalculateOverlayFloatingWindowSizing(
-	const ImVec2 &workPos, const ImVec2 &workSize,
-	const ImVec2 &preferredPosition, const ImVec2 &preferredSize,
-	const ImVec2 &preferredMinSize, const ImVec2 &margin)
-{
-	const float width = (std::max)(1.0f, workSize.x);
-	const float height = (std::max)(1.0f, workSize.y);
-	const ImVec2 availableSize(
-		(std::max)(1.0f, width - 2.0f * margin.x),
-		(std::max)(1.0f, height - 2.0f * margin.y));
-	const ImVec2 initialSize(
-		(std::max)(1.0f, (std::min)(preferredSize.x, availableSize.x)),
-		(std::max)(1.0f, (std::min)(preferredSize.y, availableSize.y)));
-	const ImVec2 minSize(
-		(std::min)(preferredMinSize.x, initialSize.x),
-		(std::min)(preferredMinSize.y, initialSize.y));
-	const ImVec2 position(
-		std::clamp(preferredPosition.x, workPos.x, workPos.x + width - initialSize.x),
-		std::clamp(preferredPosition.y, workPos.y, workPos.y + height - initialSize.y));
-	const ImVec2 maxSize(
-		(std::max)(1.0f, workPos.x + width - position.x),
-		(std::max)(1.0f, workPos.y + height - position.y));
 	return {position, initialSize, minSize, maxSize};
 }
 
