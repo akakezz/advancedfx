@@ -11262,10 +11262,32 @@ auto collision = MirvCameraCollisionGet();
 			if (ImGui::Button("Stop")) Recording::Toggle();
 			ImGui::EndDisabled();
 			const auto currentProfile = Recording::CurrentProfile();
-			if (ImGui::BeginTabBar("##capture_sections"))
+			static int captureScrollTarget = -1;
+			const char *captureNavigationLabels[] = {
+				"Go to Output", "Go to Recording", "Go to Passes",
+				"Go to Audio", "Go to Profiles", "Go to Diagnostics"
+			};
+			const bool captureNavigationFits =
+				OverlayButtonRowFits(captureNavigationLabels, IM_ARRAYSIZE(captureNavigationLabels));
+			for (int section = 0; section < IM_ARRAYSIZE(captureNavigationLabels); ++section)
 			{
-				if (ImGui::BeginTabItem("Output"))
+				if (captureNavigationFits && section)
+					ImGui::SameLine();
+				if (ImGui::SmallButton(captureNavigationLabels[section]))
+					captureScrollTarget = section;
+			}
+			if (ImGui::BeginChild("##capture_settings_scroll", ImVec2(0.0f, 0.0f), false))
+			{
+				const bool jumpToOutput = captureScrollTarget == 0;
+				if (jumpToOutput)
+					ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+				if (ImGui::CollapsingHeader("Output", ImGuiTreeNodeFlags_DefaultOpen))
 				{
+					if (jumpToOutput)
+					{
+						ImGui::SetScrollHereY(0.0f);
+						captureScrollTarget = -1;
+					}
 // Shared: record path chooser
 			static char s_recName[512] = {0};
 			static bool recInit = false;
@@ -11366,10 +11388,18 @@ if (RecordingPanelHeader("Output naming", 4, false))
 				DrawOverlayHint("Leave Folder name empty to save video files directly in the Record directory. A non-empty folder template creates or reuses that folder for recordings with the same expanded name. Folder tokens: {demo}, {map}, {startTick}, {date}, {time}. Video file tokens (resolved after stop): {index}, {demo}, {map}, {startTick}, {endTick}, {date}, {time}, {stream}. The index starts at 1 and increments within each destination folder. A nonempty {stream} adds an optional suffix such as _World, _reference, _color, or _alpha. Video extensions are retained automatically, so enter a base name without an extension. Image sequences automatically get a dedicated folder named from the video file template; frame filenames remain numbered. Existing files and folders are never overwritten.");
 				ImGui::EndDisabled();
 			}
-					ImGui::EndTabItem();
+					
 				}
-				if (ImGui::BeginTabItem("Recording"))
+				const bool jumpToRecording = captureScrollTarget == 1;
+				if (jumpToRecording)
+					ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+				if (ImGui::CollapsingHeader("Recording", ImGuiTreeNodeFlags_DefaultOpen))
 				{
+					if (jumpToRecording)
+					{
+						ImGui::SetScrollHereY(0.0f);
+						captureScrollTarget = -1;
+					}
 ImGui::Separator();
 			ImGui::SetNextItemWidth(110);
 			if (ImGui::InputText("Capture FPS (input)", g_RecordFps, sizeof(g_RecordFps),
@@ -11526,10 +11556,18 @@ bool gpuCapture=Recording::GpuCaptureEnabled();
                 ImGui::TextWrapped("Screen color only; unsupported devices/profiles use CPU. See recording log.");
 
 				
-					ImGui::EndTabItem();
+					
 				}
-				if (ImGui::BeginTabItem("Passes"))
+				const bool jumpToPasses = captureScrollTarget == 2;
+				if (jumpToPasses)
+					ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+				if (ImGui::CollapsingHeader("Passes", 0))
 				{
+					if (jumpToPasses)
+					{
+						ImGui::SetScrollHereY(0.0f);
+						captureScrollTarget = -1;
+					}
 // Separate TF2 passes share the existing capture clock and profile registry.
     if (RecordingPanelHeader("Separate recording passes", 3, false)) {
      const bool editable = Recording::SeparatePassSupported() && !Recording::IsActive();
@@ -11613,10 +11651,18 @@ bool gpuCapture=Recording::GpuCaptureEnabled();
 				}
 				ImGui::EndDisabled();
 				
-					ImGui::EndTabItem();
+					
 				}
-				if (ImGui::BeginTabItem("Audio"))
+				const bool jumpToAudio = captureScrollTarget == 3;
+				if (jumpToAudio)
+					ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+				if (ImGui::CollapsingHeader("Audio", 0))
 				{
+					if (jumpToAudio)
+					{
+						ImGui::SetScrollHereY(0.0f);
+						captureScrollTarget = -1;
+					}
 bool wavAudio = Recording::WavAudioEnabled();
 				ImGui::BeginDisabled(Recording::IsActive());
 				if (ImGui::Checkbox("Record separate WAV audio", &wavAudio))
@@ -11643,10 +11689,18 @@ bool wavAudio = Recording::WavAudioEnabled();
 					DrawOverlayHint("The merged file keeps the container selected by the screen recording profile (an explicit FFmpeg -f option takes precedence over its filename extension). HLAE tries lossless FLAC, ALAC, then copying the original WAV audio stream. The video is copied without re-encoding. If the container cannot accept a lossless audio stream, the original video and WAV are kept.");
 				}
 				
-					ImGui::EndTabItem();
+					
 				}
-				if (ImGui::BeginTabItem("Profiles"))
+				const bool jumpToProfiles = captureScrollTarget == 4;
+				if (jumpToProfiles)
+					ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+				if (ImGui::CollapsingHeader("Profiles", 0))
 				{
+					if (jumpToProfiles)
+					{
+						ImGui::SetScrollHereY(0.0f);
+						captureScrollTarget = -1;
+					}
 				if (ImGui::BeginCombo("Record screen profile", currentProfile.c_str()))
 				{
 					for (const auto &name : Recording::GetProfiles())
@@ -11656,15 +11710,23 @@ bool wavAudio = Recording::WavAudioEnabled();
 				}
 				ImGui::TextWrapped("Includes built-in and custom mirv_streams settings. The menu always reads the active profile.");
 				DrawRecordingProfileEditor(Recording::CurrentProfile(), g_RecordFps);
-					ImGui::EndTabItem();
+					
 				}
-				if (ImGui::BeginTabItem("Diagnostics"))
+				const bool jumpToDiagnostics = captureScrollTarget == 5;
+				if (jumpToDiagnostics)
+					ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+				if (ImGui::CollapsingHeader("Diagnostics", 0))
 				{
+					if (jumpToDiagnostics)
+					{
+						ImGui::SetScrollHereY(0.0f);
+						captureScrollTarget = -1;
+					}
 					DrawRecordingLog();
 					ImGui::TextDisabled("Encoder timings, warnings and per-stream output diagnostics.");
-					ImGui::EndTabItem();
+					
 				}
-				ImGui::EndTabBar();
+				ImGui::EndChild();
 			}
 			ImGui::EndTabItem();}
 
