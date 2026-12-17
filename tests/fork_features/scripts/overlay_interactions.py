@@ -341,8 +341,8 @@ ItemTrace expectedItemTrace;
 void trackItem(const char*l,bool activated=false){
  ImGuiID id=ImGui::GetItemID();ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
  ImGuiWindow *owner=GImGui?GImGui->CurrentWindow:nullptr;
- const ImVec2 clipMin=owner?owner->ClipRect.Min:ImVec2(0,0);
- const ImVec2 clipMax=owner?owner->ClipRect.Max:ImVec2(0,0);
+ const ImVec2 clipMin=owner&&owner->DrawList?owner->DrawList->GetClipRectMin():ImVec2(0,0);
+ const ImVec2 clipMax=owner&&owner->DrawList?owner->DrawList->GetClipRectMax():ImVec2(0,0);
  widgets[l]={min,max,id,clipMin,clipMax};
  widgetOwners[l]=owner?owner->Name:"";
  const bool hovered=ImGui::IsItemHovered(),active=ImGui::IsItemActive();
