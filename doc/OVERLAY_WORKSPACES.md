@@ -111,13 +111,14 @@ clip effects, command markers, sequence adjustments and graph modifiers.
 The Demo Library, Scene Cache, Player Repair and Capture workflows are also split
 into focused views.
 
-The Editor is not yet the fully integrated three-part workspace proposed in the
-original audit. Resources, a central viewport/graph/timeline and a persistent
-context-sensitive inspector are not all combined in one dockable Editor; the
-Sequencer, Campath Graph and other camera tools remain separate windows. Some
-Campath and camera settings also retain their existing grouped property forms.
-Further visual consistency work, responsive layout checks and in-game interaction
-testing remain necessary.
+A dockable three-pane starting layout now brings Studio, Sequencer and
+Campath Graph together, with a responsive tabbed fallback at narrower widths.
+The pieces are still separate ImGui windows rather than one fully unified Editor:
+resource lists and inspectors are local to their editing tools, and selection
+does not yet drive one shared inspector across paths, cameras, clips, commands and
+effects. Some Campath and camera settings also retain their existing grouped
+property forms. Further visual consistency work, responsive layout checks and
+in-game interaction testing remain necessary.
 
 Existing editing behavior and saved preferences are intended to remain available
 through the reorganization. Automated headless interaction tests cover selected

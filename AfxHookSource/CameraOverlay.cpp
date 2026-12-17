@@ -9945,7 +9945,7 @@ static void InitializeStudioDockLayout()
 	if (viewport->Size.x >= 1500.0f)
 	{
 		ImGuiID graphNode = 0, editorNode = 0;
-		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.34f, &graphNode, &editorNode);
+		ImGui::DockBuilderSplitNode(dockspaceId, ImGuiDir_Right, 0.40f, &graphNode, &editorNode);
 		ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, 0.30f, &sequencerNode, &editorNode);
 		ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
 		ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
