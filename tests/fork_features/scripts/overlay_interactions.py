@@ -2317,7 +2317,7 @@ void Run() {
     ImGui::DestroyContext();
     setupContext();
     ImGui::LoadIniSettingsFromMemory(savedIni.c_str());
-    g_OverlayPaths.studioDockLayoutVersion = 4;
+    g_OverlayPaths.studioDockLayoutVersion = 3; // Existing layouts from before the tab-selection fix.
     g_Docking = true;
     SetOpen(true);
     frame();
@@ -2326,9 +2326,34 @@ void Run() {
     studio = ImGui::FindWindowByName("HLAE Studio");
     graph = ImGui::FindWindowByName("Campath Graph");
     check(studio && graph && studio->DockNode && studio->DockNode == graph->DockNode,
-        "Saved docking layout rebuilds Studio and Graph in the same node in a fresh ImGui context");
+        "Existing v3 layout keeps Studio and Graph in the same node");
+    check(studio && studio->DockNode && studio->DockNode->SelectedTabId == studio->ID,
+        "Existing v3 layout migrates the old default Graph selection to Studio");
+
+    ImGui::FocusWindow(graph);
+    frame();
+    frame();
     check(graph && graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
-        "Saved .ini restores the previously selected Graph tab in a fresh ImGui context");
+        "User can reselect Campath Graph after the one-time migration");
+    ini = ImGui::SaveIniSettingsToMemory(&iniSize);
+    savedIni.assign(ini ? ini : "", ini ? iniSize : 0);
+    SetOpen(false);
+    ImGui::DestroyContext();
+
+    setupContext();
+    ImGui::LoadIniSettingsFromMemory(savedIni.c_str());
+    g_OverlayPaths.studioDockLayoutVersion = 4; // The migration has already been applied.
+    g_Docking = true;
+    SetOpen(true);
+    frame();
+    frame();
+    frame();
+    studio = ImGui::FindWindowByName("HLAE Studio");
+    graph = ImGui::FindWindowByName("Campath Graph");
+    check(studio && graph && studio->DockNode && studio->DockNode == graph->DockNode,
+        "Migrated layout still restores Studio and Graph in the same node");
+    check(graph && graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
+        "A user-selected Graph tab persists across a subsequent application session");
 
     SetOpen(false);
     ImGui::DestroyContext();
