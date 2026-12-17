@@ -43,12 +43,11 @@ The Editor contains three tabs:
   collision settings remain available when no camera is selected.
 - **Effects** manages reusable shared camera-effect definitions and presets.
 
-Camera clips are edited in the Sequencer's **Camera clips** details tab rather
-than in the Cameras tab. Its two-pane layout keeps the clip list visible beside
-the selected clip inspector. The inspector includes transition/source properties
-and a **Clip modifiers** area for effect instances applied to that clip. Each
-instance has its own enabled state, influence, order, timing and fades; the
-reusable effect definition is managed separately in **Editor → Effects**.
+Camera clips remain listed in **Sequencer → Camera clips**. Selecting one switches
+the shared Inspector to **Clip**, where source, transition and timing properties
+are edited. Applied effect instances are available within the selected clip
+context, retaining their enable, influence, ordering, timing, fade, conversion
+and unlink actions.
 
 Sequence adjustment clips have their own **Sequence adjustments** details tab.
 They affect the evaluated composite rather than a single camera clip. Path range
@@ -120,12 +119,9 @@ A dockable four-window layout now brings Studio, Sequencer, Campath Graph and
 the persistent **HLAE Inspector** together. At wide resolutions, the Inspector
 has its own right-hand pane; at narrower supported widths, Studio and Graph share
 a tabbed editing area while the Inspector retains a separate column.
-The shared Inspector now follows Path/Keyframe, Camera and Command contexts. Camera
-clips, clip-effect instances, shared-effect definitions and sequence adjustments
-still need to migrate into this same window. The Commands tab retains the marker
-resource list while selected command properties and actions live in the Inspector. The camera and clip editors currently retain their local inspectors until
-their behavior is moved without losing editing actions or selection semantics.
-Further visual consistency work, responsive layout checks and in-game interaction
+The shared Inspector now follows Path/Keyframe, Camera, Command and Camera clip
+contexts. Shared-effect definitions and sequence adjustments still need to migrate
+into this same window.Further visual consistency work, responsive layout checks and in-game interaction
 testing remain necessary.
 
 Existing editing behavior and saved preferences are intended to remain available

@@ -2436,7 +2436,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "EditorInspectorContext")
 	{
-		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 2);
+		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 3);
 		return;
 	}
 	if (key == "CacheTrailSeconds")
@@ -5512,10 +5512,27 @@ static void DrawCurveEditor()
 }
 
 static void DrawSharedCameraInspectorContents();
+static void DrawSharedCommandInspectorContents();
+struct CameraClipEditorDraft
+{
+	std::uint64_t Loaded = ~std::uint64_t(0); int Tick = 0;
+	double Blend = 0, TransitionOffset = 0;
+	int BlendCurve = 0, RotationCurve = 0, FovCurve = 0;
+	bool FreezeOutgoing = true, CurvedPath = false, Campath = true;
+	std::array<double, 3> HandleOut{{0, 0, 0}}, HandleIn{{0, 0, 0}};
+	std::uint64_t Target = ~std::uint64_t(0); bool TargetInitialized = false;
+	advancedfx::CameraClip LoadedValue;
+	std::uint64_t Gesture = 0; int LoadedTick = 0;
+	double MusicalDraftDemo = -1.; std::string Status;
+};
+static CameraClipEditorDraft &GetCameraClipEditorDraft()
+{ static CameraClipEditorDraft value; return value; }
+
+static void DrawSharedCameraClipInspectorContents();
 
 static void SetEditorInspectorContext(int context)
 {
-	context = std::clamp(context, 0, 1);
+	context = std::clamp(context, 0, 3);
 	if (g_OverlayPaths.editorInspectorContext != context)
 	{
 		g_OverlayPaths.editorInspectorContext = context;
@@ -8548,21 +8565,6 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
  ImGui::EndTable();
  ImGui::PopID();
 }
-struct CameraClipEditorDraft
-{
-	std::uint64_t Loaded = ~std::uint64_t(0); int Tick = 0;
-	double Blend = 0, TransitionOffset = 0;
-	int BlendCurve = 0, RotationCurve = 0, FovCurve = 0;
-	bool FreezeOutgoing = true, CurvedPath = false, Campath = true;
-	std::array<double, 3> HandleOut{{0, 0, 0}}, HandleIn{{0, 0, 0}};
-	std::uint64_t Target = ~std::uint64_t(0); bool TargetInitialized = false;
-	advancedfx::CameraClip LoadedValue;
-	std::uint64_t Gesture = 0; int LoadedTick = 0;
-	double MusicalDraftDemo = -1.; std::string Status;
-};
-static CameraClipEditorDraft &GetCameraClipEditorDraft()
-{ static CameraClipEditorDraft value; return value; }
-
 static void DrawCameraClipsPanel()
 {
 	ImGui::TextWrapped(
