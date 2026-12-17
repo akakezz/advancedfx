@@ -26,7 +26,10 @@ resize limits from the available work area. Existing user dock layouts are prese
 and the arrangement, including each dock node's selected tab, is saved in
 ImGui's existing layout file. The dockspace remains alive in a non-rendering
 keep-alive mode while the overlay is closed, so its tabs are not discarded and
-recreated when the overlay is reopened. Empty central regions
+recreated when the overlay is reopened. When upgrading an existing layout, the
+one-time v4 migration changes the selected tab from **Campath Graph** to **HLAE
+Studio** only when those two windows still share a dock node and Graph is the
+selected tab; other selected tabs and the user's dock arrangement are preserved. Empty central regions
 remain transparent and pass input through while idle, but become valid docking
 targets during a window drag and its release frame.
 
