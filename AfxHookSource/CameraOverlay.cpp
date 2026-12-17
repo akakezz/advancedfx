@@ -2429,7 +2429,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "StudioDockLayoutVersion")
 	{
-		g_OverlayPaths.studioDockLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, 2);
+		g_OverlayPaths.studioDockLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, 3);
 		return;
 	}
 	if (key == "CampathEditorTab")
