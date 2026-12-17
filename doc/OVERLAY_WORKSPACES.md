@@ -38,23 +38,30 @@ Graph remain separate ImGui windows, but participate in the Studio dockspace.
 
 The Editor uses a persistent **Resources** rail beside the active editor pane.
 The rail contains the named Campath paths plus navigation to **Cameras** and
-**Effects**. Path selection switches the active path and returns to Campath; the
-path list scrolls independently. New, duplicate and remove path actions sit beside
-the list. The selected editor page is remembered in overlay preferences.
+**Effects**. Its width follows the available Studio area, while the path list
+scrolls independently. New, duplicate and remove actions use the rail's full width
+so their labels remain accessible in compact layouts. Path selection switches the
+active path and returns to Campath. The selected editor page is remembered in
+overlay preferences.
 
 - **Campath** contains path capture, playback, display and collision controls.
   Interpolation, speed and path effects are edited in the shared Path Inspector
-  rather than duplicated in the central form. Its remaining nested section
-  selection is remembered between sessions. The Campath Graph reserves its main
-  column for the curve canvas; channel visibility, normalization and view actions
-  live in a compact, independently scrollable side rail with a draggable width
-  splitter. Its preferred width is saved in overlay preferences. Keyframe properties remain
+  rather than duplicated in the central form. Path flags and display toggles use
+  separate rows; point and key action groups share a row only when their measured
+  widths fit, otherwise they stack. Its remaining nested section selection is
+  remembered between sessions. The Campath Graph reserves its main column for
+  the curve canvas; channel visibility, normalization and view actions live in a
+  compact, independently scrollable side rail with a draggable width splitter.
+  Its preferred width is saved in overlay preferences. Keyframe properties remain
   in the shared Path Inspector.
 - **Cameras** is the camera resource manager. Add, rename, select, batch-select,
-  preview and remove cameras here. Selecting a camera switches the shared Inspector
-  to its category-based Camera context, with Pose, Attachment, Motion, Aiming,
-  Transitions, Collision, Display and legacy effects. Global transitions and
-  collision settings remain available when no camera is selected.
+  preview and remove cameras here. The camera list reserves room for its actions
+  and remains scrollable as the pane changes height. Selecting a camera switches
+  the shared Inspector to its category-based Camera context, with Pose, Attachment,
+  Motion, Aiming, Transitions, Collision, Display and legacy effects. Rename,
+  preview, recapture, pose and motion action groups adapt to the Inspector width
+  instead of forcing controls off the right edge. Global transitions and collision
+  settings remain available when no camera is selected.
 - **Effects** manages reusable shared camera-effect definitions and presets.
 
 Camera clips remain listed in **Sequencer → Camera clips**. Selecting one switches
@@ -137,7 +144,10 @@ above its focused sections:
 
 The Studio workspace pages and shared Inspector contexts use dedicated vertical
 scroll regions so long forms remain usable without moving their window chrome or
-workspace navigation. Individual lists retain their own scroll areas. Help
+workspace navigation. The Resources rail, Cameras manager and Camera Inspector
+adapt button rows to their available width: controls stay together when they fit
+and wrap or stack when they do not. Individual lists retain their own scroll areas.
+Help
 markers are compact and inline when space permits, with the full explanation
 shown on hover. Long guidance in path editing, camera clips, camera controls,
 demo fixes, Scene Cache and diagnostic tools follows the same pattern; live
@@ -169,6 +179,8 @@ chain, and secondary explanations use hover help markers. Responsive in-game
 verification at different sizes and UI scales remains necessary.
 
 Existing editing behavior and saved preferences are intended to remain available
-through the reorganization. Automated headless interaction tests cover selected
-overlay workflows, but they do not replace testing the layout in a running game
-at different window sizes and UI scales.
+through the reorganization. The headless interaction suite now exercises compact
+Studio and Inspector sizes and checks important controls against their content
+bounds, as well as checking that stacked rows do not overlap. These checks do not
+replace visual testing in a running game at different resolutions and UI scales;
+that runtime verification is still required.
