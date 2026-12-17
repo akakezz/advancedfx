@@ -1037,7 +1037,7 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  {
   const auto compact=CalculateStudioWindowSizing(ImVec2(10,20),ImVec2(640,480));
   const auto normal=CalculateStudioWindowSizing(ImVec2(0,0),ImVec2(1600,1000));
-  check(compact.Position.x>=10&&compact.Position.y>=20&&compact.Position.x+compact.InitialSize.x<=650&&compact.Position.y+compact.InitialSize.y<=500&&compact.MinSize.x<=compact.InitialSize.x&&compact.MinSize.y<=compact.InitialSize.y&&compact.InitialSize.x<=compact.MaxSize.x&&compact.InitialSize.y<=compact.MaxSize.y,"Studio window sizing and constraints fit compact game viewports");
+  check(compact.Position.x>=10&&compact.Position.y>=20&&compact.Position.x+compact.InitialSize.x<=650&&compact.Position.y+compact.InitialSize.y<=500&&compact.Position.x+compact.MaxSize.x<=650&&compact.Position.y+compact.MaxSize.y<=500&&compact.MinSize.x<=compact.InitialSize.x&&compact.MinSize.y<=compact.InitialSize.y&&compact.InitialSize.x<=compact.MaxSize.x&&compact.InitialSize.y<=compact.MaxSize.y,"Studio window sizing and constraints fit compact game viewports");
   check(normal.InitialSize.x==1120&&normal.InitialSize.y==740&&normal.MinSize.x==680&&normal.MinSize.y==420,"Studio retains its intended first-use size on normal viewports");
  }
  g_Docking=true;io.ConfigFlags|=ImGuiConfigFlags_DockingEnable;g_OverlayPaths.studioDockLayoutVersion=0;frame();frame();
