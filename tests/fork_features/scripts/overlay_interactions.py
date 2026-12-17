@@ -1020,7 +1020,24 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
   auto dockRoot=[](ImGuiDockNode*node){while(node&&node->ParentNode)node=node->ParentNode;return node;};
   check(studioDock&&sequencerDock&&graphDock&&inspectorDock&&studioDock->DockNode&&sequencerDock->DockNode&&graphDock->DockNode&&inspectorDock->DockNode&&dockRoot(studioDock->DockNode)==dockRoot(sequencerDock->DockNode)&&dockRoot(studioDock->DockNode)==dockRoot(graphDock->DockNode)&&dockRoot(studioDock->DockNode)==dockRoot(inspectorDock->DockNode),"Docked editor windows share the same viewport dockspace root");
   check(g_OverlayPaths.studioDockLayoutVersion==1,"Default dock layout initializes only once and is persisted");
-  check(ImGui::GetDrawData()->TotalVtxCount>0,"Docked workspace renders through the same UI");g_Docking=false;g_ShowSequencer=g_ShowCameraControl=g_ShowGizmo=false;frame();frame();
+  check(ImGui::GetDrawData()->TotalVtxCount>0,"Docked workspace renders through the same UI");
+  // Exercise changing the selected tab, not merely building the initial dock tree.
+  auto focusDockWindow=[&](ImGuiWindow *target,const char *name,const char *message){
+   check(target&&target->DockNode,"Dock-tab switch target exists");
+   ImGui::SetWindowFocus(name);
+   frame();
+   check(target->DockNode&&target->DockNode->VisibleWindow==target,message);
+  };
+  focusDockWindow(graphDock,"Campath Graph","Selecting Campath Graph activates its dock tab");
+  focusDockWindow(studioDock,"HLAE Studio","Switching back to HLAE Studio activates its dock tab");
+  // Recreate the reported Graph/Sequencer tab group and switch both ways.
+  ImGui::DockBuilderDockWindow("Campath Graph",sequencerDock->DockId);
+  frame();
+  check(graphDock->DockId==sequencerDock->DockId,"Campath Graph can join the Sequencer tab group");
+  focusDockWindow(graphDock,"Campath Graph","Selecting Campath Graph in the Sequencer group succeeds");
+  focusDockWindow(sequencerDock,"HLAE Sequencer","Switching back to the Sequencer tab succeeds");
+  focusDockWindow(graphDock,"Campath Graph","Switching to Graph again succeeds");
+  g_Docking=false;g_ShowSequencer=g_ShowCameraControl=g_ShowGizmo=false;frame();frame();
 
  g_ShowCurveEditor=false;SetOpen(false);g_MirvTime.Time=14;check(MirvCampathPreview_SetActive(true),"Preview enters for shortcut editing");auto keyCount=path.GetSize();check(MirvCampathPreview_KeyEvent(WM_KEYDOWN,'E',0)&&path.GetSize()==keyCount+1,"E captures a full camera key at demo time");MirvCampathPreview_KeyEvent(WM_KEYDOWN,'E',1LL<<30);check(path.GetSize()==keyCount+1,"Holding capture does not repeatedly overwrite keys");MirvCampathPreview_KeyEvent(WM_KEYUP,'E',0);HistoryUndo(false);check(path.GetSize()==keyCount,"Keyboard capture uses the same undo history");controlHeld=true;check(MirvCampathPreview_KeyEvent(WM_KEYDOWN,'A',0),"Ctrl+A belongs to preview selection");MirvCampathPreview_KeyEvent(WM_KEYUP,'A',0);for(auto it=path.GetBegin();it!=path.GetEnd();++it)check(it.GetValue().Selected,"Ctrl+A selects every native key");controlHeld=false;path.SelectNone();path.SelectAdd(size_t(0),size_t(0));g_MirvTime.Time=11.5;check(MirvCampathPreview_KeyEvent(WM_KEYDOWN,'Y',0),"Y captures a hold release");MirvCampathPreview_KeyEvent(WM_KEYUP,'Y',0);check(path.GetBegin().GetValue().HoldDuration==1.5,"Hold release captures current demo time");shiftHeld=true;MirvCampathPreview_KeyEvent(WM_KEYDOWN,'Y',0);MirvCampathPreview_KeyEvent(WM_KEYUP,'Y',0);shiftHeld=false;check(path.GetBegin().GetValue().HoldDuration==0,"Shift+Y clears the selected hold");controlHeld=shiftHeld=true;MirvCampathPreview_KeyEvent(WM_KEYDOWN,'A',0);MirvCampathPreview_KeyEvent(WM_KEYUP,'A',0);controlHeld=shiftHeld=false;check(commands.back().find("mirv_campath edit anchor #0 current")!=std::string::npos,"Anchor shortcut reuses HLAE's existing command");size_t beforeChord=commands.size();controlHeld=true;MirvCampathPreview_KeyEvent(WM_KEYDOWN,VK_RCONTROL,0);MirvCampathPreview_KeyEvent(WM_KEYDOWN,'Z',0);MirvCampathPreview_KeyEvent(WM_KEYUP,'Z',0);MirvCampathPreview_KeyEvent(WM_KEYUP,VK_RCONTROL,0);controlHeld=false;check(commands.size()==beforeChord,"Using Right Ctrl for undo does not seek");HistoryUndo(true);MirvCampathPreview_KeyEvent(WM_KEYDOWN,VK_CONTROL,1LL<<24);check(commands.size()==beforeChord,"Native Right Ctrl also waits for release");MirvCampathPreview_KeyEvent(WM_KEYUP,VK_CONTROL,1LL<<24);check(commands.size()==beforeChord+1&&commands.back().find("demo_gototick")!=std::string::npos,"Extended Win32 Ctrl events trigger the same seek");g_MirvTime.Time=MirvCampathPreview_GetTime()+path.GetOffset();MirvCampathPreview_Update();MirvCampathPreview_SetActive(false);g_MirvTime.Time=previousTime;SetOpen(true);frame();frame();
 
