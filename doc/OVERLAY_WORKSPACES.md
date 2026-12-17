@@ -18,7 +18,7 @@ the default arrangement places **HLAE Studio** in the main area and
 **HLAE Sequencer** below it. At viewport heights below 760 pixels, the Sequencer gets 38% of the height so
 the Studio window can retain its 420-pixel minimum; normal-height displays use a
 30% Sequencer pane. **Studio** and **Campath Graph** share the central editing
-area as tabs, with **Studio** selected by default on a fresh layout, while the
+area as tabs. A fresh layout selects **Studio** only after all dockable windows have been submitted; selecting it earlier can be overridden when **Campath Graph** is submitted later in the same frame. The
 persistent **HLAE Inspector** keeps a separate right-hand column. This gives the graph the full working width when selected instead of
 squeezing it into a third column. Smaller viewports keep the tools floating. Studio, Sequencer, Campath Graph,
 Inspector, Project and Settings windows derive their first-use dimensions and
