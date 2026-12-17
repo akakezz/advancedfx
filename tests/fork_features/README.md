@@ -250,6 +250,8 @@ python3 tests/fork_features/scripts/overlay_interactions.py --imgui-dir /tmp/img
 
 Add `--sanitize` to compile the headless executable with AddressSanitizer and UndefinedBehaviorSanitizer where supported.
 
+The harness also checks the Studio dock layout, camera inspector section persistence
+and empty-selection behavior, and the Campath section-tab preference round trip.
 The overlay harness covers UI interactions and selected camera/engine adapters. Its stubs for `DemoTimeline::EnrichEntityState` and `DemoTimeline::EnrichNetworkEventContext` are deliberate; real TF2/TF2C network reconstruction requires separate parser-backed tests and demo fixtures.
 
 ## Test scope

@@ -13,12 +13,13 @@ The main **HLAE Studio** window has four primary workspaces:
 - **Playback Tools** — Observing, demo playback fixes, Scene Cache and Player repair.
 - **Capture** — recording output, capture settings, passes, audio, profiles and diagnostics.
 
-On a sufficiently wide display, first launch with docking enabled arranges
-**HLAE Studio** in the main area, **HLAE Sequencer** below it and **Campath Graph**
-on the right. At narrower supported widths, Graph shares the main area as a tab
-instead of forcing a narrow graph beside its own inspector. Existing dock layouts
-are preserved; users can move and resize the windows, and the arrangement is saved
-in ImGui's existing layout file.
+On first launch with docking enabled and a game viewport of at least 1100×680,
+the default arrangement places **HLAE Studio** in the main area and
+**HLAE Sequencer** below it. At widths of 1500 pixels or more, **Campath Graph**
+gets a right-side pane; at narrower supported widths, Graph shares the main area
+as a tab rather than being squeezed beside its inspector. Smaller viewports keep
+the tools floating. Existing dock layouts are preserved; users can move and resize
+the windows, and the arrangement is saved in ImGui's existing layout file.
 
 **Project tools** and **Preferences** open separate utility windows. The Project
 menu can open Project tools; the Window menu controls Project, Settings, Sequencer,
@@ -35,7 +36,9 @@ The Editor contains three tabs:
 - **Cameras** uses a camera list beside a category-based inspector for the selected
   camera. Pose, attachment, motion, aiming, transitions, collision, display and
   legacy modifier links have separate inspector tabs. The selected tab is saved
-  with the other overlay preferences.
+  with the other overlay preferences. The camera-specific tabs show selection
+  guidance when no camera is selected, while global transitions and collision
+  settings remain available.
 - **Effects** manages reusable shared camera-effect definitions and presets.
 
 Camera clips are edited in the Sequencer's **Camera clips** details tab rather
