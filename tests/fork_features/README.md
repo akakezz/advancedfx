@@ -267,7 +267,7 @@ The sequence-adjustment regression likewise uses the real HLAE Sequencer > Seque
 tab, rather than drawing an auxiliary window after the Inspector has already been rendered.
 The camera-clip regression uses the real Sequencer > Camera clips panel and the separate
 HLAE Inspector > Clip context; after recreating a shared effect it reselects the clip in that
-production list before relinking. It does not stack both panels in an artificial test window.
+production list before relinking, then returns to the real Cameras editor and Camera Inspector tab before camera-only actions. It does not stack both panels in an artificial test window.
 The overlay harness covers UI interactions and selected camera/engine adapters. Its stubs for `DemoTimeline::EnrichEntityState` and `DemoTimeline::EnrichNetworkEventContext` are deliberate; real TF2/TF2C network reconstruction requires separate parser-backed tests and demo fixtures.
 
 ## Test scope
