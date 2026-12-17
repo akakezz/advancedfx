@@ -47,7 +47,7 @@ the list. The selected editor page is remembered in overlay preferences.
   selection is remembered between sessions. The Campath Graph reserves its main
   column for the curve canvas; channel visibility, normalization and view actions
   live in a compact, independently scrollable side rail with a draggable width
-  splitter. Keyframe properties remain
+  splitter. Its preferred width is saved in overlay preferences. Keyframe properties remain
   in the shared Path Inspector.
 - **Cameras** is the camera resource manager. Add, rename, select, batch-select,
   preview and remove cameras here. Selecting a camera switches the shared Inspector
