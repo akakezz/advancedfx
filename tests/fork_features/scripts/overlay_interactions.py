@@ -2337,10 +2337,10 @@ void Run() {
 }
 }
 """
-test = test.replace("int main(){try{", dock_persistence_fixture + "\\nint main(){try{", 1)
+test = test.replace("int main(){try{", dock_persistence_fixture + "\nint main(){try{", 1)
 test = test.replace(
-    "ImGui::DestroyContext();std::cout<<checks<<\\" headless Paper overlay checks passed\\\\n\\";",
-    "DockingPersistenceTest::Run();ImGui::DestroyContext();std::cout<<checks<<\\" headless Paper overlay checks passed\\\\n\\";",
+    'ImGui::DestroyContext();std::cout<<checks<<" headless Paper overlay checks passed\n";',
+    'DockingPersistenceTest::Run();ImGui::DestroyContext();std::cout<<checks<<" headless Paper overlay checks passed\n";',
     1
 )
 
