@@ -53,6 +53,7 @@ namespace ImGui {
  bool MenuItem(const char*label){if(menu==label){menu.clear();popup.clear();return true;}return false;}
  void EndPopup(){}
 }
+void SetEditorInspectorContext(int){} // This fixture validates gesture semantics without the overlay window.
 std::uint64_t g_SelectedSequenceModifier=none,g_SelectedCameraClip=none,g_SelectedModifierDefinition=0;
 bool g_FocusModifierLibrary=false,g_OpenCameraClips=false,g_LockKeyTimes=false,g_SequencerSourcesOpen=false;
 std::string g_DocumentStatus;
