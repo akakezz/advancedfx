@@ -29,8 +29,9 @@ windows, but participate in the Studio dockspace.
 
 The Editor contains three tabs:
 
-- **Campath** holds path capture, playback/preview, interpolation and path display.
-  Camera collision and path-level controls remain available here.
+- **Campath** keeps path capture and playback controls in **Path**, with separate
+  **Path display**, **Camera collision** and **Interpolation settings** tabs. Its
+  selected section is remembered between sessions.
 - **Cameras** uses a camera list beside a category-based inspector for the selected
   camera. Pose, attachment, motion, aiming, transitions, collision, display and
   legacy modifier links have separate inspector tabs. The selected tab is saved

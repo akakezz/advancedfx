@@ -2423,6 +2423,11 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		g_OverlayPaths.studioDockLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, 1);
 		return;
 	}
+	if (key == "CampathEditorTab")
+	{
+		g_OverlayPaths.campathEditorTab = std::clamp(std::atoi(val.c_str()), 0, 3);
+		return;
+	}
 	if (key == "CacheTrailSeconds")
 	{
 		char *end = nullptr;
@@ -2695,8 +2700,8 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("CacheBoundsMissingOnly=%d\n", int(g_SceneDrawing.BoundsMissingOnly));
 	for (int i = 0; i < advancedfx::SceneCache::CategoryCount; ++i)
 		out_buf->appendf("CacheBoundCategory%d=%d\n", i, int(g_SceneDrawing.BoundCategories[i]));
-	out_buf->appendf("CameraInspectorTab=%d\nStudioDockLayoutVersion=%d\n",
-		g_OverlayPaths.cameraInspectorTab, g_OverlayPaths.studioDockLayoutVersion);
+	out_buf->appendf("CameraInspectorTab=%d\nStudioDockLayoutVersion=%d\nCampathEditorTab=%d\n",
+		g_OverlayPaths.cameraInspectorTab, g_OverlayPaths.studioDockLayoutVersion, g_OverlayPaths.campathEditorTab);
 	out_buf->appendf("ShowProjectWindow=%d\n", int(g_ShowProjectWindow));
 	out_buf->appendf("ShowSettingsWindow=%d\n", int(g_ShowSettingsWindow));
 	out_buf->appendf("ShowSequencer=%d\n", int(g_ShowSequencer));
@@ -10147,6 +10152,23 @@ void Draw()
 		{
 			DrawDocumentControls();
 			ImGui::Separator();
+			if (ImGui::BeginTabBar("##campath_editor_sections"))
+			{
+				auto beginCampathTab = [](const char *label, int tab)
+				{
+					const bool active = ImGui::BeginTabItem(label, nullptr,
+						g_OverlayPaths.campathEditorTab == tab ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None);
+					if (active && g_OverlayPaths.campathEditorTab != tab)
+					{
+						g_OverlayPaths.campathEditorTab = tab;
+						ImGui::MarkIniSettingsDirty();
+						SaveOverlayPreferences();
+					}
+					return active;
+				};
+				if (beginCampathTab("Path", 0))
+				{
+
 			bool showPath = g_CampathDrawer.Draw_get();
 			if (ImGui::Checkbox("Show path", &showPath))
 				g_CampathDrawer.Draw_set(showPath);
@@ -10160,35 +10182,7 @@ void Draw()
 									? "Preview: keys (Tab: cameras, when available)"
 									: "Preview: cameras");
 			if(ImGui::Button("Manage cameras"))g_FocusCameras=true;
-
-			if (ImGui::CollapsingHeader("Path display"))
-			{
-				float labelHeight = g_CampathDrawer.GetDrawKeyframeIndex();
-				if (ImGui::SliderFloat("Key label size", &labelHeight, 0, 100, "%.0f",
-									   ImGuiSliderFlags_AlwaysClamp))
-					g_CampathDrawer.SetDrawKeyframeIndex(labelHeight);
-				bool names = g_CampathDrawer.GetDrawNames(), holds = g_CampathDrawer.GetDrawHolds(),
-					 durations = g_CampathDrawer.GetDrawDurations();
-				if (ImGui::Checkbox("Path names", &names))
-				{
-					g_CampathDrawer.SetDrawNames(names);
-					ImGui::MarkIniSettingsDirty();
-				}
-				ImGui::SameLine();
-				if (ImGui::Checkbox("Hold labels", &holds))
-				{
-					g_CampathDrawer.SetDrawHolds(holds);
-					ImGui::MarkIniSettingsDirty();
-				}
-				ImGui::SameLine();
-				if (ImGui::Checkbox("Segment durations", &durations))
-				{
-					g_CampathDrawer.SetDrawDurations(durations);
-					ImGui::MarkIniSettingsDirty();
-				}
-			}
-
-			// Info
+// Info
 			size_t cpCount = g_Hook_VClient_RenderView.m_CamPath.GetSize();
 			if (cpCount > 0)
 			{
@@ -10250,9 +10244,39 @@ void Draw()
 			if (ImGui::Button("Anchor selection here"))
 				PreviewAnchor();
 			DrawSeekSettings();
-			if (ImGui::CollapsingHeader("Camera collision"))
-			{
-				auto collision = MirvCameraCollisionGet();
+ImGui::TextDisabled("Demo playback preferences are available under Playback Tools.");
+					ImGui::EndTabItem();
+				}
+				if (beginCampathTab("Path display", 1))
+				{
+float labelHeight = g_CampathDrawer.GetDrawKeyframeIndex();
+				if (ImGui::SliderFloat("Key label size", &labelHeight, 0, 100, "%.0f",
+									   ImGuiSliderFlags_AlwaysClamp))
+					g_CampathDrawer.SetDrawKeyframeIndex(labelHeight);
+				bool names = g_CampathDrawer.GetDrawNames(), holds = g_CampathDrawer.GetDrawHolds(),
+					 durations = g_CampathDrawer.GetDrawDurations();
+				if (ImGui::Checkbox("Path names", &names))
+				{
+					g_CampathDrawer.SetDrawNames(names);
+					ImGui::MarkIniSettingsDirty();
+				}
+				ImGui::SameLine();
+				if (ImGui::Checkbox("Hold labels", &holds))
+				{
+					g_CampathDrawer.SetDrawHolds(holds);
+					ImGui::MarkIniSettingsDirty();
+				}
+				ImGui::SameLine();
+				if (ImGui::Checkbox("Segment durations", &durations))
+				{
+					g_CampathDrawer.SetDrawDurations(durations);
+					ImGui::MarkIniSettingsDirty();
+				}
+					ImGui::EndTabItem();
+				}
+				if (beginCampathTab("Camera collision", 2))
+				{
+auto collision = MirvCameraCollisionGet();
 				if (ImGui::Checkbox("Free camera collision", &collision.Free))
 					Afx_ExecClientCmd(collision.Free ? "mirv_cam collision free 1" : "mirv_cam collision free 0");
 				if (ImGui::Checkbox("Campath collision", &collision.Campath))
@@ -10262,17 +10286,20 @@ void Draw()
 				if (ImGui::Button("Reset collision history"))
 					Afx_ExecClientCmd("mirv_cam collision reset");
 				ImGui::TextWrapped("TF2/TF2C only; all collision switches default off. Uses solid map/prop geometry and optional player hulls, not visible meshes or particles. The local player can be included independently. Campath correction changes framing without editing the path. Start in clear space; deeply embedded cameras may need collision disabled to escape. Clearance is a cube around the camera, not a guarantee against near-plane clipping.");
-			}
-
-			ImGui::TextDisabled("Demo playback preferences are available under Playback Tools.");
-
-			auto &path = g_Hook_VClient_RenderView.m_CamPath;
+					ImGui::EndTabItem();
+				}
+				if (beginCampathTab("Interpolation settings", 3))
+				{
+auto &path = g_Hook_VClient_RenderView.m_CamPath;
 			DrawInterpolationSettings(path);
-			ImGui::Separator();
+					ImGui::EndTabItem();
+				}
+				ImGui::EndTabBar();
+			}
+ImGui::Separator();
 
 			ImGui::TextDisabled("Sequencer, graph and camera tools are available from the Window menu.");
-			ImGui::EndTabItem();
-		}
+}
 
 		DrawCamerasTab();
 				if (ImGui::BeginTabItem("Effects", nullptr,

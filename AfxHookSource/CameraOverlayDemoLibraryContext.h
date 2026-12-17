@@ -74,6 +74,7 @@ struct OverlayPathsSettings
 	DemoLibraryOverlaySettings demoLibrary;
 	int cameraInspectorTab = 0;
 	int studioDockLayoutVersion = 0;
+	int campathEditorTab = 0;
 
 	// An optional folder template controls grouping; otherwise videos go directly
 	// to the recording root. Both templates are saved in the ImGui INI.
