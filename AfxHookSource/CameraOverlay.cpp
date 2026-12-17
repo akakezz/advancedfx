@@ -1477,6 +1477,7 @@ struct CampathCtx
 static CampathCtx g_LastCampathCtx;
 static bool g_ShowSequencer = false;
 static bool g_FocusStudioOnFirstDockLayout = false;
+static bool g_StudioDockTabMigrationPending = false;
 static bool g_ShowProjectWindow = false, g_ShowSettingsWindow = false;
 static bool g_ShowCameraControl = false;
 static bool g_ShowGizmo = false;
@@ -10512,7 +10513,7 @@ static void ApplyOverlayFontScale()
 
 static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewport)
 {
-	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion >= 3)
+	if (!g_Docking || g_OverlayPaths.studioDockLayoutVersion >= 4)
 		return;
 	// Leave smaller game windows floating; forcing three panes there would make
 	// both the Studio inspector and the timeline unnecessarily cramped.
@@ -10522,8 +10523,10 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	ImGuiDockNode *root = ImGui::DockBuilderGetNode(dockspaceId);
 	if (root && (root->ChildNodes[0] || root->ChildNodes[1] || root->Windows.Size > 0))
 	{
-		// An existing user layout always wins over the first-run arrangement.
-		g_OverlayPaths.studioDockLayoutVersion = 3;
+		// Never rebuild an existing layout. Upgrade the selected-tab behavior once
+		// for existing layouts created before we explicitly selected the Studio tab.
+		g_StudioDockTabMigrationPending = true;
+		g_OverlayPaths.studioDockLayoutVersion = 4;
 		SaveOverlayPreferences();
 		return;
 	}
@@ -10555,7 +10558,7 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	g_ShowSequencer = true;
 	g_ShowCurveEditor = true;
 	g_ShowEditorInspector = true;
-	g_OverlayPaths.studioDockLayoutVersion = 3;
+	g_OverlayPaths.studioDockLayoutVersion = 4;
 	ImGui::MarkIniSettingsDirty();
 	SaveOverlayPreferences();
 }
@@ -13248,6 +13251,28 @@ bool wavAudio = Recording::WavAudioEnabled();
 	// Project tools share the utility column with the Inspector. Draw them last
 	// so an opened utility window is interactive rather than hidden underneath.
 	DrawProjectWindow();
+	if (g_StudioDockTabMigrationPending)
+	{
+		// Old layouts may have persisted the Graph tab as selected by default.
+		// Migrate only when Studio and Graph are still tabs in the same node and
+		// Graph is the selected tab; leave all other user-selected layouts alone.
+		ImGuiWindow *studio = ImGui::FindWindowByName("HLAE Studio");
+		ImGuiWindow *graph = ImGui::FindWindowByName("Campath Graph");
+		if (studio && graph && studio->DockNode && studio->DockNode == graph->DockNode &&
+			studio->DockNode->SelectedTabId == graph->ID)
+		{
+			ImGuiDockNode *node = studio->DockNode;
+			node->SelectedTabId = studio->ID;
+			if (node->TabBar)
+				node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = studio->ID;
+			ImGui::FocusWindow(studio);
+			ImGui::MarkIniSettingsDirty();
+			ImGuiIO &io = ImGui::GetIO();
+			if (io.IniFilename && *io.IniFilename)
+				ImGui::SaveIniSettingsToDisk(io.IniFilename);
+		}
+		g_StudioDockTabMigrationPending = false;
+	}
 	if (g_GestureStart)
 	{
 		g_GestureOwner = document.GetId(document.GetActive());
