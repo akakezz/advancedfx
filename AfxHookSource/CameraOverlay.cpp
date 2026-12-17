@@ -5534,7 +5534,7 @@ static void DrawSharedSequenceAdjustmentInspectorContents();
 
 static void SetEditorInspectorContext(int context)
 {
-	context = std::clamp(context, 0, 5)
+	context = std::clamp(context, 0, 5);
 	if (g_OverlayPaths.editorInspectorContext != context)
 	{
 		g_OverlayPaths.editorInspectorContext = context;
@@ -8731,8 +8731,9 @@ static void DrawCameraClipsPanel()
 	if (!ImGui::BeginTable("##camera_clip_editor_layout", 1, ImGuiTableFlags_BordersInnerV))
 	{
 		ImGui::EndTabItem();
+		ImGui::EndTabBar();
 		return;
-	}
+}
 	ImGui::TableSetupColumn("Camera clips", ImGuiTableColumnFlags_WidthStretch);
 	ImGui::TableNextRow();
 	ImGui::TableSetColumnIndex(0);
@@ -8794,9 +8795,7 @@ static void DrawCameraClipsPanel()
 	}
 
 			ImGui::EndTable();
-		}
-	}
-	
+
 	ImGui::TextWrapped(
 		"Camera edit points and transition envelopes are independent. Envelopes may overlap: a later "
 		"transition blends from the prior composite, and Freeze outgoing captures it at the boundary. "
@@ -8806,12 +8805,9 @@ static void DrawCameraClipsPanel()
 		ImGui::TextWrapped("%s", clipStatus.c_str());
 	if (!mapping)
 		ImGui::TextDisabled("Demo tick mapping is unavailable.");
- ImGui::EndChild();
- ImGui::EndTable();
  ImGui::EndTabItem();
  }
- 
- 
+
  ImGui::EndTabBar();
 }
 static void DrawSharedCollisionOptions(MirvCameraCollisionSettings *value=nullptr,
