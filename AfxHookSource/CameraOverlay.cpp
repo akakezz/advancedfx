@@ -1052,7 +1052,13 @@ void SetOpen(bool value)
 		// Preserve the selected dock tab when the overlay stops submitting its
 		// windows. The dockspace is kept alive while closed (see Draw()).
 		if (ImGui::GetCurrentContext())
-			ImGui::MarkIniSettingsDirty();
+		{
+			ImGuiIO &io = ImGui::GetIO();
+			if (io.IniFilename && *io.IniFilename)
+				ImGui::SaveIniSettingsToDisk(io.IniFilename);
+			else
+				ImGui::MarkIniSettingsDirty();
+		}
 	}
 }
 bool IsMouseLook()
@@ -1470,6 +1476,7 @@ struct CampathCtx
 };
 static CampathCtx g_LastCampathCtx;
 static bool g_ShowSequencer = false;
+static bool g_FocusStudioOnFirstDockLayout = false;
 static bool g_ShowProjectWindow = false, g_ShowSettingsWindow = false;
 static bool g_ShowCameraControl = false;
 static bool g_ShowGizmo = false;
@@ -10538,6 +10545,13 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	ImGui::DockBuilderDockWindow("HLAE Inspector", inspectorNode);
 	ImGui::DockBuilderFinish(dockspaceId);
 
+	// Dear ImGui 1.89 selects the last newly-added tab when a tab bar is first
+	// created. Set the intended tab explicitly; DockBuilderDockWindow call order
+	// alone does not determine the selected tab.
+	if (ImGuiDockNode *editor = ImGui::DockBuilderGetNode(editorNode))
+		editor->SelectedTabId = ImHashStr("HLAE Studio");
+	g_FocusStudioOnFirstDockLayout = true;
+
 	g_ShowSequencer = true;
 	g_ShowCurveEditor = true;
 	g_ShowEditorInspector = true;
@@ -10786,6 +10800,11 @@ void Draw()
 	ImGui::SetNextWindowPos(studioSizing.Position, ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSize(studioSizing.InitialSize, ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSizeConstraints(studioSizing.MinSize, studioSizing.MaxSize);
+	if (g_FocusStudioOnFirstDockLayout)
+	{
+		ImGui::SetNextWindowFocus();
+		g_FocusStudioOnFirstDockLayout = false;
+	}
 	if (ImGui::Begin("HLAE Studio", nullptr, ImGuiWindowFlags_MenuBar))
 	{
 	if (ImGui::BeginMenuBar())
