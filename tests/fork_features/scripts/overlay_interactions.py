@@ -341,8 +341,8 @@ ItemTrace expectedItemTrace;
 void trackItem(const char*l,bool activated=false){
  ImGuiID id=ImGui::GetItemID();ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
  widgets[l]={min,max,id};
- ImGuiWindow *root=GImGui&&GImGui->CurrentWindow?GImGui->CurrentWindow->RootWindow:nullptr;
- widgetOwners[l]=root?root->Name:"";
+ ImGuiWindow *owner=GImGui?GImGui->CurrentWindow:nullptr;
+ widgetOwners[l]=owner?owner->Name:"";
  const bool hovered=ImGui::IsItemHovered(),active=ImGui::IsItemActive();
  const bool clicked=ImGui::IsItemClicked(ImGuiMouseButton_Left);
  if(id==expectedItemId){
