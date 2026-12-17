@@ -29,7 +29,7 @@ keep-alive mode while the overlay is closed, so its tabs are not discarded and
 recreated when the overlay is reopened. When upgrading an existing layout, the
 one-time v4 migration changes the selected tab from **Campath Graph** to **HLAE
 Studio** only when those two windows still share a dock node and Graph is the
-selected tab; other selected tabs and the user's dock arrangement are preserved. Empty central regions
+selected tab; other selected tabs and the user's dock arrangement are preserved. The migration marker is read at the same version it writes, so this default-tab adjustment is not repeated on later launches. Empty central regions
 remain transparent and pass input through while idle, but become valid docking
 targets during a window drag and its release frame.
 
