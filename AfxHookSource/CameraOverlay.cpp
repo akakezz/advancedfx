@@ -10479,7 +10479,8 @@ void Draw()
 	ImGui::SetNextWindowPos(ImVec2(20, 30), ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSize(ImVec2(1120, 740), ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSizeConstraints(ImVec2(680, 420), ImVec2(ImGui::GetIO().DisplaySize.x, ImGui::GetIO().DisplaySize.y - 40));
-	ImGui::Begin("HLAE Studio", nullptr, ImGuiWindowFlags_MenuBar);
+	if (ImGui::Begin("HLAE Studio", nullptr, ImGuiWindowFlags_MenuBar))
+	{
 	if (ImGui::BeginMenuBar())
 	{
 		if (ImGui::BeginMenu("Project"))
@@ -11202,6 +11203,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 		
 
 		ImGui::EndTabBar();
+	}
 	}
 	ImGui::End();
 
@@ -12223,7 +12225,8 @@ bool wavAudio = Recording::WavAudioEnabled();
 			// Mirv Camera: horizontally resizable; adjust height to content each frame
 			ImGui::SetNextWindowPos(ImVec2((std::max)(600.0f, ImGui::GetIO().DisplaySize.x - 370), 30),
 									ImGuiCond_FirstUseEver);
-			ImGui::Begin("Mirv Camera");
+			if (ImGui::Begin("Mirv Camera"))
+			{
 			bool camEnabled = pMirv->GetCameraControlMode() && !MirvCampathPreview_IsActive();
 			ImGui::Text("Mirv Camera (C): %s", camEnabled ? "enabled" : "disabled");
 			ImGui::SameLine();
@@ -12361,6 +12364,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 					desired = min_h;
 				ImGui::SetWindowSize(ImVec2(cur.x, desired));
 			}
+			}
 			ImGui::End();
 		}
 	}
@@ -12396,7 +12400,8 @@ bool wavAudio = Recording::WavAudioEnabled();
 		{
 			ImGui::SetNextWindowPos(ImVec2((std::max)(700.0f, ImGui::GetIO().DisplaySize.x - 260), 280),
 									ImGuiCond_FirstUseEver);
-			ImGui::Begin("Gizmo", &g_ShowGizmo, ImGuiWindowFlags_AlwaysAutoResize);
+			if (ImGui::Begin("Gizmo", &g_ShowGizmo, ImGuiWindowFlags_AlwaysAutoResize))
+			{
 			if (ImGui::RadioButton("Pos (G)", g_GizmoOp == ImGuizmo::TRANSLATE))
 				g_GizmoOp = ImGuizmo::TRANSLATE;
 			ImGui::SameLine();
@@ -12407,6 +12412,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 			ImGui::SameLine();
 			if (ImGui::RadioButton("World", g_GizmoMode == ImGuizmo::WORLD))
 				g_GizmoMode = ImGuizmo::WORLD;
+			}
 			ImGui::End();
 		}
 
