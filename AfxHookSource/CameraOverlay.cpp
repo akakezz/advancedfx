@@ -1034,6 +1034,8 @@ void SetOpen(bool value)
 	if (value && !g_Open && g_RecordAutoStopOnOpen && Recording::IsActive())
 		g_RecordTogglePending.store(true);
 	const bool wasOpen = g_Open.load();
+	if (value && !wasOpen && g_Docking)
+		g_OverlayDockTabCaptureRequested = true;
 	if (!value)
 	{
 		FinishEdit();
@@ -1479,6 +1481,16 @@ static bool g_ShowSequencer = false;
 static bool g_FocusStudioOnFirstDockLayout = false;
 static bool g_StudioDockTabMigrationPending = false;
 static bool g_StudioDockInitialTabSelectionPending = false;
+struct OverlayDockTabSelection
+{
+	ImGuiID NodeId = 0;
+	ImGuiID TabId = 0;
+};
+static std::vector<OverlayDockTabSelection> g_OverlayDockTabsToRestore;
+static bool g_OverlayDockTabCaptureRequested = false;
+static bool g_OverlayDockTabRestorePending = false;
+static ImGuiID g_OverlayDockFocusedNodeId = 0;
+static ImGuiID g_OverlayDockFocusedTabId = 0;
 static constexpr int kStudioDockLayoutVersion = 4;
 static bool g_ShowProjectWindow = false, g_ShowSettingsWindow = false;
 static bool g_ShowCameraControl = false;
@@ -10643,6 +10655,41 @@ static void DrawStudioDockSpace(bool keepAliveOnly = false)
 	// is hidden. Do not build a first-use layout until the user actually opens it.
 	if (!keepAliveOnly)
 		InitializeStudioDockLayout(dockspaceId, viewport);
+
+	// Closing the overlay stops submitting individual docked windows. When they
+	// return, ImGui may re-add their tabs and auto-select the last one. Snapshot
+	// the existing node selections before DockSpace updates its tab bars, then
+	// restore them after every docked window has been submitted.
+	if (!keepAliveOnly && g_OverlayDockTabCaptureRequested)
+	{
+		g_OverlayDockTabCaptureRequested = false;
+		g_OverlayDockTabsToRestore.clear();
+		g_OverlayDockFocusedNodeId = 0;
+		g_OverlayDockFocusedTabId = 0;
+		if (!g_StudioDockInitialTabSelectionPending && !g_StudioDockTabMigrationPending)
+		{
+			auto captureNode = [&](auto &&self, ImGuiDockNode *node) -> void
+			{
+				if (!node)
+					return;
+				const ImGuiID selectedTab = node->TabBar && node->TabBar->SelectedTabId
+					? node->TabBar->SelectedTabId : node->SelectedTabId;
+				if (selectedTab)
+					g_OverlayDockTabsToRestore.push_back({node->ID, selectedTab});
+				self(self, node->ChildNodes[0]);
+				self(self, node->ChildNodes[1]);
+			};
+			captureNode(captureNode, ImGui::DockBuilderGetNode(dockspaceId));
+			const ImGuiContext *context = ImGui::GetCurrentContext();
+			if (context && context->NavWindow && context->NavWindow->RootWindow &&
+				context->NavWindow->RootWindow->DockNode)
+			{
+				g_OverlayDockFocusedNodeId = context->NavWindow->RootWindow->DockNode->ID;
+				g_OverlayDockFocusedTabId = context->NavWindow->RootWindow->TabId;
+			}
+			g_OverlayDockTabRestorePending = !g_OverlayDockTabsToRestore.empty();
+		}
+	}
 	ImGui::PushStyleColor(ImGuiCol_DockingEmptyBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 	ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), dockspaceFlags);
 	ImGui::PopStyleColor();
@@ -13285,6 +13332,44 @@ bool wavAudio = Recording::WavAudioEnabled();
 		}
 		g_StudioDockTabMigrationPending = false;
 		g_StudioDockInitialTabSelectionPending = false;
+	}
+	if (g_OverlayDockTabRestorePending)
+	{
+		bool restoredAny = false;
+		for (const OverlayDockTabSelection &selection : g_OverlayDockTabsToRestore)
+		{
+			ImGuiDockNode *node = ImGui::DockBuilderGetNode(selection.NodeId);
+			ImGuiWindow *window = ImGui::FindWindowByID(selection.TabId);
+			if (!node || !window || window->DockNode != node)
+				continue;
+			node->SelectedTabId = selection.TabId;
+			if (node->TabBar)
+				node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = selection.TabId;
+			restoredAny = true;
+		}
+		// Restore keyboard focus only to the node that owned it before closing;
+		// focusing every selected node would steal focus between dock regions.
+		if (g_OverlayDockFocusedNodeId && g_OverlayDockFocusedTabId)
+		{
+			ImGuiDockNode *node = ImGui::DockBuilderGetNode(g_OverlayDockFocusedNodeId);
+			ImGuiWindow *window = ImGui::FindWindowByID(g_OverlayDockFocusedTabId);
+			if (node && window && window->DockNode == node)
+			{
+				ImGui::FocusWindow(window);
+				restoredAny = true;
+			}
+		}
+		if (restoredAny)
+		{
+			ImGui::MarkIniSettingsDirty();
+			ImGuiIO &io = ImGui::GetIO();
+			if (io.IniFilename && *io.IniFilename)
+				ImGui::SaveIniSettingsToDisk(io.IniFilename);
+		}
+		g_OverlayDockTabsToRestore.clear();
+		g_OverlayDockFocusedNodeId = 0;
+		g_OverlayDockFocusedTabId = 0;
+		g_OverlayDockTabRestorePending = false;
 	}
 	if (g_GestureStart)
 	{
