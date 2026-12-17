@@ -4653,8 +4653,9 @@ std::string UniquePathName(const CamPathCollection &paths)
 } // namespace
 CamPathCollection::CamPathCollection(CamPath &active) : m_ActivePath(active)
 {
-	m_Paths.push_back({m_NextId++, "Path 1", std::make_shared<CamPath::State>(active.CaptureState()),
-				   {}, false, false, true, true});
+	const auto initialState = active.CaptureState();
+	m_Paths.push_back({m_NextId++, "Path 1", std::make_shared<CamPath::State>(initialState),
+				   {}, false, false, true, EmptyDefaultPathState(initialState)});
 	m_Saved = CaptureState();
 }
 const std::shared_ptr<const CamPath::State> &CamPathCollection::CurrentState() const

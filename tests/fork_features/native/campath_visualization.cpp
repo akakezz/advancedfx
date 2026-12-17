@@ -41,9 +41,15 @@ int main()
     assert(collection.IsImplicitEmptyPlaceholder(0));
 
     CamPath authoredPath;
-    CamPathCollection authoredCollection(authoredPath);
-    assert(authoredCollection.GetUserPathCount() == 0);
     authoredPath.Add(0, CamPathValue(0,0,0,0,0,0,90));
+    CamPathCollection preAuthoredCollection(authoredPath);
+    assert(preAuthoredCollection.GetUserPathCount() == 1);
+    assert(!preAuthoredCollection.IsImplicitEmptyPlaceholder(0));
+
+    CamPath emptyAuthoredPath;
+    CamPathCollection authoredCollection(emptyAuthoredPath);
+    assert(authoredCollection.GetUserPathCount() == 0);
+    emptyAuthoredPath.Add(0, CamPathValue(0,0,0,0,0,0,90));
     assert(authoredCollection.GetUserPathCount() == 1);
     authoredCollection.Observe();
     assert(authoredCollection.GetUserPathCount() == 1);
