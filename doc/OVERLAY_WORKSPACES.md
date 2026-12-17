@@ -119,10 +119,12 @@ clip effects, command markers, sequence adjustments and graph modifiers.
 The Demo Library, Scene Cache, Player Repair and Capture workflows are also split
 into focused views.
 
-A dockable four-window layout now brings Studio, Sequencer, Campath Graph and
-the persistent **HLAE Inspector** together. At wide resolutions, the Inspector
-has its own right-hand pane; at narrower supported widths, Studio and Graph share
-a tabbed editing area while the Inspector retains a separate column.
+The default dock layout brings Studio, Sequencer, Campath Graph and the
+persistent **HLAE Inspector** together. Studio and Graph share the central editor
+area as tabs at every supported first-run width; Sequencer sits below them and
+Inspector has its own right-hand column. Smaller game viewports keep the tools
+floating, and an existing user layout is never overwritten by the default layout.
+
 The shared Inspector follows Path/Keyframe, Camera, Command, Camera clip,
 Adjustment and shared Effect-definition contexts. The Editor > Effects view owns
 the reusable-definition list and preset creation; selecting a definition opens its
