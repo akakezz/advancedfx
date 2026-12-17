@@ -87,8 +87,10 @@ The **Demos** workspace has two views:
   **Library**, **Event search**, **Bookmarks** and **Collections**.
 
 Library maintenance and diagnostics are kept apart from the cross-demo search
-and curation workflows. The current-demo event browser and global Library search
-have different scopes, but use the same general event discovery concepts.
+and curation workflows. Selecting an event marker in the Sequencer automatically
+opens **Current demo**, so timeline-driven event inspection and direct browsing
+use the same view. The current-demo browser and global Library search have
+different scopes, but share the same general event-discovery concepts.
 
 ## Playback Tools
 

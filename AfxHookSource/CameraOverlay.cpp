@@ -7713,17 +7713,21 @@ static void DrawSequencerDetails(int playhead)
 		return;
 	static bool restoreSequencerDetailsTab = true;
 	const int storedTab = g_OverlayPaths.demoLibrary.SequencerDetailsTab;
-	const int savedTab = storedTab >= 100 && storedTab <= 103
-		? storedTab - 100
-		: storedTab == 2 ? 1 : storedTab == 3 ? 2 : 0;
+	// Version 2 removes the Events page (now under Demos > Current demo).
+	// Preserve the remaining legacy selections and map the old sequence-adjustment
+	// page to its new index.
+	const int savedTab = storedTab >= 200 && storedTab <= 203
+		? storedTab - 200
+		: storedTab == 103 ? 3
+		: storedTab == 101 || storedTab == 2 ? 1 : 0;
 	const bool forcedTabSelection = g_OpenCameraClips || g_FocusSequenceModifierInspector ||
-		state.FocusCommands || state.FocusEvents;
+		state.FocusCommands;
 	const bool restoreTabNow = restoreSequencerDetailsTab && !forcedTabSelection;
 	auto rememberTab = [](int tab)
 	{
-		if (g_OverlayPaths.demoLibrary.SequencerDetailsTab != 100 + tab)
+		if (g_OverlayPaths.demoLibrary.SequencerDetailsTab != 200 + tab)
 		{
-			g_OverlayPaths.demoLibrary.SequencerDetailsTab = 100 + tab;
+			g_OverlayPaths.demoLibrary.SequencerDetailsTab = 200 + tab;
 			ImGui::MarkIniSettingsDirty();
 			SaveOverlayPreferences();
 		}
@@ -7801,13 +7805,6 @@ static void DrawSequencerDetails(int playhead)
 		}
 		ImGui::EndChild();
 		ImGui::EndTable();
-		ImGui::EndTabItem();
-	}
-	if (ImGui::BeginTabItem("Events", nullptr,
-		(state.FocusEvents || (restoreTabNow && savedTab == 2)) ? ImGuiTabItemFlags_SetSelected : 0))
-	{
-		rememberTab(2);
-		DrawCurrentDemoEventsPanel(playhead);
 		ImGui::EndTabItem();
 	}
     
@@ -10819,7 +10816,9 @@ auto collision = MirvCameraCollisionGet();
 			}
 			ImGui::EndTabItem();
 		}
-		if (ImGui::BeginTabItem("Demos"))
+		auto &demoTimeline = GetSequencerTimeline();
+		if (ImGui::BeginTabItem("Demos", nullptr,
+			demoTimeline.FocusEvents ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
 		{
 		int currentDemoPlayhead = static_cast<int>(g_SequencerFrame);
 		const auto cachedTimeline = GetSceneCacheTimelineSnapshot();
@@ -10832,7 +10831,8 @@ auto collision = MirvCameraCollisionGet();
 		}
 		if (ImGui::BeginTabBar("##demos_workspace_sections"))
 		{
-			if (ImGui::BeginTabItem("Current demo"))
+			if (ImGui::BeginTabItem("Current demo", nullptr,
+				demoTimeline.FocusEvents ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
 			{
 				DrawCurrentDemoEventsPanel(currentDemoPlayhead);
 				ImGui::EndTabItem();
