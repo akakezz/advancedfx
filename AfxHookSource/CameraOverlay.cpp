@@ -3492,10 +3492,8 @@ static void DrawSpeedProfile(CamPath &path)
 		}
 	}
 	ImGui::EndDisabled();
-	ImGui::TextWrapped("Drag speed points; double-click to add; right-click an interior point to remove. X "
-					   "is moving time (0-100%%), Y is relative speed. Vertical lines mark camera keys; "
-					   "hover for index/tick. Retiming moves arrivals and hold "
-					   "releases, retaining hold durations. Camera keys do not restart this ramp.");
+	ImGui::TextDisabled("Drag points to shape the path's relative travel speed.");
+	DrawOverlayHint("Double-click to add a point; right-click an interior point to remove it. X is moving time (0-100%), Y is relative speed. Vertical lines mark camera keys; hover for their index/tick. Retiming moves arrivals and hold releases while retaining hold durations. Camera keys do not restart this ramp.");
 	if (g_LockKeyTimes)
 		ImGui::TextDisabled("Unlock key times to edit the speed profile or retime this path.");
 }
@@ -3929,10 +3927,8 @@ static void DrawModifierControls(CamPath &path)
 				changed |= ModifierField(15, "Expo power", &m.Power);
 			if (type >= 5)
 				changed |= ModifierField(7, "Easing damping", &m.Damping);
-			ImGui::TextWrapped("Warps progress once across the range; does not restart at keys. Channel "
-			                   "strengths are 0..1. Equal XYZ strengths keep the spatial path inside the "
-			                   "range. Elastic overshoot extends its endpoint displacement. Timing effects "
-			                   "need changing values; use noise or FOV punch on a stationary pose.");
+			ImGui::TextDisabled("Timing modifiers warp progress once across the selected range.");
+			DrawOverlayHint("They do not restart at camera keys. Channel strengths are 0..1. Equal X/Y/Z strengths keep the spatial path inside the range. Elastic overshoot extends endpoint displacement. Timing effects need changing values; use noise or FOV punch on a stationary pose.");
 		}
 		if (type == 7)
 		{
@@ -3943,8 +3939,8 @@ static void DrawModifierControls(CamPath &path)
 		if (type == 8)
 		{
 			changed |= ModifierField(19, "Maximum change per second", &m.Rate);
-			ImGui::TextWrapped("Per-channel units/s or degrees/s; not total orientation angular speed. Full "
-			                   "strength with no fade enforces the cap; blending relaxes it.");
+			ImGui::TextDisabled("Rate caps apply per channel, not to total angular speed.");
+			DrawOverlayHint("The rate is measured in units/s or degrees/s per channel. Full strength with no fade enforces the cap; blending relaxes it.");
 		}
 		if (type == 10)
 			changed |= ImGui::Checkbox("Ping-pong", &m.PingPong);
@@ -3955,9 +3951,8 @@ static void DrawModifierControls(CamPath &path)
 			changed |= ModifierField(22, "Value pivot", &m.Pivot);
 		}
 		if (type >= 7)
-			ImGui::TextWrapped("Use channel strengths to choose the affected values. Limits and rate caps "
-			                   "are strict only at full strength, away from fades and range edges. Repeat "
-			                   "needs matching endpoint poses for a seamless loop.");
+			ImGui::TextDisabled("Channel strength and fades blend limits, rate caps and repeat behavior.");
+			DrawOverlayHint("Use channel strengths to choose the affected values. Limits and rate caps are strict only at full strength, away from fades and range edges. Repeat needs matching endpoint poses for a seamless loop.");
 		if (type == 0)
 		{
 			int octaves = (int)m.Octaves;
@@ -4022,11 +4017,8 @@ static void DrawModifierControls(CamPath &path)
 			ImGui::EndTable();
 		}
 }
-	ImGui::TextWrapped("Modifiers affect only their shaded range, including holds when covered. "
-					   "Smooth/spring channel strengths use 0..1. The "
-					   "dim graph is the authored curve; the bright graph includes modifiers. Seeds give "
-					   "identical results when scrubbing or recording. Oscillation phase is in cycles; "
-					   "spring damping 1 is critical damping.");
+	ImGui::TextDisabled("The shaded range controls where modifiers affect the path.");
+	DrawOverlayHint("Modifiers affect only their shaded range, including holds when covered. Smooth/spring channel strengths use 0..1. The dim graph is the authored curve; the bright graph includes modifiers. Seeds give identical results when scrubbing or recording. Oscillation phase is in cycles; spring damping 1 is critical damping.");
 	ImGui::EndChild();
 }
 
@@ -4062,9 +4054,8 @@ static void DrawSpeedControls()
 				g_DocumentStatus = "Retime requires Custom/Linear channels, nonzero travel and enough "
 								   "duration for all holds.";
 		ImGui::EndDisabled();
-		ImGui::TextWrapped(
-			"Retime distributes travel time by distance and keeps holds and stationary intervals. It "
-			"preserves the spatial curve. Reset Auto or changing geometry may require retiming again.");
+		ImGui::TextDisabled("Retime by distance preserves the spatial curve and accounts for holds.");
+		DrawOverlayHint("Travel time is distributed by distance while stationary intervals and hold durations are preserved. Reset Auto or changing the path geometry may require retiming again.");
 	}
 }
 static void DrawInterpolationSettings(CamPath &path)
@@ -4179,9 +4170,8 @@ static void DrawInterpolationSettings(CamPath &path)
 		path.SetAutoTangentSettings(settings);
 	}
 	if (settings.Method == AutoTangentMethod::MinimumJerk)
-		ImGui::TextWrapped(
-			"Minimum jerk shares velocity and acceleration through the whole channel. Linked slope edits "
-			"remain smooth; broken or weighted handles use editable cubic on that channel.");
+		ImGui::TextDisabled("Minimum jerk smooths velocity and acceleration across the channel.");
+		DrawOverlayHint("Linked slope edits remain smooth; broken or weighted handles use editable cubic interpolation on that channel.");
 }
 
 static bool ObservePlayer(int entity, int user)
@@ -5963,8 +5953,8 @@ static void DrawPlayerAngleDiagnostic(int playhead)
 	static ImGui::FileBrowser saveDialog(ImGuiFileBrowserFlags_CloseOnEsc |
 	                                     ImGuiFileBrowserFlags_EditPathString |
 	                                     ImGuiFileBrowserFlags_EnterNewFilename);
-	ImGui::TextWrapped("Record ORIGINAL playback around a glitch. This disables player repair, rewinds "
-	                   "to the beginning, and plays automatically. No samples or marks are removed.");
+	ImGui::TextDisabled("Capture an original-playback sample around the glitch.");
+	DrawOverlayHint("Recording the diagnostic disables player repair, rewinds to the beginning and plays automatically. No existing samples or marks are removed.");
 	ImGui::BeginDisabled(MirvFix_PlayerAngleTraceActive());
 	if (ImGui::Button("Use current tick +/- 66"))
 	{
@@ -6019,10 +6009,8 @@ static void DrawPlayerAngleDiagnostic(int playhead)
 	}
 	if (!status.empty())
 		ImGui::TextWrapped("%s", status.c_str());
-	ImGui::TextWrapped("Records receive angles, live poses, sequences/cycles, animation layers, movement/timing, "
-	                   "model metadata, and natural bone matrices. Coverage counts and status codes identify "
-	                   "unavailable or dropped data. Pose slots are normalized, not degrees. "
-	                   "No additional bone evaluation is requested.");
+	ImGui::TextDisabled("Diagnostic samples include receive angles, animation, movement and bone state.");
+	DrawOverlayHint("The trace records receive angles, live poses, sequences/cycles, animation layers, movement/timing, model metadata and natural bone matrices. Coverage counts and status codes identify unavailable or dropped data. Pose slots are normalized, not degrees. No additional bone evaluation is requested.");
 }
 
 static void DrawPlayerRepairEditor(int playhead)
@@ -6505,8 +6493,8 @@ static void DrawSceneCacheMenu(int playhead)
 
 			if (!validRange)
 				ImGui::TextDisabled("Start must be nonnegative; end must be at or after start.");
-			ImGui::TextWrapped("Play from before the range. Capture starts at its first observed tick and "
-			                   "stops automatically at/past its end. This does not seek or start the demo.");
+			ImGui::TextDisabled("Play forward from before the selected range to capture it.");
+			DrawOverlayHint("Capture starts at the first observed tick in the range and stops automatically at or past its end. This does not seek or start the demo.");
 		}
 		const bool validRange =
 		    !g_SceneRangeEnabled || (g_SceneRangeFirst >= 0 && g_SceneRangeLast >= g_SceneRangeFirst);
@@ -6592,9 +6580,8 @@ static void DrawSceneCacheMenu(int playhead)
 				else
 					ImGui::TextDisabled("Enable cached preview to list entities at the cursor.");
 				ImGui::Text("%zu selected", g_SceneDrawing.BoundEntities.size());
-				ImGui::TextWrapped(
-				    "Selections belong to this cache and clear with its history. Bounds do not restore "
-					"enabled next session while this individual filter is in use.");
+				ImGui::TextDisabled("Entity selections are tied to this cache session.");
+				DrawOverlayHint("Selections clear with cache history. Bounds do not restore enabled next session while this individual entity filter is in use.");
 			}
 			ImGui::PopID();
 			ImGui::TreePop();
@@ -6620,8 +6607,8 @@ static void DrawSceneCacheMenu(int playhead)
 				ImGui::PopID();
 				ImGui::TreePop();
 			}
-			ImGui::TextWrapped("Trails show the retained movement before the cached cursor and fade with "
-			                   "age. Missing samples, teleports and identity changes break the trail.");
+			ImGui::TextDisabled("Trails show recent retained movement before the cached cursor.");
+			DrawOverlayHint("Trails fade with age. Missing samples, teleports and identity changes break the trail.");
 		}
 		ImGui::TextDisabled("Visual preview only; live models remain visible.");
 		if (ImGui::IsItemHovered())
@@ -6971,9 +6958,8 @@ static void DrawCinematicBakeControls(const std::string &source)
 	values.CustomRange |= ImGui::InputInt("Bake start tick", &values.Begin);
 	values.CustomRange |= ImGui::InputInt("Bake end tick", &values.End);
 	ImGui::InputDouble("Bake step (seconds)", &values.Step, 0, 0, "%.6f");
-	ImGui::TextWrapped("Tracking uses recorded camera samples when available; otherwise cached targeting is "
-					   "unsmoothed. Hard cuts use one-microsecond transitions. Export does not include "
-					   "commands or procedural bindings.");
+	ImGui::TextDisabled("Tracking bake quality depends on recorded camera samples.");
+	DrawOverlayHint("When camera samples are available they preserve observed tracking; otherwise cached targeting is unsmoothed. Hard cuts use one-microsecond transitions. Export does not include commands or procedural bindings.");
 	if (ImGui::Button(sequence ? "Bake sequence..." : "Bake selected camera..."))
 	{
 		g_CinematicBakeBegin = values.Begin;
@@ -7716,10 +7702,8 @@ static void DrawSharedCommandInspectorContents()
 		}
 			if (selected == markers.end())
 				ImGui::TextDisabled("Select a marker from the list, or add one at the playhead.");
-			ImGui::TextWrapped("Playback executes crossed markers once, in tick order. Editing never runs a "
-			                   "command. Run on seek reapplies enabled flagged markers up to the destination, in "
-			                   "order; include initial/reset settings. Other crossed commands are skipped. "
-			                   "Loading a track or starting another demo disables automatic execution.");
+			ImGui::TextDisabled("Playback runs crossed commands once in tick order; editing never executes them.");
+			DrawOverlayHint("Run on seek reapplies enabled, flagged markers up to the destination in order; include initial/reset settings. Other crossed commands are skipped. Loading a track or starting another demo disables automatic execution.");
 			if (!state.Status.empty())
 				ImGui::TextWrapped("%s", state.Status.c_str());
 
@@ -8766,10 +8750,10 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
 }
 static void DrawCameraClipsPanel()
 {
-	ImGui::TextWrapped(
-		"Enable the sequence to play these clips. Preview navigation is independent. You can use free camera "
-		"to edit shots while playback stays enabled. Cached preview supplies the scene and clock.");
-	ImGui::TextWrapped("Drag to move clips. Alt-drag duplicates; Shift bypasses snapping. Ctrl-drag transition edges or fade markers, including zero-duration markers. Right-click for clip options.");
+	ImGui::TextDisabled("Enable the sequence to play its clips; preview navigation remains independent.");
+	DrawOverlayHint("You can use free camera to edit shots while playback stays enabled. Cached preview supplies the scene and clock.");
+	ImGui::TextDisabled("Drag clips to move; Ctrl-drag transition or fade edges; right-click for options.");
+	DrawOverlayHint("Alt-drag duplicates; Shift bypasses snapping. Ctrl-drag adjusts transition edges or fade markers, including zero-duration markers.");
 	ImGui::BeginDisabled(!g_ShowCameraGuides);
 	ImGui::Checkbox("Show transition guides in 3D", &g_ShowTransitionGuide);
 	ImGui::EndDisabled();
@@ -8781,9 +8765,8 @@ static void DrawCameraClipsPanel()
 		DrawOverlayHint("Amber: transition; cyan: selected transition; labels mark the sampled start and end. "
 			"Editor only, hidden during recording. Moving/aimed cameras need Scene Cache history.");
 	if (SceneCachePreviewActive())
-		ImGui::TextWrapped("Recorded tracking preserves observed aiming. Without camera samples, aiming is "
-						   "unsmoothed. Re-record after editing a camera. Targets must be "
-						   "included in the cache.");
+		ImGui::TextDisabled("Smooth cached aiming requires recorded camera samples and cached targets.");
+		DrawOverlayHint("Recorded tracking preserves observed aiming. Without camera samples, aiming is unsmoothed. Re-record after editing a camera, and include the targets in the cache.");
 	auto &clipStatus = GetCameraClipEditorDraft().Status;
 	bool enabled = MirvCam_SequenceEnabled();
 	if (ImGui::Checkbox("Enable camera sequence", &enabled) && !MirvCam_EnableSequence(enabled))
@@ -8944,11 +8927,8 @@ static void DrawCameraClipsPanel()
 
 			ImGui::EndTable();
 
-	ImGui::TextWrapped(
-		"Camera edit points and transition envelopes are independent. Envelopes may overlap: a later "
-		"transition blends from the prior composite, and Freeze outgoing captures it at the boundary. "
-		"Envelope starts must retain edit-point order. The first clip provides pre-roll and has no incoming "
-		"transition. Save the cinematic project to preserve timing, handles and easing.");
+	ImGui::TextDisabled("Edit points and transition envelopes are independent.");
+	DrawOverlayHint("Envelopes may overlap: a later transition blends from the prior composite, and Freeze outgoing captures it at the boundary. Envelope starts must retain edit-point order. The first clip provides pre-roll and has no incoming transition. Save the cinematic project to preserve timing, handles and easing.");
 	if (!clipStatus.empty())
 		ImGui::TextWrapped("%s", clipStatus.c_str());
 	if (!mapping)
@@ -9139,9 +9119,8 @@ static void DrawSharedCameraModifierInspectorContents()
 		ImGui::InputScalar("Octaves", ImGuiDataType_U32, &m.Octaves); textEditing |= ImGui::IsItemActive();
 		ImGui::InputDouble("Roughness", &m.Roughness); textEditing |= ImGui::IsItemActive();
 		DrawModifierEnvelope(m, selected);
-		ImGui::TextWrapped("Gesture presets use zero frequency and phase 0.25; edit their strength envelope "
-						   "to shape movement. Camera-space X/Y/Z means forward/right/up. Clip timing and "
-						   "fades are edited in the sequencer.");
+		ImGui::TextDisabled("Gesture presets use camera-space forward, right and up axes.");
+		DrawOverlayHint("Gesture presets start with zero frequency and phase 0.25; edit the strength envelope to shape movement. Clip timing and fades are edited in the Sequencer.");
 		ImGui::InputScalar("Seed", ImGuiDataType_U32, &m.Seed); textEditing |= ImGui::IsItemActive();
 		ImGui::InputScalarN("Position amplitude (X/Y/Z)", ImGuiDataType_Double, m.Amplitude, 3); textEditing |= ImGui::IsItemActive();
 		ImGui::InputDouble("FOV amplitude", &m.Amplitude[3]); textEditing |= ImGui::IsItemActive();
@@ -9408,9 +9387,8 @@ static void DrawSharedCameraInspectorContents()
 
 		ImGui::EndDisabled();
 		if (selectedIds.size() > 1)
-			ImGui::TextWrapped(
-				"Changes apply to all selected cameras. Unchanged fields keep each camera's values. "
-				"Recapture applies the full current view to every selected camera.");
+			ImGui::TextDisabled("Edits apply to all selected cameras; unchanged fields keep their values.");
+			DrawOverlayHint("Recapture applies the full current view to every selected camera.");
 		if (ImGui::Button(MirvCam_SequenceEnabled() ? "Preview sequence" : "Preview camera"))
 		{
 			if (MirvCam_SequenceEnabled())
@@ -9750,8 +9728,8 @@ static void DrawSharedCameraInspectorContents()
 				if (SceneCachePreviewActive())
 					ImGui::TextDisabled("Cached aiming currently requires Snap to target.");
 			}
-			ImGui::TextWrapped("Press Enter to save target fields. A world point replaces entity tracking. Active "
-							   "aiming overrides the saved angles, keeping the camera's position.");
+			ImGui::TextDisabled("Press Enter to save target fields; active aiming overrides saved angles.");
+		DrawOverlayHint("A world point replaces entity tracking. Active aiming changes the camera's orientation while preserving its position.");
 		
 			ImGui::EndTabItem();
 }
@@ -9854,7 +9832,8 @@ static void DrawSharedCameraInspectorContents()
   dirty|=ImGui::InputDouble("Blocked recovery cut delay (s)",&collision.FollowRecoveryDelay,0,0,"%.2f",ImGuiInputTextFlags_EnterReturnsTrue);
   if(dirty)commit(collision);
   if(found!=cameras.end() && found->CollisionDebug)ImGui::TextWrapped("Collision: %s%s",found->CollisionBlocked?"no subject-sized gap":"clear camera hull",found->CollisionAnchorEmbedded?"; anchor hull overlaps geometry":"");
-  ImGui::TextWrapped("Cameras inherit global settings unless overridden. Overrides belong to selected cameras; freecam/campath remain global. Cached preview never traces the live world.");
+  ImGui::TextDisabled(overrideCollision ? "Collision overrides belong to the selected camera." : "Editing global collision defaults.");
+	DrawOverlayHint("Cameras inherit global settings unless overridden. Freecam and campath always use global collision settings. Cached preview does not trace the live world.");
  
 			ImGui::EndTabItem();
 }
@@ -9954,9 +9933,8 @@ static void DrawDemoFixesPanel()
 				}
 				if (g_DemoMute && !MirvFix_GetRecorderSoundMute())
 					ImGui::TextDisabled("Saved; waiting for compatible POV playback.");
-				ImGui::TextWrapped(
-				    "TF2/TF2C POV only. Blocks new recorder/owned-weapon sounds before playback and mutes "
-					"surviving sounds. The preference remains enabled for subsequent demos.");
+				ImGui::TextDisabled("TF2/TF2C POV only; mutes recorder and owned-weapon sounds.");
+				DrawOverlayHint("Blocks new recorder/owned-weapon sounds before playback and mutes surviving sounds. The preference remains enabled for subsequent demos.");
 				bool deathcam = g_DemoDeathcam;
 				if (ImGui::Checkbox("Suppress POV deathcam", &deathcam))
 				{
@@ -9965,8 +9943,8 @@ static void DrawDemoFixesPanel()
 				}
 				if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
 					ImGui::TextDisabled("Saved; waiting for the TF2/TF2C client hooks.");
-				ImGui::TextWrapped("Prevents POV death/freeze camera effects from freezing the HLAE view or "
-				                   "selecting the freeze-cam sound mixer. Enable before death.");
+				ImGui::TextDisabled("Prevents POV death/freeze-camera effects from taking over the HLAE view.");
+				DrawOverlayHint("Also prevents selecting the freeze-cam sound mixer. Enable this before the player dies.");
 				if (MirvFix_StaticPropFadeSupported())
 				{
 					bool enabled = g_NoStaticPropFade;
@@ -10004,9 +9982,8 @@ static void DrawDemoFixesPanel()
 					ImGui::TextDisabled("Saved; waiting for compatible demo playback.");
 				if (ImGui::Button("Interpolation status") && g_VEngineClient)
 					g_VEngineClient->ClientCmd_Unrestricted("mirv_fix playerInterpolation status");
-				ImGui::TextWrapped("Adds presentation delay using TF2 interpolation; cannot reconstruct "
-				                   "missing snapshots. Native settings restore when playback ends; the saved "
-				                   "preference applies to the next demo.");
+				ImGui::TextDisabled("Adds TF2 interpolation delay; it cannot reconstruct missing snapshots.");
+				DrawOverlayHint("Native interpolation settings are restored when playback ends. The saved preference applies to the next demo.");
 			
 }
 
