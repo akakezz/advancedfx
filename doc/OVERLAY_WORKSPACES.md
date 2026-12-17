@@ -121,9 +121,10 @@ A dockable four-window layout now brings Studio, Sequencer, Campath Graph and
 the persistent **HLAE Inspector** together. At wide resolutions, the Inspector
 has its own right-hand pane; at narrower supported widths, Studio and Graph share
 a tabbed editing area while the Inspector retains a separate column.
-The shared Inspector now follows Path/Keyframe, Camera, Command, Camera clip and
-Adjustment contexts. Shared-effect definitions are the remaining editing context
-to migrate into this same window. Further visual consistency work, responsive
+The shared Inspector now follows Path/Keyframe, Camera, Command, Camera clip,
+Adjustment and shared Effect-definition contexts. The Editor > Effects view owns
+the reusable-definition list and preset creation; selecting a definition opens its
+properties in HLAE Inspector > Effect. Further visual consistency work, responsive
 layout checks and in-game interaction testing remain necessary.
 
 Existing editing behavior and saved preferences are intended to remain available

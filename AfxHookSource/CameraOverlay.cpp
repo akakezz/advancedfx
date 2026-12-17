@@ -2436,7 +2436,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "EditorInspectorContext")
 	{
-		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 4);
+		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 5)
 		return;
 	}
 	if (key == "CacheTrailSeconds")
@@ -5512,6 +5512,7 @@ static void DrawCurveEditor()
 }
 
 static void DrawSharedCameraInspectorContents();
+static void DrawSharedCameraModifierInspectorContents();
 static void DrawSharedCommandInspectorContents();
 struct CameraClipEditorDraft
 {
@@ -5533,7 +5534,7 @@ static void DrawSharedSequenceAdjustmentInspectorContents();
 
 static void SetEditorInspectorContext(int context)
 {
-	context = std::clamp(context, 0, 4);
+	context = std::clamp(context, 0, 5)
 	if (g_OverlayPaths.editorInspectorContext != context)
 	{
 		g_OverlayPaths.editorInspectorContext = context;
@@ -5640,6 +5641,11 @@ static void DrawEditorInspectorWindow()
 			if (beginContextTab("Adjustment", 4))
 			{
 				DrawSharedSequenceAdjustmentInspectorContents();
+				ImGui::EndTabItem();
+			}
+			if (beginContextTab("Effect", 5))
+			{
+				DrawSharedCameraModifierInspectorContents();
 				ImGui::EndTabItem();
 			}
 			ImGui::EndTabBar();
@@ -8531,7 +8537,7 @@ static void DrawSharedSequenceAdjustmentInspectorContents()
    if (MirvCam_MakeSequenceModifierUnique(found->Id, unique)) {SelectSequenceModifier(unique); g_DocumentStatus = "Adjustment now has its own effect definition.";}
    else g_DocumentStatus = "Could not duplicate the effect (definition limit).";
   }
-  if (ImGui::Button("Edit adjustment effect")) {g_SelectedModifierDefinition = found->Definition; g_FocusModifierLibrary = true;}
+  if (ImGui::Button("Edit adjustment effect")) {g_SelectedModifierDefinition = found->Definition; g_FocusModifierLibrary = true; SetEditorInspectorContext(5);}
   ImGui::SameLine();
   if (ImGui::Button("Use chosen effect") && definition != definitions.end())
   {clip.Definition = definition->Id; if (MirvCam_EditSequenceModifier(clip, nullptr)) g_DocumentStatus = "Adjustment effect updated.";}
@@ -8602,7 +8608,7 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
   g_DocumentStatus = addAtPlayhead(clip, 1.0) ? "Modifier clip added." : "Could not add adjustment: check clock, effect or free tracks.";
  }
  ImGui::EndDisabled();
- if (definitions.empty()) ImGui::TextDisabled("Create an effect using Camera modifiers below.");
+ if (definitions.empty()) ImGui::TextDisabled("Create or choose a shared effect in Editor > Effects; edit its properties in HLAE Inspector > Effect.");
  for (const auto &clip : clips)
  {
   const auto m = std::find_if(definitions.begin(), definitions.end(), [&](const auto &d){return d.Id == clip.Definition;});
@@ -8849,114 +8855,74 @@ static bool CameraModifierHasDefaultName(const std::string &name, CamPath::Modif
 }
 static void DrawCameraModifierLibrary(bool showHeader)
 {
-	if (g_FocusModifierLibrary) { if (showHeader) ImGui::SetNextItemOpen(true, ImGuiCond_Always); g_FocusModifierLibrary = false; }
+	if (g_FocusModifierLibrary)
+	{
+		if (showHeader) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+		g_FocusModifierLibrary = false;
+	}
 	if (showHeader && !ImGui::CollapsingHeader("Camera modifiers")) return;
 	ImGui::PushID("camera_modifier_library");
 	ImGui::TextUnformatted("Shared effect definitions");
 	ImGui::TextDisabled("Definitions are reusable; each clip or adjustment owns its own timing, fades and influence.");
-	if (!ImGui::BeginTable("##camera_effect_definition_layout", 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) { ImGui::PopID(); return; }
-	ImGui::TableSetupColumn("Effects", ImGuiTableColumnFlags_WidthFixed, 265.0f);
-	ImGui::TableSetupColumn("Inspector", ImGuiTableColumnFlags_WidthStretch);
-	ImGui::TableNextRow();
-	ImGui::TableSetColumnIndex(0);
-	ImGui::BeginChild("##camera_effect_definition_list", ImVec2(0, 0), true);
 	auto modifiers = MirvCam_Modifiers();
 	auto &selected = g_SelectedModifierDefinition;
- static std::uint64_t gesture = 0;
- if (!ImGui::IsMouseDown(0)) gesture = 0;
-	static MirvCameraModifier draft, baseline;
-	static std::uint64_t draftId = ~std::uint64_t(0);
-	static char name[129]{};
 	static int cameraPreset = 0;
-	const char *cameraPresets[] = {"Handheld",
-								   "Impact shake",
-								   "Oscillation",
-								   "Subtle handheld",
-								   "Heavy handheld",
-								   "Gentle drift",
-								   "FOV punch",
-								   "Recoil",
-								   "Dolly",
-								   "Slide",
-								   "Roll / bank",
-								   "FOV soft bounds",
-								   "Pitch soft bounds",
-								   "Half roll",
-								   "Widen FOV"};
-	const char *cameraPresetIds[] = {"handheld",	   "impact",	   nullptr,		 "subtle-handheld",
-									 "heavy-handheld", "camera-drift", "zoom-punch", "recoil",
-									 "dolly",		   "slide",		   "bank",		 "fov-safe",
-									 "pitch-safe",	   "reduce-roll",  "widen-fov"};
+	const char *cameraPresets[] = {"Handheld","Impact shake","Oscillation","Subtle handheld","Heavy handheld","Gentle drift","FOV punch","Recoil","Dolly","Slide","Roll / bank","FOV soft bounds","Pitch soft bounds","Half roll","Widen FOV"};
+	const char *cameraPresetIds[] = {"handheld","impact",nullptr,"subtle-handheld","heavy-handheld","camera-drift","zoom-punch","recoil","dolly","slide","bank","fov-safe","pitch-safe","reduce-roll","widen-fov"};
 	ImGui::SetNextItemWidth(-1);
 	ImGui::Combo("Camera modifier preset", &cameraPreset, cameraPresets, IM_ARRAYSIZE(cameraPresets));
 	if (ImGui::Button("Create modifier from preset", ImVec2(-1, 0)))
 	{
-		MirvCameraModifier preset;
-		preset.Name = cameraPresets[cameraPreset];
-		bool ok = true;
-		if (cameraPresetIds[cameraPreset])
-			ok = CamPath::MakeModifierPreset(cameraPresetIds[cameraPreset], 0, 1, preset.Settings);
-		else
-		{
-			preset.Settings.Type = CamPath::ModifierType::Oscillation;
-			preset.Settings.Begin = 0;
-			preset.Settings.End = 1;
-			preset.Settings.Amplitude[4] = preset.Settings.Amplitude[5] = 1;
-		}
-		if (ok && MirvCam_SetModifier(preset))
-		{
-			selected = preset.Id;
-			draftId = ~std::uint64_t(0);
-			modifiers = MirvCam_Modifiers();
-		}
+		MirvCameraModifier preset; preset.Name = cameraPresets[cameraPreset]; bool ok = true;
+		if (cameraPresetIds[cameraPreset]) ok = CamPath::MakeModifierPreset(cameraPresetIds[cameraPreset], 0, 1, preset.Settings);
+		else { preset.Settings.Type = CamPath::ModifierType::Oscillation; preset.Settings.Begin = 0; preset.Settings.End = 1; preset.Settings.Amplitude[4] = preset.Settings.Amplitude[5] = 1; }
+		if (ok && MirvCam_SetModifier(preset)) { selected = preset.Id; SetEditorInspectorContext(5); }
 	}
 	if (ImGui::Button("New modifier"))
 	{
-		MirvCameraModifier m;
-		m.Name = "Shake";
-		m.Settings.Begin = 0;
-		m.Settings.End = 1000000;
-		m.Settings.FadeIn = m.Settings.FadeOut = 0;
-		m.Settings.Frequency = 4;
-		m.Settings.Amplitude[4] = m.Settings.Amplitude[5] = 1;
-		if (MirvCam_SetModifier(m))
-		{
-			selected = m.Id;
-			draftId = ~std::uint64_t(0);
-			modifiers = MirvCam_Modifiers();
-		}
+		MirvCameraModifier modifier; modifier.Name = "Shake"; modifier.Settings.Begin = 0; modifier.Settings.End = 1000000;
+		modifier.Settings.FadeIn = modifier.Settings.FadeOut = 0; modifier.Settings.Frequency = 4;
+		modifier.Settings.Amplitude[4] = modifier.Settings.Amplitude[5] = 1;
+		if (MirvCam_SetModifier(modifier)) { selected = modifier.Id; SetEditorInspectorContext(5); }
 	}
 	ImGui::SameLine();
 	if (ImGui::Button("Duplicate modifier") && selected)
 	{
-		auto found =
-			std::find_if(modifiers.begin(), modifiers.end(), [&](const auto &m) { return m.Id == selected; });
+		auto found = std::find_if(modifiers.begin(), modifiers.end(), [&](const auto &modifier) { return modifier.Id == selected; });
 		if (found != modifiers.end())
 		{
-			auto copy = *found;
-			copy.Id = 0;
-			copy.Name += " copy";
-			if (MirvCam_SetModifier(copy))
-			{
-				selected = copy.Id;
-				draftId = ~std::uint64_t(0);
-				modifiers = MirvCam_Modifiers();
-			}
+			auto copy = *found; copy.Id = 0; copy.Name += " copy";
+			if (MirvCam_SetModifier(copy)) { selected = copy.Id; SetEditorInspectorContext(5); modifiers = MirvCam_Modifiers(); }
 		}
 	}
-	for (const auto &m : modifiers)
+	if (ImGui::BeginChild("##camera_effect_definition_list", ImVec2(0, 0), true))
 	{
-		ImGui::PushID(std::to_string(m.Id).c_str());
-		if (ImGui::Selectable(CameraModifierLabel(m, modifiers).c_str(), selected == m.Id))
+		for (const auto &modifier : modifiers)
 		{
-			selected = m.Id;
-			draftId = ~std::uint64_t(0);
+			ImGui::PushID(std::to_string(modifier.Id).c_str());
+			if (ImGui::Selectable(CameraModifierLabel(modifier, modifiers).c_str(), selected == modifier.Id))
+			{ selected = modifier.Id; SetEditorInspectorContext(5); }
+			ImGui::PopID();
 		}
-		ImGui::PopID();
 	}
 	ImGui::EndChild();
-	ImGui::TableSetColumnIndex(1);
-	ImGui::BeginChild("##camera_effect_definition_inspector", ImVec2(0, 0), false);
+	ImGui::TextDisabled("Select a definition to edit its properties in HLAE Inspector > Effect.");
+	ImGui::PopID();
+}
+
+static void DrawSharedCameraModifierInspectorContents()
+{
+	ImGui::PushID("shared_camera_effect_definition");
+	ImGui::TextUnformatted("Shared effect definition");
+	ImGui::Separator();
+	ImGui::BeginChild("##shared_camera_effect_definition_inspector", ImVec2(0, 0), false);
+	auto modifiers = MirvCam_Modifiers();
+	auto &selected = g_SelectedModifierDefinition;
+	static std::uint64_t gesture = 0;
+	if (!ImGui::IsMouseDown(0)) gesture = 0;
+	static MirvCameraModifier draft, baseline;
+	static std::uint64_t draftId = ~std::uint64_t(0);
+	static char name[129]{};
 	auto found =
 		std::find_if(modifiers.begin(), modifiers.end(), [&](const auto &m) { return m.Id == selected; });
 	if (found != modifiers.end())
@@ -9058,8 +9024,8 @@ static void DrawCameraModifierLibrary(bool showHeader)
 	}
 	else ImGui::TextDisabled("Choose a shared effect to inspect or create one from a preset.");
 	ImGui::TextWrapped("%s", g_DocumentStatus.c_str());
+
 	ImGui::EndChild();
-	ImGui::EndTable();
 	ImGui::PopID();
 }
 static void DrawCamerasTab()

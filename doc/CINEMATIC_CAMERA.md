@@ -3267,20 +3267,21 @@ deferred task; this consolidation does not claim to resolve them.
 
 ### Shared modifiers and clip timing
 
-Open **HLAE Studio → Editor → Effects**, choose **New modifier**, and select
-Noise/shake or
-Oscillation. Set strength, frequency, seed and position/FOV/angle amplitudes, then
-**Apply shared modifier**. Names commit when leaving the name field; applying the
-other settings is not required to rename an effect. Default names reuse available
-numbers after deletion.
+Open **HLAE Studio > Editor > Effects** to manage reusable camera-effect
+definitions. Use **Create modifier from preset**, **New modifier**, or
+**Duplicate modifier** to create a definition. Selecting or creating one opens its
+properties in **HLAE Inspector > Effect**. The inspector supports Noise / shake,
+Oscillation, Value limits and Value remap, with the matching parameters, envelope
+and amplitude controls. Valid edits take effect automatically; names commit when
+the name field loses focus. Deleting a definition removes its clip and legacy
+camera instances; undo restores them.
 
-Select a source block in **Sequencer**, then open **Camera clips → Clip modifiers →
-Link modifier** in the Sequencer details area. The definition is shared; each clip owns its instance's enabled
-state, influence, order, range and fades. Start/end are demo ticks; fade lengths
-are ticks. Moving the source clip carries its modifier timing with it. Reapplying
-an existing definition enables its existing instance instead of duplicating it.
-Unlink retains the definition. Deleting the definition removes all its instances;
-undo restores them.
+Select a source block in **Sequencer**, then edit it in **HLAE Inspector > Clip**.
+The selected clip's applied-effect section links shared definitions and exposes
+each instance's enabled state, influence, order, range and fades. Start/end are
+demo ticks; fade lengths are ticks. Moving the source clip carries its modifier
+timing with it. Reapplying an existing definition enables its existing instance
+instead of duplicating it. Unlink retains the definition.
 
 Only the selected source clip displays its modifier lanes. Drag a block to move
 its range, its boundaries to resize, or its fade markers to adjust the envelope.
@@ -3290,14 +3291,15 @@ modifier range does not change that duration.
 
 Effects use the existing campath additive evaluator after attachment, follow,
 orbit and aiming, before blending sources. Local clip time makes forward/backward
-scrubbing deterministic. Old camera-owned links remain functional under **Legacy
-camera modifier stack** when opening existing projects; new instances are authored
-on clips. Free-camera editing continues to display the base pose.
+scrubbing deterministic. Sequence adjustments live in **HLAE Inspector > Adjustment**;
+they affect the evaluated composite, including transitions, rather than a single
+camera clip. Old camera-owned links remain functional under **Legacy camera
+modifier stack** when opening existing projects; new instances are authored on
+clips. Free-camera editing continues to display the base pose.
 
 Cinematic project format 5 saves clip instances and envelopes. Versions 1–4 still
 load, retaining their existing camera-linked effects. Classic baking remains a
-separate deferred task. Only existing additive noise and oscillation are exposed.
-
+separate deferred task.
 ### Sequencer visibility and navigation
 
 Empty tracks hide automatically. Demo events are opt-in. **Tracks** provides
