@@ -255,15 +255,19 @@ shared Inspector window and Path/Keyframe/Camera/Command/Clip/Adjustment/Effect 
 switching, camera inspector section persistence and empty-selection behavior, and the Campath
 section-tab preference round trip.
 
-The interaction driver records each control's ImGui ID and verifies that the exact item
-under test receives the simulated click; a missed click fails immediately with the target
-rectangle, hover/active state, active/hovered IDs and hovered window. The shared camera-effect
-regression uses the real Studio > Editor > Effects tab rather than a second floating test
-window, so it cannot accidentally cover the Inspector it is testing.
+The interaction driver records each ordinary control's ImGui ID and verifies that the exact
+item under test receives the simulated click; a missed click fails immediately with the target
+rectangle, hover/active state, active/hovered IDs and hovered window. Neo Sequencer group
+disclosure arrows are separate ImGui items with private generated IDs, distinct from their
+group-label items, so the harness clicks their dedicated arrow hitboxes and verifies the
+group's open state changes rather than attributing the label ID to the arrow.
+The shared camera-effect regression uses the real Studio > Editor > Effects tab rather than a
+second floating test window, so it cannot accidentally cover the Inspector it is testing.
 The sequence-adjustment regression likewise uses the real HLAE Sequencer > Sequence adjustments
 tab, rather than drawing an auxiliary window after the Inspector has already been rendered.
 The camera-clip regression uses the real Sequencer > Camera clips panel and the separate
-HLAE Inspector > Clip context; it does not stack both panels in an artificial test window.
+HLAE Inspector > Clip context; after recreating a shared effect it reselects the clip in that
+production list before relinking. It does not stack both panels in an artificial test window.
 The overlay harness covers UI interactions and selected camera/engine adapters. Its stubs for `DemoTimeline::EnrichEntityState` and `DemoTimeline::EnrichNetworkEventContext` are deliberate; real TF2/TF2C network reconstruction requires separate parser-backed tests and demo fixtures.
 
 ## Test scope

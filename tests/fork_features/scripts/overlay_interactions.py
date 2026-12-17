@@ -371,7 +371,11 @@ bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hov
 bool trackSequencer(const char*id,int32_t*frame,int32_t*start,int32_t*end,const ImVec2&size,ImGuiNeoSequencerFlags flags){seqEnd=*end;seqRect={ImGui::GetCursorScreenPos(),ImGui::GetCursorScreenPos()+size};bool b=ImGui::BeginNeoSequencer(id,frame,start,end,size,flags);trackItem(id,b);if(b)ImGui::GetNeoSequencerView(&viewStart,&viewEnd);return b;}
 bool trackSelectable(const char*l,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2&size=ImVec2(0,0)){bool b=ImGui::Selectable(l,selected,flags,size);trackItem(l,b);return b;}
 void trackKeyframe(int32_t*value){ImGui::NeoKeyframe(value);timelineSelected+=ImGui::IsNeoKeyframeSelected();}
-bool trackGroup(const char *l,bool *open){bool b=ImGui::BeginNeoGroup(l,open);auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();trackItem(l,b);widgets[std::string(l)+"##collapse"]={{min.x-ImGui::GetFontSize(),min.y},{min.x,min.y+ImGui::GetFontSize()},ImGui::GetItemID()};return b;}
+bool trackGroup(const char *l,bool *open){bool b=ImGui::BeginNeoGroup(l,open);auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();trackItem(l,b);
+ // Neo Sequencer submits the disclosure arrow and group label as two different
+ // ImGui items. The item left behind by BeginNeoGroup is the label, not the
+ // privately-ID'd arrow, so this rectangle is consumed by groupDisclosure().
+ widgets[std::string(l)+"##collapse"]={{min.x-ImGui::GetFontSize(),min.y},{min.x,min.y+ImGui::GetFontSize()},0};return b;}
 bool trackTimeline(const char*l,bool*open=nullptr,ImGuiNeoTimelineFlags flags=0){bool b=ImGui::BeginNeoTimelineEx(l,open,flags);trackItem(l,b);return b;}
 bool trackArrayCombo(const char*l,int*v,const char*const items[],int count,int height=-1){bool b=ImGui::Combo(l,v,items,count,height);trackItem(l,b);return b;}
 bool trackArrayCombo(const char*l,int*v,const char*items,int height=-1){bool b=ImGui::Combo(l,v,items,height);trackItem(l,b);return b;}
@@ -652,6 +656,23 @@ void button(const char*l){
  }
  expectedItemId=0;
 }
+void groupDisclosure(const char*l,bool&open){
+  auto found=widgets.find(l);
+  if(found==widgets.end())throw std::runtime_error(std::string("Missing Neo Sequencer disclosure: ")+l);
+  const Rect target=found->second;
+  const ImVec2 p((target.Min.x+target.Max.x)/2,(target.Min.y+target.Max.y)/2);
+  const bool before=open;
+  std::cerr<<"DEBUG GROUP DISCLOSURE "<<l<<" FRAME "<<debugFrameCount<<" open="<<before
+           <<" rect=("<<target.Min.x<<","<<target.Min.y<<".."<<target.Max.x<<","<<target.Max.y<<")\\n";
+  frame(p,false);frame(p,true);frame(p,false);frame();
+  if(open==before){
+   std::ostringstream detail;
+   detail<<"Neo Sequencer disclosure click did not toggle '"<<l<<"'; openBefore="<<before
+         <<" openAfter="<<open<<"; mouse=("<<p.x<<","<<p.y<<")"
+         <<"; rect=("<<target.Min.x<<","<<target.Min.y<<".."<<target.Max.x<<","<<target.Max.y<<")";
+   throw std::runtime_error(detail.str());
+  }
+ }
 Tf2FixClientClass *povClasses=nullptr;
 Tf2FixClientClass *PovGetClasses(void*){return povClasses;}
 float repairReceived=0;void RepairOriginal(const Tf2FixProxyData*d,void*,void*out){repairReceived=d->Value.Float;if(out)*static_cast<float*>(out)=repairReceived;}
@@ -850,9 +871,9 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
 
  const bool sequencerWasVisible=g_ShowSequencer;g_ShowSequencer=true;frame();frame();button("Frame selection");frame();frame();
 
- const auto clipsBeforeCollapse=testCameraClips;button("Camera sources##collapse");check(!g_SequencerSourcesOpen,"Camera source disclosure collapses its child lanes");
- bool closedHeader=false,closedChild=false;for(const auto &span:spans){closedHeader|=span.Caption=="Camera 0";closedChild|=span.Caption=="Fade in end";}
- check(closedHeader&&!closedChild,"Collapsed group keeps its source clips visible and hides modifier rows");button("Camera sources##collapse");check(g_SequencerSourcesOpen&&testCameraClips==clipsBeforeCollapse,"Expanding a group changes only editor layout");
+ const auto clipsBeforeCollapse=testCameraClips;groupDisclosure("Camera sources##collapse",g_SequencerSourcesOpen);check(!g_SequencerSourcesOpen,"Camera source disclosure collapses its child lanes");
+  bool closedHeader=false,closedChild=false;for(const auto &span:spans){closedHeader|=span.Caption=="Camera 0";closedChild|=span.Caption=="Fade in end";}
+  check(closedHeader&&!closedChild,"Collapsed group keeps its source clips visible and hides modifier rows");groupDisclosure("Camera sources##collapse",g_SequencerSourcesOpen);check(g_SequencerSourcesOpen&&testCameraClips==clipsBeforeCollapse,"Expanding a group changes only editor layout");
  check(spanPoints.count("Fade in end")&&spanPoints.count("Fade out start"),"Only the selected clip exposes its modifier envelope lane");
  const auto modifierPoint=(spanPoints.at("Fade in end")+spanPoints.at("Fade out start"))*.5f;const double originalModifierDuration=testCameraClips[0].Modifiers[0].End-testCameraClips[0].Modifiers[0].Begin;
  const auto sequencerPosBeforeModifier=ImGui::FindWindowByName("HLAE Sequencer")->Pos;
@@ -866,7 +887,16 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  button("Fit demo");g_ShowSequencer=sequencerWasVisible;frame();
  const auto unlinkRect=widgets.at("Unlink");check(unlinkRect.Min.x>=0&&unlinkRect.Max.x<=io.DisplaySize.x,"Clip effect action buttons remain within the inspector viewport");
  button("Unlink");frame();check(testCameraClips[0].Modifiers.empty(),"Unlink removes the clip instance");button("Link modifier");button("Shake");check(testCameraClips[0].Modifiers.size()==1,"An unlinked effect can be linked again");
- button("Effects");frame();button("Shake");button("Delete modifier");frame();check(testModifiers.empty()&&testCameraClips[0].Modifiers.empty(),"Deleting a definition removes its clip instances");button("New modifier");frame();check(testModifiers[0].Name=="Shake","Recreating a deleted modifier reuses the available default name");extraUi=[] {ImGui::SetNextWindowPos({1000,20},ImGuiCond_Always);ImGui::SetNextWindowSize({850,1000},ImGuiCond_Always);ImGui::Begin("Clip modifier regression");DrawCameraClipsPanel();DrawSharedCameraClipInspectorContents();ImGui::End();};frame();frame();button("Link modifier");button("Shake");check(testCameraClips[0].Modifiers.size()==1,"Recreating and applying after deletion restores a clip link");
+ button("Effects");frame();button("Shake");button("Delete modifier");frame();check(testModifiers.empty()&&testCameraClips[0].Modifiers.empty(),"Deleting a definition removes its clip instances");button("New modifier");frame();check(testModifiers[0].Name=="Shake","Recreating a deleted modifier reuses the available default name");
+  // The Effect Inspector is active after recreating the definition. Restore the
+  // Clip context by selecting this clip in the production Sequencer list.
+  g_ShowSequencer=true;g_OpenCameraClips=true;frame();frame();
+  auto clipEntry=std::find_if(widgets.begin(),widgets.end(),[](const auto&entry){return entry.first.find("##camera_clip_0")!=std::string::npos;});
+  check(clipEntry!=widgets.end(),"Recreated effect test finds the clip in the real Sequencer camera-clip list");
+  const std::string clipEntryLabel=clipEntry->first;
+  button(clipEntryLabel.c_str());
+  check(g_OverlayPaths.editorInspectorContext==3,"Selecting the camera clip in the Sequencer restores the Clip Inspector context");
+  button("Link modifier");button("Shake");check(testCameraClips[0].Modifiers.size()==1,"Recreating and applying after deletion restores a clip link");
  testCameraClips.clear();g_SelectedCameraClip=~std::uint64_t(0);g_OpenCameraClips=false;g_ShowSequencer=clipSequencerWasVisible;frame();
  button("Preview camera");check(cameraActions.back()==std::make_pair(std::string("preview"),std::uint64_t(0)),"Camera preview targets the selected stable ID");button("Edit camera");button("Recapture camera");check(!widgets.count("Camera FOV"),"Camera pose fields stay contextual while Collision is selected");button("Camera pose");check(widgets.count("Camera FOV")&&widgets.count("Apply camera pose")&&widgets.count("Reset camera fields"),"Camera tab exposes numeric pose editing");check(cameraActions.back()==std::make_pair(std::string("capture"),std::uint64_t(0)),"Recapture targets the selected camera");const auto fovRect=widgets.at("Camera FOV");const ImVec2 fovPoint(fovRect.Min.x+25,(fovRect.Min.y+fovRect.Max.y)/2);frame(fovPoint);frame(fovPoint,true);frame(fovPoint,false);io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_A,true);frame(fovPoint);io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);io.AddInputCharactersUTF8("110");frame(fovPoint);io.AddKeyEvent(ImGuiKey_Enter,true);frame();io.AddKeyEvent(ImGuiKey_Enter,false);frame();check(testCameras[0].Pose.Fov==90,"Typing pose fields does not modify a camera before Apply");button("Apply camera pose");check(testCameras[0].Pose.Fov==110,"Applying numeric fields updates the selected stable camera ID");
  g_Hook_VClient_RenderView.m_CamPaths.FinishEdit();TestCameraEdit();const auto cameraUndoBefore=cameraUndoCalls;auto campathBeforeCameraUndo=closedPath.CaptureState();button("Undo");check(cameraUndoCalls==cameraUndoBefore+1&&!cameraRedoRequested,"Undo routes to the newest camera edit");button("Redo");check(cameraRedoRequested,"Redo routes to the pending camera edit");io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_Z,true);frame();io.AddKeyEvent(ImGuiKey_Z,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);frame();check(cameraUndoCalls==cameraUndoBefore+3&&closedPath.CaptureState()==campathBeforeCameraUndo,"Ctrl+Z undoes the newest camera edit without changing campath history");
