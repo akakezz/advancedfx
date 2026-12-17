@@ -4781,7 +4781,7 @@ bool CamPathCollection::NewPath(const std::string &name, bool duplicate)
 		return true;
 	}
 	m_Paths.push_back({m_NextId++, title, std::make_shared<CamPath::State>(std::move(state)),
-				   {}, false, duplicate, true, false});
+				   {}, duplicate, false, true, false});
 	return Select(m_Paths.size() - 1);
 }
 bool CamPathCollection::Rename(const std::string &name)
