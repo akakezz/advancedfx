@@ -610,13 +610,13 @@ void button(const char*l){
  if(!widgets.count(l)){
   std::ostringstream detail;detail<<"Missing UI control: "<<l;
   auto*inspector=ImGui::FindWindowByName("HLAE Inspector");
-  detail<<"; inspectorVisible="<<g_ShowEditorInspector
+  detail<<"; inspectorVisible="<<AfxHookSource::CameraOverlay::g_ShowEditorInspector
         <<"; inspectorWindow="<<(inspector?"present":"missing");
   if(inspector)detail<<"; inspectorActive="<<inspector->Active<<"; inspectorWasActive="<<inspector->WasActive
                      <<"; inspectorCollapsed="<<inspector->Collapsed;
-  detail<<"; inspectorContext="<<g_OverlayPaths.editorInspectorContext
-        <<"; contextPending="<<g_EditorInspectorContextPending
-        <<"; selectedAdjustment="<<g_SelectedSequenceModifier
+  detail<<"; inspectorContext="<<AfxHookSource::CameraOverlay::g_OverlayPaths.editorInspectorContext
+        <<"; contextPending="<<AfxHookSource::CameraOverlay::g_EditorInspectorContextPending
+        <<"; selectedAdjustment="<<AfxHookSource::CameraOverlay::g_SelectedSequenceModifier
         <<"; adjustmentCount="<<MirvCam_SequenceModifiers().size()
         <<"; adjustmentTabCaptured="<<widgets.count("Adjustment")
         <<"; effectTabCaptured="<<widgets.count("Effect");
