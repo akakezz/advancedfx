@@ -2257,6 +2257,93 @@ command_marker_track_test_source.write_text('#include <imgui.h>\n' + track_span_
 demo_event_track_test_source=out/'CameraOverlayDemoEventTrack_test.cpp'
 instrumented_demo_event_track = demo_event_track_source.replace('ImGui::NeoTimelineSpan(', 'trackSpan(')
 demo_event_track_test_source.write_text('#include <imgui.h>\n' + track_span_observer + instrumented_demo_event_track)
+
+dock_persistence_fixture = r"""
+namespace DockingPersistenceTest {
+static void setupContext() {
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1600.0f, 1000.0f);
+    unsigned char *pixels = nullptr;
+    int width = 0, height = 0;
+    io.Fonts->AddFontDefault();
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+}
+void Run() {
+    ImGuiContext *previous = ImGui::GetCurrentContext();
+    std::string savedIni;
+    using namespace AfxHookSource::CameraOverlay;
+    setupContext();
+    g_Docking = true;
+    g_OverlayPaths.studioDockLayoutVersion = 0;
+    g_ShowCurveEditor = false;
+    g_ShowSequencer = false;
+    SetOpen(true);
+    frame();
+    frame();
+    ImGuiWindow *studio = ImGui::FindWindowByName("HLAE Studio");
+    ImGuiWindow *graph = ImGui::FindWindowByName("Campath Graph");
+    check(studio && graph && studio->DockNode && studio->DockNode == graph->DockNode,
+        "Fresh Studio layout docks Studio and Graph in the same editor node");
+    check(studio && studio->DockNode && studio->DockNode->SelectedTabId == studio->ID,
+        "Fresh Studio layout explicitly selects HLAE Studio");
+    check(graph && graph->DockNode, "Campath Graph is attached to the fresh dock layout");
+
+    ImGui::FocusWindow(graph);
+    frame();
+    frame();
+    check(graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
+        "Selecting Campath Graph updates the active dock tab");
+    SetOpen(false);
+    frame(); // KeepAliveOnly frame while the overlay is hidden.
+    SetOpen(true);
+    frame();
+    frame();
+    check(graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
+        "Closing and reopening the overlay preserves the selected Graph tab");
+
+    size_t iniSize = 0;
+    const char *ini = ImGui::SaveIniSettingsToMemory(&iniSize);
+    if (ini && iniSize)
+        savedIni.assign(ini, iniSize);
+    char selectedLine[64];
+    ImFormatString(selectedLine, IM_ARRAYSIZE(selectedLine), "Selected=0x%08X", graph->ID);
+    check(!savedIni.empty() && savedIni.find(selectedLine) != std::string::npos,
+        "ImGui .ini serialization records the selected dock tab");
+
+    SetOpen(false);
+    ImGui::DestroyContext();
+    setupContext();
+    ImGui::LoadIniSettingsFromMemory(savedIni.c_str());
+    g_OverlayPaths.studioDockLayoutVersion = 4;
+    g_Docking = true;
+    SetOpen(true);
+    frame();
+    frame();
+    frame();
+    studio = ImGui::FindWindowByName("HLAE Studio");
+    graph = ImGui::FindWindowByName("Campath Graph");
+    check(studio && graph && studio->DockNode && studio->DockNode == graph->DockNode,
+        "Saved docking layout rebuilds Studio and Graph in the same node in a fresh ImGui context");
+    check(graph && graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
+        "Saved .ini restores the previously selected Graph tab in a fresh ImGui context");
+
+    SetOpen(false);
+    ImGui::DestroyContext();
+    ImGui::SetCurrentContext(previous);
+    g_Docking = false;
+}
+}
+"""
+test = test.replace("int main(){try{", dock_persistence_fixture + "\\nint main(){try{", 1)
+test = test.replace(
+    "ImGui::DestroyContext();std::cout<<checks<<\\" headless Paper overlay checks passed\\\\n\\";",
+    "DockingPersistenceTest::Run();ImGui::DestroyContext();std::cout<<checks<<\\" headless Paper overlay checks passed\\\\n\\";",
+    1
+)
+
 source=out/'overlay_test.cpp';source.write_text(preamble+render_code+cursor_code+preview_api+marker_observer+marker_clock+demo_time+fix_api+pov_api+repair_api+fix_command+collision_code+s+cache_native_command+native+view+test)
 cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/fork_features/support/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(recording_module_test_source),str(player_repair_track_test_source),str(work_range_track_test_source),str(command_marker_track_test_source),str(demo_event_track_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
 if args.sanitize:cmd[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
