@@ -660,6 +660,18 @@ bool widgetTextFits(const char *label,float margin=1.0f){
  const float required=ImGui::CalcTextSize(label).x+2.0f*ImGui::GetStyle().FramePadding.x;
  return it->second.Max.x-it->second.Min.x+margin>=required;
 }
+bool clickWidgetAtRightEdge(const char *label){
+ auto found=widgets.find(label);if(found==widgets.end())return false;
+ const std::string owner=widgetOwners.count(label)?widgetOwners.at(label):std::string();
+ if(!owner.empty()){ImGui::SetWindowFocus(owner.c_str());frame();}
+ found=widgets.find(label);if(found==widgets.end())return false;
+ const Rect target=found->second;
+ const float required=ImGui::CalcTextSize(label).x+2.0f*ImGui::GetStyle().FramePadding.x;
+ if(target.Max.x-target.Min.x<required||target.Max.y<=target.Min.y)return false;
+ const ImVec2 point(target.Max.x-2.0f,(target.Min.y+target.Max.y)*0.5f);
+ frame(point,false);frame(point,true);frame(point,false);frame();
+ return true;
+}
 void button(const char*l){
  if(!widgets.count(l)){
   std::ostringstream detail;detail<<"Missing UI control: "<<l;
@@ -987,9 +999,15 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  check(studioRailWindow!=nullptr,"Studio window is available for high-DPI resource-rail checks");
  const ImVec2 originalStudioRailSize=studioRailWindow?studioRailWindow->Size:ImVec2(1120,740);
  ImGui::SetWindowSize("HLAE Studio",ImVec2(940,760),ImGuiCond_Always);frame();frame();
- button("Campath");check(widgetFitsClip("Campath")&&widgetTextFits("Campath"),"2x UI scale keeps the full Campath resource item visible");
- button("Cameras");check(widgetFitsClip("Cameras")&&widgetTextFits("Cameras"),"2x UI scale keeps the full Cameras resource item visible");
- button("Effects");check(widgetFitsClip("Effects")&&widgetTextFits("Effects"),"2x UI scale keeps the full Effects resource item visible");
+ button("Cameras");
+ const bool campathRightEdgeClicked=clickWidgetAtRightEdge("Campath");
+ check(campathRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==0&&widgetFitsClip("Campath")&&widgetTextFits("Campath"),"2x UI scale keeps the full Campath resource item visible and clickable across its width");
+ button("Effects");
+ const bool camerasRightEdgeClicked=clickWidgetAtRightEdge("Cameras");
+ check(camerasRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==1&&widgetFitsClip("Cameras")&&widgetTextFits("Cameras"),"2x UI scale keeps the full Cameras resource item visible and clickable across its width");
+ button("Campath");
+ const bool effectsRightEdgeClicked=clickWidgetAtRightEdge("Effects");
+ check(effectsRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==2&&widgetFitsClip("Effects")&&widgetTextFits("Effects"),"2x UI scale keeps the full Effects resource item visible and clickable across its width");
  button("Cameras");
  ImGui::SetWindowSize("HLAE Studio",originalStudioRailSize,ImGuiCond_Always);frame();frame();
  ImGui::SetWindowSize("HLAE Inspector",ImVec2(420,760),ImGuiCond_Always);frame();frame();

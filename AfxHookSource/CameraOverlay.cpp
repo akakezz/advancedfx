@@ -10901,28 +10901,12 @@ void Draw()
 			const float stackedResourcesHeight = (std::min)(
 				editorAvailableHeight * 0.46f,
 				(std::max)(140.0f * g_UiScale, editorAvailableHeight * 0.34f));
-			// Keep the measured Resources width as a fixed-fit table column. The Editor
-			// column stretches into the remaining space; the rail switches to a
-			// stacked row before the fixed width can starve the editor.
-			const ImGuiTableFlags resourcesLayoutFlags = ImGuiTableFlags_SizingFixedFit |
-				ImGuiTableFlags_NoSavedSettings |
-				(stackResources ? ImGuiTableFlags_BordersInnerH : ImGuiTableFlags_BordersInnerV);
-			const int resourcesLayoutColumns = stackResources ? 1 : 2;
-			if (ImGui::BeginTable("##editor_resources_layout_v3", resourcesLayoutColumns,
-				resourcesLayoutFlags, ImVec2(0, 0)))
-			{
-				if (stackResources)
-					ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthStretch);
-				else
-				{
-					ImGui::TableSetupColumn("Resources",
-						ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize,
-						resourcesRailWidth);
-					ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch);
-				}
-				ImGui::TableNextRow();
-				ImGui::TableSetColumnIndex(0);
-				if (ImGui::BeginChild("##editor_resources_pane", ImVec2(0, stackResources ? stackedResourcesHeight : 0.0f), false))
+			// Give the Resources rail its own directly-sized child window. In a
+			// table cell, full-width Selectables can inherit a collapsed inner
+			// content width at elevated UI scales even when the column is wide.
+			if (ImGui::BeginChild("##editor_resources_pane",
+				ImVec2(stackResources ? 0.0f : resourcesRailWidth,
+					stackResources ? stackedResourcesHeight : 0.0f), false))
 				{
 				ImGui::TextUnformatted("Resources");
 				ImGui::Separator();
@@ -10996,14 +10980,9 @@ void Draw()
 				ImGui::TextDisabled("%s", resourceEffectCountLabel.c_str());
 				}
 				ImGui::EndChild();
+				if (!stackResources)
+					ImGui::SameLine();
 
-				if (stackResources)
-				{
-					ImGui::TableNextRow();
-					ImGui::TableSetColumnIndex(0);
-				}
-				else
-					ImGui::TableSetColumnIndex(1);
 				if (g_OverlayPaths.editorWorkspaceTab == 0)
 				{
 			DrawDocumentControls();
@@ -11163,8 +11142,6 @@ auto collision = MirvCameraCollisionGet();
 					DrawCamerasTab();
 				else
 					DrawCameraModifierLibrary(false);
-				ImGui::EndTable();
-			}
 			ImGui::EndTabItem();
 		}
 		auto &demoTimeline = GetSequencerTimeline();
