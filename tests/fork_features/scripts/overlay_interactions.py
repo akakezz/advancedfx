@@ -345,7 +345,7 @@ void trackItem(const char*l,bool activated=false){
  if(id==expectedItemId){
   if(clicked)expectedItemClicked=true;
   const auto&io=ImGui::GetIO();
-  if(io.MousePos.x>=min.x&&io.MousePos.x<=max.x&&io.MousePos.y>=min.y&&io.MousePos.y<=max.y){
+  if(io.MousePos.x>=min.x&&io.MousePos.x<=max.x&&io.MousePos.y>=min.y&&io.MousePos.y<=max.y&&(!expectedItemClicked||clicked)){
    auto*current=GImGui?GImGui->CurrentWindow:nullptr;auto*under=GImGui?GImGui->HoveredWindow:nullptr;
    expectedItemTrace={io.MousePos,min,max,hovered,active,clicked,io.MouseDown[0],GImGui?GImGui->ActiveId:0,GImGui?GImGui->HoveredId:0,current?current->Name:"<none>",under?under->Name:"<none>"};
   }
@@ -607,7 +607,26 @@ int checks=0;void check(bool b,const char*m){++checks;if(!b)throw std::runtime_e
 std::function<void()> extraUi;
 static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;if(debugFrameCount%50==0)std::cerr<<"DEBUG FRAME "<<debugFrameCount<<"\\n";auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();ImGui::Render();check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
 void button(const char*l){
- if(!widgets.count(l))throw std::runtime_error(std::string("Missing UI control: ")+l);
+ if(!widgets.count(l)){
+  std::ostringstream detail;detail<<"Missing UI control: "<<l;
+  auto*inspector=ImGui::FindWindowByName("HLAE Inspector");
+  detail<<"; inspectorVisible="<<g_ShowEditorInspector
+        <<"; inspectorWindow="<<(inspector?"present":"missing");
+  if(inspector)detail<<"; inspectorActive="<<inspector->Active<<"; inspectorWasActive="<<inspector->WasActive
+                     <<"; inspectorCollapsed="<<inspector->Collapsed;
+  detail<<"; inspectorContext="<<g_OverlayPaths.editorInspectorContext
+        <<"; contextPending="<<g_EditorInspectorContextPending
+        <<"; selectedAdjustment="<<g_SelectedSequenceModifier
+        <<"; adjustmentCount="<<MirvCam_SequenceModifiers().size()
+        <<"; adjustmentTabCaptured="<<widgets.count("Adjustment")
+        <<"; effectTabCaptured="<<widgets.count("Effect");
+  detail<<"; capturedRelevantControls=";
+  for(const auto&entry:widgets)if(entry.first.find("Adjustment")!=std::string::npos||
+      entry.first.find("Effect")!=std::string::npos||entry.first.find("Inspector")!=std::string::npos||
+      entry.first.find("modifier")!=std::string::npos||entry.first.find("Modifier")!=std::string::npos)
+    detail<<" ["<<entry.first<<"]";
+  throw std::runtime_error(detail.str());
+ }
  const Rect target=widgets.at(l);if(!target.Id)throw std::runtime_error(std::string("Control has no ImGui ID: ")+l);
  const ImVec2 p((target.Min.x+target.Max.x)/2,(target.Min.y+target.Max.y)/2);
  expectedItemId=target.Id;expectedItemClicked=false;
