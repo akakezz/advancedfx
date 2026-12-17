@@ -5492,8 +5492,8 @@ static void DrawCurveEditor()
 		{
 			ImGui::TextDisabled("Add evaluable keys, or a held pose. Classic Cubic needs four keys.");
 		}
-	}
 		ImGui::EndTable();
+	}
 	ImGui::End();
 }
 
@@ -12214,8 +12214,8 @@ bool wavAudio = Recording::WavAudioEnabled();
 					ImGui::TextDisabled("No cached coverage at this tick.");
 			}
 
-			ImGui::End();
 		}
+		ImGui::End();
 	}
 	// Camera Control Window
 	if (g_ShowCameraControl)
