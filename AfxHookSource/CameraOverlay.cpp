@@ -1047,7 +1047,13 @@ void SetOpen(bool value)
 	if (!value)
 		UpdateRecovery(true);
 	if (wasOpen && !value)
+	{
 		SaveOverlayPreferences();
+		// Preserve the selected dock tab when the overlay stops submitting its
+		// windows. The dockspace is kept alive while closed (see Draw()).
+		if (ImGui::GetCurrentContext())
+			ImGui::MarkIniSettingsDirty();
+	}
 }
 bool IsMouseLook()
 {
@@ -10525,8 +10531,9 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	ImGui::DockBuilderSplitNode(editorNode, ImGuiDir_Down, sequencerHeight, &sequencerNode, &editorNode);
 	// Studio and Graph are alternate editors in the central workspace. The
 	// Inspector remains visible in its own column, with Sequencer below.
-	ImGui::DockBuilderDockWindow("Campath Graph", editorNode);
+	// Dock Studio first so it is the default selected tab on a fresh layout.
 	ImGui::DockBuilderDockWindow("HLAE Studio", editorNode);
+	ImGui::DockBuilderDockWindow("Campath Graph", editorNode);
 	ImGui::DockBuilderDockWindow("HLAE Sequencer", sequencerNode);
 	ImGui::DockBuilderDockWindow("HLAE Inspector", inspectorNode);
 	ImGui::DockBuilderFinish(dockspaceId);
@@ -10574,7 +10581,7 @@ static ImGuiDockNodeFlags StudioDockspaceFlagsForInteraction(bool draggingWindow
 		: ImGuiDockNodeFlags_PassthruCentralNode;
 }
 
-static void DrawStudioDockSpace()
+static void DrawStudioDockSpace(bool keepAliveOnly = false)
 {
 	if (!g_Docking)
 		return;
@@ -10587,8 +10594,10 @@ static void DrawStudioDockSpace()
 	// Keep the empty center transparent and pass input through during normal
 	// gameplay. Activate it as a drop target only during the drag/release frames.
 	const ImGuiContext *context = ImGui::GetCurrentContext();
-	const ImGuiDockNodeFlags dockspaceFlags = StudioDockspaceFlagsForInteraction(
-		context && context->MovingWindow != nullptr, ImGui::GetIO().MouseReleased[0]);
+	const ImGuiDockNodeFlags dockspaceFlags = keepAliveOnly
+		? ImGuiDockNodeFlags_KeepAliveOnly
+		: StudioDockspaceFlagsForInteraction(
+			context && context->MovingWindow != nullptr, ImGui::GetIO().MouseReleased[0]);
 	ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
 		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
 		ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
@@ -10604,7 +10613,10 @@ static void DrawStudioDockSpace()
 
 	// Use the same ID as DockSpaceOverViewport(), and build before submitting the node.
 	const ImGuiID dockspaceId = ImGui::GetID("DockSpace");
-	InitializeStudioDockLayout(dockspaceId, viewport);
+	// KeepAliveOnly prevents ImGui from pruning docked windows while the overlay
+	// is hidden. Do not build a first-use layout until the user actually opens it.
+	if (!keepAliveOnly)
+		InitializeStudioDockLayout(dockspaceId, viewport);
 	ImGui::PushStyleColor(ImGuiCol_DockingEmptyBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 	ImGui::DockSpace(dockspaceId, ImVec2(0.0f, 0.0f), dockspaceFlags);
 	ImGui::PopStyleColor();
@@ -10625,7 +10637,12 @@ void Draw()
 	AutoIndexRequestedDemo(MakeDemoLibraryOverlayContext());
     PollDemoLibraryPendingSeek(MakeDemoLibraryOverlayContext());
 	if (!g_Open)
+	{
+		// Continue submitting the dockspace in keep-alive mode so ImGui retains
+		// each node's selected tab while the overlay windows are not visible.
+		DrawStudioDockSpace(true);
 		return;
+	}
 	DrawCinematicFiles();
 	static bool subscribed = false;
 	if (!subscribed)
