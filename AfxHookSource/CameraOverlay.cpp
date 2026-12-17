@@ -9356,6 +9356,8 @@ static void DrawCamerasTab()
 
 	ImGui::TextDisabled("Select a camera; its properties appear in HLAE Inspector.");
 }
+
+static void DrawSharedCameraInspectorContents()
 {
 	auto &selectedIds = g_SelectedCameraIds;
 	auto cameras = MirvCam_Cameras(true);
@@ -9937,25 +9939,30 @@ static void DrawCamerasTab()
 						link.Influence = influence;
 						changed = true;
 					}
-					if (ImGui::Button("Up") && i)
+					const char *legacyLinkActions[] = {"Up", "Down", "Unlink", "Make independent"};
+					const bool legacyLinkActionsInline = OverlayButtonRowFits(
+						legacyLinkActions, IM_ARRAYSIZE(legacyLinkActions));
+					const ImVec2 legacyLinkActionSize = legacyLinkActionsInline
+						? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+					if (ImGui::Button("Up", legacyLinkActionSize) && i)
 					{
 						std::swap(links[i], links[i - 1]);
 						changed = true;
 					}
-					ImGui::SameLine();
-					if (ImGui::Button("Down") && i + 1 < links.size())
+					if (legacyLinkActionsInline) ImGui::SameLine();
+					if (ImGui::Button("Down", legacyLinkActionSize) && i + 1 < links.size())
 					{
 						std::swap(links[i], links[i + 1]);
 						changed = true;
 					}
-					ImGui::SameLine();
-					if (ImGui::Button("Unlink"))
+					if (legacyLinkActionsInline) ImGui::SameLine();
+					if (ImGui::Button("Unlink", legacyLinkActionSize))
 					{
 						links.erase(links.begin() + i);
 						changed = true;
 					}
-					ImGui::SameLine();
-					if (ImGui::Button("Make independent") && definition != definitions.end())
+					if (legacyLinkActionsInline) ImGui::SameLine();
+					if (ImGui::Button("Make independent", legacyLinkActionSize) && definition != definitions.end())
 					{
 						auto copy = *definition;
 						copy.Id = 0;
@@ -9968,8 +9975,7 @@ static void DrawCamerasTab()
 												links[i].Id = copy.Id;
 												return MirvCam_SetModifierLinks(id, links);
 											});
-					}
-					if (changed)
+					}					if (changed)
 						MirvCam_SetModifierLinks(selected, links);
 					ImGui::PopID();
 				}
