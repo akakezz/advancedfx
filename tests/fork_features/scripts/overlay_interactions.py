@@ -891,7 +891,7 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
  testSequence=true;testCameraClips.push_back({});const double frozenDemoTime=g_MirvTime.Time;const auto commandsBeforeSequence=commands.size();check(MirvCampathPreview_SetActive(true)&&testSequencePreview,"Generic preview automatically selects the enabled sequence");check(MirvCampathPreview_SetTime(12)&&testSequenceTime==12,"Existing preview cursor can scrub a sequence");g_MirvTime.PreviewFrame=1;MirvCampathPreview_Update();MirvCampathPreview_KeyEvent(WM_KEYDOWN,VK_RIGHT,0);for(int i=0;i<5;++i){++g_MirvTime.PreviewFrame;MirvCampathPreview_Update();}check(testSequenceTime>12&&g_MirvTime.Time==frozenDemoTime&&commands.size()==commandsBeforeSequence,"Sequence arrows advance while demo time is frozen without seeking it");MirvCampathPreview_KeyEvent(WM_KEYUP,VK_RIGHT,0);const double releasedCursor=testSequenceTime;++g_MirvTime.PreviewFrame;MirvCampathPreview_Update();check(testSequenceTime==releasedCursor,"Sequence arrow release stops travel");frame();check(previewHudText.find("Sequence")!=std::string::npos,"HUD identifies sequence preview");MirvCampathPreview_SetActive(false);testSequence=false;testCameraClips.clear();g_MirvTime.PreviewFrame=-1;testCameras.clear();
 
  std::cerr<<"DEBUG PHASE initial-open FRAME "<<debugFrameCount<<"\\n";SetOpen(true);g_Docking=false;frame();frame();check(widgets.count("Add point"),"Campath is the default tab");check(ImGui::FindWindowByName("HLAE Inspector")&&ImGui::FindWindowByName("HLAE Inspector")->WasActive,"Persistent Inspector opens with the editor workspace");
- std::cerr<<"  // Exercise every top-level workspace from Demos; an unmatched EndTabItem
+  // Exercise every top-level workspace from Demos; an unmatched EndTabItem
   // used to leave Playback Tools and Capture unreachable until Editor was selected.
   button("Demos");check(widgets.count("Automatically index opened demos"),"Demos opens its current-demo event browser");
   button("Playback Tools");check(widgets.count("Detach")&&widgets.count("Capture relative framing"),"Playback Tools remains reachable directly from Demos");
@@ -917,7 +917,7 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
     extraUi = previousExtraUi;
     frame();
   }
-DEBUG PHASE camera-management FRAME "<<debugFrameCount<<"\\n";button("Cameras");check(g_OverlayPaths.editorWorkspaceTab==1&&g_OverlayPaths.editorInspectorContext==1,"Cameras resource selects the Camera Inspector context");
+  std::cerr<<"DEBUG PHASE camera-management FRAME "<<debugFrameCount<<"\\n";button("Cameras");check(g_OverlayPaths.editorWorkspaceTab==1&&g_OverlayPaths.editorInspectorContext==1,"Cameras resource selects the Camera Inspector context");
  auto *cameraManagerWindow=ImGui::FindWindowByName("HLAE Studio");check(cameraManagerWindow!=nullptr,"Camera manager shares the Studio window");
  const ImVec2 originalCameraManagerSize=cameraManagerWindow?cameraManagerWindow->Size:ImVec2(1120,740);
  ImGui::SetWindowSize("HLAE Studio",ImVec2(680,580),ImGuiCond_Always);frame();frame();
