@@ -49,10 +49,12 @@ are edited. Applied effect instances are available within the selected clip
 context, retaining their enable, influence, ordering, timing, fade, conversion
 and unlink actions.
 
-Sequence adjustment clips have their own **Sequence adjustments** details tab.
+Sequence adjustments remain listed in **Sequencer → Sequence adjustments**.
+Selecting one switches the shared Inspector to **Adjustment**, where live influence,
+timing, fade, track, duplication, effect selection and removal controls are shown.
 They affect the evaluated composite rather than a single camera clip. Path range
-modifiers remain part of Campath Graph and are distinct from camera-effect
-definitions and clip instances.
+modifiers remain part of Campath Graph and are distinct from camera and sequence
+effect instances.
 
 ## Sequencer and Campath Graph
 
@@ -119,10 +121,10 @@ A dockable four-window layout now brings Studio, Sequencer, Campath Graph and
 the persistent **HLAE Inspector** together. At wide resolutions, the Inspector
 has its own right-hand pane; at narrower supported widths, Studio and Graph share
 a tabbed editing area while the Inspector retains a separate column.
-The shared Inspector now follows Path/Keyframe, Camera, Command and Camera clip
-contexts. Shared-effect definitions and sequence adjustments still need to migrate
-into this same window.Further visual consistency work, responsive layout checks and in-game interaction
-testing remain necessary.
+The shared Inspector now follows Path/Keyframe, Camera, Command, Camera clip and
+Adjustment contexts. Shared-effect definitions are the remaining editing context
+to migrate into this same window. Further visual consistency work, responsive
+layout checks and in-game interaction testing remain necessary.
 
 Existing editing behavior and saved preferences are intended to remain available
 through the reorganization. Automated headless interaction tests cover selected
