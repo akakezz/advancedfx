@@ -9000,6 +9000,15 @@ static void DrawSharedCollisionOptions(MirvCameraCollisionSettings *value=nullpt
  if(dirty){if(commit)commit(collision);else MirvCameraCollisionSet(collision);}
  if(value)*value=collision;
 }
+
+static bool OverlayButtonRowFits(const char *const *labels, std::size_t count)
+{
+ const ImGuiStyle &style = ImGui::GetStyle();
+ float required = count > 1 ? style.ItemSpacing.x * float(count - 1) : 0.0f;
+ for (std::size_t i = 0; i < count; ++i)
+  required += ImGui::CalcTextSize(labels[i]).x + 2.0f * style.FramePadding.x;
+ return ImGui::GetContentRegionAvail().x >= required;
+}
 static std::string CameraModifierLabel(const MirvCameraModifier &modifier,
 									   const std::vector<MirvCameraModifier> &definitions)
 {
@@ -9051,15 +9060,18 @@ static void DrawCameraModifierLibrary(bool showHeader)
 		else { preset.Settings.Type = CamPath::ModifierType::Oscillation; preset.Settings.Begin = 0; preset.Settings.End = 1; preset.Settings.Amplitude[4] = preset.Settings.Amplitude[5] = 1; }
 		if (ok && MirvCam_SetModifier(preset)) { selected = preset.Id; SetEditorInspectorContext(5); }
 	}
-	if (ImGui::Button("New modifier"))
+	const char *modifierActions[] = {"New modifier", "Duplicate modifier"};
+	const bool modifierActionsInline = OverlayButtonRowFits(modifierActions, IM_ARRAYSIZE(modifierActions));
+	const ImVec2 modifierActionSize = modifierActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+	if (ImGui::Button("New modifier", modifierActionSize))
 	{
 		MirvCameraModifier modifier; modifier.Name = "Shake"; modifier.Settings.Begin = 0; modifier.Settings.End = 1000000;
 		modifier.Settings.FadeIn = modifier.Settings.FadeOut = 0; modifier.Settings.Frequency = 4;
 		modifier.Settings.Amplitude[4] = modifier.Settings.Amplitude[5] = 1;
 		if (MirvCam_SetModifier(modifier)) { selected = modifier.Id; SetEditorInspectorContext(5); }
 	}
-	ImGui::SameLine();
-	if (ImGui::Button("Duplicate modifier") && selected)
+	if (modifierActionsInline) ImGui::SameLine();
+	if (ImGui::Button("Duplicate modifier", modifierActionSize) && selected)
 	{
 		auto found = std::find_if(modifiers.begin(), modifiers.end(), [&](const auto &modifier) { return modifier.Id == selected; });
 		if (found != modifiers.end())
@@ -9204,86 +9216,83 @@ static void DrawCamerasTab()
 {
 	g_CamerasTabActive = true;
 	g_FocusCameras = false;
-	if (!ImGui::BeginTable("##camera_editor_layout", 1, ImGuiTableFlags_BordersInnerV))
-		return;
-	ImGui::TableSetupColumn("Camera list", ImGuiTableColumnFlags_WidthStretch);
-	ImGui::TableNextRow();
-	ImGui::TableSetColumnIndex(0);
-	if (ImGui::Button("Add camera") && MirvCam_SelectedCameraAction("add"))
+	if (ImGui::Button("Add camera", ImVec2(-FLT_MIN, 0)) && MirvCam_SelectedCameraAction("add"))
 	{
 		MirvCam_SetRigNavigation(true);
 		g_DocumentStatus = "Camera added. The free camera is ready.";
 	}
-
 	auto cameras = MirvCam_Cameras(true);
 	auto &selectedIds = g_SelectedCameraIds;
 	auto &observed = g_ObservedCameraSelection;
 	auto &rangeAnchor = g_CameraSelectionRangeAnchor;
 	std::uint64_t selected = ~std::uint64_t(0);
 	for (const auto &camera : cameras)
-		if (camera.Selected)
-			selected = camera.Id;
+		if (camera.Selected) selected = camera.Id;
 	selectedIds.erase(std::remove_if(selectedIds.begin(), selectedIds.end(),
-									 [&](auto id)
-									 {
-										 return std::none_of(cameras.begin(), cameras.end(),
-															 [&](const auto &c) { return c.Id == id; });
-									 }),
-					  selectedIds.end());
+		[&](auto id) { return std::none_of(cameras.begin(), cameras.end(),
+			[&](const auto &c) { return c.Id == id; }); }), selectedIds.end());
 	if (selected != observed)
 	{
 		if (std::find(selectedIds.begin(), selectedIds.end(), selected) == selectedIds.end())
 		{
 			selectedIds.clear();
-			if (selected != ~std::uint64_t(0))
-				selectedIds.push_back(selected);
+			if (selected != ~std::uint64_t(0)) selectedIds.push_back(selected);
 		}
 		observed = selected;
-				SetEditorInspectorContext(selected == ~std::uint64_t(0) ? 0 : 1);
+		SetEditorInspectorContext(selected == ~std::uint64_t(0) ? 0 : 1);
 	}
 	if (cameras.empty())
 		DrawOverlayHint("No cameras yet. Add one here, or use mirv_cam attach in live playback.");
-	if (ImGui::BeginChild("##camera_list", ImVec2(0, -112), true))
+
+	const char *selectionActions[] = {"Select all cameras", "Deselect cameras"};
+	const bool selectionActionsInline = OverlayButtonRowFits(selectionActions, IM_ARRAYSIZE(selectionActions));
+	const bool hasRemoveAction = !selectedIds.empty();
+	const bool hasStopPreviewAction = MirvCam_RigPreviewActive();
+	const char *removeLabel = selectedIds.size() > 1 ? "Remove selected cameras" : "Remove camera";
+	const char *destructiveActions[] = {removeLabel, "Stop preview"};
+	const bool destructiveActionsInline = hasRemoveAction && hasStopPreviewAction
+		? OverlayButtonRowFits(destructiveActions, IM_ARRAYSIZE(destructiveActions)) : true;
+	const float footerRows = (selectionActionsInline ? 1.0f : 2.0f) + 1.0f +
+		(hasRemoveAction || hasStopPreviewAction
+			? (hasRemoveAction && hasStopPreviewAction && !destructiveActionsInline ? 2.0f : 1.0f)
+			: 0.0f) + 1.0f;
+	const float footerHeight = footerRows * ImGui::GetFrameHeightWithSpacing() +
+		2.0f * ImGui::GetStyle().ItemSpacing.y;
+	const float minimumListHeight = 3.0f * ImGui::GetTextLineHeightWithSpacing();
+	const float cameraListHeight = (std::max)(minimumListHeight, ImGui::GetContentRegionAvail().y - footerHeight);
+	if (ImGui::BeginChild("##camera_list", ImVec2(0, cameraListHeight), true))
 	{
 		for (const auto &camera : cameras)
 		{
 			ImGui::PushID(std::to_string(camera.Id).c_str());
 			const auto label = std::to_string(camera.Index) + ": " + camera.Name +
-							   (camera.Attached ? " [attached]" : " [stationary]") +
-							   (camera.Viewed ? " [viewing]" : "") +
-							   (!camera.Available ? " [unavailable]" : "");
-			const bool picked =
-				std::find(selectedIds.begin(), selectedIds.end(), camera.Id) != selectedIds.end();
-			if (ImGui::Selectable(label.c_str(), picked))
+				(camera.Attached ? " [attached]" : " [stationary]") +
+				(camera.Viewed ? " [viewing]" : "") + (!camera.Available ? " [unavailable]" : "");
+			const bool picked = std::find(selectedIds.begin(), selectedIds.end(), camera.Id) != selectedIds.end();
+			if (ImGui::Selectable(label.c_str(), picked, ImGuiSelectableFlags_None, ImVec2(-FLT_MIN, 0)))
 			{
 				if (ImGui::GetIO().KeyShift && rangeAnchor != ~std::uint64_t(0))
 				{
-					if (!ImGui::GetIO().KeyCtrl)
-						selectedIds.clear();
+					if (!ImGui::GetIO().KeyCtrl) selectedIds.clear();
 					auto anchor = std::find_if(cameras.begin(), cameras.end(),
-											   [&](const auto &c) { return c.Id == rangeAnchor; });
+						[&](const auto &c) { return c.Id == rangeAnchor; });
 					const size_t start = anchor == cameras.end() ? camera.Index : anchor->Index;
 					for (const auto &c : cameras)
-						if (c.Index >= (std::min)(start, camera.Index) &&
-							c.Index <= (std::max)(start, camera.Index) &&
+						if (c.Index >= (std::min)(start, camera.Index) && c.Index <= (std::max)(start, camera.Index) &&
 							std::find(selectedIds.begin(), selectedIds.end(), c.Id) == selectedIds.end())
 							selectedIds.push_back(c.Id);
 				}
 				else if (ImGui::GetIO().KeyCtrl)
 				{
-					if (picked)
-						selectedIds.erase(std::remove(selectedIds.begin(), selectedIds.end(), camera.Id),
-										  selectedIds.end());
-					else
-						selectedIds.push_back(camera.Id);
+					if (picked) selectedIds.erase(std::remove(selectedIds.begin(), selectedIds.end(), camera.Id), selectedIds.end());
+					else selectedIds.push_back(camera.Id);
 					rangeAnchor = camera.Id;
 				}
 				else
 				{
 					const bool deselect = picked && selectedIds.size() == 1;
 					selectedIds.clear();
-					if (!deselect)
-						selectedIds.push_back(camera.Id);
+					if (!deselect) selectedIds.push_back(camera.Id);
 					rangeAnchor = camera.Id;
 				}
 				if (selectedIds.empty())
@@ -9293,71 +9302,60 @@ static void DrawCamerasTab()
 				}
 				else
 				{
-					selected =
-						std::find(selectedIds.begin(), selectedIds.end(), camera.Id) != selectedIds.end()
-							? camera.Id
-							: selectedIds.back();
+					selected = std::find(selectedIds.begin(), selectedIds.end(), camera.Id) != selectedIds.end()
+						? camera.Id : selectedIds.back();
 					MirvCam_SelectCamera(selected);
 				}
 				observed = selected;
 				SetEditorInspectorContext(selected == ~std::uint64_t(0) ? 0 : 1);
 			}
+			if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label.c_str());
 			ImGui::PopID();
 		}
 	}
 	ImGui::EndChild();
-	if (ImGui::Button("Select all cameras"))
+
+	const ImVec2 selectionButtonSize = selectionActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+	if (ImGui::Button("Select all cameras", selectionButtonSize))
 	{
 		selectedIds.clear();
-		for (const auto &c : cameras)
-			selectedIds.push_back(c.Id);
+		for (const auto &c : cameras) selectedIds.push_back(c.Id);
 		if (!selectedIds.empty())
 		{
 			selected = selectedIds.front();
 			observed = selected;
-				SetEditorInspectorContext(selected == ~std::uint64_t(0) ? 0 : 1);
+			SetEditorInspectorContext(1);
 			MirvCam_SelectCamera(selected);
 		}
 	}
-	ImGui::SameLine();
-	if (ImGui::Button("Deselect cameras"))
+	if (selectionActionsInline) ImGui::SameLine();
+	if (ImGui::Button("Deselect cameras", selectionButtonSize))
 	{
 		selectedIds.clear();
 		selected = observed = ~std::uint64_t(0);
 		MirvCam_ClearCameraSelection();
 		SetEditorInspectorContext(0);
 	}
-	ImGui::SameLine();
 	ImGui::TextDisabled("%zu selected", selectedIds.size());
-	auto editSelected = [&](const std::function<bool(std::uint64_t)> &edit)
-	{ return MirvCam_EditCameras(selectedIds, edit); };
-	if (!selectedIds.empty())
+
+	const ImVec2 destructiveButtonSize = destructiveActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+	if (hasRemoveAction && ImGui::Button(removeLabel, destructiveButtonSize))
 	{
-		if (ImGui::Button(selectedIds.size() > 1 ? "Remove selected cameras" : "Remove camera"))
-		{
-			g_DocumentStatus = editSelected([](auto id) { return MirvCam_CameraAction("remove", id); })
-								   ? "Cameras removed. Undo restores them."
-								   : "Could not remove cameras.";
-			selectedIds.clear();
-			selected = observed = ~std::uint64_t(0);
-			MirvCam_ClearCameraSelection();
-			SetEditorInspectorContext(0);
-		}
+		auto editSelected = [&](const std::function<bool(std::uint64_t)> &edit)
+		{ return MirvCam_EditCameras(selectedIds, edit); };
+		g_DocumentStatus = editSelected([](auto id) { return MirvCam_CameraAction("remove", id); })
+			? "Cameras removed. Undo restores them." : "Could not remove cameras.";
+		selectedIds.clear();
+		selected = observed = ~std::uint64_t(0);
+		MirvCam_ClearCameraSelection();
+		SetEditorInspectorContext(0);
 	}
-	if (MirvCam_RigPreviewActive())
-	{
-		if (ImGui::Button("Stop preview"))
-			MirvCam_EndRigPreview();
-	}
-	cameras = MirvCam_Cameras(true);
-	auto found =
-		std::find_if(cameras.begin(), cameras.end(), [&](const auto &camera) { return camera.Id == selected; });
+	if (hasRemoveAction && hasStopPreviewAction && destructiveActionsInline) ImGui::SameLine();
+	if (hasStopPreviewAction && ImGui::Button("Stop preview", destructiveButtonSize))
+		MirvCam_EndRigPreview();
+
 	ImGui::TextDisabled("Select a camera; its properties appear in HLAE Inspector.");
-	ImGui::EndTable();
 }
-
-
-static void DrawSharedCameraInspectorContents()
 {
 	auto &selectedIds = g_SelectedCameraIds;
 	auto cameras = MirvCam_Cameras(true);
@@ -9425,9 +9423,13 @@ static void DrawSharedCameraInspectorContents()
 		}
 		else
 		{
-			ImGui::SetNextItemWidth(-1.0f);
+			// Put the action on its own row in narrow Inspectors.
+			const float inputWidth = (std::max)(64.0f,
+				availableWidth - nameLabelWidth - ImGui::GetStyle().ItemInnerSpacing.x);
+			ImGui::SetNextItemWidth(inputWidth);
 			rename = ImGui::InputText("Camera name", name, sizeof(name), ImGuiInputTextFlags_EnterReturnsTrue);
-			rename = ImGui::Button("Rename camera") || rename;
+			if (ImGui::Button("Rename camera", ImVec2(-FLT_MIN, 0)))
+				rename = true;
 		}
 		if (rename)
 			g_DocumentStatus = MirvCam_RenameCamera(selected, name)
@@ -9438,15 +9440,17 @@ static void DrawSharedCameraInspectorContents()
 		if (selectedIds.size() > 1)
 			ImGui::TextDisabled("Edits apply to all selected cameras; unchanged fields keep their values.");
 			DrawOverlayHint("Recapture applies the full current view to every selected camera.");
-		if (ImGui::Button(MirvCam_SequenceEnabled() ? "Preview sequence" : "Preview camera"))
+		const char *previewActionLabel = MirvCam_SequenceEnabled() ? "Preview sequence" : "Preview camera";
+		const char *cameraActions[] = {previewActionLabel, "Edit camera", "Recapture camera"};
+		const bool cameraActionsInline = OverlayButtonRowFits(cameraActions, IM_ARRAYSIZE(cameraActions));
+		const ImVec2 cameraActionSize = cameraActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+		if (ImGui::Button(previewActionLabel, cameraActionSize))
 		{
-			if (MirvCam_SequenceEnabled())
-				MirvCampathPreview_SetActive(true);
-			else
-				MirvCam_CameraAction("preview", selected);
+			if (MirvCam_SequenceEnabled()) MirvCampathPreview_SetActive(true);
+			else MirvCam_CameraAction("preview", selected);
 		}
-		ImGui::SameLine();
-		if (ImGui::Button("Edit camera"))
+		if (cameraActionsInline) ImGui::SameLine();
+		if (ImGui::Button("Edit camera", cameraActionSize))
 		{
 			if (MirvCam_CameraAction("edit", selected))
 			{
@@ -9454,11 +9458,11 @@ static void DrawSharedCameraInspectorContents()
 				g_DocumentStatus = "Reframe with the free camera, then Recapture camera.";
 			}
 		}
-		ImGui::SameLine();
-		if (ImGui::Button("Recapture camera"))
+		if (cameraActionsInline) ImGui::SameLine();
+		if (ImGui::Button("Recapture camera", cameraActionSize))
 			g_DocumentStatus = editSelected([](auto id) { return MirvCam_CameraAction("capture", id); })
-								   ? "Camera recaptured."
-								   : "Camera could not be recaptured; its target is unavailable.";
+							   ? "Camera recaptured."
+							   : "Camera could not be recaptured; its target is unavailable.";
 
 		
 		if (beginInspectorTab("Camera pose", 0))
@@ -9489,7 +9493,10 @@ static void DrawSharedCameraInspectorContents()
 			poseDirty |= ImGui::InputScalarN("Angles (pitch/yaw/roll)", ImGuiDataType_Double, angles, 3,
 											 nullptr, nullptr, "%.3f");
 			poseDirty |= ImGui::InputDouble("Camera FOV", &fov, 0, 0, "%.3f");
-			if (ImGui::Button("Apply camera pose"))
+			const char *poseActions[] = {"Apply camera pose", "Reset camera fields"};
+			const bool poseActionsInline = OverlayButtonRowFits(poseActions, IM_ARRAYSIZE(poseActions));
+			const ImVec2 poseActionSize = poseActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+			if (ImGui::Button("Apply camera pose", poseActionSize))
 			{
 				advancedfx::CameraPose pose;
 				for (int axis = 0; axis < 3; ++axis)
@@ -9544,8 +9551,8 @@ static void DrawSharedCameraInspectorContents()
 				if (applied)
 					poseDirty = false;
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Reset camera fields"))
+			if (poseActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Reset camera fields", poseActionSize))
 				readPose();
 			ImGui::TextDisabled(
 				"World position and angles. Attached cameras keep their target and attachment mode.");
@@ -9621,10 +9628,21 @@ static void DrawSharedCameraInspectorContents()
 			static int followPreset = 0;
 			const char *followPresets[] = {"Rigid attachment", "Stable head mount", "Soft follow"};
 			const char *followPresetIds[] = {"rigid", "stable-head", "soft-follow"};
-			ImGui::SetNextItemWidth(180);
+			const ImGuiStyle &motionStyle = ImGui::GetStyle();
+			const float motionAvailableWidth = ImGui::GetContentRegionAvail().x;
+			const float presetApplyWidth = ImGui::CalcTextSize("Apply motion preset").x +
+				2.0f * motionStyle.FramePadding.x;
+			const float presetLabelWidth = ImGui::CalcTextSize("Motion preset").x + motionStyle.ItemInnerSpacing.x;
+			const bool motionPresetInline = motionAvailableWidth >=
+				presetLabelWidth + 120.0f + motionStyle.ItemSpacing.x + presetApplyWidth;
+			const float presetWidth = motionPresetInline
+				? (std::min)(180.0f, motionAvailableWidth - presetLabelWidth - motionStyle.ItemSpacing.x - presetApplyWidth)
+				: (std::max)(64.0f, motionAvailableWidth - presetLabelWidth);
+			ImGui::SetNextItemWidth(presetWidth);
 			ImGui::Combo("Motion preset", &followPreset, followPresets, 3);
-			ImGui::SameLine();
-			if (ImGui::Button("Apply motion preset"))
+			if (motionPresetInline) ImGui::SameLine();
+			if (ImGui::Button("Apply motion preset",
+				motionPresetInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0)))
 			{
 				advancedfx::CameraMotion preset;
 				advancedfx::CameraMotion::MakePreset(followPresetIds[followPreset], preset);
@@ -9661,7 +9679,10 @@ static void DrawSharedCameraInspectorContents()
 												  &motion.BoneRotationLimit, 0, 0, "%.2f");
 			}
 			ImGui::Unindent();
-			if (ImGui::Button("Apply camera motion"))
+			const char *motionActions[] = {"Apply camera motion", "Reset camera motion"};
+			const bool motionActionsInline = OverlayButtonRowFits(motionActions, IM_ARRAYSIZE(motionActions));
+			const ImVec2 motionActionSize = motionActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+			if (ImGui::Button("Apply camera motion", motionActionSize))
 			{
 				const bool applied = editSelected(
 					[&](auto id)
@@ -9695,8 +9716,8 @@ static void DrawSharedCameraInspectorContents()
 				if (applied)
 					motionDirty = false;
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Reset camera motion"))
+			if (motionActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Reset camera motion", motionActionSize))
 			{
 				motion = {};
 				motionDirty = !editSelected([&](auto id) { return MirvCam_EditMotion(id, motion); });
@@ -9752,7 +9773,6 @@ static void DrawSharedCameraInspectorContents()
 			bool active = found->AimActive, snap = found->AimSnap;
 			if (ImGui::Checkbox("Aim at target", &active))
 				aimCommand("active", active ? "1" : "0");
-			ImGui::SameLine();
 			if (ImGui::Checkbox("Snap to target", &snap))
 				aimCommand("snapTo", snap ? "1" : "0");
 			int entity = found->AimEntity;
@@ -10718,11 +10738,14 @@ void Draw()
 				SetEditorInspectorContext(5);
 			}
 
+			const float editorContentWidth = ImGui::GetContentRegionAvail().x;
 			if (ImGui::BeginTable("##editor_resources_layout", 2,
 				ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp,
 				ImVec2(0, 0)))
 			{
-				ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthFixed, 154.0f);
+				// Keep a readable resource rail without starving the editor pane.
+				const float resourcesRailWidth = std::clamp(editorContentWidth * 0.27f, 136.0f, 210.0f);
+				ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthFixed, resourcesRailWidth);
 				ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch);
 				ImGui::TableNextRow();
 				ImGui::TableSetColumnIndex(0);
@@ -10747,7 +10770,10 @@ void Draw()
 				selectEditorPage("Campath", 0);
 				ImGui::TextDisabled("Paths");
 				auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;
-				if (ImGui::BeginChild("##editor_path_resources", ImVec2(0, 146), true))
+				const float pathRowHeight = ImGui::GetTextLineHeightWithSpacing();
+				const float pathListHeight = (std::max)(4.0f * pathRowHeight,
+					ImGui::GetContentRegionAvail().y * 0.34f);
+				if (ImGui::BeginChild("##editor_path_resources", ImVec2(0, pathListHeight), true))
 				{
 					for (size_t i = 0; i < resourcePaths.GetCount(); ++i)
 					{
@@ -10764,6 +10790,8 @@ void Draw()
 								MirvCampathPreview_SetTime(clientTime - g_Hook_VClient_RenderView.m_CamPath.GetOffset());
 							setEditorPage(0);
 						}
+						if (ImGui::IsItemHovered())
+							ImGui::SetTooltip("%s", label.c_str());
 						ImGui::PopID();
 					}
 				}
