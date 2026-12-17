@@ -10829,10 +10829,10 @@ auto collision = MirvCameraCollisionGet();
 				if (ImGui::Checkbox("Campath collision", &collision.Campath))
 					Afx_ExecClientCmd(collision.Campath ? "mirv_cam collision campath 1" : "mirv_cam collision campath 0");
 				DrawSharedCollisionOptions();
-				DrawOverlayHint("Campaths return gradually after blocking. Speed 0 removes the cap; half-life 0 removes damping.");
 				if (ImGui::Button("Reset collision history"))
 					Afx_ExecClientCmd("mirv_cam collision reset");
-				ImGui::TextWrapped("TF2/TF2C only; all collision switches default off. Uses solid map/prop geometry and optional player hulls, not visible meshes or particles. The local player can be included independently. Campath correction changes framing without editing the path. Start in clear space; deeply embedded cameras may need collision disabled to escape. Clearance is a cube around the camera, not a guarantee against near-plane clipping.");
+				ImGui::TextDisabled("TF2/TF2C only; solid map/prop geometry; optional player hulls.");
+				DrawOverlayHint("All collision switches default off. Collision uses solid map/prop geometry, not visible meshes or particles. The local player can be included independently. Campaths return gradually after blocking; speed 0 removes the cap and half-life 0 removes damping. Campath correction changes framing without editing the path. Start in clear space; deeply embedded cameras may need collision disabled to escape. Clearance is a cube around the camera, not a guarantee against near-plane clipping.");
 					ImGui::EndTabItem();
 				}
 				ImGui::EndTabBar();
@@ -11225,7 +11225,11 @@ bool gpuCapture=Recording::GpuCaptureEnabled();
       g_OverlayPaths.recordPassAlpha = alpha;
       ImGui::MarkIniSettingsDirty(); SaveOverlayPreferences();
      }
-     if (alpha) ImGui::TextWrapped("Alpha replays isolated draws into a second target; the world renders once. Choose an alpha-capable profile below, such as afxFfmpegProresAlpha; other codecs may discard transparency.");
+     if (alpha)
+     {
+      ImGui::TextDisabled("Isolated passes require an alpha-capable recording profile.");
+      DrawOverlayHint("Alpha replays isolated draws into a second target while the world renders once. Choose an alpha-capable profile, such as afxFfmpegProresAlpha; other codecs may discard transparency.");
+     }
      if (alpha) ImGui::BeginDisabled();
      const unsigned background = Recording::PassBackground() & 0xffffffu;
      const char *backgroundNames[] = {"Green", "Blue", "Black"};
@@ -11244,7 +11248,8 @@ bool gpuCapture=Recording::GpuCaptureEnabled();
      }
      if (alpha) ImGui::EndDisabled();
      if (!editable) ImGui::EndDisabled();
-     ImGui::TextWrapped("Base/world contains everything not separated into Players, Viewmodel or HUD. Depth is additional data. The optional full-scene reference preserves the original shot. Outputs share the profile below; isolates use alpha or the chosen chroma background. Refraction and interleaved effects still have compositing limits.");
+     ImGui::TextDisabled("Passes include Base/world, Depth, reference and isolated entity layers.");
+     DrawOverlayHint("Base/world contains everything not separated into Players, Viewmodel or HUD. Depth is additional data. The optional full-scene reference preserves the original shot. Outputs share the profile below; isolates use alpha or the chosen chroma background. Refraction and interleaved effects still have compositing limits.");
      if (!Recording::SeparatePassSupported()) ImGui::TextDisabled("TF2 render-pass hooks are unavailable.");
     }
     // Record screen settings

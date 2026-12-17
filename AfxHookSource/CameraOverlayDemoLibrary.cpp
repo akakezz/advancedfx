@@ -53,6 +53,13 @@ namespace CameraOverlay
 // Keep user preference keys, bookmark synchronization, collection storage,
 // and search semantics stable when editing this file.
 
+static void DrawDemoLibraryHint(const char *text)
+{
+    ImGui::TextDisabled("[?]");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", text ? text : "");
+}
+
 static unsigned long long DemoLibrarySettingsStringHash(const std::string &value)
 {
 	unsigned long long hash = 14695981039346656037ull;
@@ -2070,7 +2077,9 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     ImGui::SameLine();
     ImGui::TextDisabled("Build reusable groups of demos and moments");
     ImGui::Separator();
-    ImGui::TextWrapped("Collections are stored independently of indexed .didx files. A reference keeps its full demo path and source-folder identity, so identical filenames from different installations remain distinct. Moments may be single ticks or inclusive in/out ranges.");
+    ImGui::TextDisabled("References keep their source identity; moments support single ticks or ranges.");
+    ImGui::SameLine();
+    DrawDemoLibraryHint("Collections are stored independently of indexed .didx files. A reference keeps its full demo path and source-folder identity, so identical filenames from different installations remain distinct. Moments may be single ticks or inclusive in/out ranges.");
 
     std::string sourceFilterLabel = "All source folders";
     if (ui.SourceFilter == mixedCollectionFilter) sourceFilterLabel = "Mixed sources";
@@ -3064,7 +3073,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (DrawDemoLibraryAccentHeader(context, "Source folders and cache management", demoLibraryAccent,
             context.OverlayPaths.demoLibrary.SourceFoldersOpen))
     {
-        ImGui::TextWrapped("Each demo belongs to its most specific configured source folder. Uncheck demos to exclude them from future indexing batches; existing caches remain searchable until you explicitly delete them.");
+        ImGui::TextDisabled("Choose which demos future indexing batches include.");
+        ImGui::SameLine();
+        DrawDemoLibraryHint("Each demo belongs to its most specific configured source folder. Uncheck demos to exclude them from future indexing batches; existing caches remain searchable until you explicitly delete them.");
         ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
         if (ImGui::Button("Delete caches for enabled demos..."))
         {
