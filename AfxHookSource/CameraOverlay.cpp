@@ -10602,6 +10602,9 @@ static void DrawStudioDockSpace(bool keepAliveOnly = false)
 		ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
 		ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
 		ImGuiWindowFlags_NoBackground;
+	// KeepAliveOnly must not leave the full-viewport host window consuming game input.
+	if (keepAliveOnly)
+		hostFlags |= ImGuiWindowFlags_NoInputs;
 
 	char label[32];
 	ImFormatString(label, IM_ARRAYSIZE(label), "DockSpaceViewport_%08X", viewport->ID);
