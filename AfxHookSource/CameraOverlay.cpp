@@ -5541,9 +5541,12 @@ static void SelectSequenceModifier(const advancedfx::SequenceModifierClip &clip)
 static void SetEditorInspectorContext(int context)
 {
 	context = std::clamp(context, 0, 5);
-	if (g_OverlayPaths.editorInspectorContext != context)
+	const bool contextChanged = g_OverlayPaths.editorInspectorContext != context;
+	const bool visibilityChanged = !g_ShowEditorInspector;
+	g_OverlayPaths.editorInspectorContext = context;
+	g_ShowEditorInspector = true;
+	if (contextChanged || visibilityChanged)
 	{
-		g_OverlayPaths.editorInspectorContext = context;
 		ImGui::MarkIniSettingsDirty();
 		SaveOverlayPreferences();
 	}
