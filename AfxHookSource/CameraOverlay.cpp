@@ -1478,6 +1478,7 @@ static CampathCtx g_LastCampathCtx;
 static bool g_ShowSequencer = false;
 static bool g_FocusStudioOnFirstDockLayout = false;
 static bool g_StudioDockTabMigrationPending = false;
+static bool g_StudioDockInitialTabSelectionPending = false;
 static constexpr int kStudioDockLayoutVersion = 4;
 static bool g_ShowProjectWindow = false, g_ShowSettingsWindow = false;
 static bool g_ShowCameraControl = false;
@@ -10555,6 +10556,10 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	if (ImGuiDockNode *editor = ImGui::DockBuilderGetNode(editorNode))
 		editor->SelectedTabId = ImHashStr("HLAE Studio");
 	g_FocusStudioOnFirstDockLayout = true;
+	// Docked windows are submitted later in this frame. Dear ImGui may select
+	// a newly-added tab during that submission, so enforce the default only
+	// after all docked windows have been submitted (at the end of Draw()).
+	g_StudioDockInitialTabSelectionPending = true;
 
 	g_ShowSequencer = true;
 	g_ShowCurveEditor = true;
@@ -13252,27 +13257,34 @@ bool wavAudio = Recording::WavAudioEnabled();
 	// Project tools share the utility column with the Inspector. Draw them last
 	// so an opened utility window is interactive rather than hidden underneath.
 	DrawProjectWindow();
-	if (g_StudioDockTabMigrationPending)
+	if (g_StudioDockTabMigrationPending || g_StudioDockInitialTabSelectionPending)
 	{
-		// Old layouts may have persisted the Graph tab as selected by default.
-		// Migrate only when Studio and Graph are still tabs in the same node and
-		// Graph is the selected tab; leave all other user-selected layouts alone.
+		// Run after every dockable window has been submitted. Submitting a new
+		// window can auto-select its tab, so selecting Studio during layout
+		// construction or before Campath Graph is submitted is too early.
 		ImGuiWindow *studio = ImGui::FindWindowByName("HLAE Studio");
 		ImGuiWindow *graph = ImGui::FindWindowByName("Campath Graph");
-		if (studio && graph && studio->DockNode && studio->DockNode == graph->DockNode &&
-			studio->DockNode->SelectedTabId == graph->ID)
+		const bool initialLayout = g_StudioDockInitialTabSelectionPending;
+		if (studio && graph && studio->DockNode && studio->DockNode == graph->DockNode)
 		{
 			ImGuiDockNode *node = studio->DockNode;
-			node->SelectedTabId = studio->ID;
-			if (node->TabBar)
-				node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = studio->ID;
-			ImGui::FocusWindow(studio);
-			ImGui::MarkIniSettingsDirty();
-			ImGuiIO &io = ImGui::GetIO();
-			if (io.IniFilename && *io.IniFilename)
-				ImGui::SaveIniSettingsToDisk(io.IniFilename);
+			// Fresh layouts must always start in Studio. Existing layouts are
+			// migrated only when Graph is still the selected tab; preserve every
+			// other user-selected tab and their custom dock arrangement.
+			if (initialLayout || node->SelectedTabId == graph->ID)
+			{
+				node->SelectedTabId = studio->ID;
+				if (node->TabBar)
+					node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = studio->ID;
+				ImGui::FocusWindow(studio);
+				ImGui::MarkIniSettingsDirty();
+				ImGuiIO &io = ImGui::GetIO();
+				if (io.IniFilename && *io.IniFilename)
+					ImGui::SaveIniSettingsToDisk(io.IniFilename);
+			}
 		}
 		g_StudioDockTabMigrationPending = false;
+		g_StudioDockInitialTabSelectionPending = false;
 	}
 	if (g_GestureStart)
 	{
