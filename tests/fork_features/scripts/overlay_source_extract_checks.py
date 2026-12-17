@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from overlay_source_extract import (
     braced_region,
     marker_at,
@@ -21,6 +23,16 @@ def expect_error(callback, text):
 
 
 def main():
+    root = Path(__file__).resolve().parents[3]
+    overlay = (root / "AfxHookSource/CameraOverlay.cpp").read_text(encoding="utf-8")
+    check("editor->SelectedTabId = ImHashStr(\"HLAE Studio\")" in overlay,
+          "Fresh dock layouts explicitly select HLAE Studio rather than relying on tab insertion order")
+    check("g_StudioDockTabMigrationPending" in overlay and "studio->DockNode->SelectedTabId == graph->ID" in overlay,
+          "Existing layouts migrate only the old default Graph selection when Studio and Graph share a dock node")
+    check("ImGuiDockNodeFlags_KeepAliveOnly" in overlay,
+          "The dockspace remains alive while the overlay is closed")
+    check("ImGui::SaveIniSettingsToDisk(io.IniFilename)" in overlay,
+          "Closing the overlay immediately persists the dock selection")
     sample = "prefix START body END suffix"
     check(marker_at(sample, "START", "test marker") == 7, "Marker lookup returns the exact offset")
     check(source_region(sample, "START", "END", "test region") == "START body ",
