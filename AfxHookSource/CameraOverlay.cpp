@@ -5611,7 +5611,7 @@ static void DrawEditorInspectorWindow()
 	const ImVec2 inspectorPreferredSize(430.0f, 760.0f);
 	const auto inspectorInitial = CalculateOverlayFloatingWindowSizing(
 		inspectorViewport->WorkPos, inspectorViewport->WorkSize,
-		inspectorViewport->WorkPos + ImVec2(20.0f, 30.0f), inspectorPreferredSize,
+		ImVec2(inspectorViewport->WorkPos.x + 20.0f, inspectorViewport->WorkPos.y + 30.0f), inspectorPreferredSize,
 		ImVec2(300.0f, 320.0f), ImVec2(20.0f, 20.0f));
 	ImVec2 inspectorPosition = inspectorInitial.Position;
 	if (!g_Docking)
@@ -5620,7 +5620,7 @@ static void DrawEditorInspectorWindow()
 		if (auto *studio = ImGui::FindWindowByName("HLAE Studio"))
 		{
 			const ImVec2 workPos = inspectorViewport->WorkPos;
-			const ImVec2 workEnd = workPos + inspectorViewport->WorkSize;
+			const ImVec2 workEnd = ImVec2(workPos.x + inspectorViewport->WorkSize.x, workPos.y + inspectorViewport->WorkSize.y);
 			const float right = studio->Pos.x + studio->Size.x + 12.0f;
 			const float left = studio->Pos.x - inspectorInitial.InitialSize.x - 12.0f;
 			if (right + inspectorInitial.InitialSize.x <= workEnd.x)
@@ -10064,13 +10064,13 @@ static void DrawProjectWindow()
 	const ImVec2 projectPreferredSize(420.0f, 640.0f);
 	const auto projectInitial = CalculateOverlayFloatingWindowSizing(
 		projectViewport->WorkPos, projectViewport->WorkSize,
-		projectViewport->WorkPos + ImVec2(20.0f, 30.0f), projectPreferredSize,
+		ImVec2(projectViewport->WorkPos.x + 20.0f, projectViewport->WorkPos.y + 30.0f), projectPreferredSize,
 		ImVec2(320.0f, 320.0f), ImVec2(20.0f, 20.0f));
 	ImVec2 projectPosition = projectInitial.Position;
 	if (auto *studio = ImGui::FindWindowByName("HLAE Studio"))
 	{
 		const ImVec2 workPos = projectViewport->WorkPos;
-		const ImVec2 workEnd = workPos + projectViewport->WorkSize;
+		const ImVec2 workEnd = ImVec2(workPos.x + projectViewport->WorkSize.x, workPos.y + projectViewport->WorkSize.y);
 		const float right = studio->Pos.x + studio->Size.x + 12.0f;
 		const float below = studio->Pos.y + studio->Size.y + 12.0f;
 		if (right + projectInitial.InitialSize.x <= workEnd.x)
@@ -10078,7 +10078,7 @@ static void DrawProjectWindow()
 		else if (below + projectInitial.InitialSize.y <= workEnd.y)
 			projectPosition = ImVec2(studio->Pos.x, below);
 		else
-			projectPosition = workEnd - projectInitial.InitialSize;
+			projectPosition = ImVec2(workEnd.x - projectInitial.InitialSize.x, workEnd.y - projectInitial.InitialSize.y);
 	}
 	const auto projectSizing = CalculateOverlayFloatingWindowSizing(
 		projectViewport->WorkPos, projectViewport->WorkSize, projectPosition,
@@ -10239,10 +10239,10 @@ static void DrawSettingsWindow()
 	const ImVec2 settingsPreferredSize(420.0f, 360.0f);
 	const auto settingsInitial = CalculateOverlayFloatingWindowSizing(
 		settingsViewport->WorkPos, settingsViewport->WorkSize,
-		settingsViewport->WorkPos + ImVec2(20.0f, 30.0f), settingsPreferredSize,
+		ImVec2(settingsViewport->WorkPos.x + 20.0f, settingsViewport->WorkPos.y + 30.0f), settingsPreferredSize,
 		ImVec2(320.0f, 260.0f), ImVec2(20.0f, 20.0f));
 	const ImVec2 workPos = settingsViewport->WorkPos;
-	const ImVec2 workEnd = workPos + settingsViewport->WorkSize;
+	const ImVec2 workEnd = ImVec2(workPos.x + settingsViewport->WorkSize.x, workPos.y + settingsViewport->WorkSize.y);
 	ImVec2 settingsPosition = settingsInitial.Position;
 	if (auto *project = ImGui::FindWindowByName("HLAE Project");
 		project && project->Active &&
@@ -10257,7 +10257,7 @@ static void DrawSettingsWindow()
 		else if (below + settingsInitial.InitialSize.y <= workEnd.y)
 			settingsPosition = ImVec2(studio->Pos.x, below);
 		else
-			settingsPosition = workEnd - settingsInitial.InitialSize;
+			settingsPosition = ImVec2(workEnd.x - settingsInitial.InitialSize.x, workEnd.y - settingsInitial.InitialSize.y);
 	}
 	const auto settingsSizing = CalculateOverlayFloatingWindowSizing(
 		settingsViewport->WorkPos, settingsViewport->WorkSize, settingsPosition,
@@ -11475,7 +11475,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 		const ImVec2 sequencerPreferredSize(900.0f, 520.0f);
 		const auto sequencerInitial = CalculateOverlayFloatingWindowSizing(
 			sequencerViewport->WorkPos, sequencerViewport->WorkSize,
-			sequencerViewport->WorkPos + ImVec2(20.0f, 20.0f), sequencerPreferredSize,
+			ImVec2(sequencerViewport->WorkPos.x + 20.0f, sequencerViewport->WorkPos.y + 20.0f), sequencerPreferredSize,
 			ImVec2(600.0f, 320.0f), ImVec2(20.0f, 20.0f));
 		const ImVec2 sequencerPosition(
 			sequencerViewport->WorkPos.x + 20.0f,
