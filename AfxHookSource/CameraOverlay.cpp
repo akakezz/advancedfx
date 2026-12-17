@@ -874,6 +874,7 @@ static void DrawSceneCoverage()
 	ImGui::EndNeoTimeLine();
 }
 static bool g_Docking = true;
+static bool g_OverlayDockTabCaptureRequested = false;
 // Recording options remain independent of the active overlay tab.
 static char g_RecordFps[64] = "60";
 static bool g_RecordAutoResume = true, g_RecordAutoPause = true;
@@ -1487,7 +1488,6 @@ struct OverlayDockTabSelection
 	ImGuiID TabId = 0;
 };
 static std::vector<OverlayDockTabSelection> g_OverlayDockTabsToRestore;
-static bool g_OverlayDockTabCaptureRequested = false;
 static bool g_OverlayDockTabRestorePending = false;
 static ImGuiID g_OverlayDockFocusedNodeId = 0;
 static ImGuiID g_OverlayDockFocusedTabId = 0;
