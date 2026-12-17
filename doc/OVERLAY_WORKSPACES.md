@@ -39,8 +39,10 @@ Graph remain separate ImGui windows, but participate in the Studio dockspace.
 The Editor uses a persistent **Resources** rail beside the active editor pane.
 The rail contains the named Campath paths plus navigation to **Cameras** and
 **Effects**. Its width follows the available Studio area, while the path list
-scrolls independently. New, duplicate and remove actions use the rail's full width
-so their labels remain accessible in compact layouts. Path selection switches the
+scrolls independently. In the stacked layout, Campath, Cameras and Effects use a
+compact horizontal navigation row above the path controls so all three workspace
+destinations remain immediately reachable. New, duplicate and remove actions use
+the rail's full width so their labels remain accessible in compact layouts. Path selection switches the
 active path and returns to Campath. The selected editor page is remembered in
 overlay preferences.
 
@@ -159,9 +161,11 @@ labels move above inputs when a side-by-side layout would clip either the label
 or the control.
 Help
 markers are compact and inline when space permits, with the full explanation
-shown on hover. Long guidance in path editing, camera clips, camera controls,
-demo fixes, Scene Cache and diagnostic tools follows the same pattern; live
-status and playback warnings remain visible. The dockspace center remains transparent during normal use and
+shown on hover. Shared help tooltips word-wrap to a viewport-bounded width, so
+long explanations remain readable without extending beyond the game window.
+Long guidance in path editing, camera clips, camera controls, demo fixes, Scene
+Cache and diagnostic tools follows the same pattern; live status and playback
+warnings remain visible. The dockspace center remains transparent during normal use and
 becomes an active drop target while an ImGui window is being dragged, allowing
 windows to dock into empty regions without permanently intercepting the game
 viewport.

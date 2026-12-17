@@ -65,6 +65,31 @@ namespace AfxHookSource
 {
 namespace CameraOverlay
 {
+// Shared help tooltips wrap to a width that fits inside the active desktop viewport.
+void DrawOverlayTooltip(const char *text)
+{
+	if (!text || !*text)
+		return;
+
+	const ImGuiViewport *viewport = ImGui::GetMainViewport();
+	const ImGuiStyle &style = ImGui::GetStyle();
+	const float workWidth = viewport && viewport->WorkSize.x > 0.0f
+		? viewport->WorkSize.x : ImGui::GetIO().DisplaySize.x;
+	const float safeWidth = (std::max)(1.0f,
+		workWidth - 2.0f * style.DisplaySafeAreaPadding.x);
+	const float maxWidth = (std::min)(640.0f, safeWidth);
+	const float wrapWidth = (std::max)(1.0f, maxWidth - 2.0f * style.WindowPadding.x);
+
+	ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(maxWidth, FLT_MAX));
+	if (ImGui::BeginTooltip())
+	{
+		ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapWidth);
+		ImGui::TextUnformatted(text);
+		ImGui::PopTextWrapPos();
+		ImGui::EndTooltip();
+	}
+}
+
 // Keep secondary guidance compact. The marker shares the preceding row when
 // there is room; the full explanation remains available on hover.
 static void DrawOverlayHint(const char *text)
@@ -82,7 +107,7 @@ static void DrawOverlayHint(const char *text)
 
 	ImGui::TextDisabled("?");
 	if (ImGui::IsItemHovered())
-		ImGui::SetTooltip("%s", text);
+		DrawOverlayTooltip(text);
 }
 static std::atomic_bool g_Open{false}, g_MouseLook{false};
 static std::recursive_mutex g_SceneMutex;
@@ -10920,15 +10945,41 @@ void Draw()
 					}
 					SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 : 5);
 				};
-				auto selectEditorPage = [&](const char *label, int page)
+				auto selectEditorPage = [&](const char *label, int page, const ImVec2 &size)
 				{
 					// Selectable uses a zero width to fill the available space; unlike Button,
 					// it does not interpret a negative width as an available-width request.
 					if (ImGui::Selectable(label, g_OverlayPaths.editorWorkspaceTab == page,
-						ImGuiSelectableFlags_None, ImVec2(0.0f, 0.0f)))
+						ImGuiSelectableFlags_None, size))
 						setEditorPage(page);
 				};
-				selectEditorPage("Campath", 0);
+				const char *resourceNavigationLabels[] = {"Campath", "Cameras", "Effects"};
+				const bool inlineResourceNavigation = stackResources &&
+					OverlayButtonRowFits(resourceNavigationLabels, IM_ARRAYSIZE(resourceNavigationLabels));
+				if (inlineResourceNavigation)
+				{
+					auto navigationSize = [&](const char *label)
+					{
+						return ImVec2(ImGui::CalcTextSize(label).x +
+							2.0f * editorStyle.FramePadding.x, 0.0f);
+					};
+					selectEditorPage("Campath", 0, navigationSize("Campath"));
+					ImGui::SameLine();
+					selectEditorPage("Cameras", 1, navigationSize("Cameras"));
+					ImGui::SameLine();
+					selectEditorPage("Effects", 2, navigationSize("Effects"));
+					ImGui::TextDisabled("%s | %s", resourceCameraCountLabel.c_str(),
+						resourceEffectCountLabel.c_str());
+				}
+				else
+				{
+					selectEditorPage("Campath", 0, ImVec2(0.0f, 0.0f));
+					selectEditorPage("Cameras", 1, ImVec2(0.0f, 0.0f));
+					ImGui::TextDisabled("%s", resourceCameraCountLabel.c_str());
+					selectEditorPage("Effects", 2, ImVec2(0.0f, 0.0f));
+					ImGui::TextDisabled("%s", resourceEffectCountLabel.c_str());
+				}
+				ImGui::Separator();
 				ImGui::TextDisabled("Paths");
 				auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;
 				const float pathRowHeight = ImGui::GetTextLineHeightWithSpacing();
@@ -10975,11 +11026,7 @@ void Draw()
 					resourcePaths.Remove(resourcePaths.GetActive());
 					setEditorPage(0);
 				}
-				ImGui::Separator();
-				selectEditorPage("Cameras", 1);
-				ImGui::TextDisabled("%s", resourceCameraCountLabel.c_str());
-				selectEditorPage("Effects", 2);
-				ImGui::TextDisabled("%s", resourceEffectCountLabel.c_str());
+
 				}
 				ImGui::EndChild();
 				if (!stackResources)
@@ -11178,6 +11225,7 @@ auto collision = MirvCameraCollisionGet();
 			}
 			ImGui::EndTabBar();
 		}
+		ImGui::EndTabItem();
 	}
 		if (ImGui::BeginTabItem("Playback Tools"))
 		{

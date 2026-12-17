@@ -57,7 +57,7 @@ static void DrawDemoLibraryHint(const char *text)
 {
     ImGui::TextDisabled("[?]");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", text ? text : "");
+        DrawOverlayTooltip(text ? text : "");
 }
 
 static unsigned long long DemoLibrarySettingsStringHash(const std::string &value)

@@ -25,6 +25,8 @@ enum class DemoFixPreference
 void RememberDemoFixPreference(DemoFixPreference setting, double value);
 void PreferencesFrame(); // Engine FRAME_START, including when the overlay is closed.
 void Draw();
+// Display long help text in a viewport-bounded, word-wrapped tooltip.
+void DrawOverlayTooltip(const char *text);
 void SceneCacheFrame(bool capture = true); // Capture at TF2 FRAME_RENDER_END; false only updates preview.
 void SceneCacheDrawModels();
 std::shared_ptr<const std::vector<advancedfx::SceneCache::Line>> SceneCacheLines();

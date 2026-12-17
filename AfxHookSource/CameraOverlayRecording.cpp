@@ -22,7 +22,7 @@ static void DrawRecordingHint(const char *text)
         return;
     ImGui::TextDisabled("[?]");
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s", text);
+        DrawOverlayTooltip(text);
 }
 
 // The profile editor reads the *same* live registry as mirv_streams. Draft
