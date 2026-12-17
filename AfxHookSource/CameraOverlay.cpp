@@ -10983,6 +10983,8 @@ void Draw()
 				if (!stackResources)
 					ImGui::SameLine();
 
+				if (ImGui::BeginChild("##editor_workspace_pane", ImVec2(0, 0), false))
+				{
 				if (g_OverlayPaths.editorWorkspaceTab == 0)
 				{
 			DrawDocumentControls();
@@ -11142,6 +11144,8 @@ auto collision = MirvCameraCollisionGet();
 					DrawCamerasTab();
 				else
 					DrawCameraModifierLibrary(false);
+				}
+				ImGui::EndChild();
 			ImGui::EndTabItem();
 		}
 		auto &demoTimeline = GetSequencerTimeline();
