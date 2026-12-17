@@ -45,7 +45,7 @@ this is not a claim that every live/demo-dependent issue is resolved.
 
 ## Collision ownership
 
-Global settings remain the default. **Cameras → Attached camera collision → Use
+Global settings remain the default. **Editor → Cameras → Attached camera collision → Use
 per-camera collision override** creates an override for the selected cameras.
 Turning it off restores inheritance. Editing a field across a selection preserves
 other fields on each camera. Freecam and campath collision remain global.

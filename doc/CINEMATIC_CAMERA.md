@@ -763,7 +763,7 @@ consumes these corrected inputs.
 #### Investigating a visible angle snap
 
 If network eye pitch/yaw look normal but the rendered player snaps, use
-**Investigate angle snapping** in the Player repair tab. This is an observation
+**Investigate angle snapping** in **Playback Tools → Player repair**. This is an observation
 experiment, not an automatic animation fix:
 
 1. Identify the playing demo with **Choose playing demo file...** if necessary,
@@ -3376,7 +3376,7 @@ phases. The same corrected routine is used by legacy aiming and calculator calle
 
 ### Attachment framing, bone controls and camera presets
 
-In **Cameras → Motion**, **Preserve subject framing** uses the existing attachment
+In **Editor → Cameras → Motion**, **Preserve subject framing** uses the existing attachment
 framing solver after follow and collision to retain the physical attachment
 anchor's captured screen direction, including off-centre composition. It does
 not need `mirv_aim`. Positional lag yields as the anchor approaches the safe margin
@@ -3442,7 +3442,7 @@ the baked file itself contains no camera bindings or commands.
 
 ### Camera effect presets
 
-Cameras > Camera modifiers offers Subtle handheld, Heavy handheld, Gentle drift,
+**Editor → Effects** offers Subtle handheld, Heavy handheld, Gentle drift,
 FOV punch, Recoil, Dolly, Slide and Roll / bank, alongside the existing presets.
 They are shared editable noise/oscillation definitions, using the same evaluator
 as campath modifiers. Link them in Camera clips; time their ranges and fades in
@@ -3725,7 +3725,7 @@ against the unrelated live positions of doors or entities.
 
 ### Camera interaction and collision overrides
 
-Global collision settings remain the defaults. In Cameras → Attached camera collision,
+Global collision settings remain the defaults. In **Editor → Cameras → Attached camera collision**,
 **Use per-camera collision override** lets selected cameras use their own clearance,
 return, subject-distance and recovery settings. Disable it to inherit the globals.
 Overrides participate in undo/redo and project format 8; older projects still load.
