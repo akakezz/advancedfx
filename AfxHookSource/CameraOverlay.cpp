@@ -10332,7 +10332,6 @@ static StudioWindowSizing CalculateStudioWindowSizing(const ImVec2 &workPos, con
 {
 	const float width = (std::max)(1.0f, workSize.x);
 	const float height = (std::max)(1.0f, workSize.y);
-	const ImVec2 maxSize(width, height);
 	const ImVec2 initialSize(
 		(std::max)(1.0f, (std::min)(1120.0f, width - 40.0f)),
 		(std::max)(1.0f, (std::min)(740.0f, height - 60.0f)));
@@ -10340,6 +10339,9 @@ static StudioWindowSizing CalculateStudioWindowSizing(const ImVec2 &workPos, con
 	const ImVec2 position(
 		workPos.x + (std::min)(20.0f, (width - initialSize.x) * 0.5f),
 		workPos.y + (std::min)(30.0f, (height - initialSize.y) * 0.5f));
+	const ImVec2 maxSize(
+		(std::max)(1.0f, width - (position.x - workPos.x)),
+		(std::max)(1.0f, height - (position.y - workPos.y)));
 	return {position, initialSize, minSize, maxSize};
 }
 
