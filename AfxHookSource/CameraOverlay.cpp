@@ -9441,7 +9441,8 @@ static void DrawCamerasTab()
 			ImGui::EndTabItem();
 }
 
- if (beginInspectorTab("Attached camera collision", 5)){
+ if (beginInspectorTab("Collision", 5)){
+  ImGui::TextUnformatted("Attached camera collision");
   bool overrideCollision=found!=cameras.end() && found->CollisionOverride.has_value();
   if(found!=cameras.end() && ImGui::Checkbox("Use per-camera collision override",&overrideCollision)){
    const auto defaults=MirvCameraCollisionGet();
@@ -9485,7 +9486,7 @@ static void DrawCamerasTab()
 	
 			ImGui::EndTabItem();
 }
-	if (found != cameras.end() && !found->Modifiers.empty() && beginInspectorTab("Legacy camera modifier stack", 7))
+	if (found != cameras.end() && !found->Modifiers.empty() && beginInspectorTab("Legacy effects", 7))
 		{
 			auto definitions = MirvCam_Modifiers();
 			if (selectedIds.size() == 1)

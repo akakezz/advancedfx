@@ -35,7 +35,7 @@ The Editor contains three tabs:
   selected section is remembered between sessions.
 - **Cameras** uses a camera list beside a category-based inspector for the selected
   camera. Pose, attachment, motion, aiming, transitions, collision, display and
-  legacy modifier links have separate inspector tabs. The selected tab is saved
+  legacy effects have separate inspector tabs. The selected tab is saved
   with the other overlay preferences. The camera-specific tabs show selection
   guidance when no camera is selected, while global transitions and collision
   settings remain available.
