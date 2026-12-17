@@ -77,6 +77,7 @@ struct OverlayPathsSettings
 	int campathEditorTab = 0;
 	int editorWorkspaceTab = 0; // 0 = Campath/Paths, 1 = Cameras, 2 = Effects.
 	int editorInspectorContext = 0; // 0 = Path/Keyframe, 1 = Camera.
+	float graphSideRailWidth = 190.0f;
 
 	// An optional folder template controls grouping; otherwise videos go directly
 	// to the recording root. Both templates are saved in the ImGui INI.
