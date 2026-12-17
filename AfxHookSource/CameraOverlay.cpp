@@ -10334,7 +10334,8 @@ static void DrawStudioDockSpace()
 	// Keep the empty center transparent and pass input through during normal
 	// gameplay. While a window is being dragged, make the center a real drop
 	// target so floating windows can dock into otherwise-empty viewport areas.
-	const bool draggingWindow = ImGui::GetCurrentContext()->MovingWindow != nullptr;
+	const ImGuiContext *context = ImGui::GetCurrentContext();
+	const bool draggingWindow = context->MovingWindow != nullptr || ImGui::GetIO().MouseReleased[0];
 	const ImGuiDockNodeFlags dockspaceFlags =
 		draggingWindow ? ImGuiDockNodeFlags_None : ImGuiDockNodeFlags_PassthruCentralNode;
 	ImGuiWindowFlags hostFlags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse |
