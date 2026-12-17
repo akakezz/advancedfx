@@ -2436,7 +2436,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "EditorInspectorContext")
 	{
-		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 5)
+		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 5);
 		return;
 	}
 	if (key == "CacheTrailSeconds")
@@ -5531,6 +5531,12 @@ static CameraClipEditorDraft &GetCameraClipEditorDraft()
 
 static void DrawSharedCameraClipInspectorContents();
 static void DrawSharedSequenceAdjustmentInspectorContents();
+static std::string CameraClipSourceName(bool campath, std::uint64_t target);
+static void DrawTransitionTrajectoryGraph(std::array<double, 3> &handleOut,
+                                          std::array<double, 3> &handleIn);
+static int FreeModifierTrack(const advancedfx::SequenceModifierClip &clip,
+                              const std::vector<advancedfx::SequenceModifierClip> &clips);
+static void SelectSequenceModifier(const advancedfx::SequenceModifierClip &clip);
 
 static void SetEditorInspectorContext(int context)
 {
