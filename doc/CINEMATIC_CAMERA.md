@@ -23,11 +23,17 @@ mirv_overlay 1
 mirv_overlay 0
 ```
 
-F8 toggles the whole workspace. Source menus, the console and Shift+F2 demo UI
-retain priority. Enable the free camera in Camera Control, then hold **right mouse
-outside panels** to move it with ordinary free-camera controls. Releasing right
-mouse restores the pointer. Entering or leaving UI ownership clears pending camera
-movement. Panels can be moved and docked inside the game window.
+F8 toggles the whole workspace. The main **HLAE Studio** window is organized into
+**Editor**, **Demos**, **Playback Tools** and **Capture**. Project and Settings are
+separate utility windows; Sequencer, Campath Graph, Mirv Camera and Gizmo remain
+independent tools opened from the Studio **Window** menu. See
+[Overlay workspaces](OVERLAY_WORKSPACES.md) for the current navigation map.
+
+Source menus, the console and Shift+F2 demo UI retain priority. Enable the free
+camera in Camera Control, then hold **right mouse outside panels** to move it with
+ordinary free-camera controls. Releasing right mouse restores the pointer. Entering
+or leaving UI ownership clears pending camera movement. Panels can be moved and
+docked inside the game window.
 
 ## Capture and playback
 
@@ -81,8 +87,8 @@ older XML files use the original defaults.
 
 ## Sequencer and curve editor
 
-Enable **Show Sequencer**. The timeline spans the entire demo, including future
-ticks, and displays its current visible range. Scroll the wheel to zoom around the
+Open **Sequencer** from the Studio **Window** menu. The timeline spans the entire
+demo, including future ticks, and displays its current visible range. Scroll the wheel to zoom around the
 pointer. Middle-drag or Shift+wheel to move through the timeline, or drag its
 overview bar. **Fit demo** restores the full range. Navigation does not retime keys.
 Named paths appear on separate tracks. The editing track has draggable keys;
@@ -281,9 +287,11 @@ built as a static C++ dependency and does not add a runtime DLL.
 
 ### Demo library
 
-The **Demo Library** tab can scan one or more folders recursively for `.dem`
-files, batch-index discovered or stale demos, and search the completed event
-indexes across the collection. Folder roots are remembered between launches.
+Open **HLAE Studio → Demos → Library**. Its **Library**, **Event search**,
+**Bookmarks** and **Collections** views separate source management, cross-demo
+discovery and curation. The Library view can scan one or more folders recursively
+for `.dem` files, batch-index discovered or stale demos, and search the completed
+event indexes across the collection. Folder roots are remembered between launches.
 Each discovered demo is grouped under its most specific configured source
 folder, and search results show the source-folder identity so similarly named
 files from separate games remain distinguishable. The Search scope selector
@@ -642,7 +650,7 @@ the queued seek target instead of issuing another `playdemo` command.
 
 ### Experimental manual player repair
 
-The sequencer's **Player repair** tab tests correction of a single player's
+**HLAE Studio → Playback Tools → Player repair** tests correction of a single player's
 network position and eye pitch/yaw. It does not rewrite `.dem` files or delete
 packets. Marked receive values are replaced before Source processes them, so the
 engine owns subsequent interpolation, animation and camera attachment. Unmarked
@@ -1224,8 +1232,8 @@ mirv_cam attach follow boneHalfLife 0.08
 and world-space offset stay fixed while the target translates. Recapturing the
 current attached view preserves its authored pose and filter history, avoiding
 repeated collision compression. Capturing a newly moved free camera starts fresh.
-Later manual camera rotation/offset controls remain available. The Observing tab exposes the
-orientation choice; the Attached camera follow section exposes smoothing and
+Later manual camera rotation/offset controls remain available. **Playback Tools →
+Observing** exposes the orientation choice; the Attached camera follow section exposes smoothing and
 blocked recovery controls. Collision switches and clearance remain in Camera
 collision.
 
@@ -1996,8 +2004,8 @@ confirm the current directory.
 
 ## Scene Cache visual preview
 
-Scene caching is part of **HLAE Sequencer**. Open its **Scene Cache** details tab
-and press **Start recording**, then play forward through the shot. Capture
+Open **HLAE Studio → Playback Tools → Scene Cache → Capture setup** and press
+**Start recording**, then play forward through the shot. Capture
 continues with the overlay closed. Pause/freeze actual demo playback, enable
 **Cached preview** above the timeline, and scrub the sequencer playhead or use
 **Go to tick**. These actions preview cached history without seeking the demo.
@@ -2248,7 +2256,7 @@ in-game testing.
 
 ### Bounded capture and render lifecycle
 
-**Sequencer → Scene Cache → Capture tick range** enables inclusive start/end
+**Playback Tools → Scene Cache → Capture tick range** enables inclusive start/end
 ticks. Set them directly or from the playhead, press **Start recording**, then play
 the actual demo from before the start. Capture waits for the start and stops
 at/past the end. Seeking past the end stops capture without inventing skipped
@@ -2284,7 +2292,7 @@ crash is resolved.
 
 ### Ragdolls and gibs
 
-In **Sequencer → Scene Cache**, enable **Ragdolls** and/or
+In **Playback Tools → Scene Cache**, enable **Ragdolls** and/or
 **Gibs** before recording. They are separate, opt-in categories
 and do not require a selected player. Record forward through a death/explosion,
 stop recording, then enable **Cached preview** and scrub the retained interval.
@@ -2345,7 +2353,7 @@ rule. Clear and recapture existing history to include previously omitted drops.
 ### Buildings, props and objectives
 
 Enable **Buildings** and **Props / objectives** in
-**Sequencer → Scene Cache**, then record forward through the interval again.
+**Playback Tools → Scene Cache**, then record forward through the interval again.
 Both default off and operate independently of player selection.
 
 ```text
@@ -2447,7 +2455,7 @@ files continue using their existing save/load workflow.
 
 ### Cached bounds, brush meshes and movement trails
 
-In **Sequencer → Scene Cache → Preview**, **Draw cached bounds** is separate
+In **Playback Tools → Scene Cache → Preview**, **Draw cached bounds** is separate
 from **Draw cached models** and **Show path**. Bounds default off, including
 when a campath is drawn. Enabling bounds adds them to cached entities even if
 those entities already have a wireframe mesh. The old yellow heading strokes
@@ -3022,8 +3030,9 @@ missing. Leaving preview immediately after enabling it retains the current view.
 
 ### Cinematic projects and classic camera export
 
-The Cameras and Camera clips tabs provide **Save cinematic project...** and
-**Open cinematic project...**. Projects use the versioned `.hlae` format and
+Open the separate **Project tools** window from the Studio toolbar or **Window**
+menu to use **Save cinematic project...** and **Open cinematic project...**.
+Projects use the versioned `.hlae` format and
 contain the full path collection, independent cameras, built-in aiming settings,
 attachment framing/identity, sequence clips and command markers. Scene Cache
 payloads, demo files, overlay preferences and undo history are not embedded.
@@ -3259,7 +3268,8 @@ deferred task; this consolidation does not claim to resolve them.
 
 ### Shared modifiers and clip timing
 
-Open **Cameras → Camera modifiers**, choose **New modifier**, and select Noise/shake or
+Open **HLAE Studio → Editor → Effects**, choose **New modifier**, and select
+Noise/shake or
 Oscillation. Set strength, frequency, seed and position/FOV/angle amplitudes, then
 **Apply shared modifier**. Names commit when leaving the name field; applying the
 other settings is not required to rename an effect. Default names reuse available

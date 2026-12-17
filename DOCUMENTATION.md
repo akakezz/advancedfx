@@ -134,6 +134,7 @@ Sequencer action when a live demo seek is intended. See the
 
 | Guide | Contents |
 | --- | --- |
+| [Overlay workspaces](doc/OVERLAY_WORKSPACES.md) | Current HLAE Studio navigation, editor inspectors, Demo Library, Playback Tools and Capture |
 | [Cinematic Camera](doc/CINEMATIC_CAMERA.md) | Overlay, Sequencer, camera authoring, Scene Cache, recording and POV workflows |
 | [Demo Library search and taxonomy](doc/DEMO_LIBRARY_SEARCH.md) | Event categories, filters, gameplay moments, indexing, search and persistent workspace |
 | [Native demo bookmarks](doc/DEMO_BOOKMARKS.md) | TF2 bookmark files, safe editing and Sequencer pins |
