@@ -260,6 +260,8 @@ under test receives the simulated click; a missed click fails immediately with t
 rectangle, hover/active state, active/hovered IDs and hovered window. The shared camera-effect
 regression uses the real Studio > Editor > Effects tab rather than a second floating test
 window, so it cannot accidentally cover the Inspector it is testing.
+The sequence-adjustment regression likewise uses the real HLAE Sequencer > Sequence adjustments
+tab, rather than drawing an auxiliary window after the Inspector has already been rendered.
 The overlay harness covers UI interactions and selected camera/engine adapters. Its stubs for `DemoTimeline::EnrichEntityState` and `DemoTimeline::EnrichNetworkEventContext` are deliberate; real TF2/TF2C network reconstruction requires separate parser-backed tests and demo fixtures.
 
 ## Test scope
