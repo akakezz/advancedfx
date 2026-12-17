@@ -8733,9 +8733,13 @@ static void DrawCameraClipsPanel()
 	ImGui::BeginDisabled(!g_ShowCameraGuides);
 	ImGui::Checkbox("Show transition guides in 3D", &g_ShowTransitionGuide);
 	ImGui::EndDisabled();
-	if (!g_ShowCameraGuides) DrawOverlayHint("Enable Show camera guides in Cameras > Display to draw transitions.");
-	DrawOverlayHint("Amber: transition. Cyan: selected transition. Labels mark the sampled start and end.");
-	DrawOverlayHint("Editor only; hidden during recording. Moving/aimed cameras need Scene Cache history for accurate guides.");
+	if (!g_ShowCameraGuides)
+		DrawOverlayHint("Enable Show camera guides in Cameras > Display to draw transitions. "
+			"Amber: transition; cyan: selected transition; labels mark the sampled start and end. "
+			"Editor only, hidden during recording. Moving/aimed cameras need Scene Cache history.");
+	else
+		DrawOverlayHint("Amber: transition; cyan: selected transition; labels mark the sampled start and end. "
+			"Editor only, hidden during recording. Moving/aimed cameras need Scene Cache history.");
 	if (SceneCachePreviewActive())
 		ImGui::TextWrapped("Recorded tracking preserves observed aiming. Without camera samples, aiming is "
 						   "unsmoothed. Re-record after editing a camera. Targets must be "
