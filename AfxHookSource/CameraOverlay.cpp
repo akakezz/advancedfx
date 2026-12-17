@@ -7251,11 +7251,13 @@ static void DrawSharedCameraClipInspectorContents()
 	auto found = std::find_if(clips.begin(), clips.end(), [](const auto &c) { return c.Id == g_SelectedCameraClip; });
 	if (found == clips.end()) ImGui::TextDisabled("Choose a camera clip from the Sequencer list, or create one at the playhead.");
 	ImGui::BeginChild("##shared_camera_clip_inspector", ImVec2(0, 0), false);
-		FocusClipField(ClipInspectorFocus::CameraStart);
+	ImGui::SeparatorText("Edit point");
+	FocusClipField(ClipInspectorFocus::CameraStart);
 	if(ImGui::InputInt("Start tick", &tick)) musicalDraftDemo=-1.;
     textEditing |= ImGui::IsItemActive();
     if(musicalDraftDemo>=0.) ImGui::TextDisabled("Exact snapped start: %.6f demo seconds",musicalDraftDemo);
 	tick = (std::max)(0, tick);
+	ImGui::SeparatorText("Transition");
 	FocusClipField(ClipInspectorFocus::CameraTransition);
 	ImGui::InputDouble("Transition duration (s)", &blend, 0, 0, "%.3f"); textEditing |= ImGui::IsItemActive();
     if(advancedfx::TimelineTimebase().Mode==2) {
@@ -7299,6 +7301,7 @@ static void DrawSharedCameraClipInspectorContents()
 			ImGui::TreePop();
 		}
 	}
+	ImGui::SeparatorText("Camera source");
 	auto cameras = MirvCam_Cameras();
 	auto &paths = g_Hook_VClient_RenderView.m_CamPaths;
 	std::string selectedName = CameraClipSourceName(campath, target);
@@ -7328,6 +7331,7 @@ static void DrawSharedCameraClipInspectorContents()
 		}
 		ImGui::EndCombo();
 	}
+	ImGui::SeparatorText("Actions");
 	ImGui::BeginDisabled(!mapping);
  const bool adding = g_SelectedCameraClip == ~std::uint64_t(0);
  const bool addRequested = adding && ImGui::Button("Add camera clip");
@@ -7391,6 +7395,8 @@ static void DrawSharedCameraClipInspectorContents()
 		MirvCam_ClearClips();
 		g_SelectedCameraClip = loaded = ~std::uint64_t(0);
 	}
+	if (found != clips.end())
+		ImGui::SeparatorText("Applied effects");
 	if (found != clips.end() && ImGui::CollapsingHeader("Clip modifiers"))
 	{
 		auto clip = *found;
@@ -8557,11 +8563,13 @@ static void DrawSharedSequenceAdjustmentInspectorContents()
   }
   if (!ImGui::IsMouseDown(0)) gesture = 0;
   ImGui::Separator();
+  ImGui::SeparatorText("Influence");
   ImGui::TextDisabled("Selected adjustment properties (live)");
   bool changed = ImGui::Checkbox("Adjustment enabled", &clip.Enabled);
   float influence = float(clip.Influence);
   if (ImGui::SliderFloat("Adjustment influence", &influence, 0, 1, "%.2f")) {clip.Influence = influence; changed = true;}
   ImGui::BeginDisabled(!mapping || g_LockKeyTimes);
+  ImGui::SeparatorText("Timing");
   FocusClipField(ClipInspectorFocus::AdjustmentStart);
   ImGui::InputInt("Adjustment start tick", &beginTick);
   if (ImGui::IsItemDeactivatedAfterEdit())
@@ -8591,6 +8599,7 @@ static void DrawSharedSequenceAdjustmentInspectorContents()
    else {lastId = ~std::uint64_t(0); g_DocumentStatus = "Adjustment rejected: check timing, fades, or track overlap.";}
   }
   ImGui::BeginDisabled(!mapping);
+  ImGui::SeparatorText("Effect and actions");
   if (ImGui::Button("Duplicate adjustment at playhead"))
    g_DocumentStatus = addAtPlayhead(*found, found->End - found->Begin) ? "Adjustment duplicated." : "No free track at the playhead.";
   ImGui::EndDisabled();

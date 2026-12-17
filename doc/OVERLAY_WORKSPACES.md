@@ -46,15 +46,15 @@ The Editor contains three tabs:
 - **Effects** manages reusable shared camera-effect definitions and presets.
 
 Camera clips remain listed in **Sequencer → Camera clips**. Selecting one switches
-the shared Inspector to **Clip**, where source, transition and timing properties
-are edited. Applied effect instances are available within the selected clip
-context, retaining their enable, influence, ordering, timing, fade, conversion
-and unlink actions.
+the shared Inspector to **Clip**, where edit point, transition, source and clip
+actions are grouped separately from applied effects. The effect list and its
+instance inspector remain within the selected clip context, retaining enable,
+influence, ordering, timing, fade, conversion and unlink actions.
 
 Sequence adjustments remain listed in **Sequencer → Sequence adjustments**.
-Selecting one switches the shared Inspector to **Adjustment**, where live influence,
-timing, fade, track, duplication, effect selection and removal controls are shown.
-They affect the evaluated composite rather than a single camera clip. Path range
+Selecting one switches the shared Inspector to **Adjustment**, where influence,
+timing, effect assignment and actions are grouped as a separate context. They
+affect the evaluated composite rather than a single camera clip. Path range
 modifiers remain part of Campath Graph and are distinct from camera and sequence
 effect instances.
 
