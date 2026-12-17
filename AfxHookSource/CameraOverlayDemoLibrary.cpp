@@ -1859,6 +1859,13 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
     {
         ImGui::TextDisabled("%s", ui.Status.empty()
             ? "Collection storage is unavailable." : ui.Status.c_str());
+        if (ImGui::SmallButton("Retry collection storage"))
+        {
+            g_DemoCollectionsInitializationAttempted = false;
+            ui.Status.clear();
+            EnsureDemoCollections();
+            ui.CollectionsLoaded = false;
+        }
         return;
     }
     if (!ui.CollectionsLoaded)
@@ -1870,8 +1877,11 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
     const auto selected = std::find_if(collections.begin(), collections.end(), [&](const auto &collection) {
         return collection.Id == ui.SelectedCollectionId;
     });
-    if (selected == collections.end() && !collections.empty())
-        ui.SelectedCollectionId = collections.front().Id;
+    if (selected == collections.end())
+    {
+        ui.SelectedCollectionId = collections.empty() ? 0 : collections.front().Id;
+        ui.SelectedReferenceId = 0;
+    }
     const auto activeCollection = std::find_if(collections.begin(), collections.end(), [&](const auto &collection) {
         return collection.Id == ui.SelectedCollectionId;
     });

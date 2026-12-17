@@ -108,10 +108,15 @@ The **Demos** workspace has two views:
   **Library**, **Event search**, **Bookmarks** and **Collections**.
 
 Library maintenance and diagnostics are kept apart from the cross-demo search
-and curation workflows. Selecting an event marker in the Sequencer automatically
-opens **Current demo**, so timeline-driven event inspection and direct browsing
-use the same view. The current-demo browser and global Library search have
-different scopes, but share the same general event-discovery concepts.
+and curation workflows. The selected-event inspector in **Event search** and the
+selected-bookmark editor in **Bookmarks** both provide an in-place **Add to
+collection** action. It can add the selected event or bookmark as a moment to an
+existing collection, or create a new collection and add the moment in one step.
+The **Collections** view remains the place to review, edit and organize saved
+references. Selecting an event marker in the Sequencer automatically opens
+**Current demo**, so timeline-driven event inspection and direct browsing use the
+same view. The current-demo browser and global Library search have different
+scopes, but share the same general event-discovery concepts.
 
 ## Playback Tools
 
