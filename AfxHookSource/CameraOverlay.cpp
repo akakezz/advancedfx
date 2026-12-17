@@ -8176,6 +8176,21 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
  ImGui::EndTable();
  ImGui::PopID();
 }
+struct CameraClipEditorDraft
+{
+	std::uint64_t Loaded = ~std::uint64_t(0); int Tick = 0;
+	double Blend = 0, TransitionOffset = 0;
+	int BlendCurve = 0, RotationCurve = 0, FovCurve = 0;
+	bool FreezeOutgoing = true, CurvedPath = false, Campath = true;
+	std::array<double, 3> HandleOut{{0, 0, 0}}, HandleIn{{0, 0, 0}};
+	std::uint64_t Target = ~std::uint64_t(0); bool TargetInitialized = false;
+	advancedfx::CameraClip LoadedValue;
+	std::uint64_t Gesture = 0; int LoadedTick = 0;
+	double MusicalDraftDemo = -1.; std::string Status;
+};
+static CameraClipEditorDraft &GetCameraClipEditorDraft()
+{ static CameraClipEditorDraft value; return value; }
+
 static void DrawCameraClipsPanel()
 {
 	ImGui::TextWrapped(
@@ -8192,7 +8207,7 @@ static void DrawCameraClipsPanel()
 		ImGui::TextWrapped("Recorded tracking preserves observed aiming. Without camera samples, aiming is "
 						   "unsmoothed. Re-record after editing a camera. Targets must be "
 						   "included in the cache.");
-	static std::string clipStatus;
+	auto &clipStatus = GetCameraClipEditorDraft().Status;
 	bool enabled = MirvCam_SequenceEnabled();
 	if (ImGui::Checkbox("Enable camera sequence", &enabled) && !MirvCam_EnableSequence(enabled))
 		g_DocumentStatus = "Add a camera clip first, and use the demo session it belongs to.";
@@ -8232,21 +8247,26 @@ static void DrawCameraClipsPanel()
  if (ImGui::BeginTabItem("Camera clips"))
  {
 	auto clips = MirvCam_Clips();
-	static std::uint64_t loaded = ~std::uint64_t(0);
-	static int tick = 0;
-	static double blend = 0, transitionOffset = 0;
-	static int blendCurve = 0, rotationCurve = 0, fovCurve = 0;
-	static bool freezeOutgoing = true, curvedPath = false;
-	static std::array<double, 3> handleOut{{0, 0, 0}}, handleIn{{0, 0, 0}};
-	static bool campath = true;
-	static std::uint64_t target =
-		g_Hook_VClient_RenderView.m_CamPaths.GetId(g_Hook_VClient_RenderView.m_CamPaths.GetActive());
-	static advancedfx::CameraClip loadedValue;
- static std::uint64_t gesture = 0;
- static int loadedTick = 0;
- static double musicalDraftDemo = -1.;
- bool textEditing = false;
- if (!ImGui::IsMouseDown(0)) gesture = 0;
+	auto &draft = GetCameraClipEditorDraft();
+	auto &loaded = draft.Loaded;
+	auto &tick = draft.Tick;
+	auto &blend = draft.Blend;
+	auto &transitionOffset = draft.TransitionOffset;
+	auto &blendCurve = draft.BlendCurve;
+	auto &rotationCurve = draft.RotationCurve;
+	auto &fovCurve = draft.FovCurve;
+	auto &freezeOutgoing = draft.FreezeOutgoing;
+	auto &curvedPath = draft.CurvedPath;
+	auto &handleOut = draft.HandleOut;
+	auto &handleIn = draft.HandleIn;
+	auto &campath = draft.Campath;
+	auto &target = draft.Target;
+	if (!draft.TargetInitialized) { target = g_Hook_VClient_RenderView.m_CamPaths.GetId(g_Hook_VClient_RenderView.m_CamPaths.GetActive()); draft.TargetInitialized = true; }
+	auto &loadedValue = draft.LoadedValue;
+	auto &gesture = draft.Gesture;
+	auto &loadedTick = draft.LoadedTick;
+	auto &musicalDraftDemo = draft.MusicalDraftDemo;
+	if (!ImGui::IsMouseDown(0)) gesture = 0;
 	auto found =
 		std::find_if(clips.begin(), clips.end(), [](const auto &c) { return c.Id == g_SelectedCameraClip; });
 	if (found != clips.end() && mapping &&
