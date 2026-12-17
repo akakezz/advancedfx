@@ -9910,7 +9910,6 @@ static void DrawSharedCameraInspectorContents()
 	if (beginInspectorTab("Display", 6))
 	{
 		ImGui::Checkbox("Show camera guides", &g_ShowCameraGuides);
-		ImGui::SameLine();
 		ImGui::Checkbox("Camera frustums", &g_CameraFrustums);
 		ImGui::TextDisabled(
 			"Selected: gold. Other cameras: purple. Unavailable: gray. Hidden during HLAE recording.");
@@ -9932,7 +9931,6 @@ static void DrawSharedCameraInspectorContents()
 					ImGui::TextUnformatted(definition == definitions.end() ? "Missing modifier"
 																		   : definition->Name.c_str());
 					bool changed = ImGui::Checkbox("Enabled", &link.Enabled);
-					ImGui::SameLine();
 					float influence = float(link.Influence);
 					if (ImGui::SliderFloat("Influence", &influence, 0, 1, "%.2f"))
 					{
