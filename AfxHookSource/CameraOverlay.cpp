@@ -4373,10 +4373,15 @@ static void DrawCurveEditor()
 {
 	if (!g_ShowCurveEditor)
 		return;
-	const auto size = ImGui::GetIO().DisplaySize;
-	ImGui::SetNextWindowPos(ImVec2((std::max)(20.0f, size.x - 1040), 50), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSize(ImVec2((std::min)(1000.0f, size.x - 40), (std::min)(650.0f, size.y - 80)),
-							 ImGuiCond_FirstUseEver);
+	const ImGuiViewport *graphViewport = ImGui::GetMainViewport();
+	const auto graphSizing = CalculateOverlayFloatingWindowSizing(
+		graphViewport->WorkPos, graphViewport->WorkSize,
+		ImVec2((std::max)(20.0f, graphViewport->WorkPos.x + graphViewport->WorkSize.x - 1040.0f),
+			   graphViewport->WorkPos.y + 50.0f),
+		ImVec2(1000.0f, 650.0f), ImVec2(480.0f, 320.0f), ImVec2(20.0f, 40.0f));
+	ImGui::SetNextWindowPos(graphSizing.Position, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(graphSizing.InitialSize, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints(graphSizing.MinSize, graphSizing.MaxSize);
 	if (g_FocusGraph)
 	{
 		ImGui::SetNextWindowFocus();
@@ -5571,29 +5576,39 @@ static void DrawEditorInspectorWindow()
 	if (!g_ShowEditorInspector)
 		return;
 
-	const ImVec2 inspectorSize(430.0f, 760.0f);
+	const ImGuiViewport *inspectorViewport = ImGui::GetMainViewport();
+	const ImVec2 inspectorPreferredSize(430.0f, 760.0f);
+	const auto inspectorInitial = CalculateOverlayFloatingWindowSizing(
+		inspectorViewport->WorkPos, inspectorViewport->WorkSize,
+		inspectorViewport->WorkPos + ImVec2(20.0f, 30.0f), inspectorPreferredSize,
+		ImVec2(300.0f, 320.0f), ImVec2(20.0f, 20.0f));
+	ImVec2 inspectorPosition = inspectorInitial.Position;
 	if (!g_Docking)
 	{
-		// Keep the floating Inspector beside Studio instead of letting ImGui's
-		// default first-use placement cover the Studio toolbar.
-		ImVec2 position(20.0f, 30.0f);
+		// Keep the floating Inspector beside Studio when the work area permits.
 		if (auto *studio = ImGui::FindWindowByName("HLAE Studio"))
 		{
-			const ImVec2 display = ImGui::GetIO().DisplaySize;
+			const ImVec2 workPos = inspectorViewport->WorkPos;
+			const ImVec2 workEnd = workPos + inspectorViewport->WorkSize;
 			const float right = studio->Pos.x + studio->Size.x + 12.0f;
-			const float left = studio->Pos.x - inspectorSize.x - 12.0f;
-			if (right + inspectorSize.x <= display.x)
-				position = ImVec2(right, studio->Pos.y);
-			else if (left >= 0.0f)
-				position = ImVec2(left, studio->Pos.y);
+			const float left = studio->Pos.x - inspectorInitial.InitialSize.x - 12.0f;
+			if (right + inspectorInitial.InitialSize.x <= workEnd.x)
+				inspectorPosition = ImVec2(right, studio->Pos.y);
+			else if (left >= workPos.x)
+				inspectorPosition = ImVec2(left, studio->Pos.y);
 			else
-				position = ImVec2(
-					(std::max)(0.0f, display.x - inspectorSize.x),
-					(std::max)(0.0f, (std::min)(studio->Pos.y, display.y - inspectorSize.y)));
+				inspectorPosition = ImVec2(workEnd.x - inspectorInitial.InitialSize.x,
+											   std::clamp(studio->Pos.y, workPos.y,
+													 workEnd.y - inspectorInitial.InitialSize.y));
 		}
-		ImGui::SetNextWindowPos(position, ImGuiCond_FirstUseEver);
 	}
-	ImGui::SetNextWindowSize(inspectorSize, ImGuiCond_FirstUseEver);
+	const auto inspectorSizing = CalculateOverlayFloatingWindowSizing(
+		inspectorViewport->WorkPos, inspectorViewport->WorkSize, inspectorPosition,
+		inspectorPreferredSize, ImVec2(300.0f, 320.0f), ImVec2(20.0f, 20.0f));
+	if (!g_Docking)
+		ImGui::SetNextWindowPos(inspectorSizing.Position, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(inspectorSizing.InitialSize, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints(inspectorSizing.MinSize, inspectorSizing.MaxSize);
 	if (ImGui::Begin("HLAE Inspector", &g_ShowEditorInspector, ImGuiWindowFlags_NoCollapse))
 	{
 		if (ImGui::BeginChild("##inspector_workspace_scroll", ImVec2(0, 0), false,
@@ -9989,22 +10004,32 @@ static void DrawDemoFixesPanel()
 static void DrawProjectWindow()
 {
 	if (!g_ShowProjectWindow) return;
-	ImVec2 position(20.0f, 30.0f);
+	const ImGuiViewport *projectViewport = ImGui::GetMainViewport();
+	const ImVec2 projectPreferredSize(420.0f, 640.0f);
+	const auto projectInitial = CalculateOverlayFloatingWindowSizing(
+		projectViewport->WorkPos, projectViewport->WorkSize,
+		projectViewport->WorkPos + ImVec2(20.0f, 30.0f), projectPreferredSize,
+		ImVec2(320.0f, 320.0f), ImVec2(20.0f, 20.0f));
+	ImVec2 projectPosition = projectInitial.Position;
 	if (auto *studio = ImGui::FindWindowByName("HLAE Studio"))
 	{
-		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		const ImVec2 workPos = projectViewport->WorkPos;
+		const ImVec2 workEnd = workPos + projectViewport->WorkSize;
 		const float right = studio->Pos.x + studio->Size.x + 12.0f;
 		const float below = studio->Pos.y + studio->Size.y + 12.0f;
-		if (right + 420.0f <= display.x)
-			position = ImVec2(right, studio->Pos.y);
-		else if (below + 640.0f <= display.y)
-			position = ImVec2(studio->Pos.x, below);
+		if (right + projectInitial.InitialSize.x <= workEnd.x)
+			projectPosition = ImVec2(right, studio->Pos.y);
+		else if (below + projectInitial.InitialSize.y <= workEnd.y)
+			projectPosition = ImVec2(studio->Pos.x, below);
 		else
-			position = ImVec2((std::max)(0.0f, display.x - 420.0f),
-						  (std::max)(0.0f, display.y - 640.0f));
+			projectPosition = workEnd - projectInitial.InitialSize;
 	}
-	ImGui::SetNextWindowPos(position, ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSize(ImVec2(420, 640), ImGuiCond_FirstUseEver);
+	const auto projectSizing = CalculateOverlayFloatingWindowSizing(
+		projectViewport->WorkPos, projectViewport->WorkSize, projectPosition,
+		projectPreferredSize, ImVec2(320.0f, 320.0f), ImVec2(20.0f, 20.0f));
+	ImGui::SetNextWindowPos(projectSizing.Position, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(projectSizing.InitialSize, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints(projectSizing.MinSize, projectSizing.MaxSize);
 	if (ImGui::Begin("HLAE Project", &g_ShowProjectWindow))
 	{
 
@@ -10154,25 +10179,36 @@ static void DrawProjectWindow()
 static void DrawSettingsWindow()
 {
 	if (!g_ShowSettingsWindow) return;
-	ImVec2 position(20.0f, 30.0f);
-	const ImVec2 display = ImGui::GetIO().DisplaySize;
+	const ImGuiViewport *settingsViewport = ImGui::GetMainViewport();
+	const ImVec2 settingsPreferredSize(420.0f, 360.0f);
+	const auto settingsInitial = CalculateOverlayFloatingWindowSizing(
+		settingsViewport->WorkPos, settingsViewport->WorkSize,
+		settingsViewport->WorkPos + ImVec2(20.0f, 30.0f), settingsPreferredSize,
+		ImVec2(320.0f, 260.0f), ImVec2(20.0f, 20.0f));
+	const ImVec2 workPos = settingsViewport->WorkPos;
+	const ImVec2 workEnd = workPos + settingsViewport->WorkSize;
+	ImVec2 settingsPosition = settingsInitial.Position;
 	if (auto *project = ImGui::FindWindowByName("HLAE Project");
-		project && project->Active && project->Pos.y + project->Size.y + 360.0f <= display.y)
-		position = ImVec2(project->Pos.x, project->Pos.y + project->Size.y + 12.0f);
+		project && project->Active &&
+		project->Pos.y + project->Size.y + 12.0f + settingsInitial.InitialSize.y <= workEnd.y)
+		settingsPosition = ImVec2(project->Pos.x, project->Pos.y + project->Size.y + 12.0f);
 	else if (auto *studio = ImGui::FindWindowByName("HLAE Studio"))
 	{
 		const float right = studio->Pos.x + studio->Size.x + 12.0f;
 		const float below = studio->Pos.y + studio->Size.y + 12.0f;
-		if (right + 420.0f <= display.x)
-			position = ImVec2(right, studio->Pos.y + 660.0f);
-		else if (below + 360.0f <= display.y)
-			position = ImVec2(studio->Pos.x, below);
+		if (right + settingsInitial.InitialSize.x <= workEnd.x)
+			settingsPosition = ImVec2(right, studio->Pos.y);
+		else if (below + settingsInitial.InitialSize.y <= workEnd.y)
+			settingsPosition = ImVec2(studio->Pos.x, below);
 		else
-			position = ImVec2((std::max)(0.0f, display.x - 420.0f),
-						  (std::max)(0.0f, display.y - 360.0f));
+			settingsPosition = workEnd - settingsInitial.InitialSize;
 	}
-	ImGui::SetNextWindowPos(position, ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSize(ImVec2(420, 360), ImGuiCond_FirstUseEver);
+	const auto settingsSizing = CalculateOverlayFloatingWindowSizing(
+		settingsViewport->WorkPos, settingsViewport->WorkSize, settingsPosition,
+		settingsPreferredSize, ImVec2(320.0f, 260.0f), ImVec2(20.0f, 20.0f));
+	ImGui::SetNextWindowPos(settingsSizing.Position, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(settingsSizing.InitialSize, ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSizeConstraints(settingsSizing.MinSize, settingsSizing.MaxSize);
 	if (ImGui::Begin("HLAE Settings", &g_ShowSettingsWindow))
 	{
 
@@ -10342,6 +10378,39 @@ static StudioWindowSizing CalculateStudioWindowSizing(const ImVec2 &workPos, con
 	const ImVec2 maxSize(
 		(std::max)(1.0f, width - (position.x - workPos.x)),
 		(std::max)(1.0f, height - (position.y - workPos.y)));
+	return {position, initialSize, minSize, maxSize};
+}
+
+struct OverlayFloatingWindowSizing
+{
+	ImVec2 Position;
+	ImVec2 InitialSize;
+	ImVec2 MinSize;
+	ImVec2 MaxSize;
+};
+
+static OverlayFloatingWindowSizing CalculateOverlayFloatingWindowSizing(
+	const ImVec2 &workPos, const ImVec2 &workSize,
+	const ImVec2 &preferredPosition, const ImVec2 &preferredSize,
+	const ImVec2 &preferredMinSize, const ImVec2 &margin)
+{
+	const float width = (std::max)(1.0f, workSize.x);
+	const float height = (std::max)(1.0f, workSize.y);
+	const ImVec2 availableSize(
+		(std::max)(1.0f, width - 2.0f * margin.x),
+		(std::max)(1.0f, height - 2.0f * margin.y));
+	const ImVec2 initialSize(
+		(std::max)(1.0f, (std::min)(preferredSize.x, availableSize.x)),
+		(std::max)(1.0f, (std::min)(preferredSize.y, availableSize.y)));
+	const ImVec2 minSize(
+		(std::min)(preferredMinSize.x, initialSize.x),
+		(std::min)(preferredMinSize.y, initialSize.y));
+	const ImVec2 position(
+		std::clamp(preferredPosition.x, workPos.x, workPos.x + width - initialSize.x),
+		std::clamp(preferredPosition.y, workPos.y, workPos.y + height - initialSize.y));
+	const ImVec2 maxSize(
+		(std::max)(1.0f, workPos.x + width - position.x),
+		(std::max)(1.0f, workPos.y + height - position.y));
 	return {position, initialSize, minSize, maxSize};
 }
 
@@ -11368,9 +11437,22 @@ bool wavAudio = Recording::WavAudioEnabled();
 	if (g_ShowSequencer)
 	{
 		std::lock_guard<std::recursive_mutex> sceneLock(g_SceneMutex);
-		ImGui::SetNextWindowSize(ImVec2(900, 520), ImGuiCond_FirstUseEver);
-		ImGui::SetNextWindowPos(ImVec2(20, (std::max)(380.0f, ImGui::GetIO().DisplaySize.y - 560)),
-								ImGuiCond_FirstUseEver);
+		const ImGuiViewport *sequencerViewport = ImGui::GetMainViewport();
+		const ImVec2 sequencerPreferredSize(900.0f, 520.0f);
+		const auto sequencerInitial = CalculateOverlayFloatingWindowSizing(
+			sequencerViewport->WorkPos, sequencerViewport->WorkSize,
+			sequencerViewport->WorkPos + ImVec2(20.0f, 20.0f), sequencerPreferredSize,
+			ImVec2(600.0f, 320.0f), ImVec2(20.0f, 20.0f));
+		const ImVec2 sequencerPosition(
+			sequencerViewport->WorkPos.x + 20.0f,
+			sequencerViewport->WorkPos.y +
+				(std::max)(20.0f, sequencerViewport->WorkSize.y - sequencerInitial.InitialSize.y - 40.0f));
+		const auto sequencerSizing = CalculateOverlayFloatingWindowSizing(
+			sequencerViewport->WorkPos, sequencerViewport->WorkSize, sequencerPosition,
+			sequencerPreferredSize, ImVec2(600.0f, 320.0f), ImVec2(20.0f, 20.0f));
+		ImGui::SetNextWindowPos(sequencerSizing.Position, ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSize(sequencerSizing.InitialSize, ImGuiCond_FirstUseEver);
+		ImGui::SetNextWindowSizeConstraints(sequencerSizing.MinSize, sequencerSizing.MaxSize);
 		if (ImGui::Begin("HLAE Sequencer", &g_ShowSequencer, ImGuiWindowFlags_NoCollapse))
 		{
 			auto &s_seqFrame = g_SequencerFrame;
