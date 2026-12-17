@@ -1847,6 +1847,7 @@ static bool g_EditorInspectorContextPending = true;
 static std::vector<std::uint64_t> g_SelectedCameraIds;
 static std::uint64_t g_ObservedCameraSelection = ~std::uint64_t(0);
 static std::uint64_t g_CameraSelectionRangeAnchor = ~std::uint64_t(0);
+static int g_SequencerPlayheadTick = 0;
 static float g_CurvePadding = 26.0f;
 static float g_CurveValueScale = 1.0f;
 // View transforms are independent of camera data and undo history.
@@ -2435,7 +2436,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "EditorInspectorContext")
 	{
-		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 1);
+		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 2);
 		return;
 	}
 	if (key == "CacheTrailSeconds")
@@ -5542,6 +5543,14 @@ static void DrawEditorInspectorWindow()
 			previousKeySelection = selectedKeys;
 			SetEditorInspectorContext(0);
 		}
+		auto &sequencerState = GetSequencerTimeline();
+		static unsigned long long previousCommand = 0;
+		if (sequencerState.SelectedCommand != previousCommand)
+		{
+			previousCommand = sequencerState.SelectedCommand;
+			if (previousCommand)
+				SetEditorInspectorContext(2);
+		}
 
 		ImGui::TextUnformatted("Inspector");
 		ImGui::Separator();
@@ -5584,6 +5593,11 @@ static void DrawEditorInspectorWindow()
 			if (beginContextTab("Camera", 1))
 			{
 				DrawSharedCameraInspectorContents();
+				ImGui::EndTabItem();
+			}
+			if (beginContextTab("Command", 2))
+			{
+				DrawSharedCommandInspectorContents();
 				ImGui::EndTabItem();
 			}
 			ImGui::EndTabBar();
@@ -7077,8 +7091,88 @@ static void DrawCurrentDemoEventsPanel(int playhead)
 		}
 }
 
+static void DrawSharedCommandInspectorContents()
+{
+	auto &state = GetSequencerTimeline();
+	const auto &markers = g_CommandSystem.GetTickMarkers();
+	const int playhead = g_SequencerPlayheadTick;
+				ImGui::TextUnformatted("Selected command marker");
+		auto selected = std::find_if(markers.begin(), markers.end(), [&](const CommandSystem::TickMarker &m) {
+			return m.Id == state.SelectedCommand;
+		});
+		if (selected != markers.end())
+		{
+			if (state.DraftId != selected->Id ||
+			    state.DraftRevision != g_CommandSystem.GetTickMarkerRevision())
+			{
+				state.Draft = *selected;
+				state.DraftId = selected->Id;
+				state.DraftRevision = g_CommandSystem.GetTickMarkerRevision();
+				std::snprintf(state.CommandName, sizeof(state.CommandName), "%s", selected->Name.c_str());
+				std::snprintf(state.CommandBody, sizeof(state.CommandBody), "%s", selected->Command.c_str());
+			}
+			ImGui::InputText("Command name", state.CommandName, sizeof(state.CommandName));
+			ImGui::InputInt("Command tick", &state.Draft.Tick);
+			ImGui::SameLine();
+			if (ImGui::Button("Use playhead"))
+				state.Draft.Tick = playhead;
+			ImGui::Checkbox("Marker enabled", &state.Draft.Enabled);
+			ImGui::SameLine();
+			ImGui::Checkbox("Run on seek", &state.Draft.RunOnSeek);
+			ImGui::InputTextMultiline("Command text", state.CommandBody, sizeof(state.CommandBody),
+			                          ImVec2(-1, 90));
+			if (ImGui::Button("Apply command edits"))
+			{
+				state.Draft.Name = state.CommandName;
+				state.Draft.Command = state.CommandBody;
+				state.Status = g_CommandSystem.SetTickMarker(state.Draft)
+				                   ? "Command updated; no command executed."
+				                   : "Invalid command tick or track size.";
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Discard command edits"))
+				state.DraftRevision = ~0ull;
+			ImGui::SameLine();
+			if (ImGui::Button("Duplicate command"))
+			{
+				auto copy = state.Draft;
+				copy.Name = state.CommandName;
+				copy.Command = state.CommandBody;
+				copy.Id = g_CommandSystem.AddTickMarker(copy.Tick, copy.Name, copy.Command);
+				if (copy.Id)
+				{
+					g_CommandSystem.SetTickMarker(copy);
+					state.SelectedCommand = copy.Id;
+				}
+			}
+			ImGui::SameLine();
+			if (ImGui::Button("Delete command"))
+			{
+				g_CommandSystem.RemoveTickMarker(state.SelectedCommand);
+				state.SelectedCommand = 0;
+			}
+			ImGui::BeginDisabled(!g_VEngineClient || !g_VEngineClient->IsPlayingDemo());
+			if (ImGui::Button("Run command now"))
+				g_CommandSystem.RunTickMarker(state.SelectedCommand);
+			ImGui::SameLine();
+			if (ImGui::Button("Seek to command"))
+				Afx_GotoDemoTick(state.Draft.Tick);
+			ImGui::EndDisabled();
+		}
+			if (selected == markers.end())
+				ImGui::TextDisabled("Select a marker from the list, or add one at the playhead.");
+			ImGui::TextWrapped("Playback executes crossed markers once, in tick order. Editing never runs a "
+			                   "command. Run on seek reapplies enabled flagged markers up to the destination, in "
+			                   "order; include initial/reset settings. Other crossed commands are skipped. "
+			                   "Loading a track or starting another demo disables automatic execution.");
+			if (!state.Status.empty())
+				ImGui::TextWrapped("%s", state.Status.c_str());
+
+}
+
 static void DrawSequencerDetails(int playhead)
 {
+	g_SequencerPlayheadTick = playhead;
 	ApplyDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
 	auto &state = GetSequencerTimeline();
 	double demo = 0.0;
@@ -7163,14 +7257,12 @@ static void DrawSequencerDetails(int playhead)
 		if (!g_CommandSystem.Enabled)
 			ImGui::TextDisabled("The global mirv_cmd scheduler is disabled.");
 		const auto &markers = g_CommandSystem.GetTickMarkers();
-		if (!ImGui::BeginTable("##command_marker_editor_layout", 2,
-							   ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+		if (!ImGui::BeginTable("##command_marker_editor_layout", 1, ImGuiTableFlags_BordersInnerV))
 		{
 			ImGui::EndTabItem();
 			return;
 		}
-		ImGui::TableSetupColumn("Markers", ImGuiTableColumnFlags_WidthFixed, 275.0f);
-		ImGui::TableSetupColumn("Command inspector", ImGuiTableColumnFlags_WidthStretch);
+		ImGui::TableSetupColumn("Markers", ImGuiTableColumnFlags_WidthStretch);
 		ImGui::TableNextRow();
 		ImGui::TableSetColumnIndex(0);
 		if (ImGui::Button("Add command at playhead"))
@@ -7178,6 +7270,8 @@ static void DrawSequencerDetails(int playhead)
 			state.SelectedCommand = g_CommandSystem.AddTickMarker((std::max)(0, playhead), "Command", "");
 			if (!state.SelectedCommand)
 				state.Status = "Cannot add another command marker.";
+			else
+				SetEditorInspectorContext(2);
 		}
 		if (ImGui::BeginChild("Command marker list", ImVec2(0, -80), true))
 		{
@@ -7191,84 +7285,13 @@ static void DrawSequencerDetails(int playhead)
 					std::string label = std::to_string(marker.Tick) + ": " + marker.Name +
 					                    (marker.Enabled ? "" : " [disabled]");
 					if (ImGui::Selectable(label.c_str(), state.SelectedCommand == marker.Id))
+					{
 						state.SelectedCommand = marker.Id;
+						SetEditorInspectorContext(2);
+					}
 					ImGui::PopID();
 				}
 		}
-		ImGui::EndChild();
-		ImGui::TableSetColumnIndex(1);
-		ImGui::BeginChild("##command_marker_inspector", ImVec2(0, 0), false);
-		ImGui::TextUnformatted("Selected command marker");
-		auto selected = std::find_if(markers.begin(), markers.end(), [&](const CommandSystem::TickMarker &m) {
-			return m.Id == state.SelectedCommand;
-		});
-		if (selected != markers.end())
-		{
-			if (state.DraftId != selected->Id ||
-			    state.DraftRevision != g_CommandSystem.GetTickMarkerRevision())
-			{
-				state.Draft = *selected;
-				state.DraftId = selected->Id;
-				state.DraftRevision = g_CommandSystem.GetTickMarkerRevision();
-				std::snprintf(state.CommandName, sizeof(state.CommandName), "%s", selected->Name.c_str());
-				std::snprintf(state.CommandBody, sizeof(state.CommandBody), "%s", selected->Command.c_str());
-			}
-			ImGui::InputText("Command name", state.CommandName, sizeof(state.CommandName));
-			ImGui::InputInt("Command tick", &state.Draft.Tick);
-			ImGui::SameLine();
-			if (ImGui::Button("Use playhead"))
-				state.Draft.Tick = playhead;
-			ImGui::Checkbox("Marker enabled", &state.Draft.Enabled);
-			ImGui::SameLine();
-			ImGui::Checkbox("Run on seek", &state.Draft.RunOnSeek);
-			ImGui::InputTextMultiline("Command text", state.CommandBody, sizeof(state.CommandBody),
-			                          ImVec2(-1, 90));
-			if (ImGui::Button("Apply command edits"))
-			{
-				state.Draft.Name = state.CommandName;
-				state.Draft.Command = state.CommandBody;
-				state.Status = g_CommandSystem.SetTickMarker(state.Draft)
-				                   ? "Command updated; no command executed."
-				                   : "Invalid command tick or track size.";
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Discard command edits"))
-				state.DraftRevision = ~0ull;
-			ImGui::SameLine();
-			if (ImGui::Button("Duplicate command"))
-			{
-				auto copy = state.Draft;
-				copy.Name = state.CommandName;
-				copy.Command = state.CommandBody;
-				copy.Id = g_CommandSystem.AddTickMarker(copy.Tick, copy.Name, copy.Command);
-				if (copy.Id)
-				{
-					g_CommandSystem.SetTickMarker(copy);
-					state.SelectedCommand = copy.Id;
-				}
-			}
-			ImGui::SameLine();
-			if (ImGui::Button("Delete command"))
-			{
-				g_CommandSystem.RemoveTickMarker(state.SelectedCommand);
-				state.SelectedCommand = 0;
-			}
-			ImGui::BeginDisabled(!g_VEngineClient || !g_VEngineClient->IsPlayingDemo());
-			if (ImGui::Button("Run command now"))
-				g_CommandSystem.RunTickMarker(state.SelectedCommand);
-			ImGui::SameLine();
-			if (ImGui::Button("Seek to command"))
-				Afx_GotoDemoTick(state.Draft.Tick);
-			ImGui::EndDisabled();
-		}
-			if (selected == markers.end())
-				ImGui::TextDisabled("Select a marker from the list, or add one at the playhead.");
-			ImGui::TextWrapped("Playback executes crossed markers once, in tick order. Editing never runs a "
-			                   "command. Run on seek reapplies enabled flagged markers up to the destination, in "
-			                   "order; include initial/reset settings. Other crossed commands are skipped. "
-			                   "Loading a track or starting another demo disables automatic execution.");
-			if (!state.Status.empty())
-				ImGui::TextWrapped("%s", state.Status.c_str());
 		ImGui::EndChild();
 		ImGui::EndTable();
 		ImGui::EndTabItem();
