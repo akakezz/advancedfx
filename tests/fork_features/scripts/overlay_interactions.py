@@ -332,51 +332,56 @@ bool ApplyProfileEdits(const advancedfx::RecordingProfileInfo&info){initializePr
 bool RemoveProfile(const char*name){initializeProfiles();for(const auto &entry:registry)if(entry.second.Type==advancedfx::RecordingProfileInfo::Kind::Sampler&&entry.second.OutputSettings==(name?name:""))return false;auto it=registry.find(name?name:"");if(testRecording||it==registry.end()||it->second.Protected||chosen==name)return false;registry.erase(it);return true;}
 }}}
 template<class T> struct CapturedMap : std::map<std::string,T> { T& at(const std::string &key) { auto found=this->find(key);if(found==this->end())throw std::runtime_error("Missing captured control: "+key);return found->second; } };
-struct Rect{ImVec2 Min,Max;};CapturedMap<Rect>widgets;CapturedMap<int>intValues;
-bool debugProjectTools=false, projectToolsActivated=false;
-bool trackDouble(const char*l,double*v,double step=0,double fast=0,const char*format="%.6f",ImGuiInputTextFlags flags=0){bool b=ImGui::InputDouble(l,v,step,fast,format,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackFloat(const char*l,float*v,float step=0,float fast=0,const char*format="%.3f",ImGuiInputTextFlags flags=0){bool b=ImGui::InputFloat(l,v,step,fast,format,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackTree(const char*l){bool b=ImGui::TreeNode(l);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackHeader(const char*l,ImGuiTreeNodeFlags flags=0){bool b=ImGui::CollapsingHeader(l,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackCheckbox(const char*l,bool*v){bool b=ImGui::Checkbox(l,v);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackButton(const char*l,const ImVec2&s=ImVec2(0,0)){
- bool b=ImGui::Button(l,s);
- const ImVec2 itemMin=ImGui::GetItemRectMin(),itemMax=ImGui::GetItemRectMax();
- if(debugProjectTools&&std::string(l)=="Project tools"){
-  auto *current=GImGui?GImGui->CurrentWindow:nullptr;
-  auto *hovered=GImGui?GImGui->HoveredWindow:nullptr;
-  const auto &io=ImGui::GetIO();
-  std::cerr<<"DEBUG PROJECT HIT mouse=("<<io.MousePos.x<<","<<io.MousePos.y<<") rect=("<<itemMin.x<<","<<itemMin.y<<".."<<itemMax.x<<","<<itemMax.y<<") hovered="<<ImGui::IsItemHovered()<<" active="<<ImGui::IsItemActive()<<" clicked="<<b<<" current="<<(current?current->Name:"<none>")<<" hoveredWindow="<<(hovered?hovered->Name:"<none>")<<" activeId="<<(GImGui?GImGui->ActiveId:0)<<" hoveredId="<<(GImGui?GImGui->HoveredId:0)<<" mouseDown="<<io.MouseDown[0]<<"\\n";
-  projectToolsActivated=projectToolsActivated||b;
+struct Rect{ImVec2 Min,Max;ImGuiID Id=0;};CapturedMap<Rect>widgets;CapturedMap<int>intValues;
+ImGuiID expectedItemId=0;
+bool expectedItemClicked=false;
+struct ItemTrace{ImVec2 Mouse{},Min{},Max{};bool Hovered=false,Active=false,Clicked=false,MouseDown=false;ImGuiID ActiveId=0,HoveredId=0;std::string CurrentWindow,HoveredWindow;};
+ItemTrace expectedItemTrace;
+void trackItem(const char*l,bool activated=false){
+ ImGuiID id=ImGui::GetItemID();ImVec2 min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();
+ widgets[l]={min,max,id};
+ const bool hovered=ImGui::IsItemHovered(),active=ImGui::IsItemActive();
+ const bool clicked=activated||ImGui::IsItemClicked(ImGuiMouseButton_Left);
+ if(id==expectedItemId){
+  if(clicked)expectedItemClicked=true;
+  const auto&io=ImGui::GetIO();
+  if(io.MousePos.x>=min.x&&io.MousePos.x<=max.x&&io.MousePos.y>=min.y&&io.MousePos.y<=max.y){
+   auto*current=GImGui?GImGui->CurrentWindow:nullptr;auto*under=GImGui?GImGui->HoveredWindow:nullptr;
+   expectedItemTrace={io.MousePos,min,max,hovered,active,clicked,io.MouseDown[0],GImGui?GImGui->ActiveId:0,GImGui?GImGui->HoveredId:0,current?current->Name:"<none>",under?under->Name:"<none>"};
+  }
  }
- widgets[l]={itemMin,itemMax};return b;
 }
-bool trackSeekMenuItem(const char*l){bool b=ImGui::MenuItem(l);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackTab(const char*l,bool*p=nullptr,ImGuiTabItemFlags f=0){bool b=ImGui::BeginTabItem(l,p,f);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
+bool trackDouble(const char*l,double*v,double step=0,double fast=0,const char*format="%.6f",ImGuiInputTextFlags flags=0){bool b=ImGui::InputDouble(l,v,step,fast,format,flags);trackItem(l,b);return b;}
+bool trackFloat(const char*l,float*v,float step=0,float fast=0,const char*format="%.3f",ImGuiInputTextFlags flags=0){bool b=ImGui::InputFloat(l,v,step,fast,format,flags);trackItem(l,b);return b;}
+bool trackTree(const char*l){bool b=ImGui::TreeNode(l);trackItem(l,b);return b;}
+bool trackHeader(const char*l,ImGuiTreeNodeFlags flags=0){bool b=ImGui::CollapsingHeader(l,flags);trackItem(l,b);return b;}
+bool trackCheckbox(const char*l,bool*v){bool b=ImGui::Checkbox(l,v);trackItem(l,b);return b;}
+bool trackButton(const char*l,const ImVec2&s=ImVec2(0,0)){bool b=ImGui::Button(l,s);trackItem(l,b);return b;}
+bool trackSeekMenuItem(const char*l){bool b=ImGui::MenuItem(l);trackItem(l,b);return b;}
+bool trackTab(const char*l,bool*p=nullptr,ImGuiTabItemFlags f=0){bool b=ImGui::BeginTabItem(l,p,f);trackItem(l,b);return b;}
 ImGuiWindow *findActiveComboPopup(){if(!GImGui||GImGui->OpenPopupStack.empty())return nullptr;auto *window=GImGui->OpenPopupStack.back().Window;return window&&window->Active?window:nullptr;}
-bool trackInvisible(const char*l,const ImVec2&s,ImGuiButtonFlags f=0){bool b=ImGui::InvisibleButton(l,s,f);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
+bool trackInvisible(const char*l,const ImVec2&s,ImGuiButtonFlags f=0){bool b=ImGui::InvisibleButton(l,s,f);trackItem(l,b);return b;}
 std::map<int,int> sequencerLabels;std::map<int,ImVec2> sequencerKeyPoints;void TestRecordNeoLabel(int tick,int index,ImVec2 point){sequencerLabels[tick]=index;sequencerKeyPoints[tick]=point;}
 int tooltipSpanTick=-1;void TestRecordSpanTooltip(int tick){tooltipSpanTick=tick;}
 namespace ImGui{void TestSetNeoView(float zoom,int offset);ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
 int seqEnd=0,viewStart=0,viewEnd=0,timelineSelected=0;Rect seqRect,graphRect;
 struct Span{int Begin,End;ImU32 Color;std::string Caption;};std::vector<Span> spans;
 std::map<std::string,ImVec2> spanPoints;std::map<std::string,Rect> spanBounds;std::map<int,ImVec2> playerSamplePoints;
-bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true){spans.push_back({begin,end,color,caption?caption:""});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive);if(caption&&(begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};spanBounds[caption]={{low.x,low.y},{high.x,high.y}};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}return clicked;}
-
-bool trackSequencer(const char*id,int32_t*frame,int32_t*start,int32_t*end,const ImVec2&size,ImGuiNeoSequencerFlags flags){seqEnd=*end;seqRect={ImGui::GetCursorScreenPos(),ImGui::GetCursorScreenPos()+size};bool b=ImGui::BeginNeoSequencer(id,frame,start,end,size,flags);if(b)ImGui::GetNeoSequencerView(&viewStart,&viewEnd);return b;}
-bool trackSelectable(const char*l,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2&size=ImVec2(0,0)){bool b=ImGui::Selectable(l,selected,flags,size);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
+bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true){spans.push_back({begin,end,color,caption?caption:""});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive);if(caption&&(begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};spanBounds[caption]={{low.x,low.y},{high.x,high.y}};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}if(caption&&*caption)trackItem(caption,clicked);return clicked;}
+bool trackSequencer(const char*id,int32_t*frame,int32_t*start,int32_t*end,const ImVec2&size,ImGuiNeoSequencerFlags flags){seqEnd=*end;seqRect={ImGui::GetCursorScreenPos(),ImGui::GetCursorScreenPos()+size};bool b=ImGui::BeginNeoSequencer(id,frame,start,end,size,flags);trackItem(id,b);if(b)ImGui::GetNeoSequencerView(&viewStart,&viewEnd);return b;}
+bool trackSelectable(const char*l,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2&size=ImVec2(0,0)){bool b=ImGui::Selectable(l,selected,flags,size);trackItem(l,b);return b;}
 void trackKeyframe(int32_t*value){ImGui::NeoKeyframe(value);timelineSelected+=ImGui::IsNeoKeyframeSelected();}
-bool trackGroup(const char *l,bool *open){bool b=ImGui::BeginNeoGroup(l,open);auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();widgets[l]={min,max};widgets[std::string(l)+"##collapse"]={{min.x-ImGui::GetFontSize(),min.y},{min.x,min.y+ImGui::GetFontSize()}};return b;}
-bool trackTimeline(const char*l,bool*open=nullptr,ImGuiNeoTimelineFlags flags=0){bool b=ImGui::BeginNeoTimelineEx(l,open,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackArrayCombo(const char*l,int*v,const char*const items[],int count,int height=-1){bool b=ImGui::Combo(l,v,items,count,height);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackArrayCombo(const char*l,int*v,const char*items,int height=-1){bool b=ImGui::Combo(l,v,items,height);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackSlider(const char*l,float*v,float min,float max,const char*format,ImGuiSliderFlags flags=0){bool b=ImGui::SliderFloat(l,v,min,max,format,flags);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackCombo(const char*l,const char*p,ImGuiComboFlags f=0){bool b=ImGui::BeginCombo(l,p,f);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
+bool trackGroup(const char *l,bool *open){bool b=ImGui::BeginNeoGroup(l,open);auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();trackItem(l,b);widgets[std::string(l)+"##collapse"]={{min.x-ImGui::GetFontSize(),min.y},{min.x,min.y+ImGui::GetFontSize()},ImGui::GetItemID()};return b;}
+bool trackTimeline(const char*l,bool*open=nullptr,ImGuiNeoTimelineFlags flags=0){bool b=ImGui::BeginNeoTimelineEx(l,open,flags);trackItem(l,b);return b;}
+bool trackArrayCombo(const char*l,int*v,const char*const items[],int count,int height=-1){bool b=ImGui::Combo(l,v,items,count,height);trackItem(l,b);return b;}
+bool trackArrayCombo(const char*l,int*v,const char*items,int height=-1){bool b=ImGui::Combo(l,v,items,height);trackItem(l,b);return b;}
+bool trackSlider(const char*l,float*v,float min,float max,const char*format,ImGuiSliderFlags flags=0){bool b=ImGui::SliderFloat(l,v,min,max,format,flags);trackItem(l,b);return b;}
+bool trackCombo(const char*l,const char*p,ImGuiComboFlags f=0){bool b=ImGui::BeginCombo(l,p,f);trackItem(l,b);return b;}
 '''
 preamble+=r"""
-bool trackInt(const char*l,int*v,int step=1,int fast=100,ImGuiInputTextFlags f=0){bool b=ImGui::InputInt(l,v,step,fast,f);intValues[l]=*v;widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackText(const char*l,char*v,size_t n,ImGuiInputTextFlags f=0,ImGuiInputTextCallback cb=nullptr,void*u=nullptr){bool b=ImGui::InputText(l,v,n,f,cb,u);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
-bool trackMultiline(const char*l,char*v,size_t n,const ImVec2&size=ImVec2(0,0),ImGuiInputTextFlags f=0){bool b=ImGui::InputTextMultiline(l,v,n,size,f);widgets[l]={ImGui::GetItemRectMin(),ImGui::GetItemRectMax()};return b;}
+bool trackInt(const char*l,int*v,int step=1,int fast=100,ImGuiInputTextFlags f=0){bool b=ImGui::InputInt(l,v,step,fast,f);intValues[l]=*v;trackItem(l,b);return b;}
+bool trackText(const char*l,char*v,size_t n,ImGuiInputTextFlags f=0,ImGuiInputTextCallback cb=nullptr,void*u=nullptr){bool b=ImGui::InputText(l,v,n,f,cb,u);trackItem(l,b);return b;}
+bool trackMultiline(const char*l,char*v,size_t n,const ImVec2&size=ImVec2(0,0),ImGuiInputTextFlags f=0){bool b=ImGui::InputTextMultiline(l,v,n,size,f);trackItem(l,b);return b;}
 """
 s=s.replace('ImGui::InputInt(', 'trackInt(')
 s=s.replace('ImGui::InputText(', 'trackText(').replace('ImGui::InputTextMultiline(', 'trackMultiline(')
@@ -602,13 +607,31 @@ int checks=0;void check(bool b,const char*m){++checks;if(!b)throw std::runtime_e
 std::function<void()> extraUi;
 static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;if(debugFrameCount%50==0)std::cerr<<"DEBUG FRAME "<<debugFrameCount<<"\\n";auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();ImGui::Render();check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
 void button(const char*l){
- const bool debug=std::string(l)=="Project tools";
- if(debug){debugProjectTools=true;projectToolsActivated=false;}
- std::cerr<<"DEBUG BUTTON "<<l<<" FRAME "<<debugFrameCount<<"\\n";
  if(!widgets.count(l))throw std::runtime_error(std::string("Missing UI control: ")+l);
- auto r=widgets.at(l);ImVec2 p((r.Min.x+r.Max.x)/2,(r.Min.y+r.Max.y)/2);
+ const Rect target=widgets.at(l);if(!target.Id)throw std::runtime_error(std::string("Control has no ImGui ID: ")+l);
+ const ImVec2 p((target.Min.x+target.Max.x)/2,(target.Min.y+target.Max.y)/2);
+ expectedItemId=target.Id;expectedItemClicked=false;
+ expectedItemTrace={p,target.Min,target.Max,false,false,false,false,0,0,"<not sampled>","<not sampled>"};
+ std::cerr<<"DEBUG BUTTON "<<l<<" FRAME "<<debugFrameCount<<" id="<<target.Id<<"\\n";
  frame(p,false);frame(p,true);frame(p,false);frame();
- if(debug){std::cerr<<"DEBUG PROJECT RESULT activated="<<projectToolsActivated<<"\\n";debugProjectTools=false;}
+ if(!expectedItemClicked){
+  const auto&t=expectedItemTrace;std::ostringstream detail;
+  detail<<"Simulated click did not activate '"<<l<<"' (id="<<target.Id<<")"
+        <<"; mouse=("<<t.Mouse.x<<","<<t.Mouse.y<<")"
+        <<"; rect=("<<t.Min.x<<","<<t.Min.y<<".."<<t.Max.x<<","<<t.Max.y<<")"
+        <<"; hovered="<<t.Hovered<<"; active="<<t.Active<<"; clicked="<<t.Clicked
+        <<"; currentWindow="<<t.CurrentWindow<<"; hoveredWindow="<<t.HoveredWindow
+        <<"; activeId="<<t.ActiveId<<"; hoveredId="<<t.HoveredId<<"; mouseDown="<<t.MouseDown;
+  expectedItemId=0;check(false,detail.str().c_str());
+ }
+ if(std::string(l)=="Project tools"){
+  const auto&t=expectedItemTrace;
+  std::cerr<<"DEBUG PROJECT RESULT activated="<<expectedItemClicked
+           <<" hovered="<<t.Hovered<<" active="<<t.Active<<" clicked="<<t.Clicked
+           <<" currentWindow="<<t.CurrentWindow<<" hoveredWindow="<<t.HoveredWindow
+           <<" activeId="<<t.ActiveId<<" hoveredId="<<t.HoveredId<<"\\n";
+ }
+ expectedItemId=0;
 }
 Tf2FixClientClass *povClasses=nullptr;
 Tf2FixClientClass *PovGetClasses(void*){return povClasses;}
@@ -757,7 +780,7 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
 
  std::cerr<<"DEBUG PHASE initial-open FRAME "<<debugFrameCount<<"\\n";SetOpen(true);g_Docking=false;frame();frame();check(widgets.count("Add point"),"Campath is the default tab");check(ImGui::FindWindowByName("HLAE Inspector")&&ImGui::FindWindowByName("HLAE Inspector")->WasActive,"Persistent Inspector opens with the editor workspace");
  std::cerr<<"DEBUG PHASE camera-management FRAME "<<debugFrameCount<<"\\n";button("Cameras");button("Camera");check(widgets.count("Camera pose")&&widgets.count("Attachment")&&widgets.count("Motion")&&widgets.count("Aiming"),"Shared Inspector keeps Camera categories visible without a selected camera");button("Collision");frame();check(g_OverlayPaths.cameraInspectorTab==5&&widgets.count("Minimum subject distance (units)")&&widgets.count("Attached near-plane depth (0 disables)"),"Camera collision inspector can be selected without a camera");button("Draw collision diagnostics");check(MirvCameraCollisionGet().Debug,"Collision diagnostic UI uses the shared settings backend");button("Collision");check(!widgets.count("Camera modifiers"),"Camera management no longer hosts the modifier library");
- extraUi=[] {ImGui::SetNextWindowPos({900,20},ImGuiCond_Always);ImGui::SetNextWindowSize({680,930},ImGuiCond_Always);ImGui::Begin("Sequencer effect library regression");DrawCameraModifierLibrary(true);ImGui::End();};frame();frame();button("Camera modifiers");button("New modifier");frame();
+ button("Effects");button("New modifier");frame();
 check(testModifiers.size()==1,"Creating a reusable effect adds one shared definition");
 check(g_OverlayPaths.editorInspectorContext==5,"Creating a reusable effect selects the Effect Inspector context");
 check(g_ShowEditorInspector,"Selecting a reusable effect reopens a hidden Inspector");
@@ -769,7 +792,7 @@ chooseCameraEffectType(0);check(testModifiers.front().Name=="Shake","Automatic n
 auto customNamedEffect=testModifiers.front();customNamedEffect.Name="Handheld A";MirvCam_SetModifier(customNamedEffect);frame();chooseCameraEffectType(1);check(testModifiers.front().Name=="Handheld A","Changing type preserves a custom effect name");chooseCameraEffectType(0);customNamedEffect.Name="Shake";MirvCam_SetModifier(customNamedEffect);frame();
 button("Create modifier from preset");frame();check(testModifiers.size()==2&&testModifiers.back().Name=="Handheld","Camera presets create shared modifier definitions");CamPath::Modifier nativeHandheld;check(CamPath::MakeModifierPreset("handheld",0,1,nativeHandheld)&&testModifiers.back().Settings==nativeHandheld,"Camera handheld preset reuses the existing campath preset factory");check(widgets.count("Phase (cycles)")&&widgets.count("Roughness"),"Camera presets expose the existing additive controls");button("Delete modifier");frame();check(testModifiers.size()==1,"Preset definitions use the same deletion workflow");
 button("Camera modifier preset");auto *cameraPresetPopup=findActiveComboPopup();check(cameraPresetPopup&&cameraPresetPopup->Active,"Camera preset chooser opens");ImVec2 fovPresetPoint(cameraPresetPopup->DC.CursorStartPos.x+50,cameraPresetPopup->DC.CursorStartPos.y+6*ImGui::GetTextLineHeightWithSpacing()+ImGui::GetTextLineHeight()/2);frame(fovPresetPoint);frame(fovPresetPoint,true);frame(fovPresetPoint,false);frame();button("Create modifier from preset");frame();CamPath::Modifier nativePunch;check(CamPath::MakeModifierPreset("zoom-punch",0,1,nativePunch)&&testModifiers.back().Name=="FOV punch"&&testModifiers.back().Settings==nativePunch,"Camera FOV punch uses the common preset factory");button("Delete modifier");frame();check(testModifiers.size()==1,"New gesture presets use shared deletion");button("New modifier");chooseCameraEffectType(2);frame();check(widgets.count("Lower bound")&&widgets.count("Softness"),"Camera limits expose native filter controls");check(testModifiers.back().Settings.Type==CamPath::ModifierType::Limits,"Camera limits apply through shared modifier edits");chooseCameraEffectType(3);frame();check(widgets.count("Scale")&&widgets.count("Pivot"),"Camera remap exposes native controls");check(testModifiers.back().Settings.Type==CamPath::ModifierType::Remap,"Camera remap applies through shared modifier edits");button("Delete modifier");frame();
-button("Camera modifiers");extraUi={};frame();
+frame();
 button("Camera");frame();
 check(!widgets.count("Project and export"),"Camera editor keeps project IO in its separate utility window");
 check(widgets.count("Transitions")&&widgets.count("Display"),"Camera Inspector exposes the shared transition and display sections");button("Project tools");

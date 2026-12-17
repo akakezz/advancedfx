@@ -254,6 +254,12 @@ The harness also checks the Studio/Sequencer/Graph/Inspector dock layout, the
 shared Inspector window and Path/Keyframe/Camera/Command/Clip/Adjustment/Effect context
 switching, camera inspector section persistence and empty-selection behavior, and the Campath
 section-tab preference round trip.
+
+The interaction driver records each control's ImGui ID and verifies that the exact item
+under test receives the simulated click; a missed click fails immediately with the target
+rectangle, hover/active state, active/hovered IDs and hovered window. The shared camera-effect
+regression uses the real Studio > Editor > Effects tab rather than a second floating test
+window, so it cannot accidentally cover the Inspector it is testing.
 The overlay harness covers UI interactions and selected camera/engine adapters. Its stubs for `DemoTimeline::EnrichEntityState` and `DemoTimeline::EnrichNetworkEventContext` are deliberate; real TF2/TF2C network reconstruction requires separate parser-backed tests and demo fixtures.
 
 ## Test scope
