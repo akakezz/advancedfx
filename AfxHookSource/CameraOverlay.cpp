@@ -2443,7 +2443,13 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "CampathEditorTab")
 	{
-		g_OverlayPaths.campathEditorTab = std::clamp(std::atoi(val.c_str()), 0, 3);
+		const int savedTab = std::clamp(std::atoi(val.c_str()), 0, 3);
+		g_OverlayPaths.campathEditorTab = savedTab == 3 ? 0 : savedTab;
+		return;
+	}
+	if (key == "EditorWorkspaceTab")
+	{
+		g_OverlayPaths.editorWorkspaceTab = std::clamp(std::atoi(val.c_str()), 0, 2);
 		return;
 	}
 	if (key == "EditorInspectorContext")
@@ -2725,9 +2731,10 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("CacheBoundsMissingOnly=%d\n", int(g_SceneDrawing.BoundsMissingOnly));
 	for (int i = 0; i < advancedfx::SceneCache::CategoryCount; ++i)
 		out_buf->appendf("CacheBoundCategory%d=%d\n", i, int(g_SceneDrawing.BoundCategories[i]));
-	out_buf->appendf("CameraInspectorTab=%d\nStudioDockLayoutVersion=%d\nCampathEditorTab=%d\nEditorInspectorContext=%d\n",
+	out_buf->appendf("CameraInspectorTab=%d\nStudioDockLayoutVersion=%d\nCampathEditorTab=%d\n"
+		"EditorWorkspaceTab=%d\nEditorInspectorContext=%d\n",
 		g_OverlayPaths.cameraInspectorTab, g_OverlayPaths.studioDockLayoutVersion, g_OverlayPaths.campathEditorTab,
-		g_OverlayPaths.editorInspectorContext);
+		g_OverlayPaths.editorWorkspaceTab, g_OverlayPaths.editorInspectorContext);
 	out_buf->appendf("ShowProjectWindow=%d\n", int(g_ShowProjectWindow));
 	out_buf->appendf("ShowSettingsWindow=%d\n", int(g_ShowSettingsWindow));
 	out_buf->appendf("ShowSequencer=%d\n", int(g_ShowSequencer));
@@ -3114,33 +3121,6 @@ static void DrawDocumentControls()
 {
 	auto &paths = g_Hook_VClient_RenderView.m_CamPaths;
 	ImGui::TextUnformatted(paths.IsDirty() ? "Unsaved changes *" : "All changes saved");
-	if (ImGui::BeginCombo("Path", paths.GetName(paths.GetActive()).c_str()))
-	{
-		for (size_t i = 0; i < paths.GetCount(); ++i)
-		{
-			ImGui::PushID((int)i);
-			const auto label = paths.GetName(i) + (paths.IsDirty(i) ? " *" : "");
-			if (ImGui::Selectable(label.c_str(), i == paths.GetActive()))
-			{
-				const double clientTime =
-					MirvCampathPreview_GetTime() + g_Hook_VClient_RenderView.m_CamPath.GetOffset();
-				g_CurveKeyDrag = false;
-				paths.Select(i);
-				if (MirvCampathPreview_IsActive())
-					MirvCampathPreview_SetTime(clientTime - g_Hook_VClient_RenderView.m_CamPath.GetOffset());
-			}
-			ImGui::PopID();
-		}
-		ImGui::EndCombo();
-	}
-	if (ImGui::Button("New path"))
-		paths.NewPath();
-	ImGui::SameLine();
-	if (ImGui::Button("Duplicate path"))
-		paths.NewPath({}, true);
-	ImGui::SameLine();
-	if (ImGui::Button("Remove path"))
-		paths.Remove(paths.GetActive());
 	static char rename[129] = {};
 	static unsigned long long lastId = 0;
 	const auto state = paths.CaptureState();
@@ -9145,15 +9125,10 @@ static void DrawSharedCameraModifierInspectorContents()
 }
 static void DrawCamerasTab()
 {
-	g_CamerasTabActive = ImGui::BeginTabItem("Cameras", nullptr, g_FocusCameras ? ImGuiTabItemFlags_SetSelected : 0);
-	if (!g_CamerasTabActive)
-		return;
+	g_CamerasTabActive = true;
 	g_FocusCameras = false;
 	if (!ImGui::BeginTable("##camera_editor_layout", 1, ImGuiTableFlags_BordersInnerV))
-	{
-		ImGui::EndTabItem();
 		return;
-	}
 	ImGui::TableSetupColumn("Camera list", ImGuiTableColumnFlags_WidthStretch);
 	ImGui::TableNextRow();
 	ImGui::TableSetColumnIndex(0);
@@ -9302,7 +9277,6 @@ static void DrawCamerasTab()
 		std::find_if(cameras.begin(), cameras.end(), [&](const auto &camera) { return camera.Id == selected; });
 	ImGui::TextDisabled("Select a camera; its properties appear in HLAE Inspector.");
 	ImGui::EndTable();
-	ImGui::EndTabItem();
 }
 
 
@@ -10597,12 +10571,98 @@ void Draw()
 		if (ImGui::BeginTabItem("Editor", nullptr,
 			(g_FocusCameras || g_FocusModifierLibrary) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
 		{
-			if (ImGui::BeginTabBar("##editor_tabs"))
+			if (g_FocusCameras)
 			{
-				// Campath editor
-				if (ImGui::BeginTabItem("Campath"))
-		{
+				g_OverlayPaths.editorWorkspaceTab = 1;
+				g_FocusCameras = false;
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+				SetEditorInspectorContext(1);
+			}
+			if (g_FocusModifierLibrary)
+			{
+				g_OverlayPaths.editorWorkspaceTab = 2;
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+				SetEditorInspectorContext(5);
+			}
+
+			if (ImGui::BeginTable("##editor_resources_layout", 2,
+				ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp,
+				ImVec2(0, 0)))
+			{
+				ImGui::TableSetupColumn("Resources", ImGuiTableColumnFlags_WidthFixed, 154.0f);
+				ImGui::TableSetupColumn("Editor", ImGuiTableColumnFlags_WidthStretch);
+				ImGui::TableNextRow();
+				ImGui::TableSetColumnIndex(0);
+				ImGui::TextUnformatted("Resources");
+				ImGui::Separator();
+				auto setEditorPage = [](int page)
+				{
+					if (g_OverlayPaths.editorWorkspaceTab != page)
+					{
+						g_OverlayPaths.editorWorkspaceTab = page;
+						ImGui::MarkIniSettingsDirty();
+						SaveOverlayPreferences();
+					}
+					SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 : 5);
+				};
+				auto selectEditorPage = [&](const char *label, int page)
+				{
+					if (ImGui::Selectable(label, g_OverlayPaths.editorWorkspaceTab == page,
+						ImGuiSelectableFlags_None, ImVec2(-FLT_MIN, 0)))
+						setEditorPage(page);
+				};
+				selectEditorPage("Campath", 0);
+				ImGui::TextDisabled("Paths");
+				auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;
+				if (ImGui::BeginChild("##editor_path_resources", ImVec2(0, 146), true))
+				{
+					for (size_t i = 0; i < resourcePaths.GetCount(); ++i)
+					{
+						ImGui::PushID(static_cast<int>(i));
+						const std::string label = resourcePaths.GetName(i) + (resourcePaths.IsDirty(i) ? " *" : "");
+						if (ImGui::Selectable(label.c_str(), i == resourcePaths.GetActive(),
+							ImGuiSelectableFlags_None, ImVec2(-FLT_MIN, 0)))
+						{
+							const double clientTime = MirvCampathPreview_GetTime() +
+								g_Hook_VClient_RenderView.m_CamPath.GetOffset();
+							g_CurveKeyDrag = false;
+							resourcePaths.Select(i);
+							if (MirvCampathPreview_IsActive())
+								MirvCampathPreview_SetTime(clientTime - g_Hook_VClient_RenderView.m_CamPath.GetOffset());
+							setEditorPage(0);
+						}
+						ImGui::PopID();
+					}
+				}
+				ImGui::EndChild();
+				if (ImGui::Button("New path", ImVec2(-FLT_MIN, 0)))
+				{
+					resourcePaths.NewPath();
+					setEditorPage(0);
+				}
+				if (ImGui::Button("Duplicate path", ImVec2(-FLT_MIN, 0)))
+				{
+					resourcePaths.NewPath({}, true);
+					setEditorPage(0);
+				}
+				if (ImGui::Button("Remove path", ImVec2(-FLT_MIN, 0)))
+				{
+					resourcePaths.Remove(resourcePaths.GetActive());
+					setEditorPage(0);
+				}
+				ImGui::Separator();
+				selectEditorPage("Cameras", 1);
+				ImGui::TextDisabled("%zu cameras", MirvCam_Cameras().size());
+				selectEditorPage("Effects", 2);
+				ImGui::TextDisabled("%zu definitions", MirvCam_Modifiers().size());
+
+				ImGui::TableSetColumnIndex(1);
+				if (g_OverlayPaths.editorWorkspaceTab == 0)
+				{
 			DrawDocumentControls();
+			ImGui::TextDisabled("Path interpolation, speed and path effects are edited in HLAE Inspector > Path.");
 			ImGui::Separator();
 			if (ImGui::BeginTabBar("##campath_editor_sections"))
 			{
@@ -10746,28 +10806,16 @@ auto collision = MirvCameraCollisionGet();
 				ImGui::TextWrapped("TF2/TF2C only; all collision switches default off. Uses solid map/prop geometry and optional player hulls, not visible meshes or particles. The local player can be included independently. Campath correction changes framing without editing the path. Start in clear space; deeply embedded cameras may need collision disabled to escape. Clearance is a cube around the camera, not a guarantee against near-plane clipping.");
 					ImGui::EndTabItem();
 				}
-				if (beginCampathTab("Interpolation settings", 3))
-				{
-auto &path = g_Hook_VClient_RenderView.m_CamPath;
-			DrawInterpolationSettings(path);
-					ImGui::EndTabItem();
-				}
 				ImGui::EndTabBar();
 			}
-ImGui::Separator();
-
-			ImGui::TextDisabled("Sequencer, graph and camera tools are available from the Window menu.");
-			ImGui::EndTabItem();
-		}
-
-		DrawCamerasTab();
-				if (ImGui::BeginTabItem("Effects", nullptr,
-						g_FocusModifierLibrary ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
-				{
+				ImGui::Separator();
+				ImGui::TextDisabled("Sequencer, graph and camera tools are available from the Window menu.");
+			}
+				else if (g_OverlayPaths.editorWorkspaceTab == 1)
+					DrawCamerasTab();
+				else
 					DrawCameraModifierLibrary(false);
-					ImGui::EndTabItem();
-				}
-				ImGui::EndTabBar();
+				ImGui::EndTable();
 			}
 			ImGui::EndTabItem();
 		}

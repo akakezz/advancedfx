@@ -75,6 +75,7 @@ struct OverlayPathsSettings
 	int cameraInspectorTab = 0;
 	int studioDockLayoutVersion = 0;
 	int campathEditorTab = 0;
+	int editorWorkspaceTab = 0; // 0 = Campath/Paths, 1 = Cameras, 2 = Effects.
 	int editorInspectorContext = 0; // 0 = Path/Keyframe, 1 = Camera.
 
 	// An optional folder template controls grouping; otherwise videos go directly

@@ -33,12 +33,17 @@ Graph remain separate ImGui windows, but participate in the Studio dockspace.
 
 ## Editor
 
-The Editor contains three tabs:
+The Editor uses a persistent **Resources** rail beside the active editor pane.
+The rail contains the named Campath paths plus navigation to **Cameras** and
+**Effects**. Path selection switches the active path and returns to Campath; the
+path list scrolls independently. New, duplicate and remove path actions sit beside
+the list. The selected editor page is remembered in overlay preferences.
 
-- **Campath** keeps path capture and playback controls in **Path**, with separate
-  **Path display**, **Camera collision** and **Interpolation settings** tabs. Its
-  selected section is remembered between sessions.
-- **Cameras** is the camera resource list. Add, rename, select, batch-select,
+- **Campath** contains path capture, playback, display and collision controls.
+  Interpolation, speed and path effects are edited in the shared Path Inspector
+  rather than duplicated in the central form. Its remaining nested section
+  selection is remembered between sessions.
+- **Cameras** is the camera resource manager. Add, rename, select, batch-select,
   preview and remove cameras here. Selecting a camera switches the shared Inspector
   to its category-based Camera context, with Pose, Attachment, Motion, Aiming,
   Transitions, Collision, Display and legacy effects. Global transitions and
