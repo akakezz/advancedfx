@@ -1840,6 +1840,100 @@ static bool AddDemoCollectionReference(std::uint64_t collectionId,
     return true;
 }
 
+// Keep collection curation next to the selected item. The full Collections
+// view remains available for organizing references, while these quick actions
+// avoid forcing a tab change for the common "save this moment" operation.
+static void DrawDemoCollectionQuickAdd(const char *scope,
+                                       const std::filesystem::path &file,
+                                       const std::filesystem::path &sourceRoot,
+                                       int tick,
+                                       const std::string &title,
+                                       const std::string &map,
+                                       int totalTicks,
+                                       double interval,
+                                       advancedfx::DemoCollections::ReferenceOrigin origin)
+{
+    EnsureDemoCollections();
+    auto &ui = g_DemoCollectionsUi;
+    if (!g_DemoCollections.IsInitialized())
+    {
+        ImGui::TextDisabled("%s", ui.Status.empty()
+            ? "Collection storage is unavailable." : ui.Status.c_str());
+        return;
+    }
+    if (!ui.CollectionsLoaded)
+    {
+        ui.CollectionsCache = g_DemoCollections.Collections();
+        ui.CollectionsLoaded = true;
+    }
+    const auto &collections = ui.CollectionsCache;
+    const auto selected = std::find_if(collections.begin(), collections.end(), [&](const auto &collection) {
+        return collection.Id == ui.SelectedCollectionId;
+    });
+    const char *preview = selected == collections.end() ? "Choose collection..." : selected->Name.c_str();
+
+    ImGui::PushID(scope ? scope : "collection_quick_add");
+    ImGui::Separator();
+    ImGui::TextUnformatted("Add to collection");
+    ImGui::SetNextItemWidth(235.0f);
+    if (ImGui::BeginCombo("##collection_target", preview))
+    {
+        for (const auto &collection : collections)
+            if (ImGui::Selectable(collection.Name.c_str(), collection.Id == ui.SelectedCollectionId))
+                ui.SelectedCollectionId = collection.Id;
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(ui.SelectedCollectionId == 0);
+    if (ImGui::Button("Add moment"))
+    {
+        AddDemoCollectionReference(ui.SelectedCollectionId, file, sourceRoot,
+            advancedfx::DemoCollections::ReferenceKind::Moment, origin,
+            tick, -1, title, map, totalTicks, interval);
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (ImGui::Button("New collection..."))
+        ImGui::OpenPopup("##quick_create_collection");
+
+    static char quickCollectionName[257] = {};
+    if (ImGui::BeginPopup("##quick_create_collection"))
+    {
+        ImGui::TextUnformatted("Create a collection and add this moment");
+        ImGui::SetNextItemWidth(250.0f);
+        ImGui::InputTextWithHint("##quick_collection_name", "Collection name...", quickCollectionName,
+            sizeof(quickCollectionName));
+        ImGui::BeginDisabled(quickCollectionName[0] == 0);
+        if (ImGui::Button("Create and add"))
+        {
+            std::uint64_t collectionId = 0;
+            std::string error;
+            if (g_DemoCollections.CreateCollection(quickCollectionName, "", sourceRoot,
+                    &collectionId, &error))
+            {
+                ui.SelectedCollectionId = collectionId;
+                ui.CollectionsCache = g_DemoCollections.Collections();
+                ui.CollectionsLoaded = true;
+                quickCollectionName[0] = 0;
+                AddDemoCollectionReference(collectionId, file, sourceRoot,
+                    advancedfx::DemoCollections::ReferenceKind::Moment, origin,
+                    tick, -1, title, map, totalTicks, interval);
+                ImGui::CloseCurrentPopup();
+            }
+            else
+                ui.Status = error;
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel"))
+            ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    if (!ui.Status.empty())
+        ImGui::TextDisabled("%s", ui.Status.c_str());
+    ImGui::PopID();
+}
+
 static void OpenDemoCollectionReference(const DemoLibraryOverlayContext &context, const advancedfx::DemoCollections::Reference &reference)
 {
     if (reference.Kind == advancedfx::DemoCollections::ReferenceKind::Moment)
@@ -4036,6 +4130,17 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 ImGui::TextDisabled("Select an event result to inspect its recorded fields and reconstructed context.");
         }
         ImGui::EndChild();
+        if (haveSelectedEvent)
+        {
+            const auto &selectedEvent = ui.Results[static_cast<std::size_t>(ui.SelectedResult)];
+            DrawDemoCollectionQuickAdd("event",
+                selectedEvent.File, selectedEvent.SourceRoot,
+                selectedEvent.EventValue.Tick,
+                DemoLibraryEventDisplayName(selectedEvent.EventValue.Name) + " - " +
+                    advancedfx::DemoTimeline::DisplaySummary(selectedEvent.EventValue),
+                selectedEvent.Map, selectedEvent.TotalTicks, selectedEvent.Interval,
+                advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent);
+        }
         ImGui::BeginDisabled(ui.SelectedResult < 0);
         if (ImGui::Button("Open demo"))
             ActivateDemoSearchResult(context, false);
@@ -4239,6 +4344,34 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ImGui::TextDisabled("Selected demo: %s", ui.BookmarkDemoFile.u8string().c_str());
             DrawDemoBookmarkEditor(context, ui.BookmarkDemoFile, "Edit selected demo bookmarks", suggestedBookmarkTick,
                                    TimelineMatchesDemo(context), true);
+
+            const DemoBookmarkListEntry *selectedBookmarkForQuickAdd = nullptr;
+            if (ui.SelectedBookmarkResult >= 0 &&
+                static_cast<std::size_t>(ui.SelectedBookmarkResult) < ui.BookmarkResults.size())
+            {
+                const auto &candidate = ui.BookmarkResults[static_cast<std::size_t>(ui.SelectedBookmarkResult)];
+                if (candidate.DemoFile == ui.BookmarkDemoFile &&
+                    candidate.Tick == ui.BookmarkSelectedTick &&
+                    candidate.Label == ui.BookmarkSelectedLabel &&
+                    candidate.RecordedAt == ui.BookmarkSelectedRecordedAt &&
+                    candidate.JsonEventIndex == ui.BookmarkSelectedJsonEventIndex)
+                    selectedBookmarkForQuickAdd = &candidate;
+            }
+            if (selectedBookmarkForQuickAdd)
+            {
+                std::string bookmarkMap;
+                for (const auto &entry : entries)
+                    if (DemoBookmarkEditorKey(entry.File) == DemoBookmarkEditorKey(selectedBookmarkForQuickAdd->DemoFile))
+                    {
+                        bookmarkMap = entry.Map;
+                        break;
+                    }
+                DrawDemoCollectionQuickAdd("bookmark",
+                    selectedBookmarkForQuickAdd->DemoFile, selectedBookmarkForQuickAdd->SourceRoot,
+                    selectedBookmarkForQuickAdd->Tick, selectedBookmarkForQuickAdd->Label,
+                    bookmarkMap, 0, 0.0,
+                    advancedfx::DemoCollections::ReferenceOrigin::NativeBookmark);
+            }
         }
         else
             ImGui::TextDisabled("Select a bookmark above to edit its demo's native bookmarks.");
