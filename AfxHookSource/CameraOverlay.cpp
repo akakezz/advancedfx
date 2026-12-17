@@ -7489,7 +7489,10 @@ static void DrawSharedCameraClipInspectorContents()
 			}
 			else
 				ImGui::TextDisabled("Select an applied effect to inspect its influence, timing and fades.");
-		
+			ImGui::EndChild();
+			ImGui::EndTable();
+		}
+	}
 	ImGui::EndChild();
 }
 
