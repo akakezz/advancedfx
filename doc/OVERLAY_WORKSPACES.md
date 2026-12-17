@@ -138,7 +138,9 @@ The Studio workspace pages and shared Inspector contexts use dedicated vertical
 scroll regions so long forms remain usable without moving their window chrome or
 workspace navigation. Individual lists retain their own scroll areas. Help
 markers are compact and inline when space permits, with the full explanation
-shown on hover. The dockspace center remains transparent during normal use and
+shown on hover. Long guidance in path editing, camera clips, camera controls,
+demo fixes, Scene Cache and diagnostic tools follows the same pattern; live
+status and playback warnings remain visible. The dockspace center remains transparent during normal use and
 becomes an active drop target while an ImGui window is being dragged, allowing
 windows to dock into empty regions without permanently intercepting the game
 viewport.
