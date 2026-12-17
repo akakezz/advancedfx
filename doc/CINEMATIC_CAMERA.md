@@ -43,7 +43,7 @@ docked inside the game window.
 4. Enable **Campath enabled** and release the free camera to let native playback
    follow demo time. Use `mirv_input end` when necessary.
 
-Choose **Interpolation** in the Campath tab or curve editor:
+In **Editor → Campath → Interpolation settings**, choose **Interpolation**. The curve editor has its own interpolation controls:
 
 | Option | Behavior |
 | --- | --- |
@@ -1024,7 +1024,7 @@ renderer.
 
 ## Optional camera collision (TF2 / TF2C)
 
-Open **Camera collision** in the Campath tab. **Free camera collision** and
+Open **Editor → Campath → Camera collision**. **Free camera collision** and
 **Campath collision** are independent and default off. **Attached camera collision**
 is a third independent switch, also off by default. Campath collision
 also applies to the shared preview camera. The equivalent console commands are:
@@ -1561,7 +1561,7 @@ console and menus retain input priority.
 
 ## TF2 player movement interpolation
 
-Open **Demo fixes** in the Campath tab and enable **Smooth player movement**.
+Open **Playback Tools → Demo fixes** and enable **Smooth player movement**.
 The suggested window is 0.1 seconds; increase or decrease it while comparing the
 same portion of the demo. Console equivalents are:
 
@@ -1950,7 +1950,7 @@ high-frequency world-path drawing still require measurement in TF2.
 
 ## POV recorder sound mute
 
-In the Campath tab, open **Demo fixes** and enable **Mute recorder sounds**.
+Open **Playback Tools → Demo fixes** and enable **Mute recorder sounds**.
 Console equivalents:
 
 ```text
@@ -2023,8 +2023,7 @@ available only outside cached mode. Capture actions and `mirv_campath add` use
 cached client time minus path offset; missing coverage rejects capture instead
 of silently using live demo time. Replacing a selected key retains its time.
 
-Recording, clearing, payload budget and usage statistics live in the sequencer's
-Scene Cache details tab. The default budget is 64 MiB; oldest frames are evicted.
+Recording, clearing, payload budget and usage statistics live in **Playback Tools → Scene Cache**. The default budget is 64 MiB; oldest frames are evicted.
 The payload estimate excludes allocator bookkeeping. The cache stores player snapshots and optionally visible projectile snapshots per
 observed demo tick. Dormant entities are omitted. Native respawn boundaries are
 not yet classified; do not assume every historical pose is a valid live state.
@@ -2845,8 +2844,8 @@ including offsets and modifiers. It does not alter the path's enabled or Hold
 settings, and switching the active editing path does not retarget the transition.
 The path must have enough keys for its interpolation method to evaluate.
 
-In the Cameras tab, choose **Transition destination**, set **Transition duration
-(s)**, then press **Transition**. The destination can be Active campath or any
+In **Editor → Cameras → Transitions**, choose **Transition destination**, set
+**Transition duration (s)**, then press **Transition**. The destination can be Active campath or any
 saved camera. Selecting/previewing a camera remains separate from transitioning.
 A new transition can interrupt an unfinished one from the displayed pose.
 
@@ -2886,8 +2885,8 @@ Position stays fixed unless the camera itself is attached. Aiming controls only
 orientation. `point abs`, `point cam`, `point last`, `offset`, `up`, `velLimit`,
 `accelLimit`, `softDeactivate`, and custom `calcVecAng` sources use the existing
 implementation. `mirv_aim camera Hero` lists scoped usage; ordinary `mirv_aim`
-continues to configure legacy aiming. The Cameras tab's **Aiming** section
-exposes target, active, snap/smooth, offset and smoothing-limit controls. Enter
+continues to configure legacy aiming. **Editor → Cameras → Aiming** exposes target,
+active, snap/smooth, offset and smoothing-limit controls. Enter
 commits target fields. Aim settings participate in camera undo/redo and survive
 retargeting the camera's positional attachment.
 
@@ -3275,8 +3274,8 @@ Oscillation. Set strength, frequency, seed and position/FOV/angle amplitudes, th
 other settings is not required to rename an effect. Default names reuse available
 numbers after deletion.
 
-Select a source block in the sequencer, then open **Camera clips → Clip modifiers →
-Link modifier**. The definition is shared; each clip owns its instance's enabled
+Select a source block in **Sequencer**, then open **Camera clips → Clip modifiers →
+Link modifier** in the Sequencer details area. The definition is shared; each clip owns its instance's enabled
 state, influence, order, range and fades. Start/end are demo ticks; fade lengths
 are ticks. Moving the source clip carries its modifier timing with it. Reapplying
 an existing definition enables its existing instance instead of duplicating it.
