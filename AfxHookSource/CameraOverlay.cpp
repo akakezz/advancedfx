@@ -2083,6 +2083,7 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	mixValue(g_OverlayPaths.recordResolutionHeight);
 	mixValue(g_OverlayPaths.recordPassMask);
 	mixValue(g_OverlayPaths.recordPassBackground);
+	mixValue(static_cast<std::uint64_t>(std::lround(g_OverlayPaths.graphSideRailWidth * 10.0f)));
 	mixText(g_RecordFps);
 	mixText(g_OverlayPaths.recordFolderTemplate);
 	mixText(g_OverlayPaths.recordVideoFileTemplate);
@@ -2457,6 +2458,15 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 5);
 		return;
 	}
+	if (key == "GraphSideRailWidth")
+	{
+		char *end = nullptr;
+		errno = 0;
+		const float width = std::strtof(val.c_str(), &end);
+		if (!errno && end != val.c_str() && !*end && std::isfinite(width))
+			s->graphSideRailWidth = std::clamp(width, 140.0f, 320.0f);
+		return;
+	}
 	if (key == "CacheTrailSeconds")
 	{
 		char *end = nullptr;
@@ -2735,6 +2745,7 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 		"EditorWorkspaceTab=%d\nEditorInspectorContext=%d\n",
 		g_OverlayPaths.cameraInspectorTab, g_OverlayPaths.studioDockLayoutVersion, g_OverlayPaths.campathEditorTab,
 		g_OverlayPaths.editorWorkspaceTab, g_OverlayPaths.editorInspectorContext);
+	out_buf->appendf("GraphSideRailWidth=%.1f\n", g_OverlayPaths.graphSideRailWidth);
 	out_buf->appendf("ShowProjectWindow=%d\n", int(g_ShowProjectWindow));
 	out_buf->appendf("ShowSettingsWindow=%d\n", int(g_ShowSettingsWindow));
 	out_buf->appendf("ShowSequencer=%d\n", int(g_ShowSequencer));
@@ -4388,11 +4399,11 @@ static void DrawCurveEditor()
 		// Keep the independently scrolling controls in a side rail. Use child
 		// windows rather than a table so switching dock tabs cannot leave a stale
 		// table scope around the graph's interactive child window.
-		static float graphControlsWidth = 190.0f;
 		const float graphAvailWidth = ImGui::GetContentRegionAvail().x;
 		const float graphMaxControlsWidth =
 			(std::max)(140.0f, (std::min)(320.0f, graphAvailWidth - 100.0f));
-		graphControlsWidth = std::clamp(graphControlsWidth, 140.0f, graphMaxControlsWidth);
+		const float graphControlsWidth =
+			std::clamp(g_OverlayPaths.graphSideRailWidth, 140.0f, graphMaxControlsWidth);
 		if (ImGui::BeginChild("##campath_graph_view_controls", ImVec2(graphControlsWidth, 0), false,
 							  ImGuiWindowFlags_AlwaysVerticalScrollbar))
 		{
@@ -4481,9 +4492,26 @@ static void DrawCurveEditor()
 			ImVec2((splitterMin.x + splitterMax.x) * 0.5f + 1.0f, splitterMax.y), splitterColor);
 		if (splitterHovered)
 			ImGui::SetTooltip("Drag to resize the graph view rail.");
+		static bool graphSplitterWasActive = false;
+		static bool graphSplitterChanged = false;
 		if (splitterActive)
-			graphControlsWidth =
-				std::clamp(graphControlsWidth + ImGui::GetIO().MouseDelta.x, 140.0f, graphMaxControlsWidth);
+		{
+			const float nextWidth = std::clamp(g_OverlayPaths.graphSideRailWidth + ImGui::GetIO().MouseDelta.x,
+											   140.0f, graphMaxControlsWidth);
+			graphSplitterChanged = graphSplitterChanged || std::abs(nextWidth - g_OverlayPaths.graphSideRailWidth) > 0.01f;
+			g_OverlayPaths.graphSideRailWidth = nextWidth;
+			graphSplitterWasActive = true;
+		}
+		else if (graphSplitterWasActive)
+		{
+			graphSplitterWasActive = false;
+			if (graphSplitterChanged)
+			{
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+			}
+			graphSplitterChanged = false;
+		}
 		ImGui::SameLine(0.0f, 4.0f);
 
 		SyncGraphSelection(g_Hook_VClient_RenderView.m_CamPath);
