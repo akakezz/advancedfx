@@ -5994,16 +5994,14 @@ static void DrawPlayerRepairEditor(int playhead)
 	static ImGui::FileBrowser saveDialog(
 	    ImGuiFileBrowserFlags_CloseOnEsc | ImGuiFileBrowserFlags_EditPathString |
 	    ImGuiFileBrowserFlags_EnterNewFilename | ImGuiFileBrowserFlags_CreateNewDir);
-	ImGui::TextWrapped("Experimental player repair changes position and eye angles during playback. "
-	                   "It does not rewrite the demo or repair animation/bone poses.");
+	DrawOverlayHint("Experimental player repair changes position and eye angles during playback. It does not rewrite the demo or repair animation/bone poses.");
 	ImGui::Separator();
 		if (ImGui::BeginTabBar("##player_repair_steps"))
 	{
 		if (ImGui::BeginTabItem("Collect"))
 		{
 ImGui::TextUnformatted("1. Record the player's movement");
-	ImGui::TextWrapped("Choose a player, start collection, and play through the glitch with good movement "
-	                   "before and after it. Starting a new collection replaces previous samples and marks.");
+	DrawOverlayHint("Choose a player, start collection, and play through the glitch with good movement before and after it. Starting a new collection replaces previous samples and marks.");
 	char previewName[64];
 	int previewUser = 0;
 	bool havePreview = Mirv_Tf2_GetPlayerInfo(ui.Entity, previewName, sizeof(previewName), &previewUser);
@@ -6226,6 +6224,8 @@ ImGui::TextUnformatted("1. Record the player's movement");
 					DrawOverlayHint("Amber timeline spans are blocked or partly blocked; hover a span for anchor details.");
 				if (ImGui::BeginChild("##player_repair_marked_ranges", ImVec2(0, 190), true))
 				{
+					if (model.GetEdits().Ranges.empty())
+						ImGui::TextDisabled("No repair ranges marked yet.");
 					for (size_t i = 0; i < model.GetEdits().Ranges.size(); ++i)
 					{
 						const auto &range = model.GetEdits().Ranges[i];
@@ -6288,12 +6288,11 @@ ImGui::TextUnformatted("1. Record the player's movement");
 		}
 		if (ImGui::BeginTabItem("Compare"))
 		{
-			ImGui::Separator();
+			ImGui::SeparatorText("Compare playback");
 ImGui::TextUnformatted("3. Compare during playback");
 	if (auto range = PlayerRepairComparisonRange())
 		ImGui::Text("Comparison: ticks %d..%d (starts 66 ticks earlier)", range->First, range->Last);
-	ImGui::TextWrapped("Comparison seeks before the marked range and plays automatically. "
-	                   "Use the same view of the sampled player for both versions.");
+	DrawOverlayHint("Comparison seeks before the marked range and plays automatically. Use the same view of the sampled player for both versions.");
 	bool enabled = MirvFix_PlayerRepairEnabled();
 	if (ImGui::Checkbox("Apply marked player repairs", &enabled))
 		MirvFix_PlayerRepairEnable(enabled);
@@ -6310,9 +6309,7 @@ ImGui::TextUnformatted("3. Compare during playback");
 	ImGui::SameLine();
 	if (ImGui::Button("Compare repaired from before range"))
 		ComparePlayerRepair(true);
-	ImGui::TextWrapped("Changing marks or switching repair ON/OFF does not rebuild past movement. "
-	                   "Compare again after each edit. Changed updates confirm numeric substitution, "
-	                   "not the quality of the rendered result.");
+	DrawOverlayHint("Changing marks or switching repair ON/OFF does not rebuild past movement. Compare again after each edit. Changed updates confirm numeric substitution, not the quality of the rendered result.");
 			ImGui::EndTabItem();
 		}
 		ImGui::EndTabBar();

@@ -97,7 +97,8 @@ areas:
 - **Player repair** — a guided **Collect**, **Mark & inspect**, **Compare** workflow.
   The Mark & inspect step pairs a sample inspector with repair-range controls,
   keeps marked ranges in an independently scrolling list, and exposes protected
-  discontinuities as advanced options.
+  discontinuities as advanced options. Collect/Compare guidance is available on
+  hover, while actionable status and playback warnings remain visible.
 
 Scene Cache capture and preview are separate tasks. Player Repair keeps its
 collection, marking and comparison stages explicit, with the timeline track
