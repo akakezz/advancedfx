@@ -31,7 +31,8 @@ static size_t Addresses_FindX64RuntimeFunctionStart(HMODULE module, size_t codeA
 	if (nt->Signature != IMAGE_NT_SIGNATURE ||
 		nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
 		nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
-		nt->FileHeader.SizeOfOptionalHeader < sizeof(IMAGE_OPTIONAL_HEADER64))
+		nt->FileHeader.SizeOfOptionalHeader < sizeof(IMAGE_OPTIONAL_HEADER64) ||
+		nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXCEPTION)
 		return 0;
 
 	const size_t imageSize = nt->OptionalHeader.SizeOfImage;
