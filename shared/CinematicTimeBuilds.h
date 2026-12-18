@@ -1,13 +1,17 @@
 #pragma once
-// Exact TF2 engine.dll builds supported by mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
+// TF2 engine timing/mixer verification for mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
 //
-// Every entry describes one verified engine build: the instructions to patch, the
-// native getters, the audio-clock setter and the surrounding code. All of it is
-// compared byte-for-byte (32-bit absolute operands are compared against the actual
-// load address) before anything is written. A build that is not listed is refused.
+// The preferred resolver discovers the native code paths from instruction
+// signatures, then derives and cross-checks the referenced globals and vtables.
+// Only relocatable address operands and local branch displacements are masked;
+// all remaining bytes must match, and every signature must be unique. The
+// resolved windows are snapshotted and checked again before patching.
 //
-// This header is deliberately free of Windows types so the verification logic can
-// be unit-tested against copies of engine.dll on any host.
+// Exact-build tables remain as a conservative fallback for historical layouts.
+// Unknown or ambiguous layouts are refused without changing engine memory.
+//
+// This header is deliberately free of Windows types so the discovery and
+// verification logic can be unit-tested against copies of engine.dll on any host.
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
