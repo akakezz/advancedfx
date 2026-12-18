@@ -215,6 +215,9 @@ def main():
     check("SpanSelection" in neo_sequencer and "selectionId" in neo_sequencer and
           "NeoIsTimelineSpanSelected(spanSelectionId)" in overlay,
           "Timeline span blocks support click and box multi-selection")
+    check("interactiveSelectionId = editFades && (inHovered || outHovered) ? 0 : spanSelectionId" in overlay and
+          "editingFadeHandle" in overlay,
+          "Ctrl-dragging a fade handle edits the fade without toggling its block selection")
     check("NeoIsKeyframeSelected(&s_cache.ticks[i])" in overlay and
           "s_selectionAnchorPath" in overlay and
           "GetIO().KeyShift && !ImGui::GetIO().KeyCtrl" in overlay,

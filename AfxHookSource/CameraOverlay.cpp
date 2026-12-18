@@ -8441,11 +8441,17 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
    const std::uint64_t spanSelectionId = ghost ? 0 : (clip.Id ^ (std::uint64_t(1) << 62));
    const bool selected = !ghost && (clip.Id == g_SelectedSequenceModifier ||
     ImGui::NeoIsTimelineSpanSelected(spanSelectionId));
-   const bool choose = ImGui::NeoTimelineSpan(begin, end, clip.Enabled ? IM_COL32(150, 105, 198, 210) : IM_COL32(95, 95, 95, 150),
-    label.c_str(), &hovered, true, selected || ghost, -1, false, !ghost, spanSelectionId);
-   bool inHovered = false, outHovered = false;
    const bool editFades = !ghost && !g_LockKeyTimes && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyAlt;
+   bool inHovered = false, outHovered = false;
+   // Probe fade handles before the selectable block. Ctrl-dragging a handle edits
+   // its fade and must not simultaneously toggle the block's multi-selection.
    DrawClipModifierFades(begin, end, in, out, &inHovered, &outHovered, editFades);
+   const std::uint64_t interactiveSelectionId = editFades && (inHovered || outHovered) ? 0 : spanSelectionId;
+   const bool choose = ImGui::NeoTimelineSpan(begin, end, clip.Enabled ? IM_COL32(150, 105, 198, 210) : IM_COL32(95, 95, 95, 150),
+    label.c_str(), &hovered, true, selected || ghost, -1, false, !ghost, interactiveSelectionId);
+   // Repaint the fade overlays above the block; the first pass only establishes
+   // their hit targets before the block processes the same mouse press.
+   DrawClipModifierFades(begin, end, in, out, nullptr, nullptr, false);
    if (!ghost) {
     ImGui::PushID(("adjustment_context_" + std::to_string(clip.Id)).c_str());
     if (!contextOpened && hovered && ImGui::IsMouseClicked(1)) { contextOpened = true; SelectSequenceModifier(clip); ImGui::NeoCancelSelection(); ImGui::OpenPopup("Clip options"); }
@@ -8458,13 +8464,15 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
     }
     ImGui::PopID();
    }
-   if (!ghost && choose && haveMouse && !ImGui::NeoIsTimelineSpanSelected(spanSelectionId))
+   const bool editingFadeHandle = editFades && (inHovered || outHovered);
+   if (!ghost && choose && haveMouse && !editingFadeHandle &&
+       !ImGui::NeoIsTimelineSpanSelected(spanSelectionId))
    {
     if (g_SelectedSequenceModifier == clip.Id)
      g_SelectedSequenceModifier = ~std::uint64_t(0);
    }
    if (!ghost && !dragging && (choose || ((hovered || inHovered || outHovered) && ImGui::IsMouseClicked(0))) && haveMouse &&
-       ImGui::NeoIsTimelineSpanSelected(spanSelectionId))
+       (ImGui::NeoIsTimelineSpanSelected(spanSelectionId) || editingFadeHandle))
    {
     SelectSequenceModifier(clip);
     if (!g_LockKeyTimes && !ImGui::GetIO().KeyShift && (!ImGui::GetIO().KeyAlt || selected))
