@@ -9080,6 +9080,22 @@ static void DrawCameraClipsPanel()
 				g_SelectedSequenceModifier = ~std::uint64_t(0);
 				SetEditorInspectorContext(3);
 			}
+			if (ImGui::BeginPopupContextItem("camera_clip_context"))
+			{
+				if (ImGui::MenuItem("Open in Inspector"))
+				{
+					g_SelectedCameraClip = candidate.Id;
+					g_SelectedSequenceModifier = ~std::uint64_t(0);
+					SetEditorInspectorContext(3);
+				}
+				if (ImGui::MenuItem("Delete clip"))
+				{
+					if (MirvCam_RemoveClip(candidate.Id) && g_SelectedCameraClip == candidate.Id)
+						g_SelectedCameraClip = ~std::uint64_t(0);
+					g_SequencerNeedsRefresh = true;
+				}
+				ImGui::EndPopup();
+			}
 			ImGui::PopID();
 		}
 		if (clips.empty())
@@ -9313,6 +9329,25 @@ static void DrawCameraModifierLibrary(bool showHeader)
 			ImGui::PushID(std::to_string(modifier.Id).c_str());
 			if (ImGui::Selectable(CameraModifierLabel(modifier, modifiers).c_str(), selected == modifier.Id))
 			{ selected = modifier.Id; SetEditorInspectorContext(5); }
+			if (ImGui::BeginPopupContextItem("effect_context"))
+			{
+				if (ImGui::MenuItem("Open in Inspector"))
+				{ selected = modifier.Id; SetEditorInspectorContext(5); }
+				if (ImGui::MenuItem("Duplicate"))
+				{
+					auto copy = modifier;
+					copy.Id = 0;
+					copy.Name += " copy";
+					if (MirvCam_SetModifier(copy))
+					{ selected = copy.Id; SetEditorInspectorContext(5); }
+				}
+				if (ImGui::MenuItem("Remove"))
+				{
+					if (MirvCam_RemoveModifier(modifier.Id) && selected == modifier.Id)
+					{ selected = 0; SetEditorInspectorContext(0); }
+				}
+				ImGui::EndPopup();
+			}
 			ImGui::PopID();
 		}
 	}
@@ -9471,7 +9506,7 @@ static void DrawCamerasTab()
 		SetEditorInspectorContext(selected == ~std::uint64_t(0) ? 0 : 1);
 	}
 	if (cameras.empty())
-		DrawOverlayHint("No cameras yet. Add one here, or use mirv_cam attach in live playback.");
+		TextSecondary("No cameras yet. Add one here, or use mirv_cam attach in live playback.");
 
 	const char *selectionActions[] = {"Select all cameras", "Deselect cameras"};
 	const bool selectionActionsInline = OverlayButtonRowFits(selectionActions, IM_ARRAYSIZE(selectionActions));
@@ -9537,6 +9572,43 @@ static void DrawCamerasTab()
 				}
 				observed = selected;
 				SetEditorInspectorContext(selected == ~std::uint64_t(0) ? 0 : 1);
+			}
+			if (ImGui::BeginPopupContextItem("camera_context"))
+			{
+				if (ImGui::MenuItem("Select only this camera"))
+				{
+					selectedIds.assign(1, camera.Id);
+					rangeAnchor = camera.Id;
+					selected = observed = camera.Id;
+					MirvCam_SelectCamera(camera.Id);
+					SetEditorInspectorContext(1);
+				}
+				if (ImGui::MenuItem("Add to selection"))
+				{
+					if (std::find(selectedIds.begin(), selectedIds.end(), camera.Id) == selectedIds.end())
+						selectedIds.push_back(camera.Id);
+					rangeAnchor = camera.Id;
+					selected = observed = camera.Id;
+					MirvCam_SelectCamera(camera.Id);
+					SetEditorInspectorContext(1);
+				}
+				if (ImGui::MenuItem("Deselect this camera"))
+				{
+					selectedIds.erase(std::remove(selectedIds.begin(), selectedIds.end(), camera.Id), selectedIds.end());
+					if (selectedIds.empty())
+					{
+						selected = observed = ~std::uint64_t(0);
+						MirvCam_ClearCameraSelection();
+						SetEditorInspectorContext(0);
+					}
+					else
+					{
+						selected = observed = selectedIds.back();
+						MirvCam_SelectCamera(selected);
+						SetEditorInspectorContext(1);
+					}
+				}
+				ImGui::EndPopup();
 			}
 			if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", label.c_str());
 			ImGui::PopID();
@@ -10476,6 +10548,99 @@ static void DrawProjectWindow()
 	ImGui::End();
 }
 
+static void DrawClearProjectContentsPopup()
+{
+	static bool campaths = true;
+	static bool cameras = true;
+	static bool effects = true;
+	static bool cameraClips = true;
+	static bool sequenceAdjustments = true;
+	static bool commandMarkers = false;
+
+	if (!ImGui::BeginPopupModal("Clear project contents", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+		return;
+
+	ImGui::TextWrapped("Remove selected content from the current project. This does not delete source files or saved project files from disk.");
+	ImGui::Separator();
+	ImGui::Checkbox("Campaths", &campaths);
+	ImGui::Checkbox("Cameras", &cameras);
+	ImGui::Checkbox("Effects and their assignments", &effects);
+	ImGui::Checkbox("Camera clips", &cameraClips);
+	ImGui::Checkbox("Sequence adjustments", &sequenceAdjustments);
+	ImGui::Checkbox("Command markers (not undoable)", &commandMarkers);
+	TextSecondary("Removing cameras also removes camera-source clips. Removing campaths removes clips that reference those paths. Removing effects also removes their assignments and effect-based sequence adjustments.");
+	if (commandMarkers)
+		TextSecondary("Command markers currently have no Undo history. This option is separate and disabled by default.");
+
+	const bool any = campaths || cameras || effects || cameraClips || sequenceAdjustments || commandMarkers;
+	ImGui::Separator();
+	ImGui::BeginDisabled(!any);
+	if (ImGui::Button("Clear selected"))
+	{
+		auto &paths = g_Hook_VClient_RenderView.m_CamPaths;
+		std::vector<std::uint64_t> removedPathIds;
+		if (campaths)
+		{
+			removedPathIds.reserve(paths.GetUserPathCount());
+			for (size_t i = 0; i < paths.GetCount(); ++i)
+				if (!paths.IsImplicitEmptyPlaceholder(i))
+					removedPathIds.push_back(paths.GetId(i));
+			if (!removedPathIds.empty())
+			{
+				paths.BeginEdit();
+				for (size_t i = paths.GetCount(); i > 0; --i)
+					if (!paths.IsImplicitEmptyPlaceholder(i - 1))
+						paths.Remove(i - 1);
+				paths.FinishEdit();
+			}
+		}
+
+		const bool cameraContentChanged = MirvCam_ClearProjectContent(
+			cameras, effects, cameraClips, sequenceAdjustments, removedPathIds);
+		const bool markersChanged = commandMarkers && !g_CommandSystem.GetTickMarkers().empty();
+		if (markersChanged)
+			g_CommandSystem.ClearTickMarkers();
+
+		if (cameras)
+		{
+			g_SelectedCameraIds.clear();
+			g_ObservedCameraSelection = ~std::uint64_t(0);
+			g_CameraSelectionRangeAnchor = ~std::uint64_t(0);
+		}
+		if (cameraClips || cameras || !removedPathIds.empty())
+			g_SelectedCameraClip = ~std::uint64_t(0);
+		if (sequenceAdjustments || effects)
+			g_SelectedSequenceModifier = ~std::uint64_t(0);
+		if (effects)
+			g_SelectedModifierDefinition = 0;
+
+		g_FocusCameraClipsResources = false;
+		g_FocusSequenceModifierInspector = false;
+		g_SequencerNeedsRefresh = true;
+		g_CurveCache.valid = false;
+		g_GraphChannels.clear();
+		SetEditorInspectorContext(0);
+
+		if (cameraContentChanged || !removedPathIds.empty() || markersChanged)
+		{
+			g_DocumentStatus = markersChanged
+				? "Project contents cleared. Undo restores campaths and camera-side content; command markers cannot be undone."
+				: "Project contents cleared. Undo restores campaths and camera-side content in their respective history steps.";
+		}
+		else
+			g_DocumentStatus = "Nothing to clear in the selected categories.";
+
+		ImGui::MarkIniSettingsDirty();
+		SaveOverlayPreferences();
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndDisabled();
+	ImGui::SameLine();
+	if (ImGui::Button("Cancel"))
+		ImGui::CloseCurrentPopup();
+	ImGui::EndPopup();
+}
+
 static void DrawSettingsWindow()
 {
 	if (!g_ShowSettingsWindow) return;
@@ -11125,6 +11290,9 @@ void Draw()
 			}
 			ImGui::Separator();
 			if (ImGui::MenuItem("Project tools...")) g_ShowProjectWindow = true;
+			ImGui::Separator();
+			if (ImGui::MenuItem("Clear project contents..."))
+				ImGui::OpenPopup("Clear project contents");
 			ImGui::EndMenu();
 		}
 		if (ImGui::BeginMenu("Window"))
@@ -11141,20 +11309,23 @@ void Draw()
 		}
 		ImGui::EndMenuBar();
 	}
-	const std::string studioSessionEditLabel =
-		"Session edit #" + std::to_string(CinematicSessionEditIndex());
+	const bool projectDirty = MirvCam_ProjectDirty();
+	const char *studioProjectState = projectDirty ? "Unsaved changes" : "Saved";
 	const float studioToolbarRequiredWidth =
 		ImGui::CalcTextSize("Undo").x + ImGui::CalcTextSize("Redo").x +
 		ImGui::CalcTextSize("Project tools").x + ImGui::CalcTextSize("Preferences").x +
 		8.0f * ImGui::GetStyle().FramePadding.x + 4.0f * ImGui::GetStyle().ItemSpacing.x +
-		ImGui::CalcTextSize(studioSessionEditLabel.c_str()).x;
+		ImGui::CalcTextSize(studioProjectState).x;
 	if (ImGui::GetContentRegionAvail().x >= studioToolbarRequiredWidth)
 	{
 		if (ImGui::Button("Undo")) HistoryUndo(false);
 		ImGui::SameLine();
 		if (ImGui::Button("Redo")) HistoryUndo(true);
 		ImGui::SameLine();
-		TextSecondary("%s", studioSessionEditLabel.c_str());
+		if (projectDirty)
+			ImGui::TextColored(ImVec4(0.88f, 0.76f, 0.52f, 1.0f), "%s", studioProjectState);
+		else
+			TextSecondary("%s", studioProjectState);
 		ImGui::SameLine();
 		if (ImGui::Button("Project tools")) g_ShowProjectWindow = true;
 		ImGui::SameLine();
@@ -11168,7 +11339,10 @@ void Draw()
 		if (ImGui::Button("Undo", historyButtonSize)) HistoryUndo(false);
 		if (historyActionsInline) ImGui::SameLine();
 		if (ImGui::Button("Redo", historyButtonSize)) HistoryUndo(true);
-		TextSecondary("Session edit #%llu", static_cast<unsigned long long>(CinematicSessionEditIndex()));
+		if (projectDirty)
+			ImGui::TextColored(ImVec4(0.88f, 0.76f, 0.52f, 1.0f), "%s", studioProjectState);
+		else
+			TextSecondary("%s", studioProjectState);
 		const char *windowActions[] = {"Project tools", "Preferences"};
 		const bool windowActionsInline = OverlayButtonRowFits(windowActions, IM_ARRAYSIZE(windowActions));
 		const ImVec2 windowButtonSize = windowActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
@@ -11330,9 +11504,32 @@ void Draw()
 									MirvCampathPreview_SetTime(clientTime -
 										g_Hook_VClient_RenderView.m_CamPath.GetOffset());
 							}
+							bool duplicatePath = false;
+							bool removePath = false;
+							if (ImGui::BeginPopupContextItem("path_context"))
+							{
+								if (ImGui::MenuItem("Make active"))
+									resourcePaths.Select(i);
+								duplicatePath = ImGui::MenuItem("Duplicate");
+								removePath = ImGui::MenuItem("Remove");
+								ImGui::EndPopup();
+							}
 							if (ImGui::IsItemHovered())
 								ImGui::SetTooltip("%s", label.c_str());
 							ImGui::PopID();
+							if (duplicatePath)
+							{
+								resourcePaths.Select(i);
+								resourcePaths.NewPath({}, true);
+								setEditorPage(0);
+								break;
+							}
+							if (removePath)
+							{
+								resourcePaths.Remove(i);
+								setEditorPage(0);
+								break;
+							}
 						}
 					}
 					ImGui::EndChild();
@@ -12064,6 +12261,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 	}
 	ImGui::EndChild();
 	}
+	DrawClearProjectContentsPopup();
 	ImGui::End();
 
 	DrawSettingsWindow();
