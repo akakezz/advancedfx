@@ -145,6 +145,7 @@ def main():
     mirv = (root / "AfxHookSource/MirvCam.cpp").read_text(encoding="utf-8")
     check("bool MirvCam_ProjectDirty()" in project and
           "g_CommandSystem.GetTickMarkerRevision()" in project and
+          "CinematicSessionEditIndex() != g_CameraProjectSavedEditIndex" in project and
           "m_CamPaths.IsDirty()" in project,
           "Project dirty state accounts for camera state, command markers and path collection")
     check("MarkCameraProjectSavepoint();" in project and

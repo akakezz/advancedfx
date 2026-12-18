@@ -226,6 +226,7 @@ extern CommandSystem g_CommandSystem;
 namespace
 {
 std::uint64_t g_CameraProjectSavedRevision = 0;
+std::uint64_t g_CameraProjectSavedEditIndex = 0;
 unsigned long long g_CameraProjectSavedMarkerRevision = 0;
 std::string g_CameraProjectSavedTimebase;
 bool g_CameraProjectBaselineInitialized = false;
@@ -239,6 +240,7 @@ std::string CameraProjectTimebaseSignature()
 void MarkCameraProjectSavepoint()
 {
 	g_CameraProjectSavedRevision = g_CameraCaptureRevision;
+	g_CameraProjectSavedEditIndex = CinematicSessionEditIndex();
 	g_CameraProjectSavedMarkerRevision = g_CommandSystem.GetTickMarkerRevision();
 	g_CameraProjectSavedTimebase = CameraProjectTimebaseSignature();
 	g_CameraProjectBaselineInitialized = true;
@@ -251,11 +253,13 @@ bool MirvCam_ProjectDirty()
 	if (!g_CameraProjectBaselineInitialized)
 	{
 		g_CameraProjectSavedRevision = g_CameraCaptureRevision;
+		g_CameraProjectSavedEditIndex = CinematicSessionEditIndex();
 		g_CameraProjectSavedMarkerRevision = g_CommandSystem.GetTickMarkerRevision();
 		g_CameraProjectSavedTimebase = CameraProjectTimebaseSignature();
 		g_CameraProjectBaselineInitialized = true;
 	}
 	return g_CameraCaptureRevision != g_CameraProjectSavedRevision ||
+		CinematicSessionEditIndex() != g_CameraProjectSavedEditIndex ||
 		g_CommandSystem.GetTickMarkerRevision() != g_CameraProjectSavedMarkerRevision ||
 		g_Hook_VClient_RenderView.m_CamPaths.IsDirty() ||
 		CameraProjectTimebaseSignature() != g_CameraProjectSavedTimebase;
