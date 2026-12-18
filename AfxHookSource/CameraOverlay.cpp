@@ -1500,11 +1500,11 @@ static bool g_ShowProjectWindow = false, g_ShowSettingsWindow = false;
 static bool g_ShowCameraControl = false;
 static bool g_ShowGizmo = false;
 static bool g_PreviewHudEnabled = true;
-static bool g_CameraClipsEditing = false;
 static std::uint64_t g_SelectedCameraClip = ~std::uint64_t(0);
 static std::uint64_t g_SelectedSequenceModifier = ~std::uint64_t(0);
 static std::uint64_t g_SelectedModifierDefinition = 0;
 static bool g_FocusModifierLibrary = false;
+static bool g_FocusCameraClipsResources = false;
 static bool g_FocusSequenceModifierInspector = false;
 // One-shot inspector focus requests from the timeline context menus.
 enum class ClipInspectorFocus { None, CameraStart, CameraTransition, AdjustmentStart, AdjustmentEnd };
@@ -1517,7 +1517,6 @@ static void FocusClipField(ClipInspectorFocus field)
 static bool g_ShowTransitionGuide = true;
 static std::atomic<std::uint64_t> g_TransitionGuidePublished{~std::uint64_t(0)};
 static std::atomic_bool g_TransitionGuidesPublished{true};
-static bool g_OpenCameraClips = false;
 static bool g_ShowCameraGuides = false, g_CameraFrustums = true, g_FocusCameras = false,
 			g_CamerasTabActive = false;
 static std::atomic<bool> g_CameraGuidesPublished{false},g_CameraFrustumsPublished{true};
@@ -2593,7 +2592,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "EditorWorkspaceTab")
 	{
-		g_OverlayPaths.editorWorkspaceTab = std::clamp(std::atoi(val.c_str()), 0, 2);
+		g_OverlayPaths.editorWorkspaceTab = std::clamp(std::atoi(val.c_str()), 0, 3);
 		return;
 	}
 	if (key == "EditorInspectorContext")
@@ -7951,11 +7950,12 @@ static void DrawSequencerDetails(int playhead)
 	// Version 2 removes the Events page (now under Demos > Current demo).
 	// Preserve the remaining legacy selections and map the old sequence-adjustment
 	// page to its new index.
-	const int savedTab = storedTab >= 200 && storedTab <= 203
+	int savedTab = storedTab >= 200 && storedTab <= 203
 		? storedTab - 200
 		: storedTab == 103 ? 3
 		: storedTab == 101 || storedTab == 2 ? 1 : 0;
-	const bool forcedTabSelection = g_OpenCameraClips || g_FocusSequenceModifierInspector ||
+	if (savedTab == 0) savedTab = 3;
+	const bool forcedTabSelection = g_FocusSequenceModifierInspector ||
 		state.FocusCommands;
 	const bool restoreTabNow = restoreSequencerDetailsTab && !forcedTabSelection;
 	auto rememberTab = [](int tab)
@@ -7967,17 +7967,6 @@ static void DrawSequencerDetails(int playhead)
 			SaveOverlayPreferences();
 		}
 	};
-	g_CameraClipsEditing =
-		ImGui::BeginTabItem("Camera clips", nullptr,
-		    (g_OpenCameraClips || (restoreTabNow && savedTab == 0)) ? ImGuiTabItemFlags_SetSelected : 0);
-	if (g_CameraClipsEditing)
-	{
-		rememberTab(0);
-		g_OpenCameraClips = false;
-		DrawCameraClipsPanel();
-		ImGui::EndTabItem();
-	}
-	
 	if (ImGui::BeginTabItem("Sequence adjustments", nullptr,
 		(g_FocusSequenceModifierInspector || (restoreTabNow && savedTab == 3))
 			? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
@@ -8516,7 +8505,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
    ImGui::PushID(("camera_context_" + std::to_string(clip.Id)).c_str());
    if (!contextOpened && hovered && ImGui::IsMouseClicked(1)) {
     contextOpened = true;
-    g_SelectedCameraClip = clip.Id; g_SelectedSequenceModifier = ~std::uint64_t(0); g_OpenCameraClips = true;
+    g_SelectedCameraClip = clip.Id; g_SelectedSequenceModifier = ~std::uint64_t(0); g_FocusCameraClipsResources = true;
     ImGui::NeoCancelSelection(); ImGui::OpenPopup("Clip options");
    }
    if (ImGui::BeginPopup("Clip options")) {
@@ -8531,7 +8520,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 		{
 			g_SelectedCameraClip = clip.Id;
    g_SelectedSequenceModifier = ~std::uint64_t(0);
-			g_OpenCameraClips = true;
+			g_FocusCameraClipsResources = true;
 			if (haveMouseTick && !g_LockKeyTimes && (!ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt) && (!ImGui::GetIO().KeyAlt || selected))
 			{
 				moving = clip.Id;
@@ -8572,7 +8561,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 				(std::max)(2, (visibleEnd - visibleStart) / 180) ? 1 : 0;
 			g_SelectedCameraClip = clip.Id;
    g_SelectedSequenceModifier = ~std::uint64_t(0);
-			g_OpenCameraClips = true;
+			g_FocusCameraClipsResources = true;
 			ImGui::NeoCancelSelection();
 		}
 	}
@@ -9089,13 +9078,12 @@ static void DrawCameraClipsPanel()
 			{
 				g_SelectedCameraClip = candidate.Id;
 				g_SelectedSequenceModifier = ~std::uint64_t(0);
-				g_OpenCameraClips = true;
 				SetEditorInspectorContext(3);
 			}
 			ImGui::PopID();
 		}
 		if (clips.empty())
-			TextSecondary("No camera clips yet. Create one at the playhead.");
+			TextSecondary("No camera clips yet. Create a clip at the playhead to begin a sequence.");
 	}
 	ImGui::EndChild();
 	if(editing && ImGui::Button("New clip"))
@@ -9329,7 +9317,10 @@ static void DrawCameraModifierLibrary(bool showHeader)
 		}
 	}
 	ImGui::EndChild();
-	TextSecondary("Select a definition to edit its properties in HLAE Inspector > Effect.");
+	if (modifiers.empty())
+		TextSecondary("No reusable effects yet. Create a modifier above or start with a preset.");
+	else
+		TextSecondary("Select a definition to edit its properties in HLAE Inspector > Effect.");
 	ImGui::PopID();
 }
 
@@ -11097,15 +11088,9 @@ void Draw()
 		if (ImGui::BeginMenu("Project"))
 		{
 			if (ImGui::MenuItem("Open cinematic project..."))
-			{
 				g_CinematicFileAction = 2;
-				g_ShowProjectWindow = true;
-			}
 			if (ImGui::MenuItem("Save cinematic project..."))
-			{
 				g_CinematicFileAction = 1;
-				g_ShowProjectWindow = true;
-			}
 			ImGui::Separator();
 			if (ImGui::BeginMenu("Campath files"))
 			{
@@ -11197,7 +11182,7 @@ void Draw()
 	if (ImGui::BeginTabBar("##hlae_tabs"))
 	{
 		if (ImGui::BeginTabItem("Editor", nullptr,
-			(g_FocusCameras || g_FocusModifierLibrary) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+			(g_FocusCameras || g_FocusModifierLibrary || g_FocusCameraClipsResources) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
 		{
 			if (g_FocusCameras)
 			{
@@ -11214,12 +11199,21 @@ void Draw()
 				SaveOverlayPreferences();
 				SetEditorInspectorContext(5);
 			}
+			if (g_FocusCameraClipsResources)
+			{
+				g_OverlayPaths.editorWorkspaceTab = 3;
+				g_FocusCameraClipsResources = false;
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+				SetEditorInspectorContext(3);
+			}
 
 			const float editorContentWidth = ImGui::GetContentRegionAvail().x;
 			const float editorAvailableHeight = ImGui::GetContentRegionAvail().y;
 			const ImGuiStyle &editorStyle = ImGui::GetStyle();
 			const std::size_t resourceCameraCount = MirvCam_Cameras().size();
 			const std::size_t resourceEffectCount = MirvCam_Modifiers().size();
+			const std::size_t resourceClipCount = MirvCam_Clips().size();
 			auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;
 			const std::string resourcePathCountLabel =
 				std::to_string(resourcePaths.GetUserPathCount()) + " paths";
@@ -11227,7 +11221,9 @@ void Draw()
 				std::to_string(resourceCameraCount) + " cameras";
 			const std::string resourceEffectCountLabel =
 				std::to_string(resourceEffectCount) + " definitions";
-			const char *resourceItemLabels[] = {"Resources", "Campath", "Cameras", "Effects"};
+			const std::string resourceClipCountLabel =
+				std::to_string(resourceClipCount) + " clips";
+			const char *resourceItemLabels[] = {"Resources", "Campath", "Cameras", "Effects", "Camera clips"};
 			float resourceLabelWidth = 0.0f;
 			for (const char *label : resourceItemLabels)
 				resourceLabelWidth = (std::max)(resourceLabelWidth, ImGui::CalcTextSize(label).x);
@@ -11237,6 +11233,8 @@ void Draw()
 				ImGui::CalcTextSize(resourceCameraCountLabel.c_str()).x);
 			resourceLabelWidth = (std::max)(resourceLabelWidth,
 				ImGui::CalcTextSize(resourceEffectCountLabel.c_str()).x);
+			resourceLabelWidth = (std::max)(resourceLabelWidth,
+				ImGui::CalcTextSize(resourceClipCountLabel.c_str()).x);
 			// This is the minimum column width needed by the outer Resources child.
 			// Path-name rows handle longer names with their own horizontal scrollbar.
 			const float resourceActionWidth = resourceLabelWidth +
@@ -11263,7 +11261,7 @@ void Draw()
 					ImGui::MarkIniSettingsDirty();
 					SaveOverlayPreferences();
 				}
-				SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 : 5);
+				SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 : page == 3 ? 3 : 5);
 			};
 			if (ImGui::BeginChild("##editor_resources_pane",
 				ImVec2(stackResources ? 0.0f : resourcesRailWidth,
@@ -11289,6 +11287,8 @@ void Draw()
 				TextSecondary("%s", resourceCameraCountLabel.c_str());
 				selectEditorPage("Effects", 2);
 				TextSecondary("%s", resourceEffectCountLabel.c_str());
+				selectEditorPage("Camera clips", 3);
+				TextSecondary("%s", resourceClipCountLabel.c_str());
 				ImGui::Separator();
 
 				}
@@ -11513,8 +11513,10 @@ auto collision = MirvCameraCollisionGet();
 			}
 				else if (g_OverlayPaths.editorWorkspaceTab == 1)
 					DrawCamerasTab();
-				else
+				else if (g_OverlayPaths.editorWorkspaceTab == 2)
 					DrawCameraModifierLibrary(false);
+				else
+					DrawCameraClipsPanel();
 				}
 				ImGui::EndChild();
 			ImGui::EndTabItem();
@@ -11534,15 +11536,15 @@ auto collision = MirvCameraCollisionGet();
 		}
 		if (BeginSubTabBar("##demos_workspace_sections"))
 		{
+			if (ImGui::BeginTabItem("Library"))
+			{
+				DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());
+				ImGui::EndTabItem();
+			}
 			if (ImGui::BeginTabItem("Current demo", nullptr,
 				demoTimeline.FocusEvents ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
 			{
 				DrawCurrentDemoEventsPanel(currentDemoPlayhead);
-				ImGui::EndTabItem();
-			}
-			if (ImGui::BeginTabItem("Library"))
-			{
-				DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());
 				ImGui::EndTabItem();
 			}
 			EndSubTabBar();
@@ -12248,6 +12250,24 @@ bool wavAudio = Recording::WavAudioEnabled();
 			ImGui::SameLine();
 			if (ImGui::Button("Frame authored content"))
 				frameRequest = 2;
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Zoom -"))
+			{
+				const int span = (std::max)(1, int(visibleEnd > visibleStart ? visibleEnd - visibleStart : s_seqEnd - s_seqStart));
+				const int newSpan = (std::max)(32, int(span * 1.35f));
+				const int center = (std::max)(0, int(s_seqFrame));
+				ImGui::SetNextNeoSequencerView((std::max)(0, center - newSpan / 2), center + newSpan / 2);
+				s_fitTimeline = false;
+			}
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Zoom +"))
+			{
+				const int span = (std::max)(1, int(visibleEnd > visibleStart ? visibleEnd - visibleStart : s_seqEnd - s_seqStart));
+				const int newSpan = (std::max)(16, int(span * 0.74f));
+				const int center = (std::max)(0, int(s_seqFrame));
+				ImGui::SetNextNeoSequencerView((std::max)(0, center - newSpan / 2), center + newSpan / 2);
+				s_fitTimeline = false;
+			}
 			auto &pathsForView = g_Hook_VClient_RenderView.m_CamPaths;
 			bool haveAuthoredPaths = false;
 			int pathRows = 0;
@@ -12303,6 +12323,13 @@ bool wavAudio = Recording::WavAudioEnabled();
 				frameRequest = 0;
 			}
             auto &timebase = advancedfx::TimelineTimebase();
+			ImGui::SameLine();
+			ImGui::BeginDisabled(timebase.Mode != 2);
+			if (ImGui::Checkbox("Snap", &timebase.Snap))
+				ImGui::MarkIniSettingsDirty();
+			ImGui::EndDisabled();
+			if (timebase.Mode != 2 && ImGui::IsItemHovered())
+				ImGui::SetTooltip("Musical snapping is available when the ruler uses Bars & beats.");
             if (ImGui::CollapsingHeader("Timeline timebase")) {
                 auto draft = timebase;
                 const char *modes[] = {"Demo ticks", "Seconds", "Bars & beats"};
@@ -12338,8 +12365,34 @@ bool wavAudio = Recording::WavAudioEnabled();
 			float btnRowH = ImGui::GetFrameHeight();
 			ImGuiNeoSequencerStyle &neo = ImGui::GetNeoSequencerStyle();
 			neo.TrackSeparators = neo.GroupBorders = neo.TreeGuides = true;
-            neo.Ruler=timebase; neo.RulerTickInterval=SceneTickInterval();
+			neo.Ruler = timebase;
+			neo.RulerTickInterval = SceneTickInterval();
 			neo.DepthItemSpacing = 18;
+			neo.ItemSpacing = ImVec2(5.0f, 1.0f);
+			neo.TopBarSpacing = 4.0f;
+			neo.TimelineBorderSize = 1.0f;
+			neo.CurrentFrameLineWidth = 1.5f;
+			const ImVec4 accent = g_OverlayAppearance.Accent;
+			neo.Colors[ImGuiNeoSequencerCol_Bg] = ImVec4(0.075f, 0.081f, 0.093f, 1.0f);
+			neo.Colors[ImGuiNeoSequencerCol_TopBarBg] = ImVec4(0.12f, 0.13f, 0.15f, 1.0f);
+			neo.Colors[ImGuiNeoSequencerCol_SelectedTimeline] = ImVec4(accent.x, accent.y, accent.z, 0.18f);
+			neo.Colors[ImGuiNeoSequencerCol_TimelineBorder] = ImVec4(0.28f, 0.30f, 0.34f, 0.65f);
+			neo.Colors[ImGuiNeoSequencerCol_TimelinesBg] = ImVec4(0.10f, 0.11f, 0.13f, 1.0f);
+			neo.Colors[ImGuiNeoSequencerCol_FramePointer] = accent;
+			neo.Colors[ImGuiNeoSequencerCol_FramePointerHovered] = accent;
+			neo.Colors[ImGuiNeoSequencerCol_FramePointerPressed] = ImVec4(0.90f, 0.91f, 0.93f, 1.0f);
+			neo.Colors[ImGuiNeoSequencerCol_FramePointerLine] = ImVec4(accent.x, accent.y, accent.z, 0.88f);
+			neo.Colors[ImGuiNeoSequencerCol_Keyframe] = ImVec4(0.73f, 0.75f, 0.79f, 1.0f);
+			neo.Colors[ImGuiNeoSequencerCol_KeyframeHovered] = ImVec4(0.88f, 0.90f, 0.93f, 1.0f);
+			neo.Colors[ImGuiNeoSequencerCol_KeyframePressed] = accent;
+			neo.Colors[ImGuiNeoSequencerCol_KeyframeSelected] = accent;
+			neo.Colors[ImGuiNeoSequencerCol_ZoomBarBg] = ImVec4(0.08f, 0.09f, 0.11f, 1.0f);
+			neo.Colors[ImGuiNeoSequencerCol_ZoomBarSlider] = ImVec4(accent.x, accent.y, accent.z, 0.34f);
+			neo.Colors[ImGuiNeoSequencerCol_ZoomBarSliderHovered] = ImVec4(accent.x, accent.y, accent.z, 0.55f);
+			neo.Colors[ImGuiNeoSequencerCol_ZoomBarSliderEnds] = ImVec4(accent.x, accent.y, accent.z, 0.75f);
+			neo.Colors[ImGuiNeoSequencerCol_ZoomBarSliderEndsHovered] = accent;
+			neo.Colors[ImGuiNeoSequencerCol_SelectionBorder] = accent;
+			neo.Colors[ImGuiNeoSequencerCol_Selection] = ImVec4(accent.x, accent.y, accent.z, 0.16f);
 			float topBarH = neo.TopBarHeight > 0.0f
 								? neo.TopBarHeight
 								: (ImGui::CalcTextSize("100").y + st.FramePadding.y * 2.0f);
