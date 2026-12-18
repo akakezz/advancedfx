@@ -2964,8 +2964,6 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 									{
 										// Older TF2C builds keep the previous prologue lookup.
 										MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
-										if (result.IsEmpty())
-											result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x84, refStrAddr - 0x84 + 6)), "56 41 54 41 57 48");
 										if (!result.IsEmpty())
 											AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
 										else ErrorBox(MkErrStr(__FILE__, __LINE__));
