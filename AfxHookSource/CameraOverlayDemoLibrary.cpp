@@ -55,7 +55,7 @@ namespace CameraOverlay
 
 static void DrawDemoLibraryHint(const char *text)
 {
-    ImGui::TextDisabled("[?]");
+    TextSecondary("[?]");
     if (ImGui::IsItemHovered())
         DrawOverlayTooltip(text ? text : "");
 }
@@ -484,7 +484,7 @@ bool DemoLibraryEventAutocomplete(const char *label, char *buffer, std::size_t b
         if (ImGui::BeginChild("suggestions", ImVec2(0.0f, listHeight), true, ImGuiWindowFlags_NoSavedSettings))
         {
             if (matches.empty())
-                ImGui::TextDisabled("No matching indexed event types.");
+                TextSecondary("No matching indexed event types.");
             for (const auto *match : matches)
             {
                 const std::string choice = DemoLibraryEventDisplayName(match->Name) + "  [" + match->Name + "]  [" +
@@ -615,7 +615,7 @@ bool DemoLibraryStringAutocomplete(const char *label, char *buffer, std::size_t 
         ImGui::PushID(popupId);
         if (ImGui::BeginChild("suggestions", ImVec2(0.0f, listHeight), true, ImGuiWindowFlags_NoSavedSettings))
         {
-            if (matches.empty()) ImGui::TextDisabled("No matching values in the indexed demos.");
+            if (matches.empty()) TextSecondary("No matching values in the indexed demos.");
             for (const auto *match : matches)
             {
                 const std::string labelText = weaponSuggestions
@@ -1137,7 +1137,7 @@ void DrawDemoBookmarkEditor(const DemoLibraryOverlayContext &context, const std:
             if (ImGui::BeginChild("bookmark_list", ImVec2(0, 105), true))
             {
                 if (editor.Document.Bookmarks.empty())
-                    ImGui::TextDisabled("No native bookmarks recorded for this demo.");
+                    TextSecondary("No native bookmarks recorded for this demo.");
                 else
                     for (std::size_t i = 0; i < editor.Document.Bookmarks.size(); ++i)
                     {
@@ -1172,12 +1172,12 @@ void DrawDemoBookmarkEditor(const DemoLibraryOverlayContext &context, const std:
                 ImGui::SetNextItemWidth(150.0f);
                 ImGui::InputInt("Lead-in (ticks)", &context.Sequencer.EventLeadTicks, 1, 100);
                 context.Sequencer.EventLeadTicks = (std::max)(0, context.Sequencer.EventLeadTicks);
-                ImGui::TextDisabled("This tick amount is shared with event seeking.");
+                TextSecondary("This tick amount is shared with event seeking.");
             }
 
             if (editor.Selected >= 0 && static_cast<std::size_t>(editor.Selected) < editor.Document.Bookmarks.size())
             {
-                ImGui::TextDisabled("Selected bookmark");
+                TextSecondary("Selected bookmark");
                 ImGui::SetNextItemWidth(220.0f);
                 ImGui::InputText("Description", editor.EditLabel, sizeof(editor.EditLabel));
                 ImGui::SetNextItemWidth(140.0f);
@@ -1237,7 +1237,7 @@ void DrawDemoBookmarkEditor(const DemoLibraryOverlayContext &context, const std:
             }
 
             ImGui::Separator();
-            ImGui::TextDisabled("Add bookmark");
+            TextSecondary("Add bookmark");
             ImGui::SetNextItemWidth(220.0f);
             ImGui::InputText("New description", editor.AddLabel, sizeof(editor.AddLabel));
             ImGui::SetNextItemWidth(140.0f);
@@ -1264,7 +1264,7 @@ void DrawDemoBookmarkEditor(const DemoLibraryOverlayContext &context, const std:
             ImGui::SameLine();
             if (ImGui::Button("Reload TF2 files"))
                 ReloadDemoBookmarkEditor(editor);
-            ImGui::TextDisabled("Changes are written to this demo's .json and the folder's _events.txt. External file changes are detected before saving.");
+            TextSecondary("Changes are written to this demo's .json and the folder's _events.txt. External file changes are detected before saving.");
             if (!editor.Status.empty())
                 ImGui::TextWrapped("%s", editor.Status.c_str());
         }
@@ -1857,7 +1857,7 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
     auto &ui = g_DemoCollectionsUi;
     if (!g_DemoCollections.IsInitialized())
     {
-        ImGui::TextDisabled("%s", ui.Status.empty()
+        TextSecondary("%s", ui.Status.empty()
             ? "Collection storage is unavailable." : ui.Status.c_str());
         if (ImGui::SmallButton("Retry collection storage"))
         {
@@ -1964,7 +1964,7 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
         ImGui::EndPopup();
     }
     if (quickActionPerformed && !ui.Status.empty())
-        ImGui::TextDisabled("%s", ui.Status.c_str());
+        TextSecondary("%s", ui.Status.c_str());
     ImGui::PopID();
 }
 
@@ -2203,9 +2203,9 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     };
     drawCurationHeading("CURATION WORKSPACE");
     ImGui::SameLine();
-    ImGui::TextDisabled("Build reusable groups of demos and moments");
+    TextSecondary("Build reusable groups of demos and moments");
     ImGui::Separator();
-    ImGui::TextDisabled("References keep their source identity; moments support single ticks or ranges.");
+    TextSecondary("References keep their source identity; moments support single ticks or ranges.");
     ImGui::SameLine();
     DrawDemoLibraryHint("Collections are stored independently of indexed .didx files. A reference keeps its full demo path and source-folder identity, so identical filenames from different installations remain distinct. Moments may be single ticks or inclusive in/out ranges.");
 
@@ -2220,7 +2220,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
         sourceFilterLabel = selectedRoot == sourceFilterOptions.end()
             ? "Unavailable source folder" : DemoLibraryUniqueSourceFolderLabel(*selectedRoot, sourceFilterOptions);
     }
-    ImGui::TextDisabled("Show collections from");
+    TextSecondary("Show collections from");
     ImGui::SameLine();
     ImGui::SetNextItemWidth(260.0f);
     if (ImGui::BeginCombo("##collection_source_filter", sourceFilterLabel.c_str()))
@@ -2349,13 +2349,13 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     if (ImGui::BeginChild("demo_collections_list", ImVec2(0.0f, 158.0f), true))
     {
         if (collections.empty())
-            ImGui::TextDisabled("No collections yet. Create one above to start saving demos and moments.");
+            TextSecondary("No collections yet. Create one above to start saving demos and moments.");
         else
         {
             const auto visibleCount = static_cast<std::size_t>(std::count_if(
                 collections.begin(), collections.end(), collectionMatchesSourceFilter));
             if (!visibleCount)
-                ImGui::TextDisabled("No collections match this source-folder filter.");
+                TextSecondary("No collections match this source-folder filter.");
         }
         for (const auto &collection : collections)
         {
@@ -2460,7 +2460,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             ui.CollectionSourceLabel, sizeof(ui.CollectionSourceLabel));
         ImGui::SameLine();
         if (ImGui::SmallButton("Use automatic")) ui.CollectionSourceLabel[0] = 0;
-        ImGui::TextDisabled("Leave blank to use the source folder automatically. This label never changes folder identity or filtering.");
+        TextSecondary("Leave blank to use the source folder automatically. This label never changes folder identity or filtering.");
         if (ImGui::Button("Save collection details"))
         {
             std::string error;
@@ -2646,7 +2646,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
         ImGui::Separator();
         drawCurationHeading("REFERENCES");
         ImGui::SameLine();
-        ImGui::TextDisabled("%zu items", selectedCollection->References.size());
+        TextSecondary("%zu items", selectedCollection->References.size());
         ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.055f, 0.075f, 0.080f, 1.0f));
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.18f, 0.27f, 0.28f, 0.82f));
         ImGui::PushStyleColor(ImGuiCol_Header, curationHeader);
@@ -2655,7 +2655,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
         if (ImGui::BeginChild("demo_collection_references", ImVec2(0.0f, 214.0f), true))
         {
             if (selectedCollection->References.empty())
-                ImGui::TextDisabled("This collection is empty. Add a demo, event moment, bookmark, or playhead moment above.");
+                TextSecondary("This collection is empty. Add a demo, event moment, bookmark, or playhead moment above.");
             ImGuiListClipper referenceClipper;
             referenceClipper.Begin(static_cast<int>(selectedCollection->References.size()), 72.0f);
             while (referenceClipper.Step())
@@ -2841,15 +2841,15 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             }
             ImGui::Separator();
             drawCurationHeading("REFERENCE DETAILS");
-            ImGui::TextDisabled("Source demo: %s", selectedReference->DemoFile.u8string().c_str());
-            ImGui::TextDisabled("Source folder: %s", selectedReference->SourceRoot.u8string().c_str());
+            TextSecondary("Source demo: %s", selectedReference->DemoFile.u8string().c_str());
+            TextSecondary("Source folder: %s", selectedReference->SourceRoot.u8string().c_str());
             const auto sourceStatus = advancedfx::DemoCollections::InspectFile(*selectedReference);
             if (!sourceStatus.Exists)
                 ImGui::TextColored(ImVec4(1.0f, 0.48f, 0.38f, 1.0f), "%s. Locate the demo to repair this reference.", sourceStatus.Message.c_str());
             else if (sourceStatus.Changed)
                 ImGui::TextColored(ImVec4(1.0f, 0.76f, 0.36f, 1.0f), "%s. The path still resolves, but its file fingerprint differs.", sourceStatus.Message.c_str());
             else
-                ImGui::TextDisabled("%s", sourceStatus.Message.c_str());
+                TextSecondary("%s", sourceStatus.Message.c_str());
 
             ImGui::SetNextItemWidth(300.0f);
             ImGui::InputText("Reference title", ui.ReferenceTitle, sizeof(ui.ReferenceTitle));
@@ -2862,7 +2862,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                 ImGui::SameLine();
                 ImGui::SetNextItemWidth(130.0f);
                 ImGui::InputInt("Out tick (-1 = point)", &ui.ReferenceEndTick);
-                ImGui::TextDisabled("Ranges are inclusive. Open and seek moves to In; Out remains a curation boundary.");
+                TextSecondary("Ranges are inclusive. Open and seek moves to In; Out remains a curation boundary.");
                 if (selectedReference->TotalTicks > 0 && ui.ReferenceEndTick >= selectedReference->TotalTicks)
                     ImGui::TextColored(ImVec4(1.0f, 0.76f, 0.36f, 1.0f),
                         "The out tick is beyond the cached demo length (%d ticks).", selectedReference->TotalTicks);
@@ -2945,7 +2945,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
         }
     }
     else if (!collections.empty())
-        ImGui::TextDisabled("Select a collection to browse its references.");
+        TextSecondary("Select a collection to browse its references.");
 
     relinkDemoDialog.Display();
     if (relinkDemoDialog.HasSelected())
@@ -2965,10 +2965,10 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     }
 
     if (!g_DemoCollections.Status().empty())
-        ImGui::TextDisabled("Store: %s", g_DemoCollections.Status().c_str());
+        TextSecondary("Store: %s", g_DemoCollections.Status().c_str());
     if (!ui.Status.empty())
         ImGui::TextWrapped("%s", ui.Status.c_str());
-    ImGui::TextDisabled("Curation data: %s", g_DemoCollections.Directory().u8string().c_str());
+    TextSecondary("Curation data: %s", g_DemoCollections.Directory().u8string().c_str());
 }
 
 
@@ -3013,7 +3013,7 @@ static void DrawDemoLibraryAccentLabel(const char *label, const ImVec4 &accent,
     if (detail && *detail)
     {
         ImGui::SameLine();
-        ImGui::TextDisabled("%s", detail);
+        TextSecondary("%s", detail);
     }
     ImGui::Separator();
 }
@@ -3023,20 +3023,20 @@ static void DrawDemoLibrarySelectedEventInspector(const TEvent &event)
 {
     const std::string summary = advancedfx::DemoTimeline::DisplaySummary(event);
     ImGui::TextUnformatted(DemoLibraryEventDisplayName(event.Name).c_str());
-    ImGui::TextDisabled("%s", event.Name.c_str());
+    TextSecondary("%s", event.Name.c_str());
     ImGui::TextWrapped("%s", summary.c_str());
     ImGui::Separator();
     ImGui::Text("Tick: %d", event.Tick);
     if (!event.EnrichedFields.empty())
     {
-        ImGui::TextDisabled("INTERPRETATION AND CONTEXT");
+        TextSecondary("INTERPRETATION AND CONTEXT");
         for (const auto &field : event.EnrichedFields)
             ImGui::TextWrapped("%s: %s", field.Name.c_str(), field.Value.c_str());
     }
     if (!event.Fields.empty())
     {
         ImGui::Separator();
-        ImGui::TextDisabled("RECORDED GAME-EVENT FIELDS");
+        TextSecondary("RECORDED GAME-EVENT FIELDS");
         for (const auto &field : event.Fields)
             ImGui::TextWrapped("%s: %s", field.first.c_str(), field.second.c_str());
     }
@@ -3077,7 +3077,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     const auto roots = library.Roots();
     const ImVec4 demoLibraryAccent(0.40f, 0.69f, 0.91f, 1.0f);
     const ImVec4 bookmarkAccent(0.91f, 0.71f, 0.39f, 1.0f);
-    if (!ImGui::BeginTabBar("##demo_library_sections")) return;
+    if (!BeginSubTabBar("##demo_library_sections")) return;
     if (ImGui::BeginTabItem("Library"))
     {
 
@@ -3185,7 +3185,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         }
     ImGui::Text("%zu folders | %zu demos | %zu indexed | %zu failed | %zu missing", roots.size(), entries.size(),
                 std::size_t(indexedCount), std::size_t(failedCount), std::size_t(missingCount));
-    ImGui::TextDisabled("Indexed cache: %.1f MiB | %llu events", double(totalCacheBytes) / (1024.0 * 1024.0),
+    TextSecondary("Indexed cache: %.1f MiB | %llu events", double(totalCacheBytes) / (1024.0 * 1024.0),
                         static_cast<unsigned long long>(totalEvents));
     if (DrawDemoLibraryPersistentTreeNode(context, "Index breakdown",
             context.OverlayPaths.demoLibrary.IndexBreakdownOpen))
@@ -3201,7 +3201,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (DrawDemoLibraryAccentHeader(context, "Source folders and cache management", demoLibraryAccent,
             context.OverlayPaths.demoLibrary.SourceFoldersOpen))
     {
-        ImGui::TextDisabled("Choose which demos future indexing batches include.");
+        TextSecondary("Choose which demos future indexing batches include.");
         ImGui::SameLine();
         DrawDemoLibraryHint("Each demo belongs to its most specific configured source folder. Uncheck demos to exclude them from future indexing batches; existing caches remain searchable until you explicitly delete them.");
         ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
@@ -3242,7 +3242,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             }
             if (sourceFolderOpen)
             {
-                ImGui::TextDisabled("%s", rootKey.c_str());
+                TextSecondary("%s", rootKey.c_str());
                 ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
                 if (ImGui::SmallButton("Enable all")) library.SetFolderIndexEnabled(root, true);
                 ImGui::SameLine();
@@ -3285,16 +3285,16 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ImGui::TextUnformatted(relative.empty() ? entry->File.filename().u8string().c_str() : relative.c_str());
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", entry->File.u8string().c_str());
                     ImGui::SameLine();
-                    ImGui::TextDisabled("[%s]", advancedfx::DemoLibrary::StateName(entry->State));
+                    TextSecondary("[%s]", advancedfx::DemoLibrary::StateName(entry->State));
                     if (!entry->Map.empty())
                     {
                         ImGui::SameLine();
-                        ImGui::TextDisabled("%s", entry->Map.c_str());
+                        TextSecondary("%s", entry->Map.c_str());
                     }
                     if (entry->CacheBytes)
                     {
                         ImGui::SameLine();
-                        ImGui::TextDisabled("%.1f MiB", double(entry->CacheBytes) / (1024.0 * 1024.0));
+                        TextSecondary("%.1f MiB", double(entry->CacheBytes) / (1024.0 * 1024.0));
                     }
                     ImGui::SameLine();
                     const bool mayHaveCache = entry->State == advancedfx::DemoLibrary::EntryState::Indexed ||
@@ -3319,7 +3319,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ImGui::PopID();
         }
         if (roots.empty())
-            ImGui::TextDisabled("No source folders have been added yet.");
+            TextSecondary("No source folders have been added yet.");
 
         if (ImGui::BeginPopupModal("Confirm demo cache deletion", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
         {
@@ -3350,7 +3350,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             context.OverlayPaths.demoLibrary.NetworkDiagnosticsOpen))
     {
         if (networkDiagnostics.IndexedDemos == 0)
-            ImGui::TextDisabled("No indexed demos are available for network-state diagnostics.");
+            TextSecondary("No indexed demos are available for network-state diagnostics.");
         else
         {
             ImGui::Text("Network state: %llu parsed | %llu disabled by profile | %llu unavailable (of %llu indexed demos)",
@@ -3392,18 +3392,18 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             const double finalizeSeconds = double(networkDiagnostics.NetworkFinalizeMilliseconds) / 1000.0;
             ImGui::Text("Index processing: %.1f s total | cache serialization/write: %.1f s",
                 processingSeconds, cacheWriteSeconds);
-            ImGui::TextDisabled("Average per indexed demo: %.2f s processing | %.2f s cache write",
+            TextSecondary("Average per indexed demo: %.2f s processing | %.2f s cache write",
                 networkDiagnostics.IndexedDemos ? processingSeconds / double(networkDiagnostics.IndexedDemos) : 0.0,
                 networkDiagnostics.IndexedDemos ? cacheWriteSeconds / double(networkDiagnostics.IndexedDemos) : 0.0);
             ImGui::Text("Processing breakdown: native packet scan %.1f s | network parser + handlers %.1f s | entity finalization %.1f s",
                 nativeSeconds, networkSeconds, finalizeSeconds);
-            ImGui::TextDisabled("The processing total also includes event enrichment, reconciliation, filtering and catalogue construction.");
-            ImGui::TextDisabled("Average per indexed demo: %.2f s native packet scan",
+            TextSecondary("The processing total also includes event enrichment, reconciliation, filtering and catalogue construction.");
+            TextSecondary("Average per indexed demo: %.2f s native packet scan",
                 networkDiagnostics.IndexedDemos ? nativeSeconds / double(networkDiagnostics.IndexedDemos) : 0.0);
-            ImGui::TextDisabled("Average per network-parsed demo: %.2f s parser + callbacks | %.2f s entity finalization",
+            TextSecondary("Average per network-parsed demo: %.2f s parser + callbacks | %.2f s entity finalization",
                 networkDiagnostics.ParsedDemos ? networkSeconds / double(networkDiagnostics.ParsedDemos) : 0.0,
                 networkDiagnostics.ParsedDemos ? finalizeSeconds / double(networkDiagnostics.ParsedDemos) : 0.0);
-            ImGui::TextDisabled("Parser timing wraps parser.run(handlers), including HLAE entity/direct-hit callbacks; it is not parser-only time.");
+            TextSecondary("Parser timing wraps parser.run(handlers), including HLAE entity/direct-hit callbacks; it is not parser-only time.");
             ImGui::Text("Entity updates: %llu | server classes: %llu | player tracks: %llu",
                 static_cast<unsigned long long>(networkDiagnostics.EntityChanges),
                 static_cast<unsigned long long>(networkDiagnostics.ServerClasses),
@@ -3413,14 +3413,14 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     static_cast<unsigned long long>(networkDiagnostics.UnmappedPropertyChanges),
                     static_cast<unsigned long long>(networkDiagnostics.SubdecodeWarnings));
             else
-                ImGui::TextDisabled("Uninterpreted-property audit is disabled (recommended for normal indexing).");
-            ImGui::TextDisabled("Temporary-entity and sound decoding are disabled; these streams do not create cached events.");
+                TextSecondary("Uninterpreted-property audit is disabled (recommended for normal indexing).");
+            TextSecondary("Temporary-entity and sound decoding are disabled; these streams do not create cached events.");
             if (!networkDiagnostics.UnmappedProperties.empty() &&
                 DrawDemoLibraryPersistentTreeNode(context, "Most frequent uninterpreted network properties",
                     context.OverlayPaths.demoLibrary.UninterpretedPropertiesOpen))
             {
                 for (const auto &property : networkDiagnostics.UnmappedProperties)
-                    ImGui::TextDisabled("%s: %u changes", property.Name.c_str(), property.ChangeCount);
+                    TextSecondary("%s: %u changes", property.Name.c_str(), property.ChangeCount);
                 ImGui::TreePop();
             }
         }
@@ -3434,11 +3434,11 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::SetColumnWidth(1, width * 0.16f);
         ImGui::SetColumnWidth(2, width * 0.20f);
         ImGui::SetColumnWidth(3, width * 0.12f);
-        ImGui::TextDisabled("DEMO FILE"); ImGui::NextColumn();
-        ImGui::TextDisabled("STATUS"); ImGui::NextColumn();
-        ImGui::TextDisabled("MAP"); ImGui::NextColumn();
-        ImGui::TextDisabled("EVENTS"); ImGui::NextColumn();
-        ImGui::TextDisabled("CACHE"); ImGui::NextColumn();
+        TextSecondary("DEMO FILE"); ImGui::NextColumn();
+        TextSecondary("STATUS"); ImGui::NextColumn();
+        TextSecondary("MAP"); ImGui::NextColumn();
+        TextSecondary("EVENTS"); ImGui::NextColumn();
+        TextSecondary("CACHE"); ImGui::NextColumn();
         ImGui::Separator();
         ImGuiListClipper clipper;
         clipper.Begin(int(entries.size()));
@@ -3456,18 +3456,18 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 if (!entry.Error.empty() && ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", entry.Error.c_str());
                 ImGui::NextColumn();
-                if (entry.Map.empty()) ImGui::TextDisabled("-");
+                if (entry.Map.empty()) TextSecondary("-");
                 else ImGui::TextColored(ImVec4(0.54f, 0.76f, 0.98f, 1.0f), "%s", entry.Map.c_str());
                 ImGui::NextColumn();
                 if (entry.State == advancedfx::DemoLibrary::EntryState::Indexed)
                     ImGui::Text("%zu", entry.EventCount);
                 else
-                    ImGui::TextDisabled("-");
+                    TextSecondary("-");
                 ImGui::NextColumn();
                 if (entry.State == advancedfx::DemoLibrary::EntryState::Indexed)
                     ImGui::Text("%.1f MiB", double(entry.CacheBytes) / (1024.0 * 1024.0));
                 else
-                    ImGui::TextDisabled("-");
+                    TextSecondary("-");
                 ImGui::NextColumn();
                 ImGui::PopID();
             }
@@ -3478,7 +3478,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (DrawDemoLibraryAccentHeader(context, "Indexing options", demoLibraryAccent,
             context.OverlayPaths.demoLibrary.IndexingOptionsOpen))
     {
-        ImGui::TextDisabled("These options control what is stored in the cache. Changing them marks existing indexes for re-indexing.");
+        TextSecondary("These options control what is stored in the cache. Changing them marks existing indexes for re-indexing.");
         auto applyIndexConfig = [&]() {
             library.SetIndexOptions(ui.IndexConfig);
             ResetDemoLibrarySearchResults();
@@ -3512,7 +3512,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         if (ImGui::Button("Comprehensive")) { makeComprehensive(); applyIndexConfig(); }
         ImGui::SameLine();
         if (ImGui::Button("Native only")) { makeNativeOnly(); applyIndexConfig(); }
-        ImGui::TextDisabled("Compact keeps match essentials. Balanced keeps all categories but filters routine activity. Comprehensive includes routine damage, healing and frequent events. Native only skips network reconstruction and indexes native game events.");
+        TextSecondary("Compact keeps match essentials. Balanced keeps all categories but filters routine activity. Comprehensive includes routine damage, healing and frequent events. Native only skips network reconstruction and indexes native game events.");
         bool configChanged = false;
         const char *indexCategoryLabels[] = {"Status effects", "Rounds", "Objectives", "Players", "Buildings", "Combat", "Deaths", "Support", "Movement", "Special", "Other / unclassified"};
         for (std::size_t i = 0; i < advancedfx::DemoTimeline::CategoryCount; ++i)
@@ -3536,8 +3536,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::EndDisabled();
     }
 
-        ImGui::TextDisabled("Cache folder: %s", library.CacheDirectory().u8string().c_str());
-        ImGui::TextDisabled("Search reads completed cached indexes only.");
+        TextSecondary("Cache folder: %s", library.CacheDirectory().u8string().c_str());
+        TextSecondary("Search reads completed cached indexes only.");
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Event search"))
@@ -3555,8 +3555,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
     ImGui::BeginChild("##demo_event_filters", ImVec2(0, 0), false);
-    ImGui::TextDisabled("Text matches event names, summaries and indexed fields within the selected scope.");
-    ImGui::TextDisabled("Search scope");
+    TextSecondary("Text matches event names, summaries and indexed fields within the selected scope.");
+    TextSecondary("Search scope");
     ImGui::SameLine(120.0f);
     std::string scopePreview = ui.SearchSourceRoot.empty()
         ? "All source folders" : DemoLibraryUniqueSourceFolderLabel(ui.SearchSourceRoot, searchRoots);
@@ -3588,9 +3588,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::EndCombo();
     }
     if (ui.SearchSourceRoot.empty())
-        ImGui::TextDisabled("Search includes indexed demos from every configured source folder.");
+        TextSecondary("Search includes indexed demos from every configured source folder.");
     else
-        ImGui::TextDisabled("Search is restricted to demos assigned to this exact source folder; similarly named folders are excluded.");
+        TextSecondary("Search is restricted to demos assigned to this exact source folder; similarly named folders are excluded.");
 
     const auto eventCatalog = library.EventCatalog(ui.SearchSourceRoot);
     std::vector<advancedfx::DemoTimeline::EventTypeInfo> cachedEventCatalog;
@@ -3610,32 +3610,32 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (DrawDemoLibraryAccentHeader(context, "Advanced filters", demoLibraryAccent,
             context.OverlayPaths.demoLibrary.AdvancedFiltersOpen))
     {
-        ImGui::TextDisabled("Demo filename");
+        TextSecondary("Demo filename");
         ImGui::SameLine(120.0f);
         ImGui::SetNextItemWidth(-1);
         DemoLibraryStringAutocomplete("##demo_library_demo_filter", ui.DemoFilter,
             sizeof(ui.DemoFilter), autocompleteCatalog.Demos, "demo_library_demo_suggestions");
-        ImGui::TextDisabled("Map name");
+        TextSecondary("Map name");
         ImGui::SameLine(120.0f);
         ImGui::SetNextItemWidth(-1);
         DemoLibraryStringAutocomplete("##demo_library_map_filter", ui.MapFilter,
             sizeof(ui.MapFilter), autocompleteCatalog.Maps, "demo_library_map_suggestions");
-        ImGui::TextDisabled("Event name");
+        TextSecondary("Event name");
         ImGui::SameLine(120.0f);
         ImGui::SetNextItemWidth(-1);
         DemoLibraryEventAutocomplete("##demo_library_event_filter", ui.EventFilter, sizeof(ui.EventFilter),
                                      cachedEventCatalog, "demo_library_event_suggestions");
-        ImGui::TextDisabled("Status effect");
+        TextSecondary("Status effect");
         ImGui::SameLine(120.0f);
         ImGui::SetNextItemWidth(-1);
         DemoLibraryStringAutocomplete("##demo_library_condition_filter", ui.ConditionFilter,
             sizeof(ui.ConditionFilter), autocompleteCatalog.Conditions, "demo_library_condition_suggestions");
-        ImGui::TextDisabled("Player name");
+        TextSecondary("Player name");
         ImGui::SameLine(120.0f);
         ImGui::SetNextItemWidth(-1);
         DemoLibraryStringAutocomplete("##demo_library_player_filter", ui.PlayerFilter,
             sizeof(ui.PlayerFilter), autocompleteCatalog.Players, "demo_library_player_suggestions");
-        ImGui::TextDisabled("Weapon");
+        TextSecondary("Weapon");
         ImGui::SameLine(120.0f);
         ImGui::SetNextItemWidth(-1);
         DemoLibraryStringAutocomplete("##demo_library_weapon_filter", ui.WeaponFilter,
@@ -3681,7 +3681,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::Combo("Player team", &g_DemoLibraryUi.PlayerTeamFilter,
             g_DemoTeamLabels, IM_ARRAYSIZE(g_DemoTeamLabels));
 
-        ImGui::TextDisabled("Event categories");
+        TextSecondary("Event categories");
         ImGui::SameLine(120.0f);
         // These labels also appear in Indexing options. Give the search controls
         // their own ID scope so ImGui never confuses the two sets of checkboxes.
@@ -3704,8 +3704,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::SameLine();
         ImGui::Checkbox("Other / unclassified", &g_DemoLibraryUi.Categories[10]);
         ImGui::PopID();
-        ImGui::TextDisabled("Other / unclassified is hidden by default. Enable it to search native game events without a dedicated category.");
-        ImGui::TextDisabled("Tick range");
+        TextSecondary("Other / unclassified is hidden by default. Enable it to search native game events without a dedicated category.");
+        TextSecondary("Tick range");
         ImGui::SameLine(120.0f);
         ImGui::SetNextItemWidth(100.0f);
         ImGui::InputInt("From##demo_library_min_tick", &g_DemoLibraryUi.MinTick, 0, 0);
@@ -3713,8 +3713,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::SetNextItemWidth(100.0f);
         ImGui::InputInt("To##demo_library_max_tick", &g_DemoLibraryUi.MaxTick, 0, 0);
         ImGui::SameLine();
-        ImGui::TextDisabled("negative = any");
-        ImGui::TextDisabled("Special filters");
+        TextSecondary("negative = any");
+        TextSecondary("Special filters");
         ImGui::SameLine(120.0f);
         ImGui::Checkbox("Recorder deaths only", &g_DemoLibraryUi.RecorderDeathsOnly);
         ImGui::SameLine();
@@ -3786,14 +3786,14 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             if (a->Count != b->Count) return a->Count > b->Count;
             return a->Name < b->Name;
         });
-        ImGui::TextDisabled("%zu event types | across indexed demos: %llu retained / %llu decoded | %llu descriptor registrations",
+        TextSecondary("%zu event types | across indexed demos: %llu retained / %llu decoded | %llu descriptor registrations",
             available.size(), static_cast<unsigned long long>(categoryEventCount),
             static_cast<unsigned long long>(categoryObservedCount),
             static_cast<unsigned long long>(categoryDescriptorDemoCount));
         if (ImGui::BeginChild("demo_library_category_event_list", ImVec2(0.0f, 180.0f), true))
         {
             if (available.empty())
-                ImGui::TextDisabled("No event types from this category are present in the indexed caches.");
+                TextSecondary("No event types from this category are present in the indexed caches.");
             for (const auto *item : available)
             {
                 ImGui::PushID(item->Name.c_str());
@@ -3838,10 +3838,10 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             }
         }
         ImGui::EndChild();
-        ImGui::TextDisabled("DEFINITION ONLY entries were declared in svc_GameEventList but have no cached occurrences; they remain here for reference.");
-        ImGui::TextDisabled("Only event types with cached occurrences appear in search suggestions. Decoded counts can include events excluded by the indexing profile.");
-        ImGui::TextDisabled("RECONSTRUCTED EVENT rows come from network-state analysis and have no native game-event descriptor.");
-        ImGui::TextDisabled("The Event filter also matches equivalent network-derived aliases and merged reconstruction names, even when the native event has zero cached occurrences.");
+        TextSecondary("DEFINITION ONLY entries were declared in svc_GameEventList but have no cached occurrences; they remain here for reference.");
+        TextSecondary("Only event types with cached occurrences appear in search suggestions. Decoded counts can include events excluded by the indexing profile.");
+        TextSecondary("RECONSTRUCTED EVENT rows come from network-state analysis and have no native game-event descriptor.");
+        TextSecondary("The Event filter also matches equivalent network-derived aliases and merged reconstruction names, even when the native event has zero cached occurrences.");
     }
 
     ImGui::EndChild();
@@ -3939,12 +3939,12 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::EndDisabled();
     }
     else if (ui.SearchHasMore && !filtersStillMatch)
-        ImGui::TextDisabled("Search filters changed. Run the search again to continue with the new criteria.");
+        TextSecondary("Search filters changed. Run the search again to continue with the new criteria.");
     if (!g_DemoLibraryUi.Results.empty())
     {
         ImGui::Text("%zu results", ui.Results.size());
         ImGui::SameLine();
-        ImGui::TextDisabled("Single-click to select; double-click to seek.");
+        TextSecondary("Single-click to select; double-click to seek.");
         if (ImGui::BeginChild("Demo library results", ImVec2(0, 210), true, ImGuiWindowFlags_HorizontalScrollbar))
         {
             const float width = ImGui::GetContentRegionAvail().x;
@@ -3954,12 +3954,12 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ImGui::SetColumnWidth(2, width * 0.23f);
             ImGui::SetColumnWidth(3, width * 0.08f);
             ImGui::SetColumnWidth(4, width * 0.10f);
-            ImGui::TextDisabled("MAP"); ImGui::NextColumn();
-            ImGui::TextDisabled("SOURCE FOLDER"); ImGui::NextColumn();
-            ImGui::TextDisabled("DEMO FILE"); ImGui::NextColumn();
-            ImGui::TextDisabled("TICK"); ImGui::NextColumn();
-            ImGui::TextDisabled("TYPE"); ImGui::NextColumn();
-            ImGui::TextDisabled("EVENT"); ImGui::NextColumn();
+            TextSecondary("MAP"); ImGui::NextColumn();
+            TextSecondary("SOURCE FOLDER"); ImGui::NextColumn();
+            TextSecondary("DEMO FILE"); ImGui::NextColumn();
+            TextSecondary("TICK"); ImGui::NextColumn();
+            TextSecondary("TYPE"); ImGui::NextColumn();
+            TextSecondary("EVENT"); ImGui::NextColumn();
             ImGui::Separator();
             ImGuiListClipper clipper;
             clipper.Begin(int(g_DemoLibraryUi.Results.size()));
@@ -3987,10 +3987,10 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     }
                     ImGui::NextColumn();
                     const auto sourceFolder = DemoLibraryUniqueSourceFolderLabel(result.SourceRoot, roots);
-                    ImGui::TextDisabled("%s", sourceFolder.empty() ? result.SourceRoot.u8string().c_str() : sourceFolder.c_str());
+                    TextSecondary("%s", sourceFolder.empty() ? result.SourceRoot.u8string().c_str() : sourceFolder.c_str());
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", result.SourceRoot.u8string().c_str());
                     ImGui::NextColumn();
-                    ImGui::TextDisabled("%s", filename.c_str());
+                    TextSecondary("%s", filename.c_str());
                     ImGui::NextColumn();
                     ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.42f, 1.0f), "%d", result.EventValue.Tick);
                     ImGui::NextColumn();
@@ -4008,7 +4008,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.075f, 0.085f, 0.105f, 0.98f));
                         ImGui::BeginTooltip();
                         ImGui::TextUnformatted(DemoLibraryEventDisplayName(result.EventValue.Name).c_str());
-                        ImGui::TextDisabled("%s", result.EventValue.Name.c_str());
+                        TextSecondary("%s", result.EventValue.Name.c_str());
                         ImGui::TextColored(ImVec4(0.55f, 0.78f, 1.0f, 1.0f), "%s", result.EventValue.Name.c_str());
                         ImGui::Separator();
                         ImGui::TextWrapped("%s", displaySummary.c_str());
@@ -4031,7 +4031,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                             if (!wrotePlayerContext)
                             {
                                 ImGui::Separator();
-                                ImGui::TextDisabled("PLAYER CONTEXT");
+                                TextSecondary("PLAYER CONTEXT");
                                 wrotePlayerContext = true;
                             }
                             std::string line = name && !name->empty() ? *name : prefix;
@@ -4049,7 +4049,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         if (const auto *kind = findField("inflictor_entity_kind"))
                         {
                             ImGui::Separator();
-                            ImGui::TextDisabled("ENTITY CONTEXT");
+                            TextSecondary("ENTITY CONTEXT");
                             std::string line = "Inflictor: " + *kind;
                             if (const auto *type = findField("inflictor_building_type")) line += " (type " + *type + ")";
                             if (const auto *age = findField("inflictor_building_age_ticks")) line += " - age " + *age + " ticks";
@@ -4058,7 +4058,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         if (const auto *achievement = findField("achievement_id"))
                         {
                             ImGui::Separator();
-                            ImGui::TextDisabled("EVENT DETAILS");
+                            TextSecondary("EVENT DETAILS");
                             ImGui::Text("Achievement ID: %s", achievement->c_str());
                         }
                         const auto *networkEvent = findField("network_reconstructed_event");
@@ -4070,7 +4070,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         if (networkEvent || conditionName || projectileClass || evidenceSource)
                         {
                             ImGui::Separator();
-                            ImGui::TextDisabled(networkEvent ? "RECONSTRUCTION EVIDENCE" : "NETWORK STATE DETAILS");
+                            TextSecondary(networkEvent ? "RECONSTRUCTION EVIDENCE" : "NETWORK STATE DETAILS");
                             if (networkEvent)
                             {
                                 const std::string reconstructedType = networkEvent->compare(0, 8, "derived_") == 0
@@ -4103,7 +4103,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                                 }))
                         {
                             ImGui::Separator();
-                            ImGui::TextDisabled("INTERPRETATIONS");
+                            TextSecondary("INTERPRETATIONS");
                             static const std::pair<const char *, const char *> interpretedLabels[] = {
                                 {"death_cause_label", "Damage source"}, {"death_crit_label", "Critical status"},
                                 {"condition_label", "Status effect"}, {"condition_state", "Status effect state"},
@@ -4133,7 +4133,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         if (!result.EventValue.Fields.empty())
                         {
                             ImGui::Separator();
-                            ImGui::TextDisabled("RAW RECORDED FIELDS");
+                            TextSecondary("RAW RECORDED FIELDS");
                             for (const auto &field : result.EventValue.Fields)
                                 ImGui::Text("%s: %s", field.first.c_str(), field.second.c_str());
                         }
@@ -4155,13 +4155,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             {
                 const auto &selectedEvent = ui.Results[static_cast<std::size_t>(ui.SelectedResult)];
                 ImGui::TextUnformatted("Selected event");
-                ImGui::TextDisabled("%s | %s",
+                TextSecondary("%s | %s",
                     selectedEvent.File.filename().u8string().c_str(),
                     selectedEvent.Map.empty() ? "(unknown map)" : selectedEvent.Map.c_str());
                 DrawDemoLibrarySelectedEventInspector(selectedEvent.EventValue);
             }
             else
-                ImGui::TextDisabled("Select an event result to inspect its recorded fields and reconstructed context.");
+                TextSecondary("Select an event result to inspect its recorded fields and reconstructed context.");
         }
         ImGui::EndChild();
         if (haveSelectedEvent)
@@ -4249,7 +4249,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             }
             visibleBookmarks.push_back(i);
         }
-        ImGui::TextDisabled("%zu matching bookmarks | %zu total", visibleBookmarks.size(), ui.BookmarkResults.size());
+        TextSecondary("%zu matching bookmarks | %zu total", visibleBookmarks.size(), ui.BookmarkResults.size());
         ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.25f, 0.19f, 0.09f, 0.48f));
         ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.34f, 0.25f, 0.11f, 0.62f));
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.42f, 0.30f, 0.12f, 0.74f));
@@ -4261,11 +4261,11 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ImGui::SetColumnWidth(1, width * 0.22f);
             ImGui::SetColumnWidth(2, width * 0.27f);
             ImGui::SetColumnWidth(3, width * 0.10f);
-            ImGui::TextDisabled("SOURCE FOLDER"); ImGui::NextColumn();
-            ImGui::TextDisabled("DEMO"); ImGui::NextColumn();
-            ImGui::TextDisabled("BOOKMARK"); ImGui::NextColumn();
-            ImGui::TextDisabled("TICK"); ImGui::NextColumn();
-            ImGui::TextDisabled("RECORDED"); ImGui::NextColumn();
+            TextSecondary("SOURCE FOLDER"); ImGui::NextColumn();
+            TextSecondary("DEMO"); ImGui::NextColumn();
+            TextSecondary("BOOKMARK"); ImGui::NextColumn();
+            TextSecondary("TICK"); ImGui::NextColumn();
+            TextSecondary("RECORDED"); ImGui::NextColumn();
             ImGui::Separator();
             ImGuiListClipper clipper;
             clipper.Begin(static_cast<int>(visibleBookmarks.size()));
@@ -4324,14 +4324,14 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     }
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", bookmark.SourceRoot.u8string().c_str());
                     ImGui::NextColumn();
-                    ImGui::TextDisabled("%s", demoName.c_str());
+                    TextSecondary("%s", demoName.c_str());
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", bookmark.DemoFile.u8string().c_str());
                     ImGui::NextColumn();
                     ImGui::TextColored(ImVec4(0.94f, 0.77f, 0.48f, 1.0f), "%s", bookmark.Label.c_str());
                     ImGui::NextColumn();
                     ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.53f, 1.0f), "%d", bookmark.Tick);
                     ImGui::NextColumn();
-                    ImGui::TextDisabled("%s", bookmark.RecordedAt.empty() ? "-" : bookmark.RecordedAt.c_str());
+                    TextSecondary("%s", bookmark.RecordedAt.empty() ? "-" : bookmark.RecordedAt.c_str());
                     ImGui::NextColumn();
                     ImGui::PopID();
                 }
@@ -4340,7 +4340,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         }
         ImGui::EndChild();
         ImGui::PopStyleColor(3);
-        if (!ui.BookmarkListStatus.empty()) ImGui::TextDisabled("%s", ui.BookmarkListStatus.c_str());
+        if (!ui.BookmarkListStatus.empty()) TextSecondary("%s", ui.BookmarkListStatus.c_str());
 
         if (!ui.BookmarkDemoFile.empty())
         {
@@ -4375,7 +4375,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     GetCurrentDemoTick(suggestedBookmarkTick);
             }
             ImGui::Separator();
-            ImGui::TextDisabled("Selected demo: %s", ui.BookmarkDemoFile.u8string().c_str());
+            TextSecondary("Selected demo: %s", ui.BookmarkDemoFile.u8string().c_str());
             DrawDemoBookmarkEditor(context, ui.BookmarkDemoFile, "Edit selected demo bookmarks", suggestedBookmarkTick,
                                    TimelineMatchesDemo(context), true);
 
@@ -4408,7 +4408,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             }
         }
         else
-            ImGui::TextDisabled("Select a bookmark above to edit its demo's native bookmarks.");
+            TextSecondary("Select a bookmark above to edit its demo's native bookmarks.");
     }
         ImGui::EndTabItem();
     }
@@ -4423,7 +4423,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::TextWrapped("%s", g_DemoLibraryUi.SearchStatus.c_str());
         ImGui::EndTabItem();
     }
-    ImGui::EndTabBar();
+    EndSubTabBar();
 }
 
 

@@ -27,6 +27,11 @@ void PreferencesFrame(); // Engine FRAME_START, including when the overlay is cl
 void Draw();
 // Display long help text in a viewport-bounded, word-wrapped tooltip.
 void DrawOverlayTooltip(const char *text);
+// Draw secondary explanatory/status text in the smaller helper face.
+void TextSecondary(const char *format, ...);
+// Use a flatter, more compact treatment for nested navigation tabs.
+bool BeginSubTabBar(const char *id);
+void EndSubTabBar();
 void SceneCacheFrame(bool capture = true); // Capture at TF2 FRAME_RENDER_END; false only updates preview.
 void SceneCacheDrawModels();
 std::shared_ptr<const std::vector<advancedfx::SceneCache::Line>> SceneCacheLines();
