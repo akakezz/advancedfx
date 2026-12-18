@@ -12696,7 +12696,15 @@ bool wavAudio = Recording::WavAudioEnabled();
 			DrawWorkRangeControls(s_seqFrame, s_seqEnd);
 			const auto clipsForView = MirvCam_Clips();
    const auto modifiersForView = MirvCam_SequenceModifiers();
-			if (ImGui::Button("Tracks"))
+			ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+				ImVec2(ImGui::GetStyle().FramePadding.x, (std::max)(1.0f, ImGui::GetStyle().FramePadding.y * 0.72f)));
+			ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.15f, 0.17f, 0.20f, 1.0f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(g_OverlayAppearance.Accent.x, g_OverlayAppearance.Accent.y,
+				g_OverlayAppearance.Accent.z, 0.28f));
+			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(g_OverlayAppearance.Accent.x, g_OverlayAppearance.Accent.y,
+				g_OverlayAppearance.Accent.z, 0.40f));
+			ImGui::BeginGroup();
+			if (ImGui::SmallButton("Tracks"))
 				ImGui::OpenPopup("sequencer_tracks");
 			if (ImGui::BeginPopup("sequencer_tracks"))
 			{
@@ -12731,7 +12739,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 				ImGui::EndPopup();
 			}
 			ImGui::SameLine();
-			ImGui::SetNextItemWidth(150);
+			ImGui::SetNextItemWidth(125);
 			const char *pathModes[] = {"Active path", "Selected paths", "All paths"};
 			if (ImGui::Combo("##sequencer_path_mode", &g_SequencerPathMode, pathModes, 3))
 				ImGui::MarkIniSettingsDirty();
@@ -12739,10 +12747,10 @@ bool wavAudio = Recording::WavAudioEnabled();
 				ImGui::SetTooltip("Selected paths includes the active path and paths with selected keys.");
 			static int frameRequest = 0;
 			ImGui::SameLine();
-			if (ImGui::Button("Frame selection"))
+			if (ImGui::SmallButton("Frame selection"))
 				frameRequest = 1;
 			ImGui::SameLine();
-			if (ImGui::Button("Frame authored content"))
+			if (ImGui::SmallButton("Frame authored"))
 				frameRequest = 2;
 			ImGui::SameLine();
 			if (ImGui::SmallButton("Zoom -"))
@@ -12762,6 +12770,8 @@ bool wavAudio = Recording::WavAudioEnabled();
 				ImGui::SetNextNeoSequencerView((std::max)(0, center - newSpan / 2), center + newSpan / 2);
 				s_fitTimeline = false;
 			}
+			ImGui::SameLine();
+			if (ImGui::SmallButton("Fit demo")) s_fitTimeline = true;
 			auto &pathsForView = g_Hook_VClient_RenderView.m_CamPaths;
 			bool haveAuthoredPaths = false;
 			int pathRows = 0;
@@ -12824,7 +12834,9 @@ bool wavAudio = Recording::WavAudioEnabled();
 			ImGui::EndDisabled();
 			if (timebase.Mode != 2 && ImGui::IsItemHovered())
 				ImGui::SetTooltip("Musical snapping is available when the ruler uses Bars & beats.");
-            if (ImGui::CollapsingHeader("Timeline timebase")) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Ruler")) ImGui::OpenPopup("sequencer_timebase");
+            if (ImGui::BeginPopup("sequencer_timebase")) {
                 auto draft = timebase;
                 const char *modes[] = {"Demo ticks", "Seconds", "Bars & beats"};
                 ImGui::Combo("Timeline ruler", &draft.Mode, modes, 3);
@@ -12852,7 +12864,12 @@ bool wavAudio = Recording::WavAudioEnabled();
                 }
                 if(draft.Valid())timebase=draft;
                 else TextSecondary("Invalid tempo, meter or offset; last valid settings retained.");
+                ImGui::EndPopup();
             }
+            ImGui::EndGroup();
+            ImGui::PopStyleColor(3);
+            ImGui::PopStyleVar();
+            ImGui::Separator();
 			// Layout sizes similar to DX11
 			ImGuiStyle &st = ImGui::GetStyle();
 			float availY = ImGui::GetContentRegionAvail().y;
@@ -13476,9 +13493,6 @@ bool wavAudio = Recording::WavAudioEnabled();
 			}
 			ImGui::EndChild();
 
-			if (ImGui::SmallButton("Fit demo"))
-				s_fitTimeline = true;
-			ImGui::SameLine();
 			TextSecondary("View %d - %d | Wheel: zoom | MMB / Shift+wheel: pan", visibleStart, visibleEnd);
 			DrawOverlayHint("Retiming keeps Auto handles automatic and rescales Free handles. Classic scalar curves convert when using editable Euler.");
 			// Controls row
