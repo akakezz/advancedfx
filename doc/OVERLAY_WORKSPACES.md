@@ -8,7 +8,8 @@ redesign is finished.
 
 The main **HLAE Studio** window has four primary workspaces:
 
-- **Editor** — Campath paths, Cameras, reusable Effects and Camera clips.
+- **Editor** — Campath paths, Cameras, reusable Effects, Camera clips,
+  Sequence adjustments and Command markers.
 - **Demos** — the current demo's event browser and the multi-demo Library.
 - **Playback Tools** — Observing, demo playback fixes, Scene Cache and Player repair.
 - **Capture** — recording output, capture settings, passes, audio, profiles and diagnostics.
@@ -133,11 +134,12 @@ effect instances.
 
 ## Sequencer and Campath Graph
 
-The Sequencer's lower detail area is limited to **Sequence adjustments** and
-**Commands**; camera clip creation and resource management now live in
-**Editor → Resources → Camera clips**. The timeline remains the primary editing
-surface. Its toolbar adds playhead-centered zoom controls and a visible musical
-**Snap** toggle (enabled only for the Bars & beats ruler). The timeline uses the
+The Sequencer is now primarily the timeline surface; the separate lower details
+area has been removed. Camera clips, Sequence adjustments and Command markers
+are managed in **Editor → Resources**, while their lanes remain directly editable
+in the timeline and selected properties open in the shared Inspector. The timeline
+toolbar adds playhead-centered zoom controls and a visible musical **Snap** toggle
+(enabled only for the Bars & beats ruler). The timeline uses the
 overlay's neutral palette and accent for the playhead, keyframe selection and
 zoom range while retaining its existing category/track semantics and editing
 gestures.
@@ -225,8 +227,9 @@ optional in the dialog and are explicitly identified as not undoable. Source
 files and saved project files on disk are not deleted.
 
 Resource rows expose contextual actions for selecting, duplicating, removing,
-opening in the Inspector, or deleting the relevant object. Camera selection
-continues to support Ctrl/Shift multi-selection and batch removal.
+opening in the Inspector, seeking to a command marker or deleting the relevant
+object. Camera selection continues to support Ctrl/Shift multi-selection and
+batch removal.
 
 ## Scrolling, help and docking
 

@@ -85,6 +85,8 @@ def main():
     check("ImVec4(0.62f, 0.65f, 0.69f, 1.0f)" in overlay,
           "The default and reset accent are neutral slate grey")
 
+    check("resourceAdjustmentCountLabel" in overlay and "resourceCommandCountLabel" in overlay,
+          "Resources counts sequence adjustments and command markers")
     check("void TextSecondary(const char *format, ...)" in overlay and
           "g_FontHelper" in overlay and "ImGui::TextDisabledV(format, args)" in overlay,
           "Secondary helper/status text uses a separate smaller font")
@@ -99,11 +101,17 @@ def main():
     check('selectEditorPage("Camera clips", 3)' in editor and
           "DrawCameraClipsPanel();" in editor,
           "Resources includes the Camera clips page and its resource manager")
-    details = braced_region(overlay, "static void DrawSequencerDetails(int playhead)", "sequencer details")
-    check("DrawCameraClipsPanel" not in details and
-          'ImGui::BeginTabItem("Sequence adjustments"' in details and
-          'ImGui::BeginTabItem("Commands"' in details,
-          "The Sequencer details no longer hosts clip management but retains sequence adjustments and commands")
+    check("static void DrawSequencerDetails(int playhead)" not in overlay and
+          "DrawSequenceModifierPanel(mapping, demo, interval, false);" in overlay and
+          "DrawCommandMarkersPanel(int(s_seqFrame));" in overlay,
+          "Sequence adjustments and command markers live in Resources rather than a second Sequencer detail area")
+    check('selectEditorPage("Adjustments", 4)' in overlay and
+          'selectEditorPage("Commands", 5)' in overlay and
+          'selectEditorPage("Clips", 3)' in overlay,
+          "Resources exposes clip, adjustment and command lists as distinct destinations")
+    check("g_FocusSequenceModifierResources = true" in overlay and
+          "g_FocusCommandMarkersResources = true" in overlay,
+          "Timeline-selected adjustments and commands route to their Resources pages")
     clipTrack = braced_region(overlay, "static void DrawCameraClipTrack(", "camera clip timeline track")
     check("g_FocusCameraClipsResources = true" in clipTrack,
           "Selecting a timeline clip routes its management/inspector view to Resources")

@@ -11353,7 +11353,9 @@ void Draw()
 	if (ImGui::BeginTabBar("##hlae_tabs"))
 	{
 		if (ImGui::BeginTabItem("Editor", nullptr,
-			(g_FocusCameras || g_FocusModifierLibrary || g_FocusCameraClipsResources) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+			(g_FocusCameras || g_FocusModifierLibrary || g_FocusCameraClipsResources ||
+			 g_FocusSequenceModifierResources || g_FocusCommandMarkersResources)
+				? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
 		{
 			if (g_FocusCameras)
 			{
