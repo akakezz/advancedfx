@@ -8931,7 +8931,10 @@ static void DrawSequenceModifierPanel(bool mapping, double demo, double interval
   g_DocumentStatus = addAtPlayhead(clip, 1.0) ? "Modifier clip added." : "Could not add adjustment: check clock, effect or free tracks.";
  }
  ImGui::EndDisabled();
- if (definitions.empty()) TextSecondary("Create or choose a shared effect in Editor > Effects; edit its properties in HLAE Inspector > Effect.");
+ if (definitions.empty())
+	TextSecondary("Create or choose a shared effect in Editor > Effects; edit its properties in HLAE Inspector > Effect.");
+else if (clips.empty())
+	TextSecondary("No sequence adjustments yet. Choose an effect and add a clip at the playhead.");
  for (const auto &clip : clips)
  {
   const auto m = std::find_if(definitions.begin(), definitions.end(), [&](const auto &d){return d.Id == clip.Definition;});
@@ -8998,9 +9001,6 @@ static void DrawCameraClipsPanel()
   else mapping = false;
  }
  // Camera clip sources and transition envelopes are edited here; sequence adjustments have their own Sequencer inspector.
- if (!BeginSubTabBar("##camera_editor_sections")) return;
- if (ImGui::BeginTabItem("Camera clips"))
- {
 	auto clips = MirvCam_Clips();
 	auto &draft = GetCameraClipEditorDraft();
 	auto &loaded = draft.Loaded;
@@ -9055,11 +9055,7 @@ static void DrawCameraClipsPanel()
 	if(found==clips.end())g_SelectedCameraClip=~std::uint64_t(0);
 	const bool editing=found!=clips.end();
 	if (!ImGui::BeginTable("##camera_clip_editor_layout", 1, ImGuiTableFlags_BordersInnerV))
-	{
-		ImGui::EndTabItem();
-		EndSubTabBar();
 		return;
-}
 	ImGui::TableSetupColumn("Camera clips", ImGuiTableColumnFlags_WidthStretch);
 	ImGui::TableNextRow();
 	ImGui::TableSetColumnIndex(0);
@@ -9144,10 +9140,6 @@ static void DrawCameraClipsPanel()
 		ImGui::TextWrapped("%s", clipStatus.c_str());
 	if (!mapping)
 		TextSecondary("Demo tick mapping is unavailable.");
- ImGui::EndTabItem();
- }
-
- EndSubTabBar();
 }
 static bool OverlayButtonRowFits(const char *const *labels, std::size_t count)
 {
@@ -11352,6 +11344,22 @@ void Draw()
 		if (ImGui::Button("Project tools", windowButtonSize)) g_ShowProjectWindow = true;
 		if (windowActionsInline) ImGui::SameLine();
 		if (ImGui::Button("Preferences", windowButtonSize)) g_ShowSettingsWindow = true;
+	}
+	if (!g_DocumentStatus.empty() || g_RecoveryWritten)
+	{
+		if (!g_DocumentStatus.empty())
+		{
+			TextSecondary("Status (hover)");
+			if (ImGui::IsItemHovered())
+				DrawOverlayTooltip(g_DocumentStatus.c_str());
+		}
+		if (g_RecoveryWritten)
+		{
+			if (!g_DocumentStatus.empty()) ImGui::SameLine();
+			TextSecondary("Recovery backup available");
+			if (ImGui::IsItemHovered())
+				DrawOverlayTooltip("An automatic recovery copy of unsaved campath work is available. Use Project tools to inspect or restore it.");
+		}
 	}
 	if (ImGui::BeginChild("##studio_workspace_scroll", ImVec2(0, 0), false,
 		ImGuiWindowFlags_AlwaysVerticalScrollbar))
