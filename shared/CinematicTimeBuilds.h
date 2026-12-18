@@ -372,7 +372,12 @@ inline bool Discover(const unsigned char *image,std::uintptr_t base,std::uint32_
        image[fixedBranch]!=0x0f || image[fixedBranch+1]!=0x85 || image[mixBranch]!=0x75)return false;
     const std::uint32_t fixedStock=ReadU32(image+fixedBranch+2);
     const unsigned char mixStock=image[mixBranch+1];
-    if(!fixedStock || !mixStock)return false;
+    const std::int64_t fixedTarget=static_cast<std::int64_t>(fixedBranch)+6+static_cast<std::int32_t>(fixedStock);
+    const std::int64_t mixTarget=static_cast<std::int64_t>(mixBranch)+2+static_cast<std::int8_t>(mixStock);
+    if(!fixedStock || !mixStock || fixedTarget<0 || fixedTarget>=imageSize ||
+       mixTarget<0 || mixTarget>=imageSize ||
+       !IsInExecutableRange(static_cast<std::uint32_t>(fixedTarget),execRanges,execRangeCount) ||
+       !IsInExecutableRange(static_cast<std::uint32_t>(mixTarget),execRanges,execRangeCount))return false;
 
     storage=DynamicBuildStorage{};
     Build &b=storage.build;
