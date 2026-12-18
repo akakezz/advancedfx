@@ -2936,7 +2936,8 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 								break;
 							case SourceSdkVer_TF2Classified:
 								{
-									MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
+									// Dec 10 2026 TF2C client.dll: the RecordBones name reference is 0xA8 bytes into the function.
+									MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0xa8, refStrAddr - 0xa8 + 6)), "41 57 41 56 41 55");
 									if(!result.IsEmpty())
 										AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
 									else ErrorBox(MkErrStr(__FILE__, __LINE__));	
