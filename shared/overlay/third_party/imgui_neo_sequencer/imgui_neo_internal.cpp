@@ -54,12 +54,15 @@ namespace ImGui {
             for(const auto &mark : advancedfx::TimelineRulerMarks(ruler,start,end,pixelsPerSecond,8.0)) {
                 const float x=barArea.Min.x+float((mark.Time-start)*pixelsPerSecond);
                 const bool major=mark.Kind==2;
-                drawList->AddLine({x,barArea.Max.y},{x,barArea.Max.y-barArea.GetHeight()*(major?1.f:mark.Kind==1?.65f:.35f)},major?IM_COL32_WHITE:IM_COL32(190,190,190,180));
+                const float lineHeight = barArea.GetHeight() * (major ? 1.0f : mark.Kind == 1 ? 0.62f : 0.32f);
+                const ImU32 lineColor = major ? IM_COL32(218, 228, 242, 210)
+                    : mark.Kind == 1 ? IM_COL32(145, 163, 185, 135) : IM_COL32(105, 123, 146, 78);
+                drawList->AddLine({x,barArea.Max.y},{x,barArea.Max.y-lineHeight},lineColor,major?1.35f:1.0f);
                 if(drawFrameText && mark.Kind>0 && (major || x-lastLabel>70.f)) {
                     char label[48];
                     if(ruler.Mode==2) ruler.Position(mark.Time,label,sizeof(label));
                     else snprintf(label,sizeof(label),"%.6gs",mark.Time);
-                    if(x>lastLabel+2.f){drawList->AddText({x+2,barArea.Min.y},IM_COL32_WHITE,label);lastLabel=x+CalcTextSize(label).x+4;}
+                    if(x>lastLabel+2.f){drawList->AddText({x+2,barArea.Min.y},IM_COL32(235,240,248,235),label);lastLabel=x+CalcTextSize(label).x+4;}
                 }
             }
             drawList->PopClipRect();
@@ -93,13 +96,15 @@ namespace ImGui {
                 const float x = barArea.Min.x + (float)i * perFrameWidthOrig;
                 const ImVec2 p1 = {x, barArea.Max.y};
                 const ImVec2 p2 = {x, barArea.Max.y - lineHeight};
-                drawList->AddLine(p1, p2, IM_COL32_WHITE, 1.0f);
+                drawList->AddLine(p1, p2,
+                    secondaryFrame ? IM_COL32(210, 222, 238, 155) : IM_COL32(125, 143, 166, 92),
+                    secondaryFrame ? 1.3f : 1.0f);
 
                 if(drawFrameText && secondaryFrame) {
                     char text[16];
                     const int printRes = snprintf(text, sizeof(text), "%u", frame);
                     if(printRes > 0) {
-                        drawList->AddText(NULL, 0, {p1.x + 2.0f, barArea.Min.y }, IM_COL32_WHITE, text);
+                        drawList->AddText(NULL, 0, {p1.x + 2.0f, barArea.Min.y }, IM_COL32(235,240,248,235), text);
                     }
                 }
             }
