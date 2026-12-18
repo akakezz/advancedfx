@@ -332,7 +332,7 @@ inline bool Discover(const unsigned char *image,std::uintptr_t base,std::uint32_
            !RipToRva(image,windowRvas[1]+14,3,7,imageSize,playerGlobal) ||
            !RipToRva(image,windowRvas[9],3,7,imageSize,audioCell) ||
            !RipToRva(image,audioRvas[0]+6,2,7,imageSize,movieGlobal))return false;
-        parentFloat=image[windowRvas[0]+12];
+        parentFloat=image[windowRvas[0]+11];
         // The x64 playing getter is "movzx eax, byte ptr [rcx+disp32]; ret".
         if(image[windowRvas[8]]!=0x0f || image[windowRvas[8]+1]!=0xb6 || image[windowRvas[8]+2]!=0x81)return false;
         playingOffset=ReadU32(image+windowRvas[8]+3);
