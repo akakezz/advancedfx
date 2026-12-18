@@ -11523,8 +11523,10 @@ void Draw()
 				int resourceSearchMatches = 0;
 				auto browserCategory = [&](const std::string &label, int page)
 				{
-					ImGui::SetNextItemOpen(resourceSearch[0] != 0 || g_OverlayPaths.editorWorkspaceTab == page,
-						ImGuiCond_Once);
+					if (resourceSearch[0])
+							ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+						else
+							ImGui::SetNextItemOpen(g_OverlayPaths.editorWorkspaceTab == page, ImGuiCond_Once);
 					return ImGui::CollapsingHeader(label.c_str());
 				};
 				if (ImGui::BeginChild("##resource_project_browser_list", ImVec2(0.0f, 0.0f), false,
