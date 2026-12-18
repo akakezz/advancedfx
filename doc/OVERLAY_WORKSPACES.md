@@ -27,12 +27,13 @@ and the arrangement, including each dock node's selected tab, is saved in
 ImGui's existing layout file. The dockspace remains alive in a non-rendering
 keep-alive mode while the overlay is closed. Closing the overlay clears ImGui's
 navigation focus without changing any dock node's selected tab. When reopening,
-the overlay snapshots each node's selected tab before the dockspace updates and
-restores those tab IDs after all docked windows have been submitted. This guards
-against Dear ImGui 1.89.9's auto-selection of the last newly-added tab when a tab
-bar is rebuilt. Tab selection is restored without calling FocusWindow(), so this
-does not activate a window or force keyboard focus onto Studio, Campath Graph or
-another tool. When upgrading an existing layout, the
+the overlay snapshots each node's selected tab before the dockspace updates and restores those tab IDs after all docked windows have
+been submitted. The saved ID is also seeded into the persistent node before the
+update, so Dear ImGui 1.89.9's auto-selection of the last newly-added tab cannot
+win. Restoration writes SelectedTabId only; NextSelectedTabId is cleared because
+it doubles as a focus request in this ImGui version. Any focus produced by the
+tab-bar rebuild is cleared afterward, leaving the selected tab visible without
+activating or focusing Studio, Campath Graph or another tool. When upgrading an existing layout, the
 one-time v4 migration changes the selected tab from **Campath Graph** to **HLAE
 Studio** only when those two windows still share a dock node and Graph is the
 selected tab; other selected tabs and the user's dock arrangement are preserved. The migration marker is read at the same version it writes, so this default-tab adjustment is not repeated on later launches. Empty central regions
