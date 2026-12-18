@@ -59,6 +59,31 @@ def main():
           "Incidental focus from the tab-bar rebuild is cleared without changing selection")
     check("ImGui::SaveIniSettingsToDisk(io.IniFilename)" in overlay,
           "Closing the overlay immediately persists the dock selection")
+    style = braced_region(overlay, "static void ApplyOverlayVisualStyle()", "overlay appearance style")
+    check("ImGuiCol_TabActive" in style and "ImGuiCol_ButtonHovered" in style and
+          "ImGuiCol_TableHeaderBg" in style,
+          "The shared overlay style covers tabs, controls and information tables")
+    check("g_OverlayAppearance.SectionBackgrounds" in style and
+          "g_OverlayAppearance.Contrast" in style and
+          "g_OverlayAppearance.Spacing" in style,
+          "The shared style responds to the three non-color appearance options")
+    draw = braced_region(overlay, "void Draw()", "overlay draw")
+    check(draw.index("ApplyOverlayFontScale();") < draw.index("ApplyOverlayVisualStyle();"),
+          "Appearance styling is applied after the base style is reset and scaled")
+    settings = braced_region(overlay, "static void DrawSettingsWindow()", "overlay settings window")
+    check('ImGui::ColorEdit3("Accent color"' in settings and
+          'ImGui::Checkbox("Section backgrounds"' in settings and
+          'ImGui::Combo("Contrast"' in settings and
+          'ImGui::Combo("Spacing"' in settings,
+          "Appearance options are exposed in the existing Settings window")
+    check(overlay.count("AppearanceAccentColor") >= 2 and
+          overlay.count("AppearanceSectionBackgrounds") >= 2 and
+          overlay.count("AppearanceContrast") >= 2 and
+          overlay.count("AppearanceSpacing") >= 2,
+          "All appearance options are read from and written to the existing ImGui settings file")
+    check("ImVec4(0.62f, 0.65f, 0.69f, 1.0f)" in overlay,
+          "The default and reset accent are neutral slate grey")
+
     sample = "prefix START body END suffix"
     check(marker_at(sample, "START", "test marker") == 7, "Marker lookup returns the exact offset")
     check(source_region(sample, "START", "END", "test region") == "START body ",

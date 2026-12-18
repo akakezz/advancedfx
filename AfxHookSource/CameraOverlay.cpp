@@ -1942,6 +1942,18 @@ static bool g_CurveNormalize = true; // normalize each channel to its own range
 // UI SCALE
 static float g_UiScale = 1.0f;
 
+// Small, persistent appearance options for the shared HLAE overlay style.
+// The neutral slate accent is intentionally restrained; category colors are
+// authored by the Demo Library and remain independent of this theme.
+struct OverlayAppearanceSettings
+{
+	ImVec4 Accent = ImVec4(0.62f, 0.65f, 0.69f, 1.0f);
+	bool SectionBackgrounds = true;
+	int Contrast = 0; // 0 = normal, 1 = high
+	int Spacing = 0;  // 0 = compact, 1 = relaxed
+};
+static OverlayAppearanceSettings g_OverlayAppearance;
+
 // Fonts
 // Pointers to fonts we load at startup. We always have Default; the others
 // may be null if the system TTF file isn't found.
@@ -2117,6 +2129,12 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 		mixValue(value.size());
 		for (unsigned char c : value) mixValue(c);
 	};
+	mixValue(static_cast<std::uint64_t>(std::lround(std::clamp(g_OverlayAppearance.Accent.x, 0.0f, 1.0f) * 1000.0f)));
+	mixValue(static_cast<std::uint64_t>(std::lround(std::clamp(g_OverlayAppearance.Accent.y, 0.0f, 1.0f) * 1000.0f)));
+	mixValue(static_cast<std::uint64_t>(std::lround(std::clamp(g_OverlayAppearance.Accent.z, 0.0f, 1.0f) * 1000.0f)));
+	mixValue(g_OverlayAppearance.SectionBackgrounds ? 1u : 0u);
+	mixValue(static_cast<std::uint64_t>(g_OverlayAppearance.Contrast));
+	mixValue(static_cast<std::uint64_t>(g_OverlayAppearance.Spacing));
 	for (bool value : {
 		g_RecordAutoResume, g_RecordAutoPause, g_RecordAutoClose, g_RecordAutoStopOnOpen,
 		g_OverlayPaths.recordMergeAudioVideo, g_OverlayPaths.recordWavAudio,
@@ -2452,6 +2470,36 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	std::string key(line, eq - line);
 	std::string val(eq + 1);
 
+	if (key == "AppearanceAccentColor")
+	{
+		float red = 0.0f, green = 0.0f, blue = 0.0f;
+		if (3 == std::sscanf(val.c_str(), "%f %f %f", &red, &green, &blue) &&
+			std::isfinite(red) && std::isfinite(green) && std::isfinite(blue))
+		{
+			g_OverlayAppearance.Accent = ImVec4(
+				std::clamp(red, 0.0f, 1.0f),
+				std::clamp(green, 0.0f, 1.0f),
+				std::clamp(blue, 0.0f, 1.0f), 1.0f);
+		}
+		return;
+	}
+	if (key == "AppearanceSectionBackgrounds")
+	{
+		if (val == "0" || val == "1")
+			g_OverlayAppearance.SectionBackgrounds = val == "1";
+		return;
+	}
+	if (key == "AppearanceContrast")
+	{
+		g_OverlayAppearance.Contrast = std::clamp(std::atoi(val.c_str()), 0, 1);
+		return;
+	}
+	if (key == "AppearanceSpacing")
+	{
+		g_OverlayAppearance.Spacing = std::clamp(std::atoi(val.c_str()), 0, 1);
+		return;
+	}
+
 	if (key == "SequencerTrackLayoutVersion")
 	{
 		g_SequencerTrackLayoutVersion = std::clamp(std::atoi(val.c_str()), 0, 3);
@@ -2742,6 +2790,10 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 					 MirvCampathPreview_GetSeekScale());
 	out_buf->appendf("Autosave=%d\nAutosaveSeconds=%.3f\n", g_Autosave ? 1 : 0, g_AutosaveSeconds);
 	out_buf->appendf("UiScale=%.3f\nFont=%d\nDocking=%d\n", g_UiScale, g_FontChoice, g_Docking ? 1 : 0);
+	out_buf->appendf("AppearanceAccentColor=%.3f %.3f %.3f\nAppearanceSectionBackgrounds=%d\n"
+		"AppearanceContrast=%d\nAppearanceSpacing=%d\n",
+		g_OverlayAppearance.Accent.x, g_OverlayAppearance.Accent.y, g_OverlayAppearance.Accent.z,
+		int(g_OverlayAppearance.SectionBackgrounds), g_OverlayAppearance.Contrast, g_OverlayAppearance.Spacing);
 	out_buf->appendf("RecordFps=%s\nRecordAutoResume=%d\nRecordAutoPause=%d\n"
 		"RecordAutoClose=%d\nRecordAutoStopOnOpen=%d\nRecordHotkey=%u\nRecordHotkeyMods=%u\n\n",
 		g_RecordFps, (int)g_RecordAutoResume, (int)g_RecordAutoPause,
@@ -10504,6 +10556,29 @@ static void DrawSettingsWindow()
 					ImGui::TextDisabled("(font not found, using Default)");
 				}
 			}
+			if (ImGui::CollapsingHeader("Appearance"))
+			{
+				ImGui::TextDisabled("Affects overlay controls and selections; Demo Library category colors are unchanged.");
+				bool changed = false;
+				if (ImGui::ColorEdit3("Accent color", &g_OverlayAppearance.Accent.x))
+					changed = true;
+				ImGui::SameLine();
+				if (ImGui::SmallButton("Reset accent"))
+				{
+					g_OverlayAppearance.Accent = ImVec4(0.62f, 0.65f, 0.69f, 1.0f);
+					changed = true;
+				}
+				changed |= ImGui::Checkbox("Section backgrounds", &g_OverlayAppearance.SectionBackgrounds);
+				const char *contrastOptions[] = {"Normal", "Higher"};
+				changed |= ImGui::Combo("Contrast", &g_OverlayAppearance.Contrast,
+					contrastOptions, IM_ARRAYSIZE(contrastOptions));
+				const char *spacingOptions[] = {"Compact", "Relaxed"};
+				changed |= ImGui::Combo("Spacing", &g_OverlayAppearance.Spacing,
+					spacingOptions, IM_ARRAYSIZE(spacingOptions));
+				if (changed)
+					ImGui::MarkIniSettingsDirty();
+			}
+
 	}
 	ImGui::End();
 }
@@ -10527,6 +10602,105 @@ static void ApplyOverlayFontScale()
 	if (g_FontChoice == 2 || g_FontChoice == 3) fontScale *= 1.2f;
 	const float snapped = floorf(fontScale * 16.0f + 0.5f) / 16.0f;
 	ImGui::GetIO().FontGlobalScale = snapped;
+}
+
+static void ApplyOverlayVisualStyle()
+{
+	ImGuiStyle &style = ImGui::GetStyle();
+	const ImVec4 accent(
+		std::clamp(g_OverlayAppearance.Accent.x, 0.0f, 1.0f),
+		std::clamp(g_OverlayAppearance.Accent.y, 0.0f, 1.0f),
+		std::clamp(g_OverlayAppearance.Accent.z, 0.0f, 1.0f), 1.0f);
+	const bool highContrast = g_OverlayAppearance.Contrast != 0;
+	const ImVec4 panel(0.105f, 0.113f, 0.128f, 1.0f);
+	const ImVec4 frame(0.135f, 0.145f, 0.162f, 1.0f);
+	auto accentTint = [&accent](const ImVec4 &base, float amount, float alpha = 1.0f)
+	{
+		return ImVec4(
+			base.x * (1.0f - amount) + accent.x * amount,
+			base.y * (1.0f - amount) + accent.y * amount,
+			base.z * (1.0f - amount) + accent.z * amount,
+			alpha);
+	};
+
+	style.Colors[ImGuiCol_Text] = highContrast
+		? ImVec4(0.96f, 0.97f, 0.98f, 1.0f) : ImVec4(0.90f, 0.91f, 0.93f, 1.0f);
+	style.Colors[ImGuiCol_TextDisabled] = highContrast
+		? ImVec4(0.72f, 0.74f, 0.78f, 1.0f) : ImVec4(0.59f, 0.62f, 0.67f, 1.0f);
+	style.Colors[ImGuiCol_WindowBg] = ImVec4(0.075f, 0.081f, 0.093f, 1.0f);
+	style.Colors[ImGuiCol_ChildBg] = g_OverlayAppearance.SectionBackgrounds
+		? ImVec4(0.105f, 0.115f, 0.132f, 0.34f) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+	style.Colors[ImGuiCol_PopupBg] = ImVec4(0.095f, 0.103f, 0.118f, 0.98f);
+	style.Colors[ImGuiCol_Border] = ImVec4(0.31f, 0.33f, 0.37f, highContrast ? 0.82f : 0.58f);
+	style.Colors[ImGuiCol_BorderShadow] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+	style.Colors[ImGuiCol_FrameBg] = frame;
+	style.Colors[ImGuiCol_FrameBgHovered] = accentTint(frame, 0.14f);
+	style.Colors[ImGuiCol_FrameBgActive] = accentTint(frame, 0.24f);
+	style.Colors[ImGuiCol_TitleBg] = ImVec4(0.085f, 0.091f, 0.105f, 1.0f);
+	style.Colors[ImGuiCol_TitleBgActive] = ImVec4(0.115f, 0.122f, 0.139f, 1.0f);
+	style.Colors[ImGuiCol_TitleBgCollapsed] = ImVec4(0.075f, 0.081f, 0.093f, 1.0f);
+	style.Colors[ImGuiCol_MenuBarBg] = panel;
+	style.Colors[ImGuiCol_ScrollbarBg] = ImVec4(0.065f, 0.071f, 0.083f, 0.65f);
+	style.Colors[ImGuiCol_ScrollbarGrab] = ImVec4(0.27f, 0.29f, 0.33f, 0.72f);
+	style.Colors[ImGuiCol_ScrollbarGrabHovered] = accentTint(ImVec4(0.27f, 0.29f, 0.33f, 1.0f), 0.24f, 0.9f);
+	style.Colors[ImGuiCol_ScrollbarGrabActive] = accentTint(ImVec4(0.27f, 0.29f, 0.33f, 1.0f), 0.38f);
+	style.Colors[ImGuiCol_CheckMark] = accent;
+	style.Colors[ImGuiCol_SliderGrab] = accentTint(frame, 0.68f);
+	style.Colors[ImGuiCol_SliderGrabActive] = accentTint(frame, 0.95f);
+	style.Colors[ImGuiCol_Button] = accentTint(frame, 0.10f);
+	style.Colors[ImGuiCol_ButtonHovered] = accentTint(frame, 0.22f);
+	style.Colors[ImGuiCol_ButtonActive] = accentTint(frame, 0.34f);
+	style.Colors[ImGuiCol_Header] = g_OverlayAppearance.SectionBackgrounds
+		? accentTint(panel, 0.14f, 0.82f) : accentTint(panel, 0.10f, 0.20f);
+	style.Colors[ImGuiCol_HeaderHovered] = accentTint(panel, 0.23f, 0.95f);
+	style.Colors[ImGuiCol_HeaderActive] = accentTint(panel, 0.34f);
+	style.Colors[ImGuiCol_Separator] = ImVec4(0.30f, 0.32f, 0.36f, highContrast ? 0.76f : 0.48f);
+	style.Colors[ImGuiCol_SeparatorHovered] = accentTint(panel, 0.78f);
+	style.Colors[ImGuiCol_SeparatorActive] = accent;
+	style.Colors[ImGuiCol_ResizeGrip] = accentTint(panel, 0.35f, 0.22f);
+	style.Colors[ImGuiCol_ResizeGripHovered] = accentTint(panel, 0.58f, 0.72f);
+	style.Colors[ImGuiCol_ResizeGripActive] = accentTint(panel, 0.82f);
+	style.Colors[ImGuiCol_Tab] = ImVec4(0.105f, 0.113f, 0.130f, 1.0f);
+	style.Colors[ImGuiCol_TabHovered] = accentTint(panel, 0.28f);
+	style.Colors[ImGuiCol_TabActive] = accentTint(panel, 0.22f);
+	style.Colors[ImGuiCol_TabUnfocused] = ImVec4(0.085f, 0.092f, 0.107f, 1.0f);
+	style.Colors[ImGuiCol_TabUnfocusedActive] = accentTint(panel, 0.12f);
+	style.Colors[ImGuiCol_DockingPreview] = accentTint(panel, 0.62f, 0.70f);
+	style.Colors[ImGuiCol_DockingEmptyBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+	style.Colors[ImGuiCol_TableHeaderBg] = ImVec4(0.15f, 0.16f, 0.18f, 1.0f);
+	style.Colors[ImGuiCol_TableBorderStrong] = ImVec4(0.31f, 0.33f, 0.37f, highContrast ? 0.72f : 0.48f);
+	style.Colors[ImGuiCol_TableBorderLight] = ImVec4(0.25f, 0.27f, 0.30f, highContrast ? 0.52f : 0.32f);
+	style.Colors[ImGuiCol_TableRowBg] = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
+	style.Colors[ImGuiCol_TableRowBgAlt] = ImVec4(0.60f, 0.62f, 0.66f, 0.035f);
+	style.Colors[ImGuiCol_NavHighlight] = ImVec4(accent.x, accent.y, accent.z, 0.82f);
+
+	const float rounding = 2.0f * g_UiScale;
+	style.WindowRounding = rounding;
+	style.ChildRounding = rounding;
+	style.PopupRounding = rounding + g_UiScale;
+	style.FrameRounding = rounding;
+	style.ScrollbarRounding = rounding;
+	style.GrabRounding = rounding;
+	style.TabRounding = rounding;
+	style.WindowBorderSize = g_UiScale;
+	style.FrameBorderSize = g_UiScale;
+	style.PopupBorderSize = g_UiScale;
+	style.ChildBorderSize = 0.0f;
+
+	if (g_OverlayAppearance.Spacing != 0)
+	{
+		const float extra = g_UiScale;
+		style.WindowPadding.x += extra;
+		style.WindowPadding.y += extra;
+		style.FramePadding.x += extra;
+		style.FramePadding.y += 0.5f * extra;
+		style.ItemSpacing.x += extra;
+		style.ItemSpacing.y += extra;
+		style.ItemInnerSpacing.x += 0.5f * extra;
+		style.ItemInnerSpacing.y += 0.5f * extra;
+		style.CellPadding.x += 0.5f * extra;
+		style.CellPadding.y += 0.5f * extra;
+	}
 }
 
 static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewport)
@@ -10710,6 +10884,7 @@ static void DrawStudioDockSpace(bool keepAliveOnly = false)
 void Draw()
 {
 	ApplyOverlayFontScale();
+	ApplyOverlayVisualStyle();
 	ApplyDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
 	CheckOverlayPreferences();
 	g_CameraGuidesPublished.store(g_ShowCameraGuides);

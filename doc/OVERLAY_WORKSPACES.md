@@ -54,6 +54,23 @@ tools** remains available for the detailed file workflow and bake-range controls
 Settings, Sequencer, Campath Graph, Inspector, Mirv Camera and Gizmo. Sequencer and
 Graph remain separate ImGui windows, but participate in the Studio dockspace.
 
+## Appearance
+
+The existing **HLAE Settings → Appearance** section controls the shared overlay
+style without changing the workspace layout. The default is a dark, compact
+interface with a muted slate-grey accent. The accent color picker applies to
+selected tabs, active controls, focus indicators and other shared UI states;
+Demo Library event-category colors remain unchanged.
+
+The section-background toggle enables or disables the subtle fill behind nested
+content. **Contrast** switches between the normal palette and a stronger text /
+border distinction. **Spacing** switches between the current compact density and
+a slightly more relaxed layout. These options are stored in the existing
+HLAE overlay ImGui settings section, alongside UI scale and other preferences.
+The shared style is rebuilt from the unscaled ImGui base each frame, then scaled
+and themed, so choosing relaxed spacing or changing the accent does not
+compound style values over time.
+
 ## Editor
 
 The Editor uses a persistent **Resources** rail beside the active editor pane.
