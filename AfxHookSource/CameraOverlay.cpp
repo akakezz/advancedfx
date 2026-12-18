@@ -11591,7 +11591,10 @@ void Draw()
 						ImGui::GetContentRegionAvail().x - arrowWidth - ImGui::GetStyle().ItemSpacing.x);
 					if (ImGui::Selectable(label.c_str(), g_OverlayPaths.editorWorkspaceTab == page,
 						ImGuiSelectableFlags_None, ImVec2(labelWidth, 0.0f)))
+					{
 						setEditorPage(page);
+						resourceCategoryOpen[page] = true;
+					}
 					ImGui::SameLine();
 					ImGui::PushID(page);
 					ImGui::BeginDisabled(resourceSearch[0] != 0);
