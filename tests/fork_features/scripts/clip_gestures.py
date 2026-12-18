@@ -21,6 +21,7 @@ code = s[code_start:code_end]
 fixture = r'''
 #include "shared/CameraRig.h"
 #include <algorithm>
+#include <cstdint>
 #include <cassert>
 #include <cstdio>
 #include <functional>
@@ -40,8 +41,12 @@ namespace ImGui {
  int tick=0,focusCount=0;
  std::string row,mouseRow,popup,menu;
  std::vector<std::string> ids;
- struct Span{int Begin,End;std::string Caption;bool Interactive;};
+ struct Span{int Begin,End;std::string Caption;bool Interactive;std::uint64_t SelectionId;};
  std::vector<Span> spans;
+ std::vector<std::uint64_t> spanSelection;
+ bool NeoIsTimelineSpanSelected(std::uint64_t id){return id&&std::find(spanSelection.begin(),spanSelection.end(),id)!=spanSelection.end();}
+ void NeoSetTimelineSpanSelected(std::uint64_t id,bool selected){auto it=std::find(spanSelection.begin(),spanSelection.end(),id);if(selected&&it==spanSelection.end())spanSelection.push_back(id);else if(!selected&&it!=spanSelection.end())spanSelection.erase(it);}
+ void NeoClearTimelineSpanSelection(){spanSelection.clear();}
  bool GetNeoSequencerMouseFrame(int *out,int){*out=tick;return true;}
  bool GetNeoTimelineMouseFrame(int*out){*out=tick;return true;}
  bool IsMouseDown(int){return down;}bool IsMouseReleased(int){return release;}
@@ -50,7 +55,7 @@ namespace ImGui {
  bool BeginNeoGroup(const char *label,bool*){row=label;return false;}
  void EndNeoTimeLine(){}void EndNeoGroup(){}void NeoCancelSelection(){}void MarkIniSettingsDirty(){}
  void SetKeyboardFocusHere(){++focusCount;}
- bool NeoTimelineSpan(int a,int b,unsigned,const char*caption=nullptr,bool*hover=nullptr,bool=false,bool=false,int=-1,bool=false,bool interactive=true){spans.push_back({a,b,caption?caption:"",interactive});const bool hit=interactive&&row==mouseRow&&(a==b?std::abs(tick-a)<=2:tick>=a&&tick<b);if(hover)*hover=hit;return hit&&click;}
+ bool NeoTimelineSpan(int a,int b,unsigned,const char*caption=nullptr,bool*hover=nullptr,bool=false,bool=false,int=-1,bool=false,bool interactive=true,std::uint64_t selectionId=0){spans.push_back({a,b,caption?caption:"",interactive,selectionId});const bool hit=interactive&&row==mouseRow&&(a==b?std::abs(tick-a)<=2:tick>=a&&tick<b);if(hover)*hover=hit;return hit&&click;}
  void PushID(const char*id){ids.emplace_back(id);}void PopID(){ids.pop_back();}
  void OpenPopup(const char*){popup=ids.back();}bool BeginPopup(const char*){return popup==ids.back();}
  bool MenuItem(const char*label){if(menu==label){menu.clear();popup.clear();return true;}return false;}
