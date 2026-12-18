@@ -10,7 +10,7 @@ The main **HLAE Studio** window has four primary workspaces:
 
 - **Editor** — Campath paths, Cameras, reusable Effects, Camera clips,
   Sequence adjustments and Command markers.
-- **Demos** — the current demo's event browser and the multi-demo Library.
+- **Demo Library** — multi-demo folder management, indexing, event search and curation. The active demo's event browser lives in **HLAE Inspector → Events**.
 - **Playback Tools** — Observing, demo playback fixes, Scene Cache and Player repair.
 - **Capture** — recording output, capture settings, passes, audio, profiles and diagnostics.
 
@@ -85,8 +85,9 @@ The Editor's **Resources** area is a searchable project browser beside the
 active editor pane. It groups the current project into **Project assets**
 (Campaths, Cameras and Effects) and **Sequence items** (Camera clips, Sequence
 adjustments and Command markers). Each collapsible category shows its item count
-and the actual named resources. Selecting an item switches to the relevant
-editing page and shared Inspector context; right-click menus expose common
+and the actual named resources. Selecting a resource switches to the relevant
+editing page and shared Inspector context; category labels only navigate, while their
+separate disclosure arrows expand or collapse the lists. Right-click menus expose common
 object-specific actions such as duplicate, remove, open and seek without keeping
 every action button permanently visible. The search matches resource names across
 both groups and expands categories while filtering. The browser remains inside
@@ -95,6 +96,10 @@ page rather than squeezing the editing controls. The selected editor page is
 remembered in overlay preferences. Camera-list rows use explicit child and row
 widths so their visible area and clickable area stay aligned at different UI
 scales.
+
+Campath keyframe clicks use single-selection by default. **Shift+Click** selects the
+continuous range from the last unmodified click, while **Ctrl+Click** adds or removes
+individual keyframes without moving that range anchor.
 
 - **Campath** contains the path manager, path capture, playback, display and
   collision controls. An untouched document starts with zero visible paths; the
@@ -120,8 +125,9 @@ scales.
 - **Camera clips** manages the reusable camera/campath source clips and routes
   the selected clip's properties to HLAE Inspector.
 
-New users see **Demos → Library** first. Existing ImGui tab-bar selections are
-preserved, and timeline event navigation still selects **Current demo**.
+The primary workspace is named **Demo Library** and opens the multi-demo browser
+directly, without a redundant Library subtab. Existing ImGui tab-bar selections
+are preserved. Timeline event navigation opens **HLAE Inspector → Events**.
 
 Selecting a camera clip opens the shared Inspector's **Clip** context,
 where edit point, transition, source and clip actions are grouped separately
@@ -158,7 +164,9 @@ markers use distinct restrained category tints, and clip hover/selection states
 have more visible outlines. The playhead,
 keyframe selection and zoom range continue to use the overlay accent. Existing
 pointer-centered zoom, scrolling, snapping and editing gestures remain the
-interaction baseline.
+interaction baseline. Hovering the timeline and using **Alt+mouse wheel** scrolls
+track rows vertically; **Shift+mouse wheel** keeps horizontal time scrolling, and
+unmodified wheel movement continues to zoom around the pointer.
 
 Main workspace tabs are raised, filled and more generously padded so they read
 as primary navigation. Nested workspace/detail tabs are flatter, square-edged
@@ -171,34 +179,33 @@ Open **Sequencer** from the Studio **Window** menu. It is the timeline
 surface, not a separate detail-page container. Manage Camera clips, Sequence
 adjustments and Command markers from **Editor → Resources**; selecting a lane
 item or marker routes its properties to the shared HLAE Inspector. The timeline
-remains available for direct lane editing.
+remains available for direct lane editing. Camera clips and sequence adjustments
+can be box-selected by dragging across the timeline rows; plain click selects one
+item, Shift-click adds to the selection, and Ctrl-click toggles an item.
 
 Indexed demo events no longer have a separate Sequencer detail page. Selecting
-an event marker routes to **Demos → Current demo**, where the event browser and
-details are presented alongside the active demo's filters.
+an event marker opens **HLAE Inspector → Events**, where the active demo's filters,
+event browser and event details are presented.
 
 Open **Campath Graph** from the same Window menu. The graph has a selected-key
 inspector, while path range modifiers have a separate stack and selected-modifier
 inspector. The graph is still an independent window.
 
-## Demos
+## Demo Library
 
-The **Demos** workspace has two views:
-
-- **Current demo** — event indexing, filtering and browsing for the active demo.
-- **Library** — multi-demo folder management and indexing, with its own four views:
+The **Demo Library** workspace opens the multi-demo browser directly, with four views:
   **Library**, **Event search**, **Bookmarks** and **Collections**.
 
-Library maintenance and diagnostics are kept apart from the cross-demo search
-and curation workflows. The selected-event inspector in **Event search** and the
+The active demo's event indexing, filtering and browsing are available in the separate
+**HLAE Inspector → Events** context. Library maintenance and diagnostics are kept
+apart from the cross-demo search and curation workflows. The selected-event inspector in **Event search** and the
 selected-bookmark editor in **Bookmarks** both provide an in-place **Add to
 collection** action. It can add the selected event or bookmark as a moment to an
 existing collection, or create a new collection and add the moment in one step.
 The **Collections** view remains the place to review, edit and organize saved
 references. Selecting an event marker in the Sequencer automatically opens
-**Current demo**, so timeline-driven event inspection and direct browsing use the
-same view. The current-demo browser and global Library search have different
-scopes, but share the same general event-discovery concepts.
+**Inspector → Events**. The current-demo browser and global Library search have
+different scopes, but share the same general event-discovery concepts.
 
 ## Playback Tools
 

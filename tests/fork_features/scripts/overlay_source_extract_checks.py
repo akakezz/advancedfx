@@ -111,7 +111,8 @@ def main():
           '"Project assets ("' in editor and '"Sequence items ("' in editor and
           "ImGui::Selectable(label.c_str(), g_OverlayPaths.editorWorkspaceTab == page" in editor and
           'ImGui::ArrowButton("##resource_category_toggle"' in editor and
-          "resourceCategoryOpen[page]" in editor and "setEditorPage(page);" in editor,
+          "resourceCategoryOpen[page]" in editor and "setEditorPage(page);" in editor and
+          "resourceCategoryOpen[page] = true" not in editor,
           "Resources is a searchable browser with selectable manager rows and independent disclosure arrows")
     for category in ("pathsLabel", "camerasLabel", "effectsLabel", "clipsLabel",
                      "adjustmentsLabel", "commandsLabel"):
@@ -133,10 +134,15 @@ def main():
     check("cameraListWidth" in cameras and "cameraRowWidth" in cameras and
           "ImVec2(cameraRowWidth, 0)" in cameras,
           "Camera list rows use explicit full-width hit targets inside their child window")
-    demos = braced_region(overlay, "if (BeginSubTabBar(\"##demos_workspace_sections\"))", "Demos workspace")
-    check(demos.index('ImGui::BeginTabItem("Library")') <
-          demos.index('ImGui::BeginTabItem("Current demo"'),
-          "New Demos workspace layouts put Library first")
+    demo_library = braced_region(overlay, 'if (ImGui::BeginTabItem("Demo Library"))', "Demo Library workspace")
+    check("DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());" in demo_library and
+          "DrawCurrentDemoEventsPanel" not in demo_library,
+          "The primary Demo Library workspace opens the multi-demo library directly")
+    inspector = braced_region(overlay, "static void DrawEditorInspectorWindow()", "Inspector window")
+    check('beginContextTab("Events", 6)' in inspector and
+          "DrawCurrentDemoEventsPanel(currentDemoPlayhead);" in inspector and
+          "GetSequencerTimeline().FocusEvents" in inspector,
+          "Current-demo event browsing is an Inspector context and timeline markers focus it")
     menuStart = overlay.index('if (ImGui::BeginMenu("Project"))')
     menuEnd = overlay.index('ImGui::EndMenu();', menuStart)
     menuCode = overlay[menuStart:menuEnd]
@@ -146,6 +152,12 @@ def main():
                           menuCode.index('ImGui::Separator();')]
     check("g_ShowProjectWindow" not in openAction and "g_ShowProjectWindow" not in saveAction,
           "Opening or saving a project from the menu does not open the Project tools window")
+    clearRequest = overlay.index("g_RequestClearProjectContentsPopup = true;")
+    rootOpen = overlay.index("if (g_RequestClearProjectContentsPopup)", menuStart)
+    endMenuBar = overlay.index("ImGui::EndMenuBar();", menuStart)
+    check(clearRequest < endMenuBar < rootOpen and
+          'ImGui::OpenPopup("Clear project contents");' in overlay[rootOpen:rootOpen + 320],
+          "Clear Project requests are deferred until the Studio root popup scope")
     clear = braced_region(overlay, "static void DrawClearProjectContentsPopup()", "project clear dialog")
     for label in ("Campaths (", "Cameras (", "Effects and their assignments (", "Camera clips (",
                   "Sequence adjustments (", "Command markers (not undoable, "):
@@ -195,6 +207,16 @@ def main():
           "IM_COL32(150, 105, 198, 210)" in overlay and
           "IM_COL32(226, 170, 94, 255)" in command_track,
           "Camera clips, adjustments and command markers use distinct category tints")
+    check("io.KeyAlt" in neo_sequencer and "SetScrollY(" in neo_sequencer and
+          "io.KeyShift || io.MouseWheelH" in neo_sequencer,
+          "Alt+wheel scrolls timeline rows while Shift+wheel retains horizontal time scrolling")
+    check("SpanSelection" in neo_sequencer and "selectionId" in neo_sequencer and
+          "NeoIsTimelineSpanSelected(spanSelectionId)" in overlay,
+          "Timeline span blocks support click and box multi-selection")
+    check("NeoIsKeyframeSelected(&s_cache.ticks[i])" in overlay and
+          "s_selectionAnchorPath" in overlay and
+          "GetIO().KeyShift && !ImGui::GetIO().KeyCtrl" in overlay,
+          "Campath keyframes support exclusive click, anchored Shift ranges and Ctrl toggles")
 
     project = (root / "AfxHookSource/CinematicProject.inl").read_text(encoding="utf-8")
     mirv = (root / "AfxHookSource/MirvCam.cpp").read_text(encoding="utf-8")

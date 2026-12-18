@@ -400,7 +400,7 @@ namespace ImGui{void TestSetNeoView(float zoom,int offset);ImVec2 TestNeoPlayhea
 int seqEnd=0,viewStart=0,viewEnd=0,timelineSelected=0;Rect seqRect,graphRect;
 struct Span{int Begin,End;ImU32 Color;std::string Caption;};std::vector<Span> spans;
 std::map<std::string,ImVec2> spanPoints;std::map<std::string,Rect> spanBounds;std::map<int,ImVec2> playerSamplePoints;
-bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true){spans.push_back({begin,end,color,caption?caption:""});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive);if(caption&&(begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};spanBounds[caption]={{low.x,low.y},{high.x,high.y}};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}if(caption&&*caption)trackItem(caption,clicked);return clicked;}
+bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true,std::uint64_t selectionId=0){spans.push_back({begin,end,color,caption?caption:""});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive,selectionId);if(caption&&(begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};spanBounds[caption]={{low.x,low.y},{high.x,high.y}};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}if(caption&&*caption)trackItem(caption,clicked);return clicked;}
 bool trackSequencer(const char*id,int32_t*frame,int32_t*start,int32_t*end,const ImVec2&size,ImGuiNeoSequencerFlags flags){seqEnd=*end;seqRect={ImGui::GetCursorScreenPos(),ImGui::GetCursorScreenPos()+size};bool b=ImGui::BeginNeoSequencer(id,frame,start,end,size,flags);trackItem(id,b);if(b)ImGui::GetNeoSequencerView(&viewStart,&viewEnd);return b;}
 bool trackSelectable(const char*l,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2&size=ImVec2(0,0)){bool b=ImGui::Selectable(l,selected,flags,size);trackItem(l,b);return b;}
 void trackKeyframe(int32_t*value){ImGui::NeoKeyframe(value);timelineSelected+=ImGui::IsNeoKeyframeSelected();}
@@ -924,11 +924,11 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
  std::cerr<<"DEBUG PHASE initial-open FRAME "<<debugFrameCount<<"\\n";SetOpen(true);g_Docking=false;frame();frame();check(widgets.count("Add point"),"Campath is the default tab");check(ImGui::FindWindowByName("HLAE Inspector")&&ImGui::FindWindowByName("HLAE Inspector")->WasActive,"Persistent Inspector opens with the editor workspace");
   // Exercise every top-level workspace from Demos; an unmatched EndTabItem
   // used to leave Playback Tools and Capture unreachable until Editor was selected.
-  button("Demos");check(widgets.count("Add demo folder..."),"New Demos workspace opens the Demo Library first");
-  button("Current demo");check(widgets.count("Automatically index opened demos"),"The separate Current demo view remains accessible from the Library");
-  button("Playback Tools");check(widgets.count("Detach")&&widgets.count("Capture relative framing"),"Playback Tools remains reachable directly from Demos");
-  button("Demos");button("Capture");check(widgets.count("Start Recording")&&widgets.count("Stop"),"Capture remains reachable directly from Demos");
-  button("Demos");button("Editor");check(widgets.count("Add point"),"Editor remains reachable after workspace switching");
+  button("Demo Library");check(widgets.count("Add demo folder..."),"Demo Library opens directly without a redundant Library subtab");
+  button("Events");check(widgets.count("Automatically index opened demos"),"Current-demo event browsing is available in HLAE Inspector");
+  button("Playback Tools");check(widgets.count("Detach")&&widgets.count("Capture relative framing"),"Playback Tools remains reachable beside Demo Library");
+  button("Demo Library");button("Capture");check(widgets.count("Start Recording")&&widgets.count("Stop"),"Capture remains reachable beside Demo Library");
+  button("Demo Library");button("Editor");check(widgets.count("Add point"),"Editor remains reachable after workspace switching");
   // Force a long shared help tooltip and verify that it stays within the viewport.
   {
     const auto previousExtraUi = extraUi;

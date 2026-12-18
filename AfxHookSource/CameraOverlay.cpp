@@ -2634,7 +2634,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "EditorInspectorContext")
 	{
-		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 5);
+		g_OverlayPaths.editorInspectorContext = std::clamp(std::atoi(val.c_str()), 0, 6);
 		return;
 	}
 	if (key == "GraphSideRailWidth")
@@ -5779,9 +5779,11 @@ static int FreeModifierTrack(const advancedfx::SequenceModifierClip &clip,
                               const std::vector<advancedfx::SequenceModifierClip> &clips);
 static void SelectSequenceModifier(const advancedfx::SequenceModifierClip &clip);
 
+static void DrawCurrentDemoEventsPanel(int playhead);
+
 static void SetEditorInspectorContext(int context)
 {
-	context = std::clamp(context, 0, 5);
+	context = std::clamp(context, 0, 6);
 	const bool contextChanged = g_OverlayPaths.editorInspectorContext != context;
 	const bool visibilityChanged = !g_ShowEditorInspector;
 	g_OverlayPaths.editorInspectorContext = context;
@@ -5796,6 +5798,10 @@ static void SetEditorInspectorContext(int context)
 
 static void DrawEditorInspectorWindow()
 {
+	// Timeline events open directly in Inspector so the full event browser can
+	// stay out of the primary workspace tabs.
+	if (GetSequencerTimeline().FocusEvents)
+		SetEditorInspectorContext(6);
 	if (!g_ShowEditorInspector)
 		return;
 
@@ -5944,6 +5950,20 @@ static void DrawEditorInspectorWindow()
 			if (beginContextTab("Effect", 5))
 			{
 				DrawSharedCameraModifierInspectorContents();
+				ImGui::EndTabItem();
+			}
+			if (beginContextTab("Events", 6))
+			{
+				int currentDemoPlayhead = static_cast<int>(g_SequencerFrame);
+				const auto cachedTimeline = GetSceneCacheTimelineSnapshot();
+				if (cachedTimeline.Preview)
+					currentDemoPlayhead = static_cast<int>(std::llround(cachedTimeline.Cursor / SceneTickInterval()));
+				else
+				{
+					int actualTick = 0;
+					if (GetCurrentDemoTick(actualTick)) currentDemoPlayhead = actualTick;
+				}
+				DrawCurrentDemoEventsPanel(currentDemoPlayhead);
 				ImGui::EndTabItem();
 			}
 			EndSubTabBar();
@@ -6937,6 +6957,7 @@ static void DrawSceneCacheMenu(int playhead)
 }
 
 static int g_CinematicFileAction = 0;
+static bool g_RequestClearProjectContentsPopup = false;
 static std::string g_CinematicFileStatus;
 static bool g_ShowProjectImportNotification = false;
 static std::string g_ProjectImportSummary;
@@ -7374,11 +7395,14 @@ static void DrawCurrentDemoEventsPanel(int playhead)
 		const char *labels[] = {"Status effects", "Rounds", "Objectives", "Players", "Buildings",
 		                        "Combat", "Deaths", "Support", "Movement", "Special", "Other / unclassified"};
 
-		for (int i = 0; i < advancedfx::DemoTimeline::CategoryCount; ++i)
+		if (ImGui::BeginTable("##current_demo_event_categories", 2, ImGuiTableFlags_SizingStretchProp))
 		{
-			if (i == 5) ImGui::NewLine();
-			else if (i) ImGui::SameLine();
-			state.FilterDirty |= ImGui::Checkbox(labels[i], &state.Categories[i]);
+			for (int i = 0; i < advancedfx::DemoTimeline::CategoryCount; ++i)
+			{
+				ImGui::TableNextColumn();
+				state.FilterDirty |= ImGui::Checkbox(labels[i], &state.Categories[i]);
+			}
+			ImGui::EndTable();
 		}
 		state.FilterDirty |= ImGui::Checkbox("Recorder deaths only", &state.RecorderOnly);
 		state.FilterDirty |= DemoLibraryEventAutocomplete("Find event / player / weapon", state.Search,
@@ -8325,6 +8349,20 @@ static double SnapClipDemoTime(double dest, int visibleStart, int visibleEnd, bo
 static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, int visibleStart, int visibleEnd, bool &contextOpened)
 {
  auto clips = MirvCam_SequenceModifiers();
+ static std::uint64_t lastInspectorSelection = ~std::uint64_t(0);
+ if (lastInspectorSelection != g_SelectedSequenceModifier)
+ {
+  lastInspectorSelection = g_SelectedSequenceModifier;
+  if (lastInspectorSelection != ~std::uint64_t(0))
+  {
+   const auto spanId = lastInspectorSelection ^ (std::uint64_t(1) << 62);
+   if (!ImGui::NeoIsTimelineSpanSelected(spanId))
+   {
+    ImGui::NeoClearTimelineSpanSelection();
+    ImGui::NeoSetTimelineSpanSelected(spanId, true);
+   }
+  }
+ }
  const auto definitions = MirvCam_Modifiers();
  static advancedfx::SequenceModifierClip original, pending;
  static int mouseStart = 0, edge = -1;
@@ -8400,9 +8438,11 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
    const std::string label = definition == definitions.end() ? "Missing modifier" : definition->Name;
    bool hovered = false;
    const bool ghost = clip.Id == ~std::uint64_t(0);
-   const bool selected = !ghost && clip.Id == g_SelectedSequenceModifier;
+   const std::uint64_t spanSelectionId = ghost ? 0 : (clip.Id ^ (std::uint64_t(1) << 62));
+   const bool selected = !ghost && (clip.Id == g_SelectedSequenceModifier ||
+    ImGui::NeoIsTimelineSpanSelected(spanSelectionId));
    const bool choose = ImGui::NeoTimelineSpan(begin, end, clip.Enabled ? IM_COL32(150, 105, 198, 210) : IM_COL32(95, 95, 95, 150),
-    label.c_str(), &hovered, true, selected || ghost, -1, false, !ghost);
+    label.c_str(), &hovered, true, selected || ghost, -1, false, !ghost, spanSelectionId);
    bool inHovered = false, outHovered = false;
    const bool editFades = !ghost && !g_LockKeyTimes && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyAlt;
    DrawClipModifierFades(begin, end, in, out, &inHovered, &outHovered, editFades);
@@ -8418,17 +8458,22 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
     }
     ImGui::PopID();
    }
-   if (!ghost && !dragging && (choose || ((hovered || inHovered || outHovered) && ImGui::IsMouseClicked(0))) && haveMouse)
+   if (!ghost && choose && haveMouse && !ImGui::NeoIsTimelineSpanSelected(spanSelectionId))
+   {
+    if (g_SelectedSequenceModifier == clip.Id)
+     g_SelectedSequenceModifier = ~std::uint64_t(0);
+   }
+   if (!ghost && !dragging && (choose || ((hovered || inHovered || outHovered) && ImGui::IsMouseClicked(0))) && haveMouse &&
+       ImGui::NeoIsTimelineSpanSelected(spanSelectionId))
    {
     SelectSequenceModifier(clip);
-    if (!g_LockKeyTimes && (!ImGui::GetIO().KeyAlt || selected))
+    if (!g_LockKeyTimes && !ImGui::GetIO().KeyShift && (!ImGui::GetIO().KeyAlt || selected))
     {
      original = pending = clip; dragging = true; mouseStart = mouseTick; edge = -1;
      duplicating = selected && ImGui::GetIO().KeyAlt;
      const int threshold = (std::max)(1, (visibleEnd - visibleStart) / 150);
      if (!duplicating)
       edge = PickClipModifierEdge(mouseTick, begin, end, in, out, threshold, editFades, inHovered, outHovered);
-     // Ctrl without a fade handle must not accidentally move the adjustment.
      if (editFades && edge < 0) dragging = false;
      ImGui::NeoCancelSelection();
     }
@@ -8445,6 +8490,20 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 	if (wasOpen != g_SequencerSourcesOpen)
 		ImGui::MarkIniSettingsDirty();
 	auto clips = MirvCam_Clips();
+	static std::uint64_t lastInspectorSelection = ~std::uint64_t(0);
+	if (lastInspectorSelection != g_SelectedCameraClip)
+	{
+		lastInspectorSelection = g_SelectedCameraClip;
+		if (lastInspectorSelection != ~std::uint64_t(0))
+		{
+			const auto spanId = lastInspectorSelection ^ (std::uint64_t(1) << 63);
+			if (!ImGui::NeoIsTimelineSpanSelected(spanId))
+			{
+				ImGui::NeoClearTimelineSpanSelection();
+				ImGui::NeoSetTimelineSpanSelected(spanId, true);
+			}
+		}
+	}
 	static std::uint64_t moving = ~std::uint64_t(0);
 	static advancedfx::CameraClip originalMove, pendingMove;
 	static int moveMouse = 0;
@@ -8531,11 +8590,13 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 		if (i && clip.Blend > 0) { char blend[64]; snprintf(blend, sizeof(blend),
 			" | Transition %.2f s", clip.Blend); label += blend; }
   const bool ghost = clip.Id == ~std::uint64_t(0);
-  const bool selected = !ghost && clip.Id == g_SelectedCameraClip;
+  const std::uint64_t spanSelectionId = ghost ? 0 : (clip.Id ^ (std::uint64_t(1) << 63));
+  const bool selected = !ghost && (clip.Id == g_SelectedCameraClip ||
+   ImGui::NeoIsTimelineSpanSelected(spanSelectionId));
   bool hovered = false;
 		const bool choose = ImGui::NeoTimelineSpan(
 			begin, end, IM_COL32(65, 126, 166, 230), label.c_str(), &hovered, true,
-			selected || ghost, -1, true, !ghost);
+			selected || ghost, -1, true, !ghost, spanSelectionId);
   if (!ghost) {
    ImGui::PushID(("camera_context_" + std::to_string(clip.Id)).c_str());
    if (!contextOpened && hovered && ImGui::IsMouseClicked(1)) {
@@ -8551,12 +8612,17 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
    }
    ImGui::PopID();
   }
-		if (choose)
+		if (choose && !ImGui::NeoIsTimelineSpanSelected(spanSelectionId))
+		{
+			if (g_SelectedCameraClip == clip.Id)
+				g_SelectedCameraClip = ~std::uint64_t(0);
+		}
+		else if (choose)
 		{
 			g_SelectedCameraClip = clip.Id;
    g_SelectedSequenceModifier = ~std::uint64_t(0);
 			g_FocusCameraClipsResources = true;
-			if (haveMouseTick && !g_LockKeyTimes && (!ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt) && (!ImGui::GetIO().KeyAlt || selected))
+			if (haveMouseTick && !g_LockKeyTimes && !ImGui::GetIO().KeyShift && (!ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt) && (!ImGui::GetIO().KeyAlt || selected))
 			{
 				moving = clip.Id;
 				originalMove = pendingMove = clip;
@@ -11359,7 +11425,7 @@ void Draw()
 			if (ImGui::MenuItem("Project tools...")) g_ShowProjectWindow = true;
 			ImGui::Separator();
 			if (ImGui::MenuItem("Clear project contents..."))
-				ImGui::OpenPopup("Clear project contents");
+				g_RequestClearProjectContentsPopup = true;
 			ImGui::EndMenu();
 		}
 		if (ImGui::BeginMenu("Window"))
@@ -11375,6 +11441,13 @@ void Draw()
 			ImGui::EndMenu();
 		}
 		ImGui::EndMenuBar();
+	}
+	// Open at the Studio window's popup level, not inside the Project menu's
+	// popup stack. The modal is submitted later in this same window.
+	if (g_RequestClearProjectContentsPopup)
+	{
+		g_RequestClearProjectContentsPopup = false;
+		ImGui::OpenPopup("Clear project contents");
 	}
 	const bool projectDirty = MirvCam_ProjectDirty();
 	const char *studioProjectState = projectDirty ? "Unsaved changes" : "Saved";
@@ -11603,7 +11676,6 @@ void Draw()
 						ImGuiSelectableFlags_None, ImVec2(labelWidth, 0.0f)))
 					{
 						setEditorPage(page);
-						resourceCategoryOpen[page] = true;
 					}
 					ImGui::SameLine();
 					ImGui::PushID(page);
@@ -12103,36 +12175,11 @@ auto collision = MirvCameraCollisionGet();
 				ImGui::EndChild();
 			ImGui::EndTabItem();
 		}
-		auto &demoTimeline = GetSequencerTimeline();
-		if (ImGui::BeginTabItem("Demos", nullptr,
-			demoTimeline.FocusEvents ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
+		if (ImGui::BeginTabItem("Demo Library"))
 		{
-		int currentDemoPlayhead = static_cast<int>(g_SequencerFrame);
-		const auto cachedTimeline = GetSceneCacheTimelineSnapshot();
-		if (cachedTimeline.Preview)
-			currentDemoPlayhead = static_cast<int>(std::llround(cachedTimeline.Cursor / SceneTickInterval()));
-		else
-		{
-			int actualTick = 0;
-			if (GetCurrentDemoTick(actualTick)) currentDemoPlayhead = actualTick;
+			DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());
+			ImGui::EndTabItem();
 		}
-		if (BeginSubTabBar("##demos_workspace_sections"))
-		{
-			if (ImGui::BeginTabItem("Library"))
-			{
-				DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());
-				ImGui::EndTabItem();
-			}
-			if (ImGui::BeginTabItem("Current demo", nullptr,
-				demoTimeline.FocusEvents ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
-			{
-				DrawCurrentDemoEventsPanel(currentDemoPlayhead);
-				ImGui::EndTabItem();
-			}
-			EndSubTabBar();
-		}
-		ImGui::EndTabItem();
-	}
 		if (ImGui::BeginTabItem("Playback Tools"))
 		{
 			int playbackPlayhead = int(g_SequencerFrame);
@@ -13199,18 +13246,65 @@ bool wavAudio = Recording::WavAudioEnabled();
 						static CampathCtx s_ctxMenuPending;
 						static unsigned long long contextRevision = 0;
 						static std::vector<int> s_lastUiSelection;
+						static std::uint64_t s_selectionAnchorPath = 0;
+						static double s_selectionAnchorTime = 0.0;
 						std::vector<int> curUiSelection;
 						curUiSelection.reserve(s_cache.ticks.size());
+						int clickedKeyframeIndex = -1;
 
 						for (int i = 0; i < (int)s_cache.ticks.size(); ++i)
 						{
 							if (syncSelection)
 								ImGui::NeoSetKeyframeSelected(&s_cache.ticks[i], s_cache.values[i].Selected);
 							ImGui::NeoKeyframe(&s_cache.ticks[i]);
-							if (ImGui::IsNeoKeyframeSelected())
+							if (ImGui::IsNeoKeyframeHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+								clickedKeyframeIndex = i;
+							if (ImGui::NeoIsKeyframeSelected(&s_cache.ticks[i]))
 								curUiSelection.push_back(i);
 							if (ImGui::IsNeoKeyframeRightClicked())
 								rightClickedIndex = i;
+						}
+
+						if (clickedKeyframeIndex >= 0)
+						{
+							const std::uint64_t anchorPath = document.GetId(document.GetActive());
+							if (ImGui::GetIO().KeyShift && !ImGui::GetIO().KeyCtrl)
+							{
+								int anchorIndex = -1;
+								if (s_selectionAnchorPath == anchorPath)
+									for (int i = 0; i < (int)s_cache.times.size(); ++i)
+										if (s_cache.times[i] == s_selectionAnchorTime)
+										{
+											anchorIndex = i;
+											break;
+										}
+								if (anchorIndex < 0)
+								{
+									anchorIndex = clickedKeyframeIndex;
+									s_selectionAnchorPath = anchorPath;
+									s_selectionAnchorTime = s_cache.times[(size_t)clickedKeyframeIndex];
+								}
+								ImGui::NeoClearSelection();
+								const int first = (std::min)(anchorIndex, clickedKeyframeIndex);
+								const int last = (std::max)(anchorIndex, clickedKeyframeIndex);
+								for (int i = first; i <= last; ++i)
+									ImGui::NeoSetKeyframeSelected(&s_cache.ticks[i], true);
+								curUiSelection.clear();
+								for (int i = first; i <= last; ++i)
+									curUiSelection.push_back(i);
+							}
+							else if (!ImGui::GetIO().KeyCtrl)
+							{
+								s_selectionAnchorPath = anchorPath;
+								s_selectionAnchorTime = s_cache.times[(size_t)clickedKeyframeIndex];
+							}
+							else
+							{
+								curUiSelection.clear();
+								for (int i = 0; i < (int)s_cache.ticks.size(); ++i)
+									if (ImGui::NeoIsKeyframeSelected(&s_cache.ticks[i]))
+										curUiSelection.push_back(i);
+							}
 						}
 
 						// Sync UI selection -> engine

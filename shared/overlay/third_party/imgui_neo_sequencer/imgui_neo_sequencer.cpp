@@ -8,10 +8,12 @@
 #include "imgui_neo_internal.h"
 
 #include <unordered_map>
+#include <algorithm>
 #include <math.h>
 #include <string>
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 
 namespace ImGui
 {
@@ -89,6 +91,7 @@ namespace ImGui
 
         //Selection
         ImVector<ImGuiID> Selection; // Contains ids of keyframes
+        std::vector<std::uint64_t> SpanSelection; // Stable caller-provided IDs for selectable timeline spans.
         ImVec2 SelectionMouseStart = {0, 0};
         SelectionState StateOfSelection = SelectionState::Idle;
         ImVec2 DraggingMouseStart = {0, 0};
@@ -162,6 +165,9 @@ namespace ImGui
                 SetKeyOwner(ImGuiKey_MouseWheelX, context.Id);
                 if (io.KeyShift || io.MouseWheelH != 0.0f)
                     context.OffsetFrame += FrameIndexType((io.MouseWheelH - io.MouseWheel) * total / context.Zoom * 0.1);
+                else if (io.KeyAlt)
+                    SetScrollY(ImClamp(GetScrollY() - io.MouseWheel * GetTextLineHeightWithSpacing() * 3.0f,
+                        0.0f, GetScrollMaxY()));
                 else
                 {
                     const double at = ImClamp(double((io.MousePos.x - context.TopBarStartCursor.x - context.ValuesWidth) / width), 0.0, 1.0);
@@ -542,14 +548,38 @@ namespace ImGui
 
         bool hovered = ItemHoverable(bb, id, ImGuiItemFlags_None);
 
-        // Single-click select support: if selection enabled and user clicks a hovered keyframe,
-        // add it to selection so dragging can start immediately without box-select.
-        if (context.SelectionEnabled && hovered && IsMouseClicked(ImGuiMouseButton_Left) &&
-            (context.StateOfSelection != SelectionState::Selecting) && !context.Selection.contains(id))
+        // Direct click selection follows familiar editor modifiers: plain click
+        // replaces, Shift is expanded to a range by the owning editor, and Ctrl toggles.
+        if (context.SelectionEnabled && hovered && IsMouseClicked(ImGuiMouseButton_Left))
         {
             const ImGuiID timelineId = context.TimelineStack.back();
-            addKeyframeToDeleteData(*frame, context, timelineId);
-            context.Selection.push_back(id);
+            const bool add = IsKeyDown(style.ModAddKey);
+            const bool remove = IsKeyDown(style.ModRemoveKey);
+            const bool wasSelected = context.Selection.contains(id);
+            context.StateOfSelection = SelectionState::Idle;
+            context.SelectionMouseStart = ImVec2(0, 0);
+            if (remove && wasSelected)
+            {
+                context.Selection.find_erase(id);
+                for (auto &selection : context.SelectionData)
+                    if (selection.TimelineID == timelineId)
+                        selection.KeyframesToDelete.find_erase(*frame);
+            }
+            else
+            {
+                if (!add && !remove)
+                {
+                    context.Selection.clear();
+                    context.SelectionData.clear();
+                    context.SpanSelection.clear();
+                }
+                if (!wasSelected || (!add && !remove))
+                {
+                    if (!context.Selection.contains(id))
+                        context.Selection.push_back(id);
+                    addKeyframeToDeleteData(*frame, context, timelineId);
+                }
+            }
         }
 
         if (context.SelectionEnabled && context.Selection.contains(id) &&
@@ -557,6 +587,7 @@ namespace ImGui
         {
             // process dragging
             if (bb.Contains(GetMousePos()) && IsMouseClicked(ImGuiMouseButton_Left) &&
+                !IsKeyDown(style.ModAddKey) && !IsKeyDown(style.ModRemoveKey) &&
                 context.StateOfSelection != SelectionState::Dragging &&
                 context.DraggingEnabled)
             {
@@ -886,6 +917,8 @@ namespace ImGui
                         return;
 
                     context.SelectionMouseStart = GetMousePos();
+                    if (!IsKeyDown(style.ModAddKey) && !IsKeyDown(style.ModRemoveKey))
+                        context.SpanSelection.clear();
                     context.StateOfSelection = SelectionState::Selecting;
                     break;
                 }
@@ -1546,13 +1579,29 @@ namespace ImGui
     {
         IM_ASSERT(inSequencer);
         auto &context = sequencerData[currentSequencer];
+        IM_ASSERT(!context.TimelineStack.empty());
         const auto id = getKeyframeID(value);
+        const auto timelineId = context.TimelineStack.back();
         const bool found = context.Selection.contains(id);
         if (selected && !found)
+        {
             context.Selection.push_back(id);
+            addKeyframeToDeleteData(*value, context, timelineId);
+        }
         else if (!selected && found)
+        {
             context.Selection.find_erase(id);
+            for (auto &selection : context.SelectionData)
+                if (selection.TimelineID == timelineId)
+                    selection.KeyframesToDelete.find_erase(*value);
+        }
         context.IsLastKeyframeSelected = selected;
+    }
+
+    bool NeoIsKeyframeSelected(int32_t *value)
+    {
+        IM_ASSERT(inSequencer && "Not in active sequencer!");
+        return value && sequencerData[currentSequencer].Selection.contains(getKeyframeID(value));
     }
 
     bool GetNeoSequencerPlayheadDrag(double* frame)
@@ -1616,7 +1665,8 @@ namespace ImGui
     }
 
     bool NeoTimelineSpan(FrameIndexType begin, FrameIndexType end, ImU32 color, const char *caption,
-                         bool *hovered, bool block, bool selected, FrameIndexType blendEnd, bool groupHeader, bool interactive)
+                         bool *hovered, bool block, bool selected, FrameIndexType blendEnd, bool groupHeader, bool interactive,
+                         std::uint64_t selectionId)
     {
         IM_ASSERT(inSequencer);
         auto &context = sequencerData[currentSequencer];
@@ -1636,6 +1686,57 @@ namespace ImGui
         const float height = groupHeader ? context.LastGroupHeaderHeight : currentTimelineHeight;
         const float y0 = rowY + 3, y1 = rowY + height - 3;
         ImRect bounds(ImVec2(x0, y0), ImVec2(ImMax(x0 + 3, x1), y1));
+        if (selectionId && context.SelectionEnabled && interactive)
+        {
+            const bool ctrl = IsKeyDown(style.ModRemoveKey);
+            const bool shift = IsKeyDown(style.ModAddKey);
+            if (context.StateOfSelection == SelectionState::Selecting)
+            {
+                ImRect marquee(context.SelectionMouseStart, GetMousePos());
+                if (marquee.Min.x > marquee.Max.x) std::swap(marquee.Min.x, marquee.Max.x);
+                if (marquee.Min.y > marquee.Max.y) std::swap(marquee.Min.y, marquee.Max.y);
+                if (marquee.GetArea() >= 32.0f)
+                {
+                    const bool overlaps = bounds.Overlaps(marquee);
+                    auto found = std::find(context.SpanSelection.begin(), context.SpanSelection.end(), selectionId);
+                    if (overlaps && ctrl)
+                    {
+                        if (found != context.SpanSelection.end()) context.SpanSelection.erase(found);
+                    }
+                    else if (overlaps && found == context.SpanSelection.end())
+                        context.SpanSelection.push_back(selectionId);
+                    else if (!overlaps && !ctrl && !shift && found != context.SpanSelection.end())
+                        context.SpanSelection.erase(found);
+                }
+            }
+            const bool clicked = IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+                IsMouseHoveringRect(bounds.Min, bounds.Max) && IsMouseClicked(ImGuiMouseButton_Left);
+            if (clicked)
+            {
+                auto found = std::find(context.SpanSelection.begin(), context.SpanSelection.end(), selectionId);
+                if (ctrl)
+                {
+                    if (found != context.SpanSelection.end()) context.SpanSelection.erase(found);
+                    else if (!selected) context.SpanSelection.push_back(selectionId);
+                }
+                else if (shift)
+                {
+                    if (found == context.SpanSelection.end()) context.SpanSelection.push_back(selectionId);
+                }
+                else
+                {
+                    context.SpanSelection.clear();
+                    context.Selection.clear();
+                    context.SelectionData.clear();
+                    context.SpanSelection.push_back(selectionId);
+                }
+                context.StateOfSelection = SelectionState::Idle;
+                context.SelectionMouseStart = ImVec2(0, 0);
+                context.StartDragging = false;
+            }
+            selected = selected || std::find(context.SpanSelection.begin(), context.SpanSelection.end(),
+                selectionId) != context.SpanSelection.end();
+        }
         const bool blockHovered = block && interactive &&
             IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
             IsMouseHoveringRect(bounds.Min, bounds.Max);
@@ -1750,6 +1851,30 @@ namespace ImGui
 
         context.Selection.resize(0);
         context.SelectionData.resize(0);
+        context.SpanSelection.clear();
+    }
+
+    bool NeoIsTimelineSpanSelected(std::uint64_t id)
+    {
+        IM_ASSERT(inSequencer && "Not in active sequencer!");
+        const auto &selection = sequencerData[currentSequencer].SpanSelection;
+        return id && std::find(selection.begin(), selection.end(), id) != selection.end();
+    }
+
+    void NeoSetTimelineSpanSelected(std::uint64_t id, bool selected)
+    {
+        IM_ASSERT(inSequencer && "Not in active sequencer!");
+        if (!id) return;
+        auto &selection = sequencerData[currentSequencer].SpanSelection;
+        auto found = std::find(selection.begin(), selection.end(), id);
+        if (selected && found == selection.end()) selection.push_back(id);
+        else if (!selected && found != selection.end()) selection.erase(found);
+    }
+
+    void NeoClearTimelineSpanSelection()
+    {
+        IM_ASSERT(inSequencer && "Not in active sequencer!");
+        sequencerData[currentSequencer].SpanSelection.clear();
     }
 
     bool NeoIsSelecting()

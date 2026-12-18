@@ -6,6 +6,7 @@
 #define IMGUI_NEO_SEQUENCER_H
 
 #include "imgui.h"
+#include <cstdint>
 #include <vector>
 #include "../../../MusicalTimeline.h"
 
@@ -140,11 +141,15 @@ namespace ImGui {
     IMGUI_API bool BeginNeoTimelineEx(const char* label, bool * open = nullptr, ImGuiNeoTimelineFlags flags = ImGuiNeoTimelineFlags_None);
     IMGUI_API void NeoKeyframe(int32_t* value);
     IMGUI_API void NeoSetKeyframeSelected(int32_t *value, bool selected);
+    IMGUI_API bool NeoIsKeyframeSelected(int32_t *value);
     // Read-only ranges / markers share the ruler transform without retaining editable pointers.
     IMGUI_API bool NeoTimelineSpan(
         FrameIndexType begin, FrameIndexType end, ImU32 color, const char *caption = nullptr,
         bool *hovered = nullptr, bool block = false, bool selected = false, FrameIndexType blendEnd = -1,
-        bool groupHeader = false, bool interactive = true); // Inert spans draw without stealing clip clicks.
+        bool groupHeader = false, bool interactive = true, std::uint64_t selectionId = 0); // Inert spans do not claim clicks.
+    IMGUI_API bool NeoIsTimelineSpanSelected(std::uint64_t id);
+    IMGUI_API void NeoSetTimelineSpanSelected(std::uint64_t id, bool selected);
+    IMGUI_API void NeoClearTimelineSpanSelection();
     IMGUI_API void NeoCancelSelection();
 
     IMGUI_API bool IsNeoKeyframeHovered();
