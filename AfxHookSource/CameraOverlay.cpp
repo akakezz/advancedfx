@@ -10608,14 +10608,23 @@ static void DrawClearProjectContentsPopup()
 			(campaths && clip.Campath &&
 			 std::find(previewPathIds.begin(), previewPathIds.end(), clip.Target) != previewPathIds.end()))
 			++previewClipCount;
+	const auto projectCameras = MirvCam_Cameras();
+	std::size_t previewEffectAssignmentCount = 0;
+	if (effects)
+	{
+		for (const auto &camera : projectCameras)
+			previewEffectAssignmentCount += camera.Modifiers.size();
+		for (const auto &clip : projectClips)
+			previewEffectAssignmentCount += clip.Modifiers.size();
+	}
 	const std::size_t previewAdjustmentCount = (effects || sequenceAdjustments)
 		? projectAdjustments.size() : 0;
 	const std::size_t previewPathCount = campaths ? projectPaths.GetUserPathCount() : 0;
-	const std::size_t previewCameraCount = cameras ? MirvCam_Cameras().size() : 0;
+	const std::size_t previewCameraCount = cameras ? projectCameras.size() : 0;
 	const std::size_t previewEffectCount = effects ? projectEffects.size() : 0;
 	const std::size_t previewCommandCount = commandMarkers ? g_CommandSystem.GetTickMarkers().size() : 0;
 	const std::size_t previewTotal = previewPathCount + previewCameraCount + previewEffectCount +
-		previewClipCount + previewAdjustmentCount + previewCommandCount;
+		previewEffectAssignmentCount + previewClipCount + previewAdjustmentCount + previewCommandCount;
 	ImGui::Separator();
 	ImGui::Checkbox(("Campaths (" + std::to_string(projectPaths.GetUserPathCount()) + ")").c_str(), &campaths);
 	ImGui::Checkbox(("Cameras (" + std::to_string(MirvCam_Cameras().size()) + ")").c_str(), &cameras);
@@ -10626,8 +10635,8 @@ static void DrawClearProjectContentsPopup()
 	TextSecondary("Removing cameras also removes camera-source clips. Removing campaths removes clips that reference those paths. Removing effects also removes their assignments and effect-based sequence adjustments.");
 	if (commandMarkers)
 		TextSecondary("Command markers currently have no Undo history. This option is separate and disabled by default.");
-	TextSecondary("%zu project items will be cleared, including %zu dependent camera clips and %zu sequence adjustments.",
-		previewTotal, previewClipCount, previewAdjustmentCount);
+	TextSecondary("%zu project items will be cleared, including %zu effect assignments, %zu camera clips and %zu sequence adjustments.",
+		previewTotal, previewEffectAssignmentCount, previewClipCount, previewAdjustmentCount);
 
 	const bool any = campaths || cameras || effects || cameraClips || sequenceAdjustments || commandMarkers;
 	ImGui::Separator();
