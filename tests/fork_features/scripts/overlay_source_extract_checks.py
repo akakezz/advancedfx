@@ -132,8 +132,10 @@ def main():
           "The project browser exposes object-specific context actions")
     cameras = braced_region(overlay, "static void DrawCamerasTab()", "camera resource manager")
     check("cameraListWidth" in cameras and "cameraRowWidth" in cameras and
-          "ImVec2(cameraRowWidth, 0)" in cameras,
-          "Camera list rows use explicit full-width hit targets inside their child window")
+          "ImVec2(cameraRowWidth, 0)" in cameras and
+          "cameraListAvailable.y - footerHeight" in cameras and
+          "minimumListHeight" not in cameras,
+          "Camera list rows use full-width hit targets and stay within the space above the footer")
     demo_library = braced_region(overlay, 'if (ImGui::BeginTabItem("Demo Library"))', "Demo Library workspace")
     check("DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());" in demo_library and
           "DrawCurrentDemoEventsPanel" not in demo_library,

@@ -9616,8 +9616,9 @@ static void DrawCamerasTab()
 	const float footerHeight = footerRows * ImGui::GetFrameHeightWithSpacing() +
 		2.0f * ImGui::GetStyle().ItemSpacing.y;
 	const ImVec2 cameraListAvailable = ImGui::GetContentRegionAvail();
-	const float minimumListHeight = 3.0f * ImGui::GetTextLineHeightWithSpacing();
-	const float cameraListHeight = (std::max)(minimumListHeight, cameraListAvailable.y - footerHeight);
+	// The child must never exceed the space left above the action footer;
+	// a three-row minimum can push it beyond the parent clip in short Inspectors.
+	const float cameraListHeight = (std::max)(1.0f, cameraListAvailable.y - footerHeight);
 	// Explicitly size both the child and its rows. In this nested Editor pane,
 	// ImGui's negative "fill remaining width" convention can resolve against a
 	// collapsed inner content width, leaving camera rows as narrow hit targets.
