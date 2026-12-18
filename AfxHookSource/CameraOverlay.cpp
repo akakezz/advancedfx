@@ -11527,13 +11527,17 @@ void Draw()
 							ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 						else
 							ImGui::SetNextItemOpen(g_OverlayPaths.editorWorkspaceTab == page, ImGuiCond_Once);
-					return ImGui::CollapsingHeader(label.c_str());
+					const bool expanded = ImGui::CollapsingHeader(label.c_str());
+					if (ImGui::IsItemClicked())
+						setEditorPage(page);
+					return expanded;
 				};
 				if (ImGui::BeginChild("##resource_project_browser_list", ImVec2(0.0f, 0.0f), false,
 					ImGuiWindowFlags_AlwaysVerticalScrollbar))
 				{
 					const std::string assetsLabel = "Project assets (" +
 						std::to_string(resourcePaths.GetUserPathCount() + resourceCameraCount + resourceEffectCount) + ")";
+					if (resourceSearch[0]) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 					if (ImGui::CollapsingHeader(assetsLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
 					{
 						const std::string pathsLabel = "Campaths (" + std::to_string(resourcePaths.GetUserPathCount()) + ")";
@@ -11649,6 +11653,7 @@ void Draw()
 					}
 					const std::string sequenceLabel = "Sequence items (" +
 						std::to_string(resourceClipCount + resourceAdjustmentCount + resourceCommandCount) + ")";
+					if (resourceSearch[0]) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 					if (ImGui::CollapsingHeader(sequenceLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
 					{
 						const std::string clipsLabel = "Camera clips (" + std::to_string(resourceClipCount) + ")";
