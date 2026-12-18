@@ -3538,7 +3538,9 @@ void LibraryHooksA(HMODULE hModule, LPCSTR lpLibFileName)
 
 		g_Import_materialsystem.Apply(hModule);
 
-		Hook_MaterialSystem();
+		// TF2C materialsystem vtable slots are not verified against the supplied x64 build.
+		if (g_SourceSdkVer != SourceSdkVer_TF2Classified)
+			Hook_MaterialSystem();
 	}
 	else if(bFirstShaderapidx9 && StringEndsWith( lpLibFileName, "shaderapidx9.dll"))
 	{
