@@ -108,8 +108,9 @@ def main():
           "The nested-tab helper closes ImGui's tab bar without recursion")
     editor = braced_region(overlay, 'if (ImGui::BeginTabItem("Editor"', "editor workspace")
     check('InputTextWithHint("##resource_project_search", "Search project..."' in editor and
-          '"Project assets ("' in editor and '"Sequence items ("' in editor,
-          "Resources is a searchable browser grouped into project assets and sequence items")
+          '"Project assets ("' in editor and '"Sequence items ("' in editor and
+          "if (ImGui::IsItemClicked())" in editor and "setEditorPage(page);" in editor,
+          "Resources is a searchable browser whose category headers also open their managers")
     for category in ("pathsLabel", "camerasLabel", "effectsLabel", "clipsLabel",
                      "adjustmentsLabel", "commandsLabel"):
         check(f"browserCategory({category}," in editor,
@@ -166,8 +167,9 @@ def main():
           'ImGui::Checkbox("Snap", &timebase.Snap)' in overlay and
           'ImGui::SmallButton("Ruler")' in overlay and
           'ImGui::BeginPopup("sequencer_timebase")' in overlay and
-          'ImGui::BeginNeoGroup("Sequence", &g_SequencerSequenceOpen)' in overlay,
-          "Sequencer toolbar consolidates zoom, snapping and ruler settings; sequence tracks are grouped")
+          'ImGui::BeginNeoGroup("Sequence", &g_SequencerSequenceOpen)' in overlay and
+          'DrawSequencerExtraTracks(visibleStart, visibleEnd);' in overlay,
+          "Sequencer toolbar consolidates zoom, snapping and ruler settings; clips, adjustments and commands share a group")
     neo_internal = (root / "shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_internal.cpp").read_text(encoding="utf-8")
     neo_sequencer = (root / "shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp").read_text(encoding="utf-8")
     command_track = (root / "AfxHookSource/CameraOverlayCommandMarkerTrack.cpp").read_text(encoding="utf-8")
