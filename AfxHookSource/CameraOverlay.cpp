@@ -11583,15 +11583,16 @@ void Draw()
 						}) != value.end();
 				};
 				int resourceSearchMatches = 0;
-				auto browserCategory = [&](const std::string &label, int page)
+				auto browserCategory = [&](const std::string &label, int page, const std::string &count)
 				{
 					if (resourceSearch[0])
-							ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-						else
-							ImGui::SetNextItemOpen(g_OverlayPaths.editorWorkspaceTab == page, ImGuiCond_Once);
+						ImGui::SetNextItemOpen(true, ImGuiCond_Always);
+					else
+						ImGui::SetNextItemOpen(g_OverlayPaths.editorWorkspaceTab == page, ImGuiCond_Once);
 					const bool expanded = ImGui::CollapsingHeader(label.c_str());
 					if (ImGui::IsItemClicked())
 						setEditorPage(page);
+					TextSecondary("%s", count.c_str());
 					return expanded;
 				};
 				if (ImGui::BeginChild("##resource_project_browser_list", ImVec2(0.0f, 0.0f), false,
@@ -11602,8 +11603,8 @@ void Draw()
 					if (resourceSearch[0]) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 					if (ImGui::CollapsingHeader(assetsLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
 					{
-						const std::string pathsLabel = "Campaths (" + std::to_string(resourcePaths.GetUserPathCount()) + ")";
-						if (browserCategory(pathsLabel, 0))
+						const std::string pathsLabel = "Campath";
+						if (browserCategory(pathsLabel, 0, resourcePathCountLabel))
 						{
 							bool any = false;
 							for (size_t i = 0; i < resourcePaths.GetCount(); ++i)
@@ -11634,8 +11635,8 @@ void Draw()
 							}
 							if (!any) TextSecondary(resourceSearch[0] ? "No matching campaths." : "No campaths yet.");
 						}
-						const std::string camerasLabel = "Cameras (" + std::to_string(resourceCameraCount) + ")";
-						if (browserCategory(camerasLabel, 1))
+						const std::string camerasLabel = "Cameras";
+						if (browserCategory(camerasLabel, 1, resourceCameraCountLabel))
 						{
 							bool any = false;
 							for (const auto &camera : MirvCam_Cameras())
@@ -11673,8 +11674,8 @@ void Draw()
 							}
 							if (!any) TextSecondary(resourceSearch[0] ? "No matching cameras." : "No cameras yet.");
 						}
-						const std::string effectsLabel = "Effects (" + std::to_string(resourceEffectCount) + ")";
-						if (browserCategory(effectsLabel, 2))
+						const std::string effectsLabel = "Effects";
+						if (browserCategory(effectsLabel, 2, resourceEffectCountLabel))
 						{
 							bool any = false;
 							for (const auto &effect : MirvCam_Modifiers())
@@ -11718,8 +11719,8 @@ void Draw()
 					if (resourceSearch[0]) ImGui::SetNextItemOpen(true, ImGuiCond_Always);
 					if (ImGui::CollapsingHeader(sequenceLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
 					{
-						const std::string clipsLabel = "Camera clips (" + std::to_string(resourceClipCount) + ")";
-						if (browserCategory(clipsLabel, 3))
+						const std::string clipsLabel = "Clips";
+						if (browserCategory(clipsLabel, 3, resourceClipCountLabel))
 						{
 							bool any = false;
 							for (const auto &clip : MirvCam_Clips())
@@ -11751,8 +11752,8 @@ void Draw()
 						}
 						const auto resourceEffects = MirvCam_Modifiers();
 						const auto resourceAdjustments = MirvCam_SequenceModifiers();
-						const std::string adjustmentsLabel = "Sequence adjustments (" + std::to_string(resourceAdjustmentCount) + ")";
-						if (browserCategory(adjustmentsLabel, 4))
+						const std::string adjustmentsLabel = "Adjustments";
+						if (browserCategory(adjustmentsLabel, 4, resourceAdjustmentCountLabel))
 						{
 							bool any = false;
 							for (const auto &adjustment : resourceAdjustments)
@@ -11784,8 +11785,8 @@ void Draw()
 							if (!any) TextSecondary(resourceSearch[0] ? "No matching adjustments." : "No sequence adjustments yet.");
 						}
 						const auto &resourceCommands = g_CommandSystem.GetTickMarkers();
-						const std::string commandsLabel = "Command markers (" + std::to_string(resourceCommandCount) + ")";
-						if (browserCategory(commandsLabel, 5))
+						const std::string commandsLabel = "Commands";
+						if (browserCategory(commandsLabel, 5, resourceCommandCountLabel))
 						{
 							bool any = false;
 							for (const auto &marker : resourceCommands)
