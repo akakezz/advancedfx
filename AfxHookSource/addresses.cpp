@@ -2939,7 +2939,7 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 									MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
 									if(!result.IsEmpty())
 										AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
-									else ErrorBox(MkErrStr(__FILE__, __LINE__));
+									else ErrorBox(MkErrStr(__FILE__, __LINE__));	
 								}
 								break;
 							}
