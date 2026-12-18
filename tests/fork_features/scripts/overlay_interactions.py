@@ -921,7 +921,8 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
  std::cerr<<"DEBUG PHASE initial-open FRAME "<<debugFrameCount<<"\\n";SetOpen(true);g_Docking=false;frame();frame();check(widgets.count("Add point"),"Campath is the default tab");check(ImGui::FindWindowByName("HLAE Inspector")&&ImGui::FindWindowByName("HLAE Inspector")->WasActive,"Persistent Inspector opens with the editor workspace");
   // Exercise every top-level workspace from Demos; an unmatched EndTabItem
   // used to leave Playback Tools and Capture unreachable until Editor was selected.
-  button("Demos");check(widgets.count("Automatically index opened demos"),"Demos opens its current-demo event browser");
+  button("Demos");check(widgets.count("Add demo folder..."),"New Demos workspace opens the Demo Library first");
+  button("Current demo");check(widgets.count("Automatically index opened demos"),"The separate Current demo view remains accessible from the Library");
   button("Playback Tools");check(widgets.count("Detach")&&widgets.count("Capture relative framing"),"Playback Tools remains reachable directly from Demos");
   button("Demos");button("Capture");check(widgets.count("Start Recording")&&widgets.count("Stop"),"Capture remains reachable directly from Demos");
   button("Demos");button("Editor");check(widgets.count("Add point"),"Editor remains reachable after workspace switching");
