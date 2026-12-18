@@ -1508,6 +1508,7 @@ static bool g_FocusCameraClipsResources = false;
 static bool g_FocusSequenceModifierInspector = false;
 static bool g_FocusSequenceModifierResources = false;
 static bool g_FocusCommandMarkersResources = false;
+static bool g_FocusResourcesEditor = false;
 // One-shot inspector focus requests from the timeline context menus.
 enum class ClipInspectorFocus { None, CameraStart, CameraTransition, AdjustmentStart, AdjustmentEnd };
 static ClipInspectorFocus g_ClipInspectorFocus = ClipInspectorFocus::None;
@@ -11453,9 +11454,12 @@ void Draw()
 	{
 		if (ImGui::BeginTabItem("Editor", nullptr,
 			(g_FocusCameras || g_FocusModifierLibrary || g_FocusCameraClipsResources ||
-			 g_FocusSequenceModifierResources || g_FocusCommandMarkersResources)
+			 g_FocusSequenceModifierResources || g_FocusCommandMarkersResources ||
+			 g_FocusResourcesEditor)
 				? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
 		{
+			if (g_FocusResourcesEditor)
+				g_FocusResourcesEditor = false;
 			if (g_FocusCameras)
 			{
 				g_OverlayPaths.editorWorkspaceTab = 1;
@@ -12783,6 +12787,12 @@ bool wavAudio = Recording::WavAudioEnabled();
 			ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(g_OverlayAppearance.Accent.x, g_OverlayAppearance.Accent.y,
 				g_OverlayAppearance.Accent.z, 0.40f));
 			ImGui::BeginGroup();
+			if (ImGui::SmallButton("Resources"))
+			{
+				g_FocusResourcesEditor = true;
+				ImGui::SetWindowFocus("HLAE Studio");
+			}
+			ImGui::SameLine();
 			if (ImGui::SmallButton("Tracks"))
 				ImGui::OpenPopup("sequencer_tracks");
 			if (ImGui::BeginPopup("sequencer_tracks"))
