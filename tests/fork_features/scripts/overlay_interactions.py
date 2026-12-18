@@ -2277,7 +2277,7 @@ player_repair_track_test_source=out/'CameraOverlayPlayerRepairTrack_test.cpp'
 # The extracted production module is compiled separately. Route its timeline-span
 # calls through the same test observer used by the generated overlay fixture so
 # sample positions and clicks remain observable without changing production code.
-track_span_observer = 'bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true);\n'
+track_span_observer = '#include <cstdint>\nbool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true,std::uint64_t selectionId=0);\n'
 instrumented_player_repair_track = player_repair_track_source.replace('ImGui::NeoTimelineSpan(', 'trackSpan(')
 player_repair_track_test_source.write_text('#include <imgui.h>\n' + track_span_observer + instrumented_player_repair_track)
 work_range_track_test_source=out/'CameraOverlayWorkRangeTrack_test.cpp'
