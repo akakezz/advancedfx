@@ -51,8 +51,10 @@ targets during a window drag and its release frame.
 The **Project** menu exposes cinematic-project Open/Save, campath path and
 collection file actions, classic XML export, sequence/camera baking, and
 **Clear project contents**. Open/Save use the file dialogs without automatically
-opening the separate **Project tools** window; Project tools appears only when
-explicitly requested or when a bake workflow needs it. The Studio toolbar shows
+opening the separate **Project tools** window. A successful cinematic-project
+load shows a dismissible **Project imported successfully** notice with counts
+for cameras, campaths, effects, camera clips, sequence adjustments and command
+markers, plus an explicit **Open Project Tools** action. The Studio toolbar shows
 **Saved** or **Unsaved changes** based on camera, path, command-marker and
 timeline-timebase state. The compact status hint exposes the latest operation
 message on hover, and indicates when a campath recovery backup is available.
@@ -229,13 +231,15 @@ page overwhelming.
 
 **Project → Clear project contents** removes selected categories from the
 current in-memory project: Campaths, Cameras, Effects and their assignments,
-Camera clips, and Sequence adjustments. Removing Cameras also removes camera
-source clips, removing Campaths also removes clips that reference those paths,
-and removing Effects removes their assignments and effect-based adjustments.
-Campath collection edits and camera-side edits use their existing history
-systems, so Undo restores those domains as separate steps. Command markers are
-optional in the dialog and are explicitly identified as not undoable. Source
-files and saved project files on disk are not deleted.
+Camera clips, Sequence adjustments and optionally Command markers. Each category
+shows its current item count, and the dialog previews the total and dependent
+camera-clip/adjustment removals before confirmation. Removing Cameras also
+removes camera-source clips, removing Campaths also removes clips that reference
+those paths, and removing Effects removes their assignments and effect-based
+adjustments. Campath collection edits and camera-side edits use their existing
+history systems, so Undo restores those domains as separate steps. Command
+markers are explicitly identified as not undoable. Source files and saved
+project files on disk are not deleted.
 
 Resource rows expose contextual actions for selecting, duplicating, removing,
 opening in the Inspector, seeking to a command marker or deleting the relevant
