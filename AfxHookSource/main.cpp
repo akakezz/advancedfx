@@ -3458,6 +3458,10 @@ void LibraryHooksA(HMODULE hModule, LPCSTR lpLibFileName)
 
 	CommonHooks();
 
+	// Diagnostic isolation: keep game detection, but skip every per-module HLAE hook for TF2C.
+	if (g_SourceSdkVer == SourceSdkVer_TF2Classified)
+		return;
+
 	if(!hModule || !lpLibFileName)
 		return;
 
@@ -3620,6 +3624,10 @@ void LibraryHooksW(HMODULE hModule, LPCWSTR lpLibFileName)
 	static bool bFirstVguiMatSurface = true;
 
 	CommonHooks();
+
+	// Diagnostic isolation: keep game detection, but skip every per-module HLAE hook for TF2C.
+	if (g_SourceSdkVer == SourceSdkVer_TF2Classified)
+		return;
 
 	if (!hModule || !lpLibFileName)
 		return;
