@@ -4480,7 +4480,7 @@ static void DrawCurveEditor()
 		ImGui::SetNextWindowFocus();
 		g_FocusGraph = false;
 	}
-	if (ImGui::Begin("Campath Graph", &g_ShowCurveEditor))
+	if (ImGui::Begin("Campath Graph", &g_ShowCurveEditor, ImGuiWindowFlags_NoFocusOnAppearing))
 	{
 
 		ImGui::SeparatorText("Campath Graph");
@@ -5702,7 +5702,8 @@ static void DrawEditorInspectorWindow()
 		ImGui::SetNextWindowPos(inspectorSizing.Position, ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSize(inspectorSizing.InitialSize, ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowSizeConstraints(inspectorSizing.MinSize, inspectorSizing.MaxSize);
-	if (ImGui::Begin("HLAE Inspector", &g_ShowEditorInspector, ImGuiWindowFlags_NoCollapse))
+	if (ImGui::Begin("HLAE Inspector", &g_ShowEditorInspector,
+		ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing))
 	{
 		if (ImGui::BeginChild("##inspector_workspace_scroll", ImVec2(0, 0), false,
 			ImGuiWindowFlags_AlwaysVerticalScrollbar))
@@ -10673,8 +10674,12 @@ static void DrawStudioDockSpace(bool keepAliveOnly = false)
 			{
 				if (!node)
 					return;
-				const ImGuiID selectedTab = node->TabBar && node->TabBar->SelectedTabId
-					? node->TabBar->SelectedTabId : node->SelectedTabId;
+				// A tab click can leave a selection request queued until the next tab-bar
+				// layout. Prefer that request over the previous frame's selected ID.
+				const ImGuiID selectedTab = node->TabBar && node->TabBar->NextSelectedTabId
+					? node->TabBar->NextSelectedTabId
+					: node->TabBar && node->TabBar->SelectedTabId
+						? node->TabBar->SelectedTabId : node->SelectedTabId;
 				if (selectedTab)
 				{
 					g_OverlayDockTabsToRestore.push_back({node->ID, selectedTab});
@@ -10866,7 +10871,8 @@ void Draw()
 		ImGui::SetNextWindowFocus();
 		g_FocusStudioOnFirstDockLayout = false;
 	}
-	if (ImGui::Begin("HLAE Studio", nullptr, ImGuiWindowFlags_MenuBar))
+	if (ImGui::Begin("HLAE Studio", nullptr,
+		ImGuiWindowFlags_MenuBar | ImGuiWindowFlags_NoFocusOnAppearing))
 	{
 	if (ImGui::BeginMenuBar())
 	{
@@ -11862,7 +11868,8 @@ bool wavAudio = Recording::WavAudioEnabled();
 		ImGui::SetNextWindowPos(sequencerSizing.Position, ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowSize(sequencerSizing.InitialSize, ImGuiCond_FirstUseEver);
 		ImGui::SetNextWindowSizeConstraints(sequencerSizing.MinSize, sequencerSizing.MaxSize);
-		if (ImGui::Begin("HLAE Sequencer", &g_ShowSequencer, ImGuiWindowFlags_NoCollapse))
+		if (ImGui::Begin("HLAE Sequencer", &g_ShowSequencer,
+			ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing))
 		{
 			auto &s_seqFrame = g_SequencerFrame;
 			static ImGui::FrameIndexType s_seqStart = 0;
@@ -13344,8 +13351,21 @@ bool wavAudio = Recording::WavAudioEnabled();
 		for (const OverlayDockTabSelection &selection : g_OverlayDockTabsToRestore)
 		{
 			ImGuiDockNode *node = ImGui::DockBuilderGetNode(selection.NodeId);
-			ImGuiWindow *window = ImGui::FindWindowByID(selection.TabId);
-			if (!node || !window || window->DockNode != node)
+			if (!node)
+				continue;
+			// Docked windows use a distinct TabId (hash of "#TAB"), not their
+			// window ID. FindWindowByID(selection.TabId) can never validate this.
+			bool tabStillBelongsToNode = false;
+			for (ImGuiWindow *dockedWindow : node->Windows)
+			{
+				if (dockedWindow && dockedWindow->DockNode == node &&
+					dockedWindow->TabId == selection.TabId)
+				{
+					tabStillBelongsToNode = true;
+					break;
+				}
+			}
+			if (!tabStillBelongsToNode)
 				continue;
 			node->SelectedTabId = selection.TabId;
 			if (node->TabBar)
