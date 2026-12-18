@@ -458,7 +458,8 @@ void MySetup(SOURCESDK::CreateInterfaceFn appSystemFactory, WrpGlobals *pGlobals
 		void *iface , *iface2;
 
 		g_AppSystemFactory = appSystemFactory;
-  if (g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified)
+  // These render-interface vtable slots have only been validated against TF2.
+  if (g_SourceSdkVer == SourceSdkVer_TF2)
   {
    Tf2RenderPassInstallModel(appSystemFactory("VEngineModel016", nullptr));
    Tf2RenderPassInstallRenderView(appSystemFactory("VEngineRenderView014", nullptr));
@@ -2246,7 +2247,7 @@ void* new_Client_CreateInterface(const char *pName, int *pReturnCode)
 				case SourceSdkVer_TF2Classified:
 				case SourceSdkVer_TF2:
 					MirvFix_InitializeTf2Client(!strcmp(g_Info_VClient, CLIENT_DLL_INTERFACE_VERSION_017) ? iface : nullptr);
-     if (!strcmp(g_Info_VClient, CLIENT_DLL_INTERFACE_VERSION_017)) Tf2RenderPassInstallClient(iface);
+     if (g_SourceSdkVer == SourceSdkVer_TF2 && !strcmp(g_Info_VClient, CLIENT_DLL_INTERFACE_VERSION_017)) Tf2RenderPassInstallClient(iface);
 					AfxDetourPtr((PVOID*) & (vtable[2]), new_CVClient_Shutdown, (PVOID*)&old_CVClient_Shutdown);
 					AfxDetourPtr((PVOID*) & (vtable[35]), new_CVClient_FrameStageNotify_TF2, (PVOID*)&old_CVClient_FrameStageNotify_TF2);
 					break;
