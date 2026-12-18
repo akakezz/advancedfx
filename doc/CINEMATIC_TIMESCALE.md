@@ -8,7 +8,7 @@ Load a TF2 demo and run `mirv_timescale 0.5` before starting a take (or tick Rec
 
 If the status line says "Unsupported TF2 engine.dll build or timing/mixer signatures (...)", the running binary did not match the resolver or any exact-build fallback. Nothing was patched. The message includes the PE timestamp and image size for diagnosis.
 
-## Supported engine builds
+## Reference builds and exact-layout fallbacks
 
 The feature is an opt-in executable patch. It now tries signature-based discovery first, rather than requiring the PE timestamp and image size to be in a version allowlist. The November 2026 instruction windows are templates: address operands and local branch displacements are masked, while the remaining bytes must match uniquely in executable sections. The resolver derives the globals from those instructions and finds the demo/audio vtables by matching their getter and setter entries to the discovered functions.
 
@@ -16,11 +16,11 @@ Every discovered byte window is then snapshotted and compared with the live engi
 
 The exact-build tables below remain as a fallback for the historical builds. On x86, absolute pointer operands are decoded from the loader-relocated image, so ASLR is supported. The scanner tolerates changes to PE timestamps, RVAs and relocated operands; it does not assume that a semantically changed engine implementation is safe to patch.
 
-| Build | engine.dll SHA-256 | PE timestamp | Image size | Status |
+| Reference build | engine.dll SHA-256 | PE timestamp | Image size | Resolver role / validation |
 | --- | --- | --- | --- | --- |
-| TF2 x64, Nov 2026 update | `385eac2b2795735ee8c0b45e11f5ca69bca3ec71840c180de525db5d72bb6fd8` | `0x6b0495b3` | `0x822000` | derived from the DLL, no in-game run yet |
-| TF2 x86, Nov 2026 update | `fa53e6992f7eea0930fdd0c8a0b6d1171143e9480bb21d7dec6fd1f845f52d50` | `0x6b0495b6` | `0x6d2000` | derived from the DLL, no in-game run yet |
-| TF2 x64, Jun 2026 build | `4802a74ce0abb1175851d00e37fc88609085a96238aa52ac0eb224ae4a08ec80` | `0x6ac41507` | `0x822000` | carried over unchanged from the scene-cache branch, not re-verified |
+| TF2 x64, Nov 2026 update | `385eac2b2795735ee8c0b45e11f5ca69bca3ec71840c180de525db5d72bb6fd8` | `0x6b0495b3` | `0x822000` | signature template + exact-layout fallback; derived from DLL, no in-game run yet |
+| TF2 x86, Nov 2026 update | `fa53e6992f7eea0930fdd0c8a0b6d1171143e9480bb21d7dec6fd1f845f52d50` | `0x6b0495b6` | `0x6d2000` | signature template + exact-layout fallback; derived from DLL, no in-game run yet |
+| TF2 x64, Jun 2026 build | `4802a74ce0abb1175851d00e37fc88609085a96238aa52ac0eb224ae4a08ec80` | `0x6ac41507` | `0x822000` | exact-layout fallback only; carried over unchanged, not re-verified |
 
 The November x64 build was compared with the June x64 one: every byte window matches the old build apart from RIP-relative displacements, so each site is the same instruction as before. The x86 sites were found independently by matching the same code shape (same virtual slots, same call sequence). All addresses below are RVAs.
 
@@ -53,4 +53,4 @@ The November x64 build was compared with the June x64 one: every byte window mat
 
 ## Validation
 
-Fresh ordinary demo, fixed 60 FPS, WAV and video enabled. Record equivalent uninterrupted 5-demo-second ranges at 1x and 0.5x. Expect roughly 300 versus 600 output frames; half-speed audio roughly one octave lower with matching output duration (allow start/end boundary and 512-sample block quantization). Test mid-take 1 -> .5 -> 1 with a sustained sound, check no audio drift, pitch update and normal playback after off. Test both material queue modes, with and without Scene Cache recording; not a requirement to switch modes. Check pauses, range start/end, host_framerate unchanged. If the engine build is not recognised, do not force it. Potential limitations: native movie timing and sound exclusions require actual WAV verification; engine simulation at high effective rates may skip events, 0 freezes and is not a historical audio reconstruction. Keyframed time ramps and output-frame deterministic scheduling are future work, not part of this first global control.
+Fresh ordinary demo, fixed 60 FPS, WAV and video enabled. Record equivalent uninterrupted 5-demo-second ranges at 1x and 0.5x. Expect roughly 300 versus 600 output frames; half-speed audio roughly one octave lower with matching output duration (allow start/end boundary and 512-sample block quantization). Test mid-take 1 -> .5 -> 1 with a sustained sound, check no audio drift, pitch update and normal playback after off. Test both material queue modes, with and without Scene Cache recording; not a requirement to switch modes. Check pauses, range start/end, host_framerate unchanged. If both runtime discovery and the exact-layout fallback reject the binary, do not force it. Potential limitations: native movie timing and sound exclusions require actual WAV verification; engine simulation at high effective rates may skip events, 0 freezes and is not a historical audio reconstruction. Keyframed time ramps and output-frame deterministic scheduling are future work, not part of this first global control.
