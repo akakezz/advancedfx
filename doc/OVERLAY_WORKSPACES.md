@@ -80,17 +80,18 @@ compound style values over time.
 ## Editor
 
 The Editor uses a persistent **Resources** rail beside the active editor pane.
-The rail contains navigation to **Campath**, **Cameras**, **Effects**, and
-**Camera clips**, each with a muted count beneath it. Their lists and actions stay
-on the corresponding editor page. Camera clip selection from the timeline opens
-the clip resource page and shared Inspector, while the clip lane remains directly
-editable in the Sequencer. The resource page opens directly into its clip manager,
-without an additional one-item subtab. Right-click menus provide focused actions for paths,
-cameras, reusable effects and clips without permanently occupying panel space. The rail
+The rail contains navigation to **Campath**, **Cameras**, **Effects**, **Camera clips**,
+**Sequence adjustments** and **Command markers**, each with a muted count beneath
+it. Their lists and actions stay on the corresponding editor page. Camera clip
+selection from the timeline opens the clip resource page and shared Inspector,
+while the clip lane remains directly editable in the Sequencer. The resource page
+opens directly into its clip manager, without an additional one-item subtab.
+Right-click menus provide focused actions for paths, cameras, reusable effects,
+clips and command markers without permanently occupying panel space. The rail
 therefore remains navigation-only at every UI scale, while each page keeps its
-own resource list and actions together. Path selection switches the
-active path and returns to Campath. The selected editor page is remembered in
-overlay preferences.
+own resource list and actions together. Path selection switches the active path
+and returns to Campath. The selected editor page is remembered in overlay
+preferences.
 
 - **Campath** contains the path manager, path capture, playback, display and
   collision controls. An untouched document starts with zero visible paths; the
@@ -119,18 +120,19 @@ overlay preferences.
 New users see **Demos → Library** first. Existing ImGui tab-bar selections are
 preserved, and timeline event navigation still selects **Current demo**.
 
-Camera clips remain listed in **Sequencer → Camera clips**. Selecting one switches
-the shared Inspector to **Clip**, where edit point, transition, source and clip
-actions are grouped separately from applied effects. The effect list and its
-instance inspector remain within the selected clip context, retaining enable,
-influence, ordering, timing, fade, conversion and unlink actions.
+Selecting a camera clip opens the shared Inspector's **Clip** context,
+where edit point, transition, source and clip actions are grouped separately
+from applied effects. The effect list and instance inspector remain within the
+selected clip context, retaining enable, influence, ordering, timing, fade,
+conversion and unlink actions.
 
-Sequence adjustments remain listed in **Sequencer → Sequence adjustments**.
-Selecting one switches the shared Inspector to **Adjustment**, where influence,
-timing, effect assignment and actions are grouped as a separate context. They
-affect the evaluated composite rather than a single camera clip. Path range
-modifiers remain part of Campath Graph and are distinct from camera and sequence
-effect instances.
+Selecting a sequence adjustment opens the shared Inspector's **Adjustment**
+context, where influence, timing, effect assignment and actions are grouped
+separately. Adjustments affect the evaluated composite rather than a single
+camera clip. Path range modifiers remain part of Campath Graph and are distinct
+from camera and sequence effect instances. Command markers are managed from
+their Resources page and their selected properties open in the shared Inspector's
+**Command** context.
 
 ## Sequencer and Campath Graph
 
