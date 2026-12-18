@@ -764,28 +764,6 @@ int __fastcall new_CVClient_Init_Unknown(void* This,
 	 AppSystemFactory_ForClient, physicsFactory, pGlobals);
 }
 
-// Keep HLAE setup for TF2C, but do not replace the factory passed to the game
-// until the VClientEngineTools replacement is verified for this build.
-int __fastcall new_CVClient_Init_TF2Classified(void* This,
-#ifndef _WIN64
-	void* Edx,
-#endif //#ifndef _WIN64
-	 SOURCESDK::CreateInterfaceFn appSystemFactory, SOURCESDK::CreateInterfaceFn physicsFactory, SOURCESDK::CGlobalVarsBase *pGlobals)
-{
-	static bool bFirstCall = true;
-	if (bFirstCall)
-	{
-		bFirstCall = false;
-		MySetup(appSystemFactory, new WrpGlobalsOther(pGlobals));
-	}
-
-	return old_CVClient_Init_Unkown(This,
-#ifndef _WIN64
-		Edx,
-#endif //#ifndef _WIN64
-		appSystemFactory, physicsFactory, pGlobals);
-}
-
 typedef int(__fastcall* CVClient_Init_Swarm_t)(void* This,
 #ifndef _WIN64
 	void* Edx,
@@ -2075,12 +2053,6 @@ void HookClientDllInterface_011_Init(void * iface)
 	AfxDetourPtr((PVOID *)&(vtable[0]), new_CVClient_Init_Unknown, (PVOID*)&old_CVClient_Init_Unkown);
 }
 
-void HookClientDllInterface_TF2Classified_Init(void * iface)
-{
-	void ** vtable = *(void***)iface;
-
-	AfxDetourPtr((PVOID *)&(vtable[0]), new_CVClient_Init_TF2Classified, (PVOID*)&old_CVClient_Init_Unkown);
-}
 
 void HookClientDllInterface_Swarm_Init(void * iface)
 {
@@ -2194,6 +2166,10 @@ void* new_Client_CreateInterface(const char *pName, int *pReturnCode)
 
 	void * pRet = old_Client_CreateInterface(pName, pReturnCode);
 
+	// Diagnostic isolation: do not intercept any TF2C client interfaces or VClient::Init.
+	if (g_SourceSdkVer == SourceSdkVer_TF2Classified)
+		return pRet;
+
 	if(bFirstCall)
 	{
 		bFirstCall = false;
@@ -2211,10 +2187,7 @@ void* new_Client_CreateInterface(const char *pName, int *pReturnCode)
 				else
 				{
 					g_Info_VClient = CLIENT_DLL_INTERFACE_VERSION_018;
-					if (g_SourceSdkVer == SourceSdkVer_TF2Classified)
-						HookClientDllInterface_TF2Classified_Init(iface);
-					else
-						HookClientDllInterface_011_Init(iface);
+					HookClientDllInterface_011_Init(iface);
 				}
 			}
 			else
@@ -2227,10 +2200,7 @@ void* new_Client_CreateInterface(const char *pName, int *pReturnCode)
 				else
 				{
 					g_Info_VClient = CLIENT_DLL_INTERFACE_VERSION_017;
-					if (g_SourceSdkVer == SourceSdkVer_TF2Classified)
-						HookClientDllInterface_TF2Classified_Init(iface);
-					else
-						HookClientDllInterface_011_Init(iface);
+					HookClientDllInterface_011_Init(iface);
 				}
 			}
 			else if(iface = old_Client_CreateInterface(CLIENT_DLL_INTERFACE_VERSION_016, NULL)) {
