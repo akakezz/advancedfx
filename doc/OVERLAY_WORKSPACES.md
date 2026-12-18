@@ -79,19 +79,20 @@ compound style values over time.
 
 ## Editor
 
-The Editor uses a persistent **Resources** rail beside the active editor pane.
-The rail contains navigation to **Campath**, **Cameras**, **Effects**, **Camera clips**,
-**Sequence adjustments** and **Command markers**, each with a muted count beneath
-it. Their lists and actions stay on the corresponding editor page. Camera clip
-selection from the timeline opens the clip resource page and shared Inspector,
-while the clip lane remains directly editable in the Sequencer. The resource page
-opens directly into its clip manager, without an additional one-item subtab.
-Right-click menus provide focused actions for paths, cameras, reusable effects,
-clips and command markers without permanently occupying panel space. The rail
-therefore remains navigation-only at every UI scale, while each page keeps its
-own resource list and actions together. Path selection switches the active path
-and returns to Campath. The selected editor page is remembered in overlay
-preferences.
+The Editor's **Resources** area is a searchable project browser beside the
+active editor pane. It groups the current project into **Project assets**
+(Campaths, Cameras and Effects) and **Sequence items** (Camera clips, Sequence
+adjustments and Command markers). Each collapsible category shows its item count
+and the actual named resources. Selecting an item switches to the relevant
+editing page and shared Inspector context; right-click menus expose common
+object-specific actions such as duplicate, remove, open and seek without keeping
+every action button permanently visible. The search matches resource names across
+both groups and expands categories while filtering. The browser remains inside
+Studio's Editor workspace; on narrow windows it stacks above the active editor
+page rather than squeezing the editing controls. The selected editor page is
+remembered in overlay preferences. Camera-list rows use explicit child and row
+widths so their visible area and clickable area stay aligned at different UI
+scales.
 
 - **Campath** contains the path manager, path capture, playback, display and
   collision controls. An untouched document starts with zero visible paths; the
@@ -136,20 +137,30 @@ their Resources page and their selected properties open in the shared Inspector'
 
 ## Sequencer and Campath Graph
 
-The Sequencer is now primarily the timeline surface; the separate lower details
-area has been removed. Camera clips, Sequence adjustments and Command markers
-are managed in **Editor → Resources**, while their lanes remain directly editable
-in the timeline and selected properties open in the shared Inspector. The timeline
-toolbar adds playhead-centered zoom controls and a visible musical **Snap** toggle
-(enabled only for the Bars & beats ruler). The timeline uses the
-overlay's neutral palette and accent for the playhead, keyframe selection and
-zoom range while retaining its existing category/track semantics and editing
-gestures.
+The Sequencer is primarily the timeline surface; the former lower details area
+has been removed. Camera clips, Sequence adjustments and Command markers are
+managed from **Editor → Resources**, while their lanes remain directly editable
+in the timeline and selected properties open in the shared Inspector. Camera
+sources, effect adjustments and command markers are grouped under a collapsible
+**Sequence** track group, alongside the existing **Paths** group. The group
+expansion state is persisted with the overlay preferences.
 
-Main workspace tabs retain the prominent button-like appearance. Nested
-workspace/detail tabs use a flatter, shorter treatment so the two navigation
-levels are visually distinct. Helper/status explanations use a smaller muted
-font face; normal informational text retains the regular face.
+A compact toolbar keeps track visibility, path view, frame selection, zoom,
+**Fit demo**, musical **Snap** and the **Ruler** settings together. Detailed
+timebase configuration opens in a popup rather than taking persistent vertical
+space. The ruler differentiates major/minor marks and labels more clearly;
+camera clips, adjustments and command markers use distinct restrained category
+tints, and clip hover/selection states have more visible outlines. The playhead,
+keyframe selection and zoom range continue to use the overlay accent. Existing
+pointer-centered zoom, scrolling, snapping and editing gestures remain the
+interaction baseline.
+
+Main workspace tabs are raised, filled and more generously padded so they read
+as primary navigation. Nested workspace/detail tabs are flatter, square-edged
+and more compact, with a subtle active accent. Their text remains the same size.
+Helper/status explanations also retain the active UI font size; they use a
+clearer muted color instead of a separately rasterized small bitmap font, which
+can look soft under UI scaling.
 
 Open **Sequencer** from the Studio **Window** menu. It is the timeline
 surface, not a separate detail-page container. Manage Camera clips, Sequence
