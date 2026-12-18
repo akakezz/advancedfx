@@ -1,5 +1,4 @@
 from pathlib import Path
-import re
 
 from overlay_source_extract import (
     braced_region,
@@ -43,7 +42,7 @@ def main():
           "node->TabBar->NextSelectedTabId = 0" in overlay and
           "node->TabBar->NextSelectedTabId = selection.TabId" not in overlay,
           "Tab restoration must not enqueue the selected tab as a focus request")
-    overlay_code = re.sub(r"//[^\\n]*|/\\*[\\s\\S]*?\\*/", "", overlay)
+    overlay_code = "\\n".join(line.split("//", 1)[0] for line in overlay.splitlines())
     check("dockedWindow->TabId == selection.TabId" in overlay_code and
           "FindWindowByID(selection.TabId)" not in overlay_code,
           "Saved dock tab IDs are matched against ImGuiWindow::TabId, not the distinct window ID")
