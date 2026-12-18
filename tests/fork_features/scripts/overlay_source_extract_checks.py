@@ -145,13 +145,19 @@ def main():
     check("g_ShowProjectWindow" not in openAction and "g_ShowProjectWindow" not in saveAction,
           "Opening or saving a project from the menu does not open the Project tools window")
     clear = braced_region(overlay, "static void DrawClearProjectContentsPopup()", "project clear dialog")
-    for label in ("Campaths", "Cameras", "Effects and their assignments", "Camera clips",
-                  "Sequence adjustments", "Command markers (not undoable)"):
-        check(f'ImGui::Checkbox("{label}"' in clear,
-              f"Project clear dialog exposes {label}")
+    for label in ("Campaths (", "Cameras (", "Effects and their assignments (", "Camera clips (",
+                  "Sequence adjustments (", "Command markers (not undoable, "):
+        check(f'ImGui::Checkbox(("{label}' in clear,
+              f"Project clear dialog exposes item counts for {label}")
+    check("previewClipCount" in clear and "previewTotal" in clear and
+          "previewAdjustmentCount" in clear,
+          "Bulk reset previews the number of direct and dependent items removed")
     check("MirvCam_ClearProjectContent(" in clear and "paths.BeginEdit();" in clear and
           "paths.FinishEdit();" in clear and "g_CommandSystem.ClearTickMarkers();" in clear,
           "Bulk reset uses grouped camera/path history and explicitly handles optional command markers")
+    check("g_ShowProjectImportNotification" in overlay and "g_ProjectImportSummary" in overlay and
+          '"Project imported successfully"' in overlay and 'ImGui::SmallButton("Open Project Tools")' in overlay,
+          "Project imports show a dismissible item summary with an explicit Project Tools action")
     check("Undo restores campaths and camera-side content in their respective history steps" in clear,
           "Bulk reset explains the separate existing undo histories")
     check('ImGui::BeginPopupContextItem("path_context")' in overlay and
