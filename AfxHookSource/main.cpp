@@ -524,7 +524,7 @@ void MySetup(SOURCESDK::CreateInterfaceFn appSystemFactory, WrpGlobals *pGlobals
 			break;
 		}
 		if (nullptr == iface) ErrorBox("Could not get a supported VEngineClient interface.");
-  else if (g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified) {
+  else if (g_SourceSdkVer == SourceSdkVer_TF2) {
    MirvPovSpectate_InstallEngine(iface);
    for (const char *version : {"VEngineClient013", "VEngineClient014", "VEngineClient015"})
     MirvPovSpectate_InstallEngine(appSystemFactory(version, nullptr));
