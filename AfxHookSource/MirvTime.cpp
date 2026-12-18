@@ -120,6 +120,11 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     Address base=0;std::uint32_t stamp=0,size=0;
     if(!EngineIdentity(base,stamp,size))return fail("Unavailable: this experiment requires TF2 or TF2C and its engine.dll.");
     const TimeBuild *build=B::Find(sizeof(void*)==8,stamp,size);
+    // The PE timestamp may differ between games built from the same engine
+    // layout. A matching image size is only a candidate selector: every code
+    // window, patched branch, and runtime object/vtable is still verified below.
+    const bool imageSizeCandidate = !build;
+    if(!build) build=B::FindByImageSize(sizeof(void*)==8,size);
     if(!build){
         std::snprintf(g_CinematicStatusText,sizeof(g_CinematicStatusText),
             "Unsupported engine.dll build (%s, PE timestamp 0x%08x, image size 0x%x); no code was patched. See doc/CINEMATIC_TIMESCALE.md.",
@@ -127,10 +132,14 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
         return fail(g_CinematicStatusText);
     }
     TimeReader reader;
-    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail("Known engine.dll identity, but its timing/mixer bytes differ (modified or incompatible).");
+    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail(imageSizeCandidate
+        ? "Matching image-size candidate failed timing/mixer byte verification; no timing branches were patched."
+        : "Known engine.dll identity, but its timing/mixer bytes differ (modified or incompatible).");
     if(enabled&&(!B::OrdinaryDemo(reader,*build,base)||!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()))
         return fail("Load an ordinary demo before enabling.");
-    if(enabled&&!InstallAudioClock(base,*build))return fail("Native movie audio-clock guard/hook failed.");
+    if(enabled&&!InstallAudioClock(base,*build))return fail(imageSizeCandidate
+        ? "Timing/mixer bytes matched, but the candidate failed audio-clock vtable/code verification or hook installation."
+        : "Native movie audio-clock guard/hook failed.");
     auto *fixed=reinterpret_cast<void*>(B::FixedField(*build,base));
     auto *mix=reinterpret_cast<volatile char*>(B::MixField(*build,base));
     DWORD fixedProtect=0,mixProtect=0,ignored=0;
@@ -151,7 +160,9 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     const bool e=VirtualProtect(const_cast<char*>(mix),1,mixProtect,&ignored)!=0;
     g_CinematicEnabled=enabled;
     g_CinematicStatus=!(a&&b&&c&&e)?"Native branches changed; instruction-cache/protection restoration warning.":
-        enabled?"Enabled: native fixed-frame demo timescale, per-channel pitch, fixed-rate movie audio clock (experimental).":
+        enabled?(imageSizeCandidate
+            ? "Enabled (unknown PE timestamp; candidate layout passed byte and runtime checks): native fixed-frame demo timescale, per-channel pitch, fixed-rate movie audio clock (experimental)."
+            : "Enabled: native fixed-frame demo timescale, per-channel pitch, fixed-rate movie audio clock (experimental)."):
         "Disabled: stock branches restored; audio-clock detour inert.";
     return true;
 }

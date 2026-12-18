@@ -212,6 +212,22 @@ inline const Build *const *All(std::size_t &count) {
     count = sizeof(all) / sizeof(all[0]); return all;
 }
 
+// Used only when the PE timestamp is unknown. A unique architecture + image-size
+// match is a candidate, never proof of compatibility; callers must run the full
+// byte-window and runtime-object verification before making any changes.
+inline const Build *FindByImageSize(bool is64, std::uint32_t imageSize) {
+    std::size_t count = 0;
+    const Build *const *all = All(count);
+    const Build *match = nullptr;
+    for (std::size_t i = 0; i < count; ++i) {
+        const Build *b = all[i];
+        if (b->is64 != is64 || b->imageSize != imageSize) continue;
+        if (match) return nullptr; // ambiguous: do not guess
+        match = b;
+    }
+    return match;
+}
+
 // Patch helpers shared by the game and the tests.
 inline std::uintptr_t FixedField(const Build &b, std::uintptr_t base) { return base + b.fixedBranch + 2; } // 4 bytes
 inline std::uint32_t FixedDisp(const Build &b, bool enabled) { return enabled ? 0u : b.fixedStock; }
