@@ -52,9 +52,9 @@ void CommandMarkerTimelineTrack::Draw(CommandSystem &commands, CommandMarkerTime
 			bool hovered = false;
 			const int64_t distance = std::abs(int64_t(marker.Tick) - mouseTick);
 			if (ImGui::NeoTimelineSpan(marker.Tick, marker.Tick,
-				marker.Id == context.SelectedCommand ? IM_COL32(255, 230, 110, 255)
-				: marker.Enabled ? IM_COL32(190, 130, 255, 255)
-				: IM_COL32(100, 100, 100, 255),
+				marker.Id == context.SelectedCommand ? IM_COL32(255, 230, 135, 255)
+				: marker.Enabled ? IM_COL32(226, 170, 94, 255)
+				: IM_COL32(112, 118, 128, 255),
 				label.c_str(), &hovered) && distance < nearest)
 			{
 				nearest = distance;
