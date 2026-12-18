@@ -11571,7 +11571,13 @@ void Draw()
 					stackResources ? stackedResourcesHeight : 0.0f), false))
 				{
 				static char resourceSearch[128] = {};
-				static bool resourceCategoryOpen[6] = {true, true, true, true, true, true};
+				static bool resourceCategoryOpen[6] = {};
+				static bool resourceCategoryOpenInitialized = false;
+				if (!resourceCategoryOpenInitialized)
+				{
+					resourceCategoryOpen[std::clamp(g_OverlayPaths.editorWorkspaceTab, 0, 5)] = true;
+					resourceCategoryOpenInitialized = true;
+				}
 				ImGui::TextUnformatted("Resources");
 				ImGui::SetNextItemWidth(-1.0f);
 				ImGui::InputTextWithHint("##resource_project_search", "Search project...", resourceSearch, sizeof(resourceSearch));
