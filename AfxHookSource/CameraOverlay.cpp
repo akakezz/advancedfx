@@ -11753,7 +11753,7 @@ auto collision = MirvCameraCollisionGet();
 					DrawSequenceModifierPanel(mapping, demo, interval, false);
 				}
 				else
-					DrawCommandMarkersPanel(int(s_seqFrame));
+					DrawCommandMarkersPanel(int(g_SequencerFrame));
 				}
 				ImGui::EndChild();
 			ImGui::EndTabItem();
