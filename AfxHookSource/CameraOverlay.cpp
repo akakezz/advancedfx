@@ -11567,6 +11567,7 @@ void Draw()
 					stackResources ? stackedResourcesHeight : 0.0f), false))
 				{
 				static char resourceSearch[128] = {};
+				static bool resourceCategoryOpen[6] = {true, true, true, true, true, true};
 				ImGui::TextUnformatted("Resources");
 				ImGui::SetNextItemWidth(-1.0f);
 				ImGui::InputTextWithHint("##resource_project_search", "Search project...", resourceSearch, sizeof(resourceSearch));
@@ -11585,15 +11586,22 @@ void Draw()
 				int resourceSearchMatches = 0;
 				auto browserCategory = [&](const std::string &label, int page, const std::string &count)
 				{
-					if (resourceSearch[0])
-						ImGui::SetNextItemOpen(true, ImGuiCond_Always);
-					else
-						ImGui::SetNextItemOpen(g_OverlayPaths.editorWorkspaceTab == page, ImGuiCond_Once);
-					const bool expanded = ImGui::CollapsingHeader(label.c_str());
-					if (ImGui::IsItemClicked())
+					const float arrowWidth = ImGui::GetFrameHeight();
+					const float labelWidth = (std::max)(1.0f,
+						ImGui::GetContentRegionAvail().x - arrowWidth - ImGui::GetStyle().ItemSpacing.x);
+					if (ImGui::Selectable(label.c_str(), g_OverlayPaths.editorWorkspaceTab == page,
+						ImGuiSelectableFlags_None, ImVec2(labelWidth, 0.0f)))
 						setEditorPage(page);
+					ImGui::SameLine();
+					ImGui::PushID(page);
+					ImGui::BeginDisabled(resourceSearch[0] != 0);
+					if (ImGui::ArrowButton("##resource_category_toggle",
+						resourceCategoryOpen[page] ? ImGuiDir_Down : ImGuiDir_Right))
+						resourceCategoryOpen[page] = !resourceCategoryOpen[page];
+					ImGui::EndDisabled();
+					ImGui::PopID();
 					TextSecondary("%s", count.c_str());
-					return expanded;
+					return resourceSearch[0] != 0 || resourceCategoryOpen[page];
 				};
 				if (ImGui::BeginChild("##resource_project_browser_list", ImVec2(0.0f, 0.0f), false,
 					ImGuiWindowFlags_AlwaysVerticalScrollbar))
