@@ -1,17 +1,13 @@
 #pragma once
-// TF2 engine timing/mixer verification for mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
+// Exact TF2 engine.dll builds supported by mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
 //
-// The preferred resolver discovers the native code paths from instruction
-// signatures, then derives and cross-checks the referenced globals and vtables.
-// Only relocatable address operands and local branch displacements are masked;
-// all remaining bytes must match, and every signature must be unique. The
-// resolved windows are snapshotted and checked again before patching.
+// Every entry describes one verified engine build: the instructions to patch, the
+// native getters, the audio-clock setter and the surrounding code. All of it is
+// compared byte-for-byte (32-bit absolute operands are compared against the actual
+// load address) before anything is written. A build that is not listed is refused.
 //
-// Exact-build tables remain as a conservative fallback for historical layouts.
-// Unknown or ambiguous layouts are refused without changing engine memory.
-//
-// This header is deliberately free of Windows types so the discovery and
-// verification logic can be unit-tested against copies of engine.dll on any host.
+// This header is deliberately free of Windows types so the verification logic can
+// be unit-tested against copies of engine.dll on any host.
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -376,12 +372,7 @@ inline bool Discover(const unsigned char *image,std::uintptr_t base,std::uint32_
        image[fixedBranch]!=0x0f || image[fixedBranch+1]!=0x85 || image[mixBranch]!=0x75)return false;
     const std::uint32_t fixedStock=ReadU32(image+fixedBranch+2);
     const unsigned char mixStock=image[mixBranch+1];
-    const std::int64_t fixedTarget=static_cast<std::int64_t>(fixedBranch)+6+static_cast<std::int32_t>(fixedStock);
-    const std::int64_t mixTarget=static_cast<std::int64_t>(mixBranch)+2+static_cast<std::int8_t>(mixStock);
-    if(!fixedStock || !mixStock || fixedTarget<0 || fixedTarget>=imageSize ||
-       mixTarget<0 || mixTarget>=imageSize ||
-       !IsInExecutableRange(static_cast<std::uint32_t>(fixedTarget),execRanges,execRangeCount) ||
-       !IsInExecutableRange(static_cast<std::uint32_t>(mixTarget),execRanges,execRangeCount))return false;
+    if(!fixedStock || !mixStock)return false;
 
     storage=DynamicBuildStorage{};
     Build &b=storage.build;
