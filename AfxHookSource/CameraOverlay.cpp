@@ -12922,11 +12922,15 @@ bool wavAudio = Recording::WavAudioEnabled();
    if (g_AdjustmentDuplicateDrag && adjustmentRows > 0 && adjustmentRows < advancedfx::SequenceModifierClip::MaxTracks) ++adjustmentRows;
             const bool showEventsTrack = SequencerTrackVisible(5,
                 !GetSequencerTimeline().Index.Events.empty());
-			const bool showSequenceGroup = SequencerTrackVisible(2,
-				!clipsForView.empty() || !modifiersForView.empty());
+			const bool showCommandTrack = SequencerTrackVisible(4,
+				!g_CommandSystem.GetTickMarkers().empty());
+			const bool showSequenceGroup =
+				SequencerTrackVisible(2, !clipsForView.empty() || !modifiersForView.empty()) ||
+				showCommandTrack;
 			const float sequenceRows = showSequenceGroup
 				? 1.0f + (g_SequencerSequenceOpen
-					? float(adjustmentRows + modifierRows + int(!clipsForView.empty())) : 0.0f)
+					? float(adjustmentRows + modifierRows + int(!clipsForView.empty()) + int(showCommandTrack))
+					: 0.0f)
 				: 0.0f;
 			const float rows =
 				float(1 + sequenceRows + (pathRows > 1 ? 1 + (g_SequencerPathsOpen ? pathRows : 0) : pathRows) +
@@ -13462,6 +13466,7 @@ bool wavAudio = Recording::WavAudioEnabled();
       {
        DrawSequenceModifierTracks(tick_from_client, visibleStart, visibleEnd, keyframeContextOpened);
        if (!clipsForView.empty()) DrawCameraClipTrack(tick_from_client, visibleStart, visibleEnd, keyframeContextOpened);
+       DrawSequencerExtraTracks(visibleStart, visibleEnd);
        ImGui::EndNeoGroup();
       }
       if (wasSequenceOpen != g_SequencerSequenceOpen)
@@ -13472,7 +13477,6 @@ bool wavAudio = Recording::WavAudioEnabled();
      }
 					if (SequencerTrackVisible(3, !g_SceneCache.Frames().empty()))
 						DrawSceneCoverage();
-					DrawSequencerExtraTracks(visibleStart, visibleEnd);
 					if (SequencerTrackVisible(6, SequencerRepairPopulated()))
 						DrawPlayerRepairTrack(visibleStart, visibleEnd);
 					DrawSequencerSeekContext(keyframeContextOpened);
