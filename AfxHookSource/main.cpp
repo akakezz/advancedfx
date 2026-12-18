@@ -3700,6 +3700,17 @@ class advancedfx::CThreadPool* g_pThreadPool = nullptr;
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpReserved)
 {
+	// Diagnostic isolation: leave the TF2 Classified process untouched by HLAE startup.
+	static bool s_SkipTf2Classified = false;
+	if (DLL_PROCESS_ATTACH == fdwReason)
+	{
+		char filePath[MAX_PATH] = { 0 };
+		if (GetModuleFileNameA(NULL, filePath, MAX_PATH) && StringIEndsWith(filePath, "tf2classified_win64.exe"))
+			s_SkipTf2Classified = true;
+	}
+	if (s_SkipTf2Classified)
+		return TRUE;
+
 	switch (fdwReason) 
 	{ 
 		case DLL_PROCESS_ATTACH:
