@@ -82,6 +82,7 @@ bool ReadEngineImage(Address base,std::uint32_t imageSize,
        dos.e_lfanew<=0 || dos.e_lfanew>0x1000 ||
        !ReadTimeValue(base+dos.e_lfanew,nt) || nt.Signature!=IMAGE_NT_SIGNATURE ||
        nt.OptionalHeader.SizeOfImage!=imageSize ||
+       nt.FileHeader.SizeOfOptionalHeader<sizeof(IMAGE_OPTIONAL_HEADER) ||
        nt.FileHeader.NumberOfSections==0 || nt.FileHeader.NumberOfSections>96)
         return false;
 
@@ -97,7 +98,8 @@ bool ReadEngineImage(Address base,std::uint32_t imageSize,
         if(section.VirtualAddress>=imageSize || sectionSize>imageSize-section.VirtualAddress)return false;
         const bool executable=0!=(section.Characteristics&IMAGE_SCN_MEM_EXECUTE);
         const bool readable=0!=(section.Characteristics&IMAGE_SCN_MEM_READ);
-        if(!executable&&!readable)continue;
+        const bool discardable=0!=(section.Characteristics&IMAGE_SCN_MEM_DISCARDABLE);
+        if((!executable&&!readable) || (!executable&&discardable))continue;
         SIZE_T got=0;
         if(!ReadProcessMemory(GetCurrentProcess(),
             reinterpret_cast<void*>(base+section.VirtualAddress),
