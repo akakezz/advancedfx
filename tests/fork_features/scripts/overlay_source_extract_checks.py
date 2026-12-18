@@ -98,7 +98,7 @@ def main():
           "void EndSubTabBar()" in overlay,
           "Nested subtabs have a distinct, balanced visual treatment")
     editor = braced_region(overlay, "if (ImGui::BeginTabItem(\"Editor\"", "editor workspace")
-    check('selectEditorPage("Camera clips", 3)' in editor and
+    check('selectEditorPage("Clips", 3)' in editor and
           "DrawCameraClipsPanel();" in editor,
           "Resources includes the Camera clips page and its resource manager")
     check("static void DrawSequencerDetails(int playhead)" not in overlay and
