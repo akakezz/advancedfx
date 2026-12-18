@@ -194,7 +194,7 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
         return fail(g_CinematicStatusText);
     }
     TimeReader reader;
-    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail("Known TF2 engine build, but its timing/mixer bytes differ (modified or already patched).");
+    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail("Resolved TF2 timing/mixer paths, but their live bytes differ (modified or already patched).");
     if(enabled&&(!B::OrdinaryDemo(reader,*build,base)||!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()))
         return fail("Load an ordinary TF2 demo before enabling.");
     if(enabled&&!InstallAudioClock(base,*build))return fail("Native movie audio-clock guard/hook failed.");
