@@ -2182,7 +2182,8 @@ void* new_Client_CreateInterface(const char *pName, int *pReturnCode)
 				else
 				{
 					g_Info_VClient = CLIENT_DLL_INTERFACE_VERSION_018;
-					HookClientDllInterface_011_Init(iface);
+					if (g_SourceSdkVer != SourceSdkVer_TF2Classified)
+						HookClientDllInterface_011_Init(iface);
 				}
 			}
 			else
@@ -2195,7 +2196,8 @@ void* new_Client_CreateInterface(const char *pName, int *pReturnCode)
 				else
 				{
 					g_Info_VClient = CLIENT_DLL_INTERFACE_VERSION_017;
-					HookClientDllInterface_011_Init(iface);
+					if (g_SourceSdkVer != SourceSdkVer_TF2Classified)
+						HookClientDllInterface_011_Init(iface);
 				}
 			}
 			else if(iface = old_Client_CreateInterface(CLIENT_DLL_INTERFACE_VERSION_016, NULL)) {
@@ -2245,8 +2247,8 @@ void* new_Client_CreateInterface(const char *pName, int *pReturnCode)
 					AfxDetourPtr((PVOID*)&(vtable[35]), new_CVClient_FrameStageNotify_Garrysmod, (PVOID*)&old_CVClient_FrameStageNotify_Garrysmod);
 					break;
 								case SourceSdkVer_TF2Classified:
+					// VClient vtable layout and generic interface hooks are not validated for this TF2C build.
 					MirvFix_InitializeTf2Client(!strcmp(g_Info_VClient, CLIENT_DLL_INTERFACE_VERSION_017) ? iface : nullptr);
-					AfxDetourPtr((PVOID*) & (vtable[2]), new_CVClient_Shutdown, (PVOID*)&old_CVClient_Shutdown);
 					break;
 				case SourceSdkVer_TF2:
 					MirvFix_InitializeTf2Client(!strcmp(g_Info_VClient, CLIENT_DLL_INTERFACE_VERSION_017) ? iface : nullptr);
