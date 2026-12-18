@@ -5,7 +5,6 @@
 #include <shared/binutils.h>
 
 #include <cstdio>
-#include <cstring>
 #include <vector>
 
 SourceSdkVer g_SourceSdkVer = SourceSdkVer_Unknonw;
@@ -29,7 +28,10 @@ static size_t Addresses_FindX64RuntimeFunctionStart(HMODULE module, size_t codeA
 		return 0;
 
 	const IMAGE_NT_HEADERS64 *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(moduleBase + dos->e_lfanew);
-	if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+	if (nt->Signature != IMAGE_NT_SIGNATURE ||
+		nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+		nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+		nt->FileHeader.SizeOfOptionalHeader < sizeof(IMAGE_OPTIONAL_HEADER64))
 		return 0;
 
 	const size_t imageSize = nt->OptionalHeader.SizeOfImage;
