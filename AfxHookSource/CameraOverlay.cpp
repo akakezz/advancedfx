@@ -10570,7 +10570,8 @@ static void InitializeStudioDockLayout(ImGuiID dockspaceId, ImGuiViewport *viewp
 	// created. Set the intended tab explicitly; DockBuilderDockWindow call order
 	// alone does not determine the selected tab.
 	if (ImGuiDockNode *editor = ImGui::DockBuilderGetNode(editorNode))
-		editor->SelectedTabId = ImHashStr("HLAE Studio");
+		// Dock nodes store ImGuiWindow::TabId, not ImGuiWindow::ID.
+		editor->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr("HLAE Studio"));
 	g_FocusStudioOnFirstDockLayout = true;
 	// Docked windows are submitted later in this frame. Dear ImGui may select
 	// a newly-added tab during that submission, so enforce the default only
@@ -13330,11 +13331,11 @@ bool wavAudio = Recording::WavAudioEnabled();
 			// Fresh layouts must always start in Studio. Existing layouts are
 			// migrated only when Graph is still the selected tab; preserve every
 			// other user-selected tab and their custom dock arrangement.
-			if (initialLayout || node->SelectedTabId == graph->ID)
+			if (initialLayout || node->SelectedTabId == graph->TabId)
 			{
-				node->SelectedTabId = studio->ID;
+				node->SelectedTabId = studio->TabId;
 				if (node->TabBar)
-					node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = studio->ID;
+					node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = studio->TabId;
 				ImGui::FocusWindow(studio);
 				ImGui::MarkIniSettingsDirty();
 				ImGuiIO &io = ImGui::GetIO();
