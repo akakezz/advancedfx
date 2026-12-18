@@ -207,6 +207,18 @@ static void TestImage(const char *label, const char *path, bool want64) {
             CHECK(db.audioCallReturn == b->audioCallReturn);
             CHECK(VerifyTimePaths(e, db, B, false));
             CHECK(VerifyAudioClock(e, db, B));
+            if (im.is64) LinkChecks(db, e, B, im.imageSize);
+
+            // An instruction-byte change must invalidate discovery instead of
+            // widening the match and accidentally accepting a new code path.
+            const std::uintptr_t signatureByte = B + db.windows[0].rva + 1;
+            unsigned char original = 0; CHECK(e(signatureByte, &original, 1));
+            const unsigned char changed = original ^ 0x01;
+            CHECK(e.Write(signatureByte, &changed, 1));
+            DynamicBuildStorage rejected;
+            CHECK(!Discover(e.mem.data(), B, im.imageSize, im.is64,
+                e.execRanges.data(), e.execRanges.size(), rejected));
+            CHECK(e.Write(signatureByte, &original, 1));
         }
         if (std::strstr(b->name, "Nov 2026")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));
