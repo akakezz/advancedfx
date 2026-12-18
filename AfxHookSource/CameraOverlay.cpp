@@ -3077,7 +3077,7 @@ static void RestoreRecordingPreferences()
 	}
 	if (g_OverlayPaths.recordHideHudKnown)
 		Afx_ExecClientCmd(g_OverlayPaths.recordHideHud ? "cl_drawhud 0" : "cl_drawhud 1");
-	if (g_OverlayPaths.recordCinematicTimeKnown && g_SourceSdkVer == SourceSdkVer_TF2)
+	if (g_OverlayPaths.recordCinematicTimeKnown && (g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified))
 		Afx_ExecClientCmd(g_OverlayPaths.recordCinematicTime ? "mirv_timescale enable" : "mirv_timescale off");
 	if (g_OverlayPaths.recordResolutionConfigured && g_SourceSdkVer == SourceSdkVer_TF2)
 	{
@@ -12378,11 +12378,11 @@ ImGui::Separator();
 				ImGui::MarkIniSettingsDirty();
 				SaveOverlayPreferences();
 			}
-            if(g_SourceSdkVer==SourceSdkVer_TF2){
+            if(g_SourceSdkVer==SourceSdkVer_TF2 || g_SourceSdkVer==SourceSdkVer_TF2Classified){
                 ImGui::SeparatorText("Global demo time");
                 bool cinematicTime=MirvTime_Tf2CinematicEnabled();
                 ImGui::BeginDisabled(Recording::IsActive());
-                if (ImGui::Checkbox("Enable cinematic demo timescale and pitch",&cinematicTime))
+                if (ImGui::Checkbox("Enable global demo timescale and pitch",&cinematicTime))
 				{
 					g_OverlayPaths.recordCinematicTime = cinematicTime;
 					g_OverlayPaths.recordCinematicTimeKnown = true;

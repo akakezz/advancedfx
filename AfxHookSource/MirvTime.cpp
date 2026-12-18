@@ -20,7 +20,7 @@ extern WrpVEngineClient* g_VEngineClient;
 
 CMirvTime g_MirvTime;
 
-// Global TF2 demo time: cinematic timescale and Replay pitch for ordinary demos.
+// Global TF2 / TF2C demo time: native fixed-frame timescale and per-channel pitch.
 // Independent of scene-cache history, native demo transport and WAV capture.
 // The stock Replay player already uses both the fixed-frame timescale and
 // per-channel pitch paths. Extend their exact demo-only guards, not the
@@ -42,7 +42,7 @@ Address g_CinematicEngine=0;
 const TimeBuild *g_CinematicBuild=nullptr;
 std::atomic<DWORD> g_CinematicFrameThread{0};
 std::atomic<bool> g_CinematicEnabled{false};
-std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in TF2 cinematic time)."};
+std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in global demo timescale)."};
 char g_CinematicStatusText[256]="";
 struct TimeReader{
     bool operator()(Address a,void *out,std::size_t n)const{
@@ -50,7 +50,7 @@ struct TimeReader{
     }
 };
 template<class T> bool ReadTimeValue(Address a,T &v){return TimeReader()(a,&v,sizeof(v));}
-// engine.dll of this process: TF2 only, right machine type; reports PE timestamp and image size.
+// engine.dll of this process: TF2 / TF2C only, right machine type; reports PE timestamp and image size.
 bool EngineIdentity(Address &base,std::uint32_t &stamp,std::uint32_t &size){
     base=reinterpret_cast<Address>(GetModuleHandleA("engine.dll"));
     IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS nt{};
@@ -59,7 +59,7 @@ bool EngineIdentity(Address &base,std::uint32_t &stamp,std::uint32_t &size){
 #else
     const WORD machine=IMAGE_FILE_MACHINE_I386;
 #endif
-    if(!(g_SourceSdkVer==SourceSdkVer_TF2&&base&&ReadTimeValue(base,dos)&&dos.e_magic==IMAGE_DOS_SIGNATURE&&
+    if(!((g_SourceSdkVer==SourceSdkVer_TF2||g_SourceSdkVer==SourceSdkVer_TF2Classified)&&base&&ReadTimeValue(base,dos)&&dos.e_magic==IMAGE_DOS_SIGNATURE&&
          dos.e_lfanew>0&&dos.e_lfanew<=0x1000&&ReadTimeValue(base+dos.e_lfanew,nt)&&nt.Signature==IMAGE_NT_SIGNATURE&&
          nt.FileHeader.Machine==machine))return false;
     stamp=nt.FileHeader.TimeDateStamp;size=nt.OptionalHeader.SizeOfImage;
@@ -118,18 +118,18 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     if(!g_CinematicFrameThread.load()||GetCurrentThreadId()!=g_CinematicFrameThread.load()||g_AfxStreams.IsRecording())
         return fail("Stop recording and invoke on the engine frame thread.");
     Address base=0;std::uint32_t stamp=0,size=0;
-    if(!EngineIdentity(base,stamp,size))return fail("Unavailable: this experiment requires TF2 and its engine.dll.");
+    if(!EngineIdentity(base,stamp,size))return fail("Unavailable: this experiment requires TF2 or TF2C and its engine.dll.");
     const TimeBuild *build=B::Find(sizeof(void*)==8,stamp,size);
     if(!build){
         std::snprintf(g_CinematicStatusText,sizeof(g_CinematicStatusText),
-            "Unsupported TF2 engine.dll build (%s, PE timestamp 0x%08x, image size 0x%x); see doc/CINEMATIC_TIMESCALE.md.",
+            "Unsupported engine.dll build (%s, PE timestamp 0x%08x, image size 0x%x); no code was patched. See doc/CINEMATIC_TIMESCALE.md.",
             sizeof(void*)==8?"x64":"x86",static_cast<unsigned>(stamp),static_cast<unsigned>(size));
         return fail(g_CinematicStatusText);
     }
     TimeReader reader;
-    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail("Known TF2 engine build, but its timing/mixer bytes differ (modified or already patched).");
+    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail("Known engine.dll identity, but its timing/mixer bytes differ (modified or incompatible).");
     if(enabled&&(!B::OrdinaryDemo(reader,*build,base)||!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()))
-        return fail("Load an ordinary TF2 demo before enabling.");
+        return fail("Load an ordinary demo before enabling.");
     if(enabled&&!InstallAudioClock(base,*build))return fail("Native movie audio-clock guard/hook failed.");
     auto *fixed=reinterpret_cast<void*>(B::FixedField(*build,base));
     auto *mix=reinterpret_cast<volatile char*>(B::MixField(*build,base));
@@ -151,7 +151,7 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     const bool e=VirtualProtect(const_cast<char*>(mix),1,mixProtect,&ignored)!=0;
     g_CinematicEnabled=enabled;
     g_CinematicStatus=!(a&&b&&c&&e)?"Native branches changed; instruction-cache/protection restoration warning.":
-        enabled?"Enabled: native fixed-frame demo timescale, Replay pitch, fixed-rate movie audio clock (experimental).":
+        enabled?"Enabled: native fixed-frame demo timescale, per-channel pitch, fixed-rate movie audio clock (experimental).":
         "Disabled: stock branches restored; audio-clock detour inert.";
     return true;
 }

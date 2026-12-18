@@ -7406,12 +7406,12 @@ CON_COMMAND(mirv_loadlibrary, "Load a DLL.")
 
 // Actual demo clock, not cached scene navigation. Enable before a take;
  // numeric speed changes remain available during a take.
-CON_COMMAND(mirv_timescale, "Global TF2 cinematic demo timescale and Replay pitch")
+CON_COMMAND(mirv_timescale, "Global demo timescale and pitch")
 {
     const char *op=args->ArgC()==2?args->ArgV(1):"status";
     if(args->ArgC()==2&&(!_stricmp(op,"enable")||!_stricmp(op,"off"))){
         const bool enable=!_stricmp(op,"enable");
-        if(!MirvTime_SetTf2CinematicEnabled(enable))Tier0_Warning("Cinematic timescale transition declined.\n");
+        if(!MirvTime_SetTf2CinematicEnabled(enable))Tier0_Warning("Global demo timescale transition declined.\n");
         else if(!enable&&g_VEngineClient&&g_VEngineClient->IsPlayingDemo())g_VEngineClient->ClientCmd_Unrestricted("demo_timescale 1");
     }else if(args->ArgC()==2&&_stricmp(op,"status")){
         char *end=nullptr;errno=0;const double speed=std::strtod(op,&end);
@@ -7420,7 +7420,7 @@ CON_COMMAND(mirv_timescale, "Global TF2 cinematic demo timescale and Replay pitc
         }
         if(!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()||
            (!MirvTime_Tf2CinematicEnabled()&&!MirvTime_SetTf2CinematicEnabled(true))){
-            Tier0_Warning("Cinematic timescale unavailable: %s\n",MirvTime_Tf2CinematicStatus());return;
+            Tier0_Warning("Global demo timescale unavailable: %s\n",MirvTime_Tf2CinematicStatus());return;
         }
         char command[80];std::snprintf(command,sizeof(command),"demo_timescale %.7g",speed);
         g_VEngineClient->ClientCmd_Unrestricted(command);

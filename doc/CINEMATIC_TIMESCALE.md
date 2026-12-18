@@ -1,16 +1,16 @@
-# Global cinematic timescale (TF2 experiment, x64 and x86)
+# Global demo timescale (TF2 implementation; TF2C compatibility probe)
 
 The feature controls actual demo playback, not Scene Cache. Cached speed/reverse/linkCamera remain preview-only tools. Native demo playback and recording can use the same time scale; negative actual demo playback is not supported.
 
 ## Usage
 
-Load a TF2 demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo time > Enable cinematic demo timescale and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global cinematic speed. Queue mode is untouched.
+Load a supported TF2 demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo time > Enable global demo timescale and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global cinematic speed. Queue mode is untouched.
 
-If the status line says "Unsupported TF2 engine.dll build (...)", the game's `engine.dll` is not one of the builds below. Nothing was patched. The message shows the PE timestamp and image size to look for. See "Adding a build".
+The current TF2C probe accepts TF2C as a candidate game, but the verified build table below still contains TF2 engine builds only. Unless TF2C happens to match one of those engine identities and pass every byte/vtable check, it will report its PE timestamp and image size as unsupported and will not patch anything. If the status line says "Unsupported engine.dll build (...)", the game's `engine.dll` is not one of the builds below. Nothing was patched. The message shows the PE timestamp and image size to look for. See "Adding a build".
 
 ## Supported engine builds
 
-The feature is an opt-in executable patch and only runs on exact, verified builds (`shared/CinematicTimeBuilds.h`). Before anything is written, every listed byte window (including the instructions around each patched site, the native getters, the audio-system vtable and the clock setter) is compared with the running engine. On x86 the absolute addresses inside the code are compared against the actual load address, so ASLR is fine.
+The feature is an opt-in executable patch and only runs on exact, verified builds (`shared/CinematicTimeBuilds.h`). The initial TF2C probe only broadens game identification; it does not whitelist TF2 addresses for TF2C. Before anything is written, every listed byte window (including the instructions around each patched site, the native getters, the audio-system vtable and the clock setter) is compared with the running engine. On x86 the absolute addresses inside the code are compared against the actual load address, so ASLR is fine.
 
 | Build | engine.dll SHA-256 | PE timestamp | Image size | Status |
 | --- | --- | --- | --- | --- |
