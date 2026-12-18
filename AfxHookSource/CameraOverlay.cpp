@@ -4517,6 +4517,9 @@ void Initialize()
 	io.FontGlobalScale = g_UiScale;
 	ImFont *choices[] = {g_FontDefault, g_FontMono, g_FontSans, g_FontSilly};
 	io.FontDefault = choices[g_FontChoice] ? choices[g_FontChoice] : g_FontDefault;
+	// Capture the initial project baseline during GUI startup, before user edits
+	// can be mistaken for a clean project on the first Studio draw.
+	MirvCam_ProjectDirty();
 }
 static inline double S1_ClientTime()
 {
