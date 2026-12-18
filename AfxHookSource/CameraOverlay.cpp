@@ -6937,6 +6937,8 @@ static void DrawSceneCacheMenu(int playhead)
 
 static int g_CinematicFileAction = 0;
 static std::string g_CinematicFileStatus;
+static bool g_ShowProjectImportNotification = false;
+static std::string g_ProjectImportSummary;
 static std::string g_CinematicBakeSource;
 static int g_CinematicBakeBegin = 0, g_CinematicBakeEnd = 100;
 static double g_CinematicBakeStep = 1.0 / 66;
@@ -7052,6 +7054,18 @@ static void DrawCinematicFiles()
 								"coverage. Custom aim calculations cannot be saved.";
 		if (action == 3)
 			g_DocumentStatus = MirvCam_BakeStatus();
+		if (ok && action == 2)
+		{
+			const auto &paths = g_Hook_VClient_RenderView.m_CamPaths;
+			g_ProjectImportSummary =
+				std::to_string(MirvCam_Cameras().size()) + " cameras, " +
+				std::to_string(paths.GetUserPathCount()) + " campaths, " +
+				std::to_string(MirvCam_Modifiers().size()) + " effects, " +
+				std::to_string(MirvCam_Clips().size()) + " camera clips, " +
+				std::to_string(MirvCam_SequenceModifiers().size()) + " sequence adjustments and " +
+				std::to_string(g_CommandSystem.GetTickMarkers().size()) + " command markers.";
+			g_ShowProjectImportNotification = true;
+		}
 		g_CinematicFileStatus = g_DocumentStatus;
 		dialog.ClearSelected();
 	}
@@ -10579,16 +10593,41 @@ static void DrawClearProjectContentsPopup()
 		return;
 
 	ImGui::TextWrapped("Remove selected content from the current project. This does not delete source files or saved project files from disk.");
+	const auto &projectPaths = g_Hook_VClient_RenderView.m_CamPaths;
+	const auto projectClips = MirvCam_Clips();
+	const auto projectAdjustments = MirvCam_SequenceModifiers();
+	const auto projectEffects = MirvCam_Modifiers();
+	std::vector<std::uint64_t> previewPathIds;
+	if (campaths)
+		for (size_t i = 0; i < projectPaths.GetCount(); ++i)
+			if (!projectPaths.IsImplicitEmptyPlaceholder(i))
+				previewPathIds.push_back(projectPaths.GetId(i));
+	std::size_t previewClipCount = 0;
+	for (const auto &clip : projectClips)
+		if (cameraClips || (cameras && !clip.Campath) ||
+			(campaths && clip.Campath &&
+			 std::find(previewPathIds.begin(), previewPathIds.end(), clip.Target) != previewPathIds.end()))
+			++previewClipCount;
+	const std::size_t previewAdjustmentCount = (effects || sequenceAdjustments)
+		? projectAdjustments.size() : 0;
+	const std::size_t previewPathCount = campaths ? projectPaths.GetUserPathCount() : 0;
+	const std::size_t previewCameraCount = cameras ? MirvCam_Cameras().size() : 0;
+	const std::size_t previewEffectCount = effects ? projectEffects.size() : 0;
+	const std::size_t previewCommandCount = commandMarkers ? g_CommandSystem.GetTickMarkers().size() : 0;
+	const std::size_t previewTotal = previewPathCount + previewCameraCount + previewEffectCount +
+		previewClipCount + previewAdjustmentCount + previewCommandCount;
 	ImGui::Separator();
-	ImGui::Checkbox("Campaths", &campaths);
-	ImGui::Checkbox("Cameras", &cameras);
-	ImGui::Checkbox("Effects and their assignments", &effects);
-	ImGui::Checkbox("Camera clips", &cameraClips);
-	ImGui::Checkbox("Sequence adjustments", &sequenceAdjustments);
-	ImGui::Checkbox("Command markers (not undoable)", &commandMarkers);
+	ImGui::Checkbox(("Campaths (" + std::to_string(projectPaths.GetUserPathCount()) + ")").c_str(), &campaths);
+	ImGui::Checkbox(("Cameras (" + std::to_string(MirvCam_Cameras().size()) + ")").c_str(), &cameras);
+	ImGui::Checkbox(("Effects and their assignments (" + std::to_string(projectEffects.size()) + ")").c_str(), &effects);
+	ImGui::Checkbox(("Camera clips (" + std::to_string(projectClips.size()) + ")").c_str(), &cameraClips);
+	ImGui::Checkbox(("Sequence adjustments (" + std::to_string(projectAdjustments.size()) + ")").c_str(), &sequenceAdjustments);
+	ImGui::Checkbox(("Command markers (not undoable, " + std::to_string(g_CommandSystem.GetTickMarkers().size()) + ")").c_str(), &commandMarkers);
 	TextSecondary("Removing cameras also removes camera-source clips. Removing campaths removes clips that reference those paths. Removing effects also removes their assignments and effect-based sequence adjustments.");
 	if (commandMarkers)
 		TextSecondary("Command markers currently have no Undo history. This option is separate and disabled by default.");
+	TextSecondary("%zu project items will be cleared, including %zu dependent camera clips and %zu sequence adjustments.",
+		previewTotal, previewClipCount, previewAdjustmentCount);
 
 	const bool any = campaths || cameras || effects || cameraClips || sequenceAdjustments || commandMarkers;
 	ImGui::Separator();
@@ -11367,6 +11406,20 @@ void Draw()
 		if (ImGui::Button("Project tools", windowButtonSize)) g_ShowProjectWindow = true;
 		if (windowActionsInline) ImGui::SameLine();
 		if (ImGui::Button("Preferences", windowButtonSize)) g_ShowSettingsWindow = true;
+	}
+	if (g_ShowProjectImportNotification)
+	{
+		ImGui::Separator();
+		ImGui::TextUnformatted("Project imported successfully");
+		TextSecondary("%s", g_ProjectImportSummary.c_str());
+		if (ImGui::SmallButton("Open Project Tools"))
+			g_ShowProjectWindow = true;
+		ImGui::SameLine();
+		if (ImGui::SmallButton("Dismiss import notice"))
+		{
+			g_ShowProjectImportNotification = false;
+			g_ProjectImportSummary.clear();
+		}
 	}
 	if (!g_DocumentStatus.empty() || g_RecoveryWritten)
 	{
