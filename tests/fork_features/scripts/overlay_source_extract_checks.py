@@ -25,10 +25,13 @@ def expect_error(callback, text):
 def main():
     root = Path(__file__).resolve().parents[3]
     overlay = (root / "AfxHookSource/CameraOverlay.cpp").read_text(encoding="utf-8")
-    check("editor->SelectedTabId = ImHashStr(\"HLAE Studio\")" in overlay,
-          "Fresh dock layouts explicitly select HLAE Studio rather than relying on tab insertion order")
-    check("g_StudioDockTabMigrationPending" in overlay and "node->SelectedTabId == graph->ID" in overlay,
-          "Existing layouts migrate only the old default Graph selection when Studio and Graph share a dock node")
+    check('editor->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr("HLAE Studio"))' in overlay,
+          "Fresh dock layouts seed the HLAE Studio tab ID, not its distinct window ID")
+    check("g_StudioDockTabMigrationPending" in overlay and "node->SelectedTabId == graph->TabId" in overlay,
+          "Existing layouts migrate only the old default Graph tab when Studio and Graph share a dock node")
+    check("node->SelectedTabId = studio->TabId" in overlay and
+          "node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = studio->TabId" in overlay,
+          "Post-submit default and migration selection writes valid tab IDs")
     check("ImGuiDockNodeFlags_KeepAliveOnly" in overlay,
           "The dockspace remains alive while the overlay is closed")
     capture_at = overlay.index("if (!keepAliveOnly && g_OverlayDockTabCaptureRequested)")
