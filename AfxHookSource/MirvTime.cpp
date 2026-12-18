@@ -178,7 +178,12 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     // Prefer instruction-based discovery so ordinary code movement between
     // updates does not require a new PE timestamp/RVA table. Retain the exact
     // verified build table as a fallback for older binaries with known layouts.
-    if(!DiscoverEngineBuild(base,size,build))
+    // Reuse the resolved build when disabling: the branch displacements are
+    // already patched, so rediscovery must not mistake that expected state for
+    // an unknown stock binary.
+    if(previous && g_CinematicBuild && g_CinematicEngine==base)
+        build=g_CinematicBuild;
+    else if(!DiscoverEngineBuild(base,size,build))
         build=B::Find(sizeof(void*)==8,stamp,size);
     if(!build){
         std::snprintf(g_CinematicStatusText,sizeof(g_CinematicStatusText),
