@@ -58,7 +58,7 @@ namespace ImGui {
 }
 void SetEditorInspectorContext(int){} // This fixture validates gesture semantics without the overlay window.
 std::uint64_t g_SelectedSequenceModifier=none,g_SelectedCameraClip=none,g_SelectedModifierDefinition=0;
-bool g_FocusModifierLibrary=false,g_FocusCameraClipsResources=false,g_LockKeyTimes=false,g_SequencerSourcesOpen=false;
+bool g_FocusModifierLibrary=false,g_FocusCameraClipsResources=false,g_FocusSequenceModifierResources=false,g_FocusCommandMarkersResources=false,g_LockKeyTimes=false,g_SequencerSourcesOpen=false;
 std::string g_DocumentStatus;
 std::vector<SequenceModifierClip> adjustments;
 std::vector<CameraClip> cameras;
