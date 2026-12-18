@@ -27,10 +27,20 @@ def main():
     overlay = (root / "AfxHookSource/CameraOverlay.cpp").read_text(encoding="utf-8")
     check("editor->SelectedTabId = ImHashStr(\"HLAE Studio\")" in overlay,
           "Fresh dock layouts explicitly select HLAE Studio rather than relying on tab insertion order")
-    check("g_StudioDockTabMigrationPending" in overlay and "studio->DockNode->SelectedTabId == graph->ID" in overlay,
+    check("g_StudioDockTabMigrationPending" in overlay and "node->SelectedTabId == graph->ID" in overlay,
           "Existing layouts migrate only the old default Graph selection when Studio and Graph share a dock node")
     check("ImGuiDockNodeFlags_KeepAliveOnly" in overlay,
           "The dockspace remains alive while the overlay is closed")
+    capture_at = overlay.index("if (!keepAliveOnly && g_OverlayDockTabCaptureRequested)")
+    dockspace_at = overlay.index("ImGui::DockSpace(dockspaceId", capture_at)
+    check("node->SelectedTabId = selectedTab" in overlay[capture_at:dockspace_at],
+          "The user's selected tab is seeded before DockSpace can rebuild its tab bar")
+    check("node->TabBar->SelectedTabId = selection.TabId" in overlay and
+          "node->TabBar->NextSelectedTabId = 0" in overlay and
+          "node->TabBar->NextSelectedTabId = selection.TabId" not in overlay,
+          "Tab restoration must not enqueue the selected tab as a focus request")
+    check("ImGui::FocusWindow(nullptr)" in overlay,
+          "Incidental focus from the tab-bar rebuild is cleared without changing selection")
     check("ImGui::SaveIniSettingsToDisk(io.IniFilename)" in overlay,
           "Closing the overlay immediately persists the dock selection")
     sample = "prefix START body END suffix"
