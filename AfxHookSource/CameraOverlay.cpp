@@ -10676,7 +10676,17 @@ static void DrawStudioDockSpace(bool keepAliveOnly = false)
 				const ImGuiID selectedTab = node->TabBar && node->TabBar->SelectedTabId
 					? node->TabBar->SelectedTabId : node->SelectedTabId;
 				if (selectedTab)
+				{
 					g_OverlayDockTabsToRestore.push_back({node->ID, selectedTab});
+					// Seed the persistent node before DockSpace() can rebuild its
+					// tab bar and auto-select the last newly-added tab.
+					node->SelectedTabId = selectedTab;
+					if (node->TabBar)
+					{
+						node->TabBar->SelectedTabId = selectedTab;
+						node->TabBar->NextSelectedTabId = 0;
+					}
+				}
 				self(self, node->ChildNodes[0]);
 				self(self, node->ChildNodes[1]);
 			};
@@ -13339,13 +13349,23 @@ bool wavAudio = Recording::WavAudioEnabled();
 				continue;
 			node->SelectedTabId = selection.TabId;
 			if (node->TabBar)
-				node->TabBar->SelectedTabId = node->TabBar->NextSelectedTabId = selection.TabId;
+			{
+				// NextSelectedTabId is also a focus request in ImGui 1.89.9.
+				// Setting it here would reactivate the tab we are trying to show
+				// without focus, and NavWindow would select it again next frame.
+				node->TabBar->SelectedTabId = selection.TabId;
+				node->TabBar->NextSelectedTabId = 0;
+			}
 			restoredAny = true;
 		}
 		// Selection and keyboard focus are deliberately separate: restoring a
 		// tab must not activate that window or steal focus from the game.
 		if (restoredAny)
 		{
+			// DockNodeUpdateTabBar() may have focused the auto-selected tab
+			// earlier in this frame. Selection is already restored above; clear
+			// that incidental focus so it cannot override the saved tab next frame.
+			ImGui::FocusWindow(nullptr);
 			ImGui::MarkIniSettingsDirty();
 			ImGuiIO &io = ImGui::GetIO();
 			if (io.IniFilename && *io.IniFilename)
