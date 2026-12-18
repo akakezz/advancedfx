@@ -1963,7 +1963,6 @@ static ImFont *g_FontDefault = nullptr;
 static ImFont *g_FontMono = nullptr;
 static ImFont *g_FontSans = nullptr;
 static ImFont *g_FontSilly = nullptr;
-static ImFont *g_FontHelper = nullptr;
 
 // Current choice in Settings tab: 0=Default, 1=Monospace, 2=Sans Serif, 3=Silly.
 static int g_FontChoice = 0;
@@ -1971,12 +1970,40 @@ static int g_FontChoice = 0;
 void TextSecondary(const char *format, ...)
 {
 	if (!format) return;
-	if (g_FontHelper) ImGui::PushFont(g_FontHelper);
+	// Keep helper text on the active UI font. A separately rasterized tiny
+	// bitmap font softens under UI scaling and makes explanations harder to read.
 	va_list args;
 	va_start(args, format);
 	ImGui::TextDisabledV(format, args);
 	va_end(args);
-	if (g_FontHelper) ImGui::PopFont();
+}
+
+bool BeginMainTabBar(const char *id)
+{
+	const ImGuiStyle &style = ImGui::GetStyle();
+	const ImVec4 base = style.Colors[ImGuiCol_Tab];
+	const ImVec4 accent = g_OverlayAppearance.Accent;
+	// Main workspaces are raised, filled tabs with visibly larger hit targets.
+	ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(base.x, base.y, base.z, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(accent.x, accent.y, accent.z, 0.30f));
+	ImGui::PushStyleColor(ImGuiCol_TabActive, ImVec4(accent.x, accent.y, accent.z, 0.40f));
+	ImGui::PushStyleColor(ImGuiCol_TabUnfocused, ImVec4(base.x * 0.78f, base.y * 0.78f, base.z * 0.78f, 1.0f));
+	ImGui::PushStyleColor(ImGuiCol_TabUnfocusedActive, ImVec4(accent.x, accent.y, accent.z, 0.24f));
+	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+		ImVec2(style.FramePadding.x + 5.0f * g_UiScale, style.FramePadding.y + 2.5f * g_UiScale));
+	ImGui::PushStyleVar(ImGuiStyleVar_TabRounding, 4.0f * g_UiScale);
+	if (ImGui::BeginTabBar(id))
+		return true;
+	ImGui::PopStyleVar(2);
+	ImGui::PopStyleColor(5);
+	return false;
+}
+
+void EndMainTabBar()
+{
+	ImGui::EndTabBar();
+	ImGui::PopStyleVar(2);
+	ImGui::PopStyleColor(5);
 }
 
 bool BeginSubTabBar(const char *id)
@@ -1984,16 +2011,19 @@ bool BeginSubTabBar(const char *id)
 	const ImGuiStyle &style = ImGui::GetStyle();
 	const ImVec4 base = style.Colors[ImGuiCol_Tab];
 	const ImVec4 accent = g_OverlayAppearance.Accent;
-	ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(base.x, base.y, base.z, 0.58f));
-	ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(accent.x, accent.y, accent.z, 0.16f));
-	ImGui::PushStyleColor(ImGuiCol_TabActive, ImVec4(accent.x, accent.y, accent.z, 0.20f));
-	ImGui::PushStyleColor(ImGuiCol_TabUnfocused, ImVec4(base.x, base.y, base.z, 0.32f));
-	ImGui::PushStyleColor(ImGuiCol_TabUnfocusedActive, ImVec4(accent.x, accent.y, accent.z, 0.11f));
+	// Subsections are flat, nearly transparent and square-edged. Their text
+	// stays at the normal font size; only their navigation chrome is smaller.
+	ImGui::PushStyleColor(ImGuiCol_Tab, ImVec4(base.x, base.y, base.z, 0.08f));
+	ImGui::PushStyleColor(ImGuiCol_TabHovered, ImVec4(accent.x, accent.y, accent.z, 0.18f));
+	ImGui::PushStyleColor(ImGuiCol_TabActive, ImVec4(accent.x, accent.y, accent.z, 0.10f));
+	ImGui::PushStyleColor(ImGuiCol_TabUnfocused, ImVec4(base.x, base.y, base.z, 0.04f));
+	ImGui::PushStyleColor(ImGuiCol_TabUnfocusedActive, ImVec4(accent.x, accent.y, accent.z, 0.07f));
 	ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-		ImVec2(style.FramePadding.x, (std::max)(1.0f, style.FramePadding.y * 0.65f)));
+		ImVec2(style.FramePadding.x, (std::max)(1.0f, style.FramePadding.y * 0.42f)));
+	ImGui::PushStyleVar(ImGuiStyleVar_TabRounding, 0.0f);
 	if (ImGui::BeginTabBar(id))
 		return true;
-	ImGui::PopStyleVar();
+	ImGui::PopStyleVar(2);
 	ImGui::PopStyleColor(5);
 	return false;
 }
@@ -2001,7 +2031,7 @@ bool BeginSubTabBar(const char *id)
 void EndSubTabBar()
 {
 	ImGui::EndTabBar();
-	ImGui::PopStyleVar();
+	ImGui::PopStyleVar(2);
 	ImGui::PopStyleColor(5);
 }
 
@@ -4486,9 +4516,6 @@ void Initialize()
 	auto &io = ImGui::GetIO();
 	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 	g_FontDefault = io.Fonts->AddFontDefault();
-	ImFontConfig helperFontConfig{};
-	helperFontConfig.SizePixels = 11.0f;
-	g_FontHelper = io.Fonts->AddFontDefault(&helperFontConfig);
 	io.FontDefault = g_FontDefault;
 	char windows[MAX_PATH];
 	if (GetWindowsDirectoryA(windows, MAX_PATH))
@@ -10811,7 +10838,7 @@ static void ApplyOverlayVisualStyle()
 	style.Colors[ImGuiCol_Text] = highContrast
 		? ImVec4(0.96f, 0.97f, 0.98f, 1.0f) : ImVec4(0.90f, 0.91f, 0.93f, 1.0f);
 	style.Colors[ImGuiCol_TextDisabled] = highContrast
-		? ImVec4(0.72f, 0.74f, 0.78f, 1.0f) : ImVec4(0.59f, 0.62f, 0.67f, 1.0f);
+		? ImVec4(0.82f, 0.84f, 0.87f, 1.0f) : ImVec4(0.70f, 0.72f, 0.76f, 1.0f);
 	style.Colors[ImGuiCol_WindowBg] = ImVec4(0.075f, 0.081f, 0.093f, 1.0f);
 	style.Colors[ImGuiCol_ChildBg] = g_OverlayAppearance.SectionBackgrounds
 		? ImVec4(0.105f, 0.115f, 0.132f, 0.34f) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
@@ -11356,7 +11383,7 @@ void Draw()
 	if (ImGui::BeginChild("##studio_workspace_scroll", ImVec2(0, 0), false,
 		ImGuiWindowFlags_AlwaysVerticalScrollbar))
 	{
-	if (ImGui::BeginTabBar("##hlae_tabs"))
+	if (BeginMainTabBar("##hlae_tabs"))
 	{
 		if (ImGui::BeginTabItem("Editor", nullptr,
 			(g_FocusCameras || g_FocusModifierLibrary || g_FocusCameraClipsResources ||
@@ -12302,7 +12329,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 
 		
 
-		ImGui::EndTabBar();
+		EndMainTabBar();
 	}
 	}
 	ImGui::EndChild();
