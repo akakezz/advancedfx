@@ -1613,6 +1613,9 @@ namespace ImGui
         const float height = groupHeader ? context.LastGroupHeaderHeight : currentTimelineHeight;
         const float y0 = rowY + 3, y1 = rowY + height - 3;
         ImRect bounds(ImVec2(x0, y0), ImVec2(ImMax(x0 + 3, x1), y1));
+        const bool blockHovered = block && interactive &&
+            IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
+            IsMouseHoveringRect(bounds.Min, bounds.Max);
         auto *draw = GetWindowDrawList();
         draw->PushClipRect(ImVec2(left, y0), ImVec2(right, y1), true);
         if (begin == end)
@@ -1631,7 +1634,10 @@ namespace ImGui
                 draw->PopClipRect();
                 draw->AddLine(ImVec2(blendX,y0),ImVec2(blendX,y1),IM_COL32(180,220,245,180));
             }
-            draw->AddRect(bounds.Min,bounds.Max,selected?IM_COL32(255,215,90,255):IM_COL32(190,175,215,180),3,0,selected?2:1);
+            const ImU32 outline = selected ? IM_COL32(255, 221, 145, 255)
+                : blockHovered ? IM_COL32(225, 238, 250, 230) : IM_COL32(30, 38, 50, 220);
+            draw->AddRect(bounds.Min, bounds.Max, outline, 3, 0,
+                selected ? 2.0f : blockHovered ? 1.5f : 1.0f);
             if(caption && bounds.GetWidth()>18)
             {
                 draw->PushClipRect(ImVec2(bounds.Min.x+4,y0),ImVec2(bounds.Max.x-3,y1),true);
