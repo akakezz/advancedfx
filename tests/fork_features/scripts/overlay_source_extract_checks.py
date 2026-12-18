@@ -39,6 +39,19 @@ def main():
           "node->TabBar->NextSelectedTabId = 0" in overlay and
           "node->TabBar->NextSelectedTabId = selection.TabId" not in overlay,
           "Tab restoration must not enqueue the selected tab as a focus request")
+    check("dockedWindow->TabId == selection.TabId" in overlay and
+          "FindWindowByID(selection.TabId)" not in overlay,
+          "Saved dock tab IDs are matched against ImGuiWindow::TabId, not the distinct window ID")
+    check("node->TabBar->NextSelectedTabId" in overlay[capture_at:dockspace_at],
+          "A tab selection still queued when closing takes precedence over the previous selected ID")
+    for window_name in ("HLAE Studio", "Campath Graph", "HLAE Sequencer", "HLAE Inspector"):
+        begin = f'ImGui::Begin("{window_name}"'
+        begin_at = overlay.index(begin)
+        begin_end = overlay.index("))", begin_at) if window_name == "HLAE Inspector" else overlay.index("))", begin_at)
+        check("ImGuiWindowFlags_NoFocusOnAppearing" in overlay[begin_at:begin_end],
+              f"{window_name} must not steal focus merely because the overlay was reopened")
+    check("ImGui::SetNextWindowFocus()" in overlay and "ImGui::FocusWindow(studio)" in overlay,
+          "Explicit Studio/Graph focus actions and first-layout focus remain supported")
     check("ImGui::FocusWindow(nullptr)" in overlay,
           "Incidental focus from the tab-bar rebuild is cleared without changing selection")
     check("ImGui::SaveIniSettingsToDisk(io.IniFilename)" in overlay,
