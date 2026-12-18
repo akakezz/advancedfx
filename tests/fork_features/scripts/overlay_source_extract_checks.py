@@ -170,6 +170,10 @@ def main():
     check("MirvCam_ProjectDirty()" in overlay and
           '"Unsaved changes" : "Saved"' in overlay,
           "The Studio toolbar exposes the actual project saved/dirty state")
+    check('ImGui::SmallButton("Resources")' in overlay and
+          "g_FocusResourcesEditor = true" in overlay and
+          'ImGui::SetWindowFocus("HLAE Studio")' in overlay,
+          "Sequencer can focus Studio's Resources browser without changing its selected category")
     check('ImGui::SmallButton("Zoom -")' in overlay and
           'ImGui::SmallButton("Zoom +")' in overlay and
           'ImGui::Checkbox("Snap", &timebase.Snap)' in overlay and
