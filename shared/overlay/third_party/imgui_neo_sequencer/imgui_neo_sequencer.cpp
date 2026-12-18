@@ -1200,29 +1200,52 @@ namespace ImGui
         context.LastSelectedTimeline = context.SelectedTimeline;
         context.IsSelectionRightClicked = false;
 
-        // Musical lines cross all visible tracks, including clip spans. Draw faintly
-        // before selection/playhead so they never obscure editing feedback.
+        // Major/minor grid lines cross all visible tracks, including clip
+        // spans. Keep them faint beneath selection and playhead feedback.
         const auto &ruler = style.Ruler;
         const double ipt = style.RulerTickInterval;
-        if (ruler.Mode == 2 && ruler.Valid() && ipt > 0 && std::isfinite(ipt)) {
-            const double width = GetPerFrameWidth(context.Size.x,context.ValuesWidth,context.EndFrame,context.StartFrame,context.Zoom);
-            const double pps = width / ipt;
-            if(pps>0) {
-                const float left=context.StartValuesCursor.x+GetStyle().FramePadding.x+context.ValuesWidth;
-                const float right=context.TopLeftCursor.x+context.Size.x;
-                const double start=(double(context.StartFrame)+context.OffsetFrame)*ipt;
-                const double end=start+(right-left)/pps;
-                auto *draw=GetWindowDrawList();
-                const float top=context.StartValuesCursor.y, bottom=context.ValuesCursor.y;
-                if(bottom>top && right>left) {
-                    draw->PushClipRect({left,top},{right,bottom},true);
-                    for(const auto &mark:advancedfx::TimelineRulerMarks(ruler,start,end,pps,8.0)) {
-                        const float x=left+float((mark.Time-start)*pps);
-                        draw->AddLine({x,top},{x,bottom},mark.Kind==2?IM_COL32(235,235,255,65):mark.Kind==1?IM_COL32(235,235,255,40):IM_COL32(235,235,255,24));
+        const double perFrame = GetPerFrameWidth(
+            context.Size.x, context.ValuesWidth, context.EndFrame, context.StartFrame, context.Zoom);
+        const float gridLeft = context.StartValuesCursor.x + GetStyle().FramePadding.x + context.ValuesWidth;
+        const float gridRight = context.TopLeftCursor.x + context.Size.x;
+        const float gridTop = context.StartValuesCursor.y;
+        const float gridBottom = context.ValuesCursor.y;
+        if (ruler.Valid() && perFrame > 0.0 && gridBottom > gridTop && gridRight > gridLeft) {
+            auto *draw = GetWindowDrawList();
+            draw->PushClipRect({gridLeft, gridTop}, {gridRight, gridBottom}, true);
+            if (ruler.Mode != 0 && ipt > 0.0 && std::isfinite(ipt)) {
+                const double pixelsPerSecond = perFrame / ipt;
+                const double start = (double(context.StartFrame) + context.OffsetFrame) * ipt;
+                const double end = start + (gridRight - gridLeft) / pixelsPerSecond;
+                if (pixelsPerSecond > 0.0 && std::isfinite(pixelsPerSecond)) {
+                    for (const auto &mark : advancedfx::TimelineRulerMarks(ruler, start, end, pixelsPerSecond, 8.0)) {
+                        const float x = gridLeft + float((mark.Time - start) * pixelsPerSecond);
+                        const ImU32 color = mark.Kind == 2 ? IM_COL32(210, 225, 245, 72)
+                            : mark.Kind == 1 ? IM_COL32(175, 195, 220, 42)
+                            : IM_COL32(145, 165, 190, 22);
+                        draw->AddLine({x, gridTop}, {x, gridBottom}, color);
                     }
-                    draw->PopClipRect();
+                }
+            } else {
+                double primaryFrames = 1.0;
+                double majorFrames = 10.0;
+                while (perFrame * primaryFrames < 8.0) {
+                    primaryFrames *= 10.0;
+                    majorFrames *= 10.0;
+                }
+                const double viewStart = double(context.StartFrame) + context.OffsetFrame;
+                const double viewCount = ceil((double(context.EndFrame) - context.StartFrame + 1.0) / context.Zoom);
+                const double viewEnd = ImMin(double(context.EndFrame), viewStart + ImMax(1.0, viewCount) - 1.0);
+                double frame = ceil(viewStart / primaryFrames) * primaryFrames;
+                for (; frame <= viewEnd; frame += primaryFrames) {
+                    const bool major = std::fmod(frame, majorFrames) < 0.5;
+                    const float x = gridLeft + float((frame - viewStart) * perFrame);
+                    draw->AddLine({x, gridTop}, {x, gridBottom},
+                        major ? IM_COL32(210, 225, 245, 62) : IM_COL32(145, 165, 190, 24),
+                        major ? 1.0f : 1.0f);
                 }
             }
+            draw->PopClipRect();
         }
 
         if (context.SelectionEnabled)
