@@ -697,8 +697,11 @@ bool clickWidgetAtRightEdge(const char *label){
  const float required=ImGui::CalcTextSize(label).x+2.0f*ImGui::GetStyle().FramePadding.x;
  if(target.Max.x-target.Min.x<required||target.Max.y<=target.Min.y)return false;
  const ImVec2 point(target.Max.x-2.0f,(target.Min.y+target.Max.y)*0.5f);
+ expectedItemId=target.Id;expectedItemClicked=false;
  frame(point,false);frame(point,true);frame(point,false);frame();
- return true;
+ const bool clicked=expectedItemClicked;
+ expectedItemId=0;
+ return clicked;
 }
 void button(const char*l){
  if(!widgets.count(l)){
@@ -983,7 +986,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  // The Project utility is deliberately independent and may remain open. Hide it
  // so the following global widget inventory measures only the Cameras editor.
  g_ShowProjectWindow=false;frame();
- button("Cameras");check(widgets.count("Add camera")&&widgets.count("Display"),"Dedicated Cameras tab exposes management and guides");button("Add camera");button("Add camera");check(testCameras.size()==2,"Camera tab adds independent cameras");check(!widgets.count("Save cinematic project..."),"Camera editing stays separate from Project IO");io.AddKeyEvent(ImGuiMod_Ctrl,true);frame();button("0: Camera 0 [stationary]");check(widgets.count("Remove selected cameras"),"Ctrl-click adds another camera to the selection");io.AddKeyEvent(ImGuiMod_Ctrl,false);frame();button("1: Camera 1 [stationary]");io.AddKeyEvent(ImGuiMod_Shift,true);frame();button("0: Camera 0 [stationary]");check(widgets.count("Remove selected cameras"),"Shift-click selects a contiguous camera range");io.AddKeyEvent(ImGuiMod_Shift,false);frame();button("1: Camera 1 [stationary]");button("0: Camera 0 [stationary]");check(testCameras[0].Selected&&!testRigPreview,"Selecting a list item does not enable preview");button("0: Camera 0 [stationary]");check(std::none_of(testCameras.begin(),testCameras.end(),[](const auto &c){return c.Selected;}),"Clicking the selected camera deselects it");check(!widgets.count("Camera name"),"Deselecting hides camera property fields");button("0: Camera 0 [stationary]");
+ button("Cameras");check(widgets.count("Add camera")&&widgets.count("Display"),"Dedicated Cameras tab exposes management and guides");button("Add camera");button("Add camera");check(testCameras.size()==2,"Camera tab adds independent cameras");check(!widgets.count("Save cinematic project..."),"Camera editing stays separate from Project IO");const char *cameraZeroRow="0: Camera 0 [stationary]";check(widgets.count(cameraZeroRow)&&widgetFitsClip(cameraZeroRow),"Camera list rows remain inside their child clipping region");check(clickWidgetAtRightEdge(cameraZeroRow)&&testCameras[0].Selected&&!testCameras[1].Selected,"Camera list rows remain clickable across their full visible width");button("1: Camera 1 [stationary]");io.AddKeyEvent(ImGuiMod_Ctrl,true);frame();button("0: Camera 0 [stationary]");check(widgets.count("Remove selected cameras"),"Ctrl-click adds another camera to the selection");io.AddKeyEvent(ImGuiMod_Ctrl,false);frame();button("1: Camera 1 [stationary]");io.AddKeyEvent(ImGuiMod_Shift,true);frame();button("0: Camera 0 [stationary]");check(widgets.count("Remove selected cameras"),"Shift-click selects a contiguous camera range");io.AddKeyEvent(ImGuiMod_Shift,false);frame();button("1: Camera 1 [stationary]");button("0: Camera 0 [stationary]");check(testCameras[0].Selected&&!testRigPreview,"Selecting a list item does not enable preview");button("0: Camera 0 [stationary]");check(std::none_of(testCameras.begin(),testCameras.end(),[](const auto &c){return c.Selected;}),"Clicking the selected camera deselects it");check(!widgets.count("Camera name"),"Deselecting hides camera property fields");button("0: Camera 0 [stationary]");
  check(!widgets.count("Modifier stack"),"New modifier instances belong to clips rather than each camera");
  // The adjustment clip inspector creates independent clips even before a camera sequence exists.
  {g_SelectedModifierDefinition=testModifiers.front().Id;
