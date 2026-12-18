@@ -3520,7 +3520,9 @@ void LibraryHooksA(HMODULE hModule, LPCSTR lpLibFileName)
 			Install_csgo_tf2_Cmd_ExecuteCommand();
 		}
 
-		Hook_CVideoMode_Common__WriteMovieFrame();
+		// TF2C's x64 CVideoMode vtable slot has not been verified; keep this hook disabled there.
+		if (g_SourceSdkVer != SourceSdkVer_TF2Classified)
+			Hook_CVideoMode_Common__WriteMovieFrame();
 	}
 	else if(bFirstInputsystem && StringEndsWith( lpLibFileName, "inputsystem.dll"))
 	{
