@@ -1998,7 +1998,7 @@ bool BeginSubTabBar(const char *id)
 
 void EndSubTabBar()
 {
-	EndSubTabBar();
+	ImGui::EndTabBar();
 	ImGui::PopStyleVar();
 	ImGui::PopStyleColor(5);
 }

@@ -88,6 +88,9 @@ def main():
     check("void TextSecondary(const char *format, ...)" in overlay and
           "g_FontHelper" in overlay and "ImGui::TextDisabledV(format, args)" in overlay,
           "Secondary helper/status text uses a separate smaller font")
+    subtab_end = braced_region(overlay, "void EndSubTabBar()", "subtab end helper")
+    check("ImGui::EndTabBar();" in subtab_end and "EndSubTabBar();" not in subtab_end,
+          "The nested-tab helper closes ImGui's tab bar without recursion")
     check("bool BeginSubTabBar(const char *id)" in overlay and
           "ImGui::PushStyleColor(ImGuiCol_TabActive" in overlay and
           "void EndSubTabBar()" in overlay,
