@@ -179,7 +179,7 @@ static void TestImage(const char *label, const char *path, bool want64) {
         CHECK(VerifyTimePaths(e, *b, B, false));
         CHECK(!VerifyTimePaths(e, *b, B, true));
         CHECK(VerifyAudioClock(e, *b, B));
-        if (std::strstr(b->name, "Nov 2026")) LinkChecks(*b, e, B, im.imageSize);
+        if (b->is64 || std::strstr(b->name, "Nov 2026")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));
         float rate = 0; CHECK(!ReadMovieFrameRate(e, *b, B, rate));
 
