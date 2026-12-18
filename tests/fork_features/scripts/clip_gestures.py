@@ -55,7 +55,7 @@ namespace ImGui {
  bool BeginNeoGroup(const char *label,bool*){row=label;return false;}
  void EndNeoTimeLine(){}void EndNeoGroup(){}void NeoCancelSelection(){}void MarkIniSettingsDirty(){}
  void SetKeyboardFocusHere(){++focusCount;}
- bool NeoTimelineSpan(int a,int b,unsigned,const char*caption=nullptr,bool*hover=nullptr,bool=false,bool=false,int=-1,bool=false,bool interactive=true,std::uint64_t selectionId=0){spans.push_back({a,b,caption?caption:"",interactive,selectionId});const bool hit=interactive&&row==mouseRow&&(a==b?std::abs(tick-a)<=2:tick>=a&&tick<b);if(hover)*hover=hit;return hit&&click;}
+ bool NeoTimelineSpan(int a,int b,unsigned,const char*caption=nullptr,bool*hover=nullptr,bool=false,bool=false,int=-1,bool=false,bool interactive=true,std::uint64_t selectionId=0){spans.push_back({a,b,caption?caption:"",interactive,selectionId});const bool hit=interactive&&row==mouseRow&&(a==b?std::abs(tick-a)<=2:tick>=a&&tick<b);if(hover)*hover=hit;if(hit&&click&&selectionId){auto it=std::find(spanSelection.begin(),spanSelection.end(),selectionId);if(io.KeyCtrl){if(it!=spanSelection.end())spanSelection.erase(it);else spanSelection.push_back(selectionId);}else if(io.KeyShift){if(it==spanSelection.end())spanSelection.push_back(selectionId);}else{spanSelection.clear();spanSelection.push_back(selectionId);}}return hit&&click;}
  void PushID(const char*id){ids.emplace_back(id);}void PopID(){ids.pop_back();}
  void OpenPopup(const char*){popup=ids.back();}bool BeginPopup(const char*){return popup==ids.back();}
  bool MenuItem(const char*label){if(menu==label){menu.clear();popup.clear();return true;}return false;}
