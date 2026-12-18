@@ -150,7 +150,7 @@ def main():
         check(f'ImGui::Checkbox(("{label}' in clear,
               f"Project clear dialog exposes item counts for {label}")
     check("previewClipCount" in clear and "previewTotal" in clear and
-          "previewAdjustmentCount" in clear,
+          "previewAdjustmentCount" in clear and "previewEffectAssignmentCount" in clear,
           "Bulk reset previews the number of direct and dependent items removed")
     check("MirvCam_ClearProjectContent(" in clear and "paths.BeginEdit();" in clear and
           "paths.FinishEdit();" in clear and "g_CommandSystem.ClearTickMarkers();" in clear,
@@ -181,8 +181,10 @@ def main():
     command_track = (root / "AfxHookSource/CameraOverlayCommandMarkerTrack.cpp").read_text(encoding="utf-8")
     check("IM_COL32(218, 228, 242, 210)" in neo_internal and
           "IM_COL32(125, 143, 166, 92)" in neo_internal and
-          "blockHovered" in neo_sequencer and "blockHovered ?" in neo_sequencer,
-          "Sequencer ruler hierarchy and clip hover/selection outlines are visually differentiated")
+          "ruler.Mode != 0" in neo_sequencer and "TimelineRulerMarks(ruler" in neo_sequencer and
+          "primaryFrames" in neo_sequencer and "blockHovered" in neo_sequencer and
+          "blockHovered ?" in neo_sequencer,
+          "Major/minor grid lines span all ruler modes and clip hover/selection outlines are distinct")
     check("IM_COL32(65, 126, 166, 230)" in overlay and
           "IM_COL32(150, 105, 198, 210)" in overlay and
           "IM_COL32(226, 170, 94, 255)" in command_track,
