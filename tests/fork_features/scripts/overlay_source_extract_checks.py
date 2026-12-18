@@ -103,7 +103,7 @@ def main():
           "Resources includes the Camera clips page and its resource manager")
     check("static void DrawSequencerDetails(int playhead)" not in overlay and
           "DrawSequenceModifierPanel(mapping, demo, interval, false);" in overlay and
-          "DrawCommandMarkersPanel(int(s_seqFrame));" in overlay,
+          "DrawCommandMarkersPanel(int(g_SequencerFrame));" in overlay,
           "Sequence adjustments and command markers live in Resources rather than a second Sequencer detail area")
     check('selectEditorPage("Adjustments", 4)' in overlay and
           'selectEditorPage("Commands", 5)' in overlay and
