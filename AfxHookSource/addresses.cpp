@@ -11,82 +11,6 @@ SourceSdkVer g_SourceSdkVer = SourceSdkVer_Unknonw;
 
 using namespace Afx::BinUtils;
 
-// Locate the beginning of the x64 function containing an instruction. The PE
-// exception directory (".pdata") is generated from the compiler's unwind data
-// and remains valid even when the function prologue changes between updates.
-// This is intentionally used only for TF2 Classified's RecordBones lookup;
-// other Source games keep their existing address resolution.
-static size_t Addresses_FindX64RuntimeFunctionStart(HMODULE module, size_t codeAddress)
-{
-#ifdef _WIN64
-	const size_t moduleBase = reinterpret_cast<size_t>(module);
-	if (!moduleBase || codeAddress < moduleBase)
-		return 0;
-
-	const IMAGE_DOS_HEADER *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(moduleBase);
-	if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000)
-		return 0;
-
-	const IMAGE_NT_HEADERS64 *nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(moduleBase + dos->e_lfanew);
-	if (nt->Signature != IMAGE_NT_SIGNATURE ||
-		nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
-		nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
-		nt->FileHeader.SizeOfOptionalHeader < sizeof(IMAGE_OPTIONAL_HEADER64) ||
-		nt->OptionalHeader.NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_EXCEPTION)
-		return 0;
-
-	const size_t imageSize = nt->OptionalHeader.SizeOfImage;
-	const size_t codeRva = codeAddress - moduleBase;
-	if (codeRva >= imageSize)
-		return 0;
-
-	const IMAGE_DATA_DIRECTORY &exceptionDirectory =
-		nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-	if (!exceptionDirectory.VirtualAddress ||
-		exceptionDirectory.Size < sizeof(RUNTIME_FUNCTION) ||
-		exceptionDirectory.Size % sizeof(RUNTIME_FUNCTION) != 0 ||
-		exceptionDirectory.VirtualAddress > imageSize ||
-		exceptionDirectory.Size > imageSize - exceptionDirectory.VirtualAddress)
-		return 0;
-
-	const RUNTIME_FUNCTION *entries = reinterpret_cast<const RUNTIME_FUNCTION *>(
-		moduleBase + exceptionDirectory.VirtualAddress);
-	const size_t entryCount = exceptionDirectory.Size / sizeof(RUNTIME_FUNCTION);
-	size_t functionStart = 0;
-
-	for (size_t i = 0; i < entryCount; ++i)
-	{
-		const RUNTIME_FUNCTION &entry = entries[i];
-		if (entry.BeginAddress >= entry.EndAddress || entry.EndAddress > imageSize)
-			continue;
-
-		if (entry.BeginAddress <= codeRva && codeRva < entry.EndAddress)
-		{
-			// Overlapping/ambiguous entries are not safe to resolve.
-			if (functionStart)
-				return 0;
-			functionStart = moduleBase + entry.BeginAddress;
-		}
-	}
-
-	if (!functionStart)
-		return 0;
-
-	// Do not accept unwind metadata that points outside an executable section.
-	ImageSectionsReader sections(module);
-	while (!sections.Eof())
-	{
-		PIMAGE_SECTION_HEADER section = sections.Get();
-		MemRange range = sections.GetMemRange();
-		if (section && (section->Characteristics & IMAGE_SCN_MEM_EXECUTE) &&
-			functionStart >= range.Start && functionStart < range.End)
-			return functionStart;
-		sections.Next();
-	}
-#endif
-	return 0;
-}
-
 //AFXADDR_DEF(csgo_CPredictionCopy_TransferData)
 //AFXADDR_DEF(csgo_CPredictionCopy_TransferData_DSZ)
 //AFXADDR_DEF(csgo_C_BaseEntity_IClientEntity_vtable)
@@ -3012,25 +2936,10 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 								break;
 							case SourceSdkVer_TF2Classified:
 								{
-									// refStrAddr is the RIP-relative displacement field of
-									// "lea rdx, C_BaseAnimating::RecordBones". Its instruction
-									// begins three bytes earlier. Use .pdata to recover the
-									// containing function rather than assuming a fixed prologue.
-									size_t functionStart = Addresses_FindX64RuntimeFunctionStart(
-										(HMODULE)clientDll, refStrAddr - 3);
-									if (functionStart)
-										AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, functionStart);
-									else
-									{
-										// Keep the signatures used by earlier TF2C builds as
-										// fallbacks for binaries without usable unwind entries.
-										MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
-										if (result.IsEmpty())
-											result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x84, refStrAddr - 0x84 + 6)), "56 41 54 41 57 48");
-										if (!result.IsEmpty())
-										AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
-										else ErrorBox(MkErrStr(__FILE__, __LINE__));
-									}
+									MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
+									if(!result.IsEmpty())
+									AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
+									else ErrorBox(MkErrStr(__FILE__, __LINE__));
 								}
 								break;
 							}
