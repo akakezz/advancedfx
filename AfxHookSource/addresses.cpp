@@ -2937,7 +2937,7 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 							case SourceSdkVer_TF2Classified:
 								{
 #ifdef _WIN64
-									// TF2C 3.2.6 (Dec 10 2026): RecordBones now starts at this
+									// Supplied TF2C client.dll (Dec 10 2026): RecordBones now starts at this
 									// verified .text RVA. Keep this build-specific so we do not
 									// need to parse .pdata during client startup.
 									bool currentBuild = false;
@@ -2971,8 +2971,8 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 										else ErrorBox(MkErrStr(__FILE__, __LINE__));
 									}
 #else
-									MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
-									if(!result.IsEmpty())
+								MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
+								if (!result.IsEmpty())
 									AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
 								else ErrorBox(MkErrStr(__FILE__, __LINE__));
 #endif
