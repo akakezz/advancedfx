@@ -2956,7 +2956,7 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 										const size_t functionStart = (size_t)clientDll + 0xabe530;
 										MemRange functionBytes = MemRange(functionStart, functionStart + 19).And(textRange);
 										MemRange prologue = FindPatternString(functionBytes, "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 08 01 00 00");
-										if (prologue.Start == functionStart && refStrAddr >= functionStart + 3 && refStrAddr < functionStart + 0x33e)
+										if (!prologue.IsEmpty() && prologue.Start == functionStart && refStrAddr >= functionStart + 3 && refStrAddr < functionStart + 0x33e)
 											AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, functionStart);
 										else ErrorBox(MkErrStr(__FILE__, __LINE__));
 									}
