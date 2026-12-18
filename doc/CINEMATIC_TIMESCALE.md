@@ -6,11 +6,15 @@ The feature controls actual demo playback, not Scene Cache. Cached speed/reverse
 
 Load a TF2 demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo time > Enable cinematic demo timescale and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global cinematic speed. Queue mode is untouched.
 
-If the status line says "Unsupported TF2 engine.dll build (...)", the game's `engine.dll` is not one of the builds below. Nothing was patched. The message shows the PE timestamp and image size to look for. See "Adding a build".
+If the status line says "Unsupported TF2 engine.dll build or timing/mixer signatures (...)", the running binary did not match the resolver or any exact-build fallback. Nothing was patched. The message includes the PE timestamp and image size for diagnosis.
 
 ## Supported engine builds
 
-The feature is an opt-in executable patch and only runs on exact, verified builds (`shared/CinematicTimeBuilds.h`). Before anything is written, every listed byte window (including the instructions around each patched site, the native getters, the audio-system vtable and the clock setter) is compared with the running engine. On x86 the absolute addresses inside the code are compared against the actual load address, so ASLR is fine.
+The feature is an opt-in executable patch. It now tries signature-based discovery first, rather than requiring the PE timestamp and image size to be in a version allowlist. The November 2026 instruction windows are templates: address operands and local branch displacements are masked, while the remaining bytes must match uniquely in executable sections. The resolver derives the globals from those instructions and finds the demo/audio vtables by matching their getter and setter entries to the discovered functions.
+
+Every discovered byte window is then snapshotted and compared with the live engine again immediately before patching. Both branch opcodes and their stock destinations are checked; the referenced globals must be in data sections; both vtable/function relationships must be unique and consistent. The audio-clock setter call site is also derived from the matched code. If a signature is missing, appears more than once, or the relationships do not validate, discovery fails closed and no memory is changed.
+
+The exact-build tables below remain as a fallback for the historical builds. On x86, absolute pointer operands are decoded from the loader-relocated image, so ASLR is supported. The scanner tolerates changes to PE timestamps, RVAs and relocated operands; it does not assume that a semantically changed engine implementation is safe to patch.
 
 | Build | engine.dll SHA-256 | PE timestamp | Image size | Status |
 | --- | --- | --- | --- | --- |
@@ -37,14 +41,15 @@ The November x64 build was compared with the June x64 one: every byte window mat
 - Sound mixer (`MixDataToDevice`): the same identity check keeps the pitch factor at 1 for ordinary demos. Its JNE is changed to fall through, so the native per-channel pitch multiply and restore run. Channel-specific pitch, native resampling and sample position state are untouched.
 - Movie audio clock: while recording a fixed-rate movie the engine feeds the audio system an actual/raw step and a simulation step, and the movie flag selects the latter. With a slowed simulation this would shorten the output audio. The audio clock setter is detoured and, for an ordinary demo movie at a fixed positive host_framerate, receives the unscaled output interval instead. The detour only acts when called from the verified host timing call site, on the engine frame thread. No output sample-rate rewrite, no independent DSP or per-sound pitch mutation.
 - x86 differences: the setter is a thiscall with two floats on the stack that pops them itself, which `__fastcall` matches. The ConVar float lives at +`0x2c` instead of +`0x54`.
-- Toggle only on the observed engine frame thread outside stream recording. The two branch changes preserve instruction lengths; the mixer rel8 uses one atomic byte update (old and new instruction both valid) and the host rel32 is written on the engine frame thread. Both pages are protected before writing, the instruction cache is flushed and the protection restored. Disable restores the branch bytes and leaves the clock detour inert. Builds that are not listed are never patched automatically, and Scene Cache never drives actual time.
+- Toggle only on the observed engine frame thread outside stream recording. The two branch changes preserve instruction lengths; the mixer rel8 uses one atomic byte update (old and new instruction both valid) and the host rel32 is written on the engine frame thread. Both pages are protected before writing, the instruction cache is flushed and the protection restored. Disable restores the branch bytes and leaves the clock detour inert. If runtime discovery and the exact-build fallback both reject the binary, it is never patched automatically. Scene Cache never drives actual time.
 
 ## Adding a build
 
-1. Get the new `engine.dll` and note its PE timestamp (`TimeDateStamp`) and `SizeOfImage` (the in-game status message prints both).
-2. Re-locate the sites. Code shifts but stays the same shape, so searching for the existing byte windows with RIP-relative or absolute operands wildcarded finds each one uniquely.
-3. Add a `Build` to `shared/CinematicTimeBuilds.h` and the `All`/`Find` lists. On x86 give every absolute operand inside a window as a `Reloc`.
-4. Run `tests/fork_features/native/cinematic_timebuilds.cpp` with `TF2_ENGINE_X64` / `TF2_ENGINE_X86` pointing at the DLLs. It maps each DLL at two load addresses, applies base relocations, runs the same verification the game runs, applies and reverts the patch, mutates every byte of every window and checks that each table address agrees with the code. Without those variables only the table checks run, so CI does not need Valve's binaries.
+1. Run `tests/fork_features/native/cinematic_timebuilds.cpp` with `TF2_ENGINE_X64` / `TF2_ENGINE_X86` pointing at the updated DLLs. It maps each image at two load addresses and tests the same signature resolver used at runtime against the exact-build table.
+2. If the resolver fails, inspect which function/window changed. Update the signature template and its mask only when the moved bytes are genuine relocatable addresses or local branch offsets. Do not broaden masks to cover changed instructions.
+3. If Valve changed the underlying timing/mixer implementation, re-derive the semantics: active demo checks, the Replay identity bypass, playback-scale getter, pitch multiply/restore, host_framerate field, audio setter/getter slots, and the movie timing call site. Add a new verified template/layout or keep the new build unsupported until those relationships are proven.
+4. Add or retain an exact `Build` fallback only when useful for an older layout. On x86, list absolute pointer operands as `Reloc` entries. Keep the tests comparing every discovered field against the static reference and checking patch/revert behavior.
+5. Without the environment variables the test runs table sanity checks only; CI does not need Valve's binaries.
 
 ## Validation
 
