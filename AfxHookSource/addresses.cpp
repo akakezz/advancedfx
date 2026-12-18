@@ -2936,10 +2936,46 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 								break;
 							case SourceSdkVer_TF2Classified:
 								{
+#ifdef _WIN64
+									// TF2C 3.2.6 (Dec 10 2026): RecordBones now starts at this
+									// verified .text RVA. Keep this build-specific so we do not
+									// need to parse .pdata during client startup.
+									bool currentBuild = false;
+									IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)clientDll;
+									if (dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew > 0 && dos->e_lfanew <= 0x1000)
+									{
+										IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)((size_t)clientDll + dos->e_lfanew);
+										currentBuild = nt->Signature == IMAGE_NT_SIGNATURE &&
+											nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
+											nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+											nt->FileHeader.TimeDateStamp == 0x6b1b04c8 &&
+											nt->OptionalHeader.SizeOfImage == 0x1691000;
+									}
+									if (currentBuild)
+									{
+										const size_t functionStart = (size_t)clientDll + 0xabe530;
+										MemRange functionBytes = MemRange(functionStart, functionStart + 19).And(textRange);
+										MemRange prologue = FindPatternString(functionBytes, "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 08 01 00 00");
+										if (prologue.Start == functionStart && refStrAddr >= functionStart + 3 && refStrAddr < functionStart + 0x33e)
+											AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, functionStart);
+										else ErrorBox(MkErrStr(__FILE__, __LINE__));
+									}
+									else
+									{
+										// Older TF2C builds keep the previous prologue lookup.
+										MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
+										if (result.IsEmpty())
+											result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x84, refStrAddr - 0x84 + 6)), "56 41 54 41 57 48");
+										if (!result.IsEmpty())
+											AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
+										else ErrorBox(MkErrStr(__FILE__, __LINE__));
+									}
+#else
 									MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0x85, refStrAddr - 0x85 + 6)), "40 56 41 54 41 57");
 									if(!result.IsEmpty())
-										AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
-									else ErrorBox(MkErrStr(__FILE__, __LINE__));	
+									AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
+								else ErrorBox(MkErrStr(__FILE__, __LINE__));
+#endif
 								}
 								break;
 							}
