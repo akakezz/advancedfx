@@ -2303,7 +2303,7 @@ void PreferencesFrame()
 static int g_SequencerTracks[7] = {-1, -1, -1, -1, -1, 1, -1};
 static int g_SequencerTrackLayoutVersion = 0;
 static int g_SequencerPathMode = 0;
-static bool g_SequencerSourcesOpen = true, g_SequencerPathsOpen = true;
+static bool g_SequencerSourcesOpen = true, g_SequencerPathsOpen = true, g_SequencerSequenceOpen = true;
 static bool SequencerTrackVisible(int track, bool populated)
 {
 	return g_SequencerTracks[track] > 0 || (g_SequencerTracks[track] < 0 && populated);
@@ -2595,10 +2595,14 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		}
 		return;
 	}
-	if (key == "SequencerSourcesOpen" || key == "SequencerPathsOpen")
+	if (key == "SequencerSourcesOpen" || key == "SequencerPathsOpen" || key == "SequencerSequenceOpen")
 	{
 		if (val == "0" || val == "1")
-			(key == "SequencerSourcesOpen" ? g_SequencerSourcesOpen : g_SequencerPathsOpen) = val == "1";
+		{
+			if (key == "SequencerSourcesOpen") g_SequencerSourcesOpen = val == "1";
+			else if (key == "SequencerPathsOpen") g_SequencerPathsOpen = val == "1";
+			else g_SequencerSequenceOpen = val == "1";
+		}
 		return;
 	}
 	if (key == "SequencerPathMode")
@@ -2896,8 +2900,8 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 		"RecordCinematicTimeKnown=%d\n\n", (int)g_OverlayPaths.recordHideHudKnown,
 		(int)g_OverlayPaths.recordGpuCaptureKnown, (int)g_OverlayPaths.recordScreenEnabledKnown,
 		(int)g_OverlayPaths.recordCinematicTimeKnown);
-	out_buf->appendf("SequencerSourcesOpen=%d\nSequencerPathsOpen=%d\n", int(g_SequencerSourcesOpen),
-					 int(g_SequencerPathsOpen));
+	out_buf->appendf("SequencerSourcesOpen=%d\nSequencerPathsOpen=%d\nSequencerSequenceOpen=%d\n",
+					 int(g_SequencerSourcesOpen), int(g_SequencerPathsOpen), int(g_SequencerSequenceOpen));
 	out_buf->appendf("SequencerTrackLayoutVersion=3\nSequencerTracks=%d %d %d %d %d %d %d\nSequencerPathMode=%d\n", g_SequencerTracks[0],
 					 g_SequencerTracks[1], g_SequencerTracks[2], g_SequencerTracks[3], g_SequencerTracks[4],
 					 g_SequencerTracks[5], g_SequencerTracks[6], g_SequencerPathMode);
@@ -8382,7 +8386,7 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
    bool hovered = false;
    const bool ghost = clip.Id == ~std::uint64_t(0);
    const bool selected = !ghost && clip.Id == g_SelectedSequenceModifier;
-   const bool choose = ImGui::NeoTimelineSpan(begin, end, clip.Enabled ? IM_COL32(170, 115, 210, 200) : IM_COL32(95, 95, 95, 150),
+   const bool choose = ImGui::NeoTimelineSpan(begin, end, clip.Enabled ? IM_COL32(150, 105, 198, 210) : IM_COL32(95, 95, 95, 150),
     label.c_str(), &hovered, true, selected || ghost, -1, false, !ghost);
    bool inHovered = false, outHovered = false;
    const bool editFades = !ghost && !g_LockKeyTimes && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyAlt;
@@ -8515,7 +8519,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
   const bool selected = !ghost && clip.Id == g_SelectedCameraClip;
   bool hovered = false;
 		const bool choose = ImGui::NeoTimelineSpan(
-			begin, end, IM_COL32(90, 65, 125, 230), label.c_str(), &hovered, true,
+			begin, end, IM_COL32(65, 126, 166, 230), label.c_str(), &hovered, true,
 			selected || ghost, -1, true, !ghost);
   if (!ghost) {
    ImGui::PushID(("camera_context_" + std::to_string(clip.Id)).c_str());
@@ -8565,7 +8569,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 		// visible but inert avoids the lower clip's mouse events being stolen.
 		const bool editEnvelope = !g_LockKeyTimes && clip.Id != ~std::uint64_t(0) && ((ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyAlt &&
 			movingEnvelope == ~std::uint64_t(0)) || movingEnvelope == clip.Id);
-		const bool chose = ImGui::NeoTimelineSpan(begin, end, IM_COL32(55, 168, 236, 115),
+		const bool chose = ImGui::NeoTimelineSpan(begin, end, IM_COL32(66, 174, 205, 145),
 			caption.c_str(), nullptr, false, clip.Id == g_SelectedCameraClip, -1, true, editEnvelope);
 		if (chose && haveMouseTick)
 		{
@@ -8615,7 +8619,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 				out = tick(source.Time + link.End - link.FadeOut);
 			bool hovered = false;
 			ImGui::NeoTimelineSpan(
-				begin, end, link.Enabled ? IM_COL32(170, 115, 210, 200) : IM_COL32(95, 95, 95, 150),
+				begin, end, link.Enabled ? IM_COL32(150, 105, 198, 210) : IM_COL32(95, 95, 95, 150),
 				definition == definitions.end() ? "Missing modifier" : definition->Name.c_str(), &hovered,
 				true);
 			bool inHovered = false, outHovered = false;
@@ -12899,10 +12903,15 @@ bool wavAudio = Recording::WavAudioEnabled();
    if (g_AdjustmentDuplicateDrag && adjustmentRows > 0 && adjustmentRows < advancedfx::SequenceModifierClip::MaxTracks) ++adjustmentRows;
             const bool showEventsTrack = SequencerTrackVisible(5,
                 !GetSequencerTimeline().Index.Events.empty());
+			const bool showSequenceGroup = SequencerTrackVisible(2,
+				!clipsForView.empty() || !modifiersForView.empty());
+			const float sequenceRows = showSequenceGroup
+				? 1.0f + (g_SequencerSequenceOpen
+					? float(adjustmentRows + modifierRows + int(!clipsForView.empty())) : 0.0f)
+				: 0.0f;
 			const float rows =
-				float(1 + adjustmentRows + modifierRows + (pathRows > 1 ? 1 + (g_SequencerPathsOpen ? pathRows : 0) : pathRows) +
+				float(1 + sequenceRows + (pathRows > 1 ? 1 + (g_SequencerPathsOpen ? pathRows : 0) : pathRows) +
 					  int(SequencerTrackVisible(1, haveAuthoredPaths)) +
-					  int(!clipsForView.empty() && SequencerTrackVisible(2, true)) +
 					  int(SequencerTrackVisible(3, !g_SceneCache.Frames().empty())) +
 					  int(SequencerTrackVisible(4, !g_CommandSystem.GetTickMarkers().empty())) +
 					  int(showEventsTrack) +
@@ -13427,10 +13436,20 @@ bool wavAudio = Recording::WavAudioEnabled();
 						}
 						ImGui::EndNeoTimeLine();
 					}
-     if (SequencerTrackVisible(2, !clipsForView.empty() || !modifiersForView.empty()))
+     if (showSequenceGroup)
      {
-      DrawSequenceModifierTracks(tick_from_client, visibleStart, visibleEnd, keyframeContextOpened);
-      if (!clipsForView.empty()) DrawCameraClipTrack(tick_from_client, visibleStart, visibleEnd, keyframeContextOpened);
+      const bool wasSequenceOpen = g_SequencerSequenceOpen;
+      if (ImGui::BeginNeoGroup("Sequence", &g_SequencerSequenceOpen))
+      {
+       DrawSequenceModifierTracks(tick_from_client, visibleStart, visibleEnd, keyframeContextOpened);
+       if (!clipsForView.empty()) DrawCameraClipTrack(tick_from_client, visibleStart, visibleEnd, keyframeContextOpened);
+       ImGui::EndNeoGroup();
+      }
+      if (wasSequenceOpen != g_SequencerSequenceOpen)
+      {
+       ImGui::MarkIniSettingsDirty();
+       SaveOverlayPreferences();
+      }
      }
 					if (SequencerTrackVisible(3, !g_SceneCache.Frames().empty()))
 						DrawSceneCoverage();
