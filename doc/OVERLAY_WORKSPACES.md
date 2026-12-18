@@ -150,9 +150,10 @@ expansion state is persisted with the overlay preferences.
 A compact toolbar keeps track visibility, path view, frame selection, zoom,
 **Fit demo**, musical **Snap** and the **Ruler** settings together. Detailed
 timebase configuration opens in a popup rather than taking persistent vertical
-space. The ruler differentiates major/minor marks and labels more clearly;
-camera clips, adjustments and command markers use distinct restrained category
-tints, and clip hover/selection states have more visible outlines. The playhead,
+space. Major/minor ruler marks and full-height grid lines remain legible in
+demo-tick, seconds and Bars & beats modes. Camera clips, adjustments and command
+markers use distinct restrained category tints, and clip hover/selection states
+have more visible outlines. The playhead,
 keyframe selection and zoom range continue to use the overlay accent. Existing
 pointer-centered zoom, scrolling, snapping and editing gestures remain the
 interaction baseline.
@@ -232,8 +233,8 @@ page overwhelming.
 **Project → Clear project contents** removes selected categories from the
 current in-memory project: Campaths, Cameras, Effects and their assignments,
 Camera clips, Sequence adjustments and optionally Command markers. Each category
-shows its current item count, and the dialog previews the total and dependent
-camera-clip/adjustment removals before confirmation. Removing Cameras also
+shows its current item count, and the dialog previews the total including
+effect assignments and dependent camera-clip/adjustment removals before confirmation. Removing Cameras also
 removes camera-source clips, removing Campaths also removes clips that reference
 those paths, and removing Effects removes their assignments and effect-based
 adjustments. Campath collection edits and camera-side edits use their existing
