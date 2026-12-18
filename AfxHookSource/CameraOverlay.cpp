@@ -9503,10 +9503,16 @@ static void DrawCamerasTab()
 			: 0.0f) + 1.0f;
 	const float footerHeight = footerRows * ImGui::GetFrameHeightWithSpacing() +
 		2.0f * ImGui::GetStyle().ItemSpacing.y;
+	const ImVec2 cameraListAvailable = ImGui::GetContentRegionAvail();
 	const float minimumListHeight = 3.0f * ImGui::GetTextLineHeightWithSpacing();
-	const float cameraListHeight = (std::max)(minimumListHeight, ImGui::GetContentRegionAvail().y - footerHeight);
-	if (ImGui::BeginChild("##camera_list", ImVec2(0, cameraListHeight), true))
+	const float cameraListHeight = (std::max)(minimumListHeight, cameraListAvailable.y - footerHeight);
+	// Explicitly size both the child and its rows. In this nested Editor pane,
+	// ImGui's negative "fill remaining width" convention can resolve against a
+	// collapsed inner content width, leaving camera rows as narrow hit targets.
+	const float cameraListWidth = (std::max)(1.0f, cameraListAvailable.x);
+	if (ImGui::BeginChild("##camera_list", ImVec2(cameraListWidth, cameraListHeight), true))
 	{
+		const float cameraRowWidth = (std::max)(1.0f, ImGui::GetContentRegionAvail().x);
 		for (const auto &camera : cameras)
 		{
 			ImGui::PushID(std::to_string(camera.Id).c_str());
@@ -9514,7 +9520,7 @@ static void DrawCamerasTab()
 				(camera.Attached ? " [attached]" : " [stationary]") +
 				(camera.Viewed ? " [viewing]" : "") + (!camera.Available ? " [unavailable]" : "");
 			const bool picked = std::find(selectedIds.begin(), selectedIds.end(), camera.Id) != selectedIds.end();
-			if (ImGui::Selectable(label.c_str(), picked, ImGuiSelectableFlags_None, ImVec2(-FLT_MIN, 0)))
+			if (ImGui::Selectable(label.c_str(), picked, ImGuiSelectableFlags_None, ImVec2(cameraRowWidth, 0)))
 			{
 				if (ImGui::GetIO().KeyShift && rangeAnchor != ~std::uint64_t(0))
 				{
