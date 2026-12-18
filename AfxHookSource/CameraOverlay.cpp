@@ -11500,34 +11500,251 @@ void Draw()
 				ImVec2(stackResources ? 0.0f : resourcesRailWidth,
 					stackResources ? stackedResourcesHeight : 0.0f), false))
 				{
+				static char resourceSearch[128] = {};
 				ImGui::TextUnformatted("Resources");
+				ImGui::SetNextItemWidth(-1.0f);
+				ImGui::InputTextWithHint("##resource_project_search", "Search project...", resourceSearch, sizeof(resourceSearch));
 				ImGui::Separator();
 
-				auto selectEditorPage = [&](const char *label, int page)
+				auto matchesResourceSearch = [&](const std::string &value)
 				{
-					// Keep the navigation target full-width at every UI scale. Selectable
-					// uses zero width to fill the available space (unlike Button).
-					if (ImGui::Selectable(label, g_OverlayPaths.editorWorkspaceTab == page,
-						ImGuiSelectableFlags_None, ImVec2(0.0f, 0.0f)))
-						setEditorPage(page);
+					if (!resourceSearch[0]) return true;
+					const std::string needle(resourceSearch);
+					return std::search(value.begin(), value.end(), needle.begin(), needle.end(),
+						[](unsigned char a, unsigned char b)
+						{
+							return std::tolower(a) == std::tolower(b);
+						}) != value.end();
 				};
-				// Keep all resource destinations above the scroll-heavy path controls.
-				// The stacked layout clips this pane to a fixed height, so navigation
-				// placed after the path list can overlap the editor pane and lose hits.
-				selectEditorPage("Campath", 0);
-				TextSecondary("%s", resourcePathCountLabel.c_str());
-				selectEditorPage("Cameras", 1);
-				TextSecondary("%s", resourceCameraCountLabel.c_str());
-				selectEditorPage("Effects", 2);
-				TextSecondary("%s", resourceEffectCountLabel.c_str());
-				selectEditorPage("Clips", 3);
-				TextSecondary("%s", resourceClipCountLabel.c_str());
-				TextSecondary("Sequence items");
-				selectEditorPage("Adjustments", 4);
-				TextSecondary("%s", resourceAdjustmentCountLabel.c_str());
-				selectEditorPage("Commands", 5);
-				TextSecondary("%s", resourceCommandCountLabel.c_str());
-				ImGui::Separator();
+				int resourceSearchMatches = 0;
+				auto browserCategory = [&](const std::string &label, int page)
+				{
+					ImGui::SetNextItemOpen(resourceSearch[0] != 0 || g_OverlayPaths.editorWorkspaceTab == page,
+						ImGuiCond_Once);
+					return ImGui::CollapsingHeader(label.c_str());
+				};
+				if (ImGui::BeginChild("##resource_project_browser_list", ImVec2(0.0f, 0.0f), false,
+					ImGuiWindowFlags_AlwaysVerticalScrollbar))
+				{
+					const std::string assetsLabel = "Project assets (" +
+						std::to_string(resourcePaths.GetUserPathCount() + resourceCameraCount + resourceEffectCount) + ")";
+					if (ImGui::CollapsingHeader(assetsLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+					{
+						const std::string pathsLabel = "Campaths (" + std::to_string(resourcePaths.GetUserPathCount()) + ")";
+						if (browserCategory(pathsLabel, 0))
+						{
+							bool any = false;
+							for (size_t i = 0; i < resourcePaths.GetCount(); ++i)
+							{
+								if (resourcePaths.IsImplicitEmptyPlaceholder(i)) continue;
+								const std::string name = resourcePaths.GetName(i);
+							if (!matchesResourceSearch(name)) continue;
+							any = true;
+							ImGui::PushID(("resource_path_" + std::to_string(resourcePaths.GetId(i))).c_str());
+							if (ImGui::Selectable(name.c_str(), i == resourcePaths.GetActive()))
+							{
+								resourcePaths.Select(i);
+								setEditorPage(0);
+						}
+							bool duplicate = false, remove = false;
+							if (ImGui::BeginPopupContextItem("resource_path_context"))
+							{
+								if (ImGui::MenuItem("Make active")) { resourcePaths.Select(i); setEditorPage(0); }
+								duplicate = ImGui::MenuItem("Duplicate");
+								remove = ImGui::MenuItem("Remove");
+								ImGui::EndPopup();
+							}
+							if (duplicate) { resourcePaths.Select(i); resourcePaths.NewPath({}, true); setEditorPage(0); }
+							if (remove) { resourcePaths.Remove(i); setEditorPage(0); }
+							if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
+							ImGui::PopID();
+							++resourceSearchMatches;
+							}
+							if (!any) TextSecondary(resourceSearch[0] ? "No matching campaths." : "No campaths yet.");
+						}
+						const std::string camerasLabel = "Cameras (" + std::to_string(resourceCameraCount) + ")";
+						if (browserCategory(camerasLabel, 1))
+						{
+							bool any = false;
+							for (const auto &camera : MirvCam_Cameras())
+							{
+								if (!matchesResourceSearch(camera.Name)) continue;
+								any = true;
+								ImGui::PushID(("resource_camera_" + std::to_string(camera.Id)).c_str());
+								if (ImGui::Selectable(camera.Name.c_str(), camera.Selected))
+								{
+									g_SelectedCameraIds.assign(1, camera.Id);
+									g_ObservedCameraSelection = camera.Id;
+									g_CameraSelectionRangeAnchor = camera.Id;
+									MirvCam_SelectCamera(camera.Id);
+									setEditorPage(1);
+									SetEditorInspectorContext(1);
+								}
+								if (ImGui::BeginPopupContextItem("resource_camera_context"))
+								{
+									if (ImGui::MenuItem("Select only this camera"))
+									{
+										g_SelectedCameraIds.assign(1, camera.Id);
+										g_ObservedCameraSelection = camera.Id;
+										g_CameraSelectionRangeAnchor = camera.Id;
+										MirvCam_SelectCamera(camera.Id);
+										setEditorPage(1);
+										SetEditorInspectorContext(1);
+									}
+									if (ImGui::MenuItem("Open Cameras"))
+										{ setEditorPage(1); SetEditorInspectorContext(1); }
+									ImGui::EndPopup();
+								}
+								if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", camera.Name.c_str());
+								ImGui::PopID();
+								++resourceSearchMatches;
+							}
+							if (!any) TextSecondary(resourceSearch[0] ? "No matching cameras." : "No cameras yet.");
+						}
+						const std::string effectsLabel = "Effects (" + std::to_string(resourceEffectCount) + ")";
+						if (browserCategory(effectsLabel, 2))
+						{
+							bool any = false;
+							for (const auto &effect : MirvCam_Modifiers())
+							{
+								if (!matchesResourceSearch(effect.Name)) continue;
+								any = true;
+								ImGui::PushID(("resource_effect_" + std::to_string(effect.Id)).c_str());
+								if (ImGui::Selectable(effect.Name.c_str(), g_SelectedModifierDefinition == effect.Id))
+								{
+									g_SelectedModifierDefinition = effect.Id;
+									setEditorPage(2);
+									SetEditorInspectorContext(5);
+								}
+								bool duplicate = false, remove = false;
+								if (ImGui::BeginPopupContextItem("resource_effect_context"))
+								{
+									if (ImGui::MenuItem("Open Effects")) { setEditorPage(2); SetEditorInspectorContext(5); }
+									duplicate = ImGui::MenuItem("Duplicate");
+									remove = ImGui::MenuItem("Remove");
+									ImGui::EndPopup();
+								}
+								if (duplicate)
+								{
+									auto copy = effect; copy.Id = 0; copy.Name += " copy";
+									if (MirvCam_SetModifier(copy)) g_SelectedModifierDefinition = copy.Id;
+								}
+								if (remove)
+								{
+									if (MirvCam_RemoveModifier(effect.Id) && g_SelectedModifierDefinition == effect.Id)
+									g_SelectedModifierDefinition = 0;
+								}
+								if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", effect.Name.c_str());
+								ImGui::PopID();
+								++resourceSearchMatches;
+							}
+							if (!any) TextSecondary(resourceSearch[0] ? "No matching effects." : "No reusable effects yet.");
+						}
+					}
+					const std::string sequenceLabel = "Sequence items (" +
+						std::to_string(resourceClipCount + resourceAdjustmentCount + resourceCommandCount) + ")";
+					if (ImGui::CollapsingHeader(sequenceLabel.c_str(), ImGuiTreeNodeFlags_DefaultOpen))
+					{
+						const std::string clipsLabel = "Camera clips (" + std::to_string(resourceClipCount) + ")";
+						if (browserCategory(clipsLabel, 3))
+						{
+							bool any = false;
+							for (const auto &clip : MirvCam_Clips())
+							{
+								const std::string name = CameraClipSourceName(clip.Campath, clip.Target);
+								if (!matchesResourceSearch(name)) continue;
+								any = true;
+								ImGui::PushID(("resource_clip_" + std::to_string(clip.Id)).c_str());
+								const std::string label = name + "##clip";
+								if (ImGui::Selectable(label.c_str(), g_SelectedCameraClip == clip.Id))
+								{
+									g_SelectedCameraClip = clip.Id;
+									g_SelectedSequenceModifier = ~std::uint64_t(0);
+									setEditorPage(3);
+									SetEditorInspectorContext(3);
+								}
+								if (ImGui::BeginPopupContextItem("resource_clip_context"))
+								{
+									if (ImGui::MenuItem("Open Camera clips")) { setEditorPage(3); SetEditorInspectorContext(3); }
+										if (ImGui::MenuItem("Delete clip") && MirvCam_RemoveClip(clip.Id))
+										if (g_SelectedCameraClip == clip.Id) g_SelectedCameraClip = ~std::uint64_t(0);
+									ImGui::EndPopup();
+								}
+								if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
+								ImGui::PopID();
+								++resourceSearchMatches;
+							}
+							if (!any) TextSecondary(resourceSearch[0] ? "No matching camera clips." : "No camera clips yet.");
+						}
+						const auto resourceEffects = MirvCam_Modifiers();
+						const auto resourceAdjustments = MirvCam_SequenceModifiers();
+						const std::string adjustmentsLabel = "Sequence adjustments (" + std::to_string(resourceAdjustmentCount) + ")";
+						if (browserCategory(adjustmentsLabel, 4))
+						{
+							bool any = false;
+							for (const auto &adjustment : resourceAdjustments)
+							{
+								const auto effect = std::find_if(resourceEffects.begin(), resourceEffects.end(),
+									[&](const auto &item) { return item.Id == adjustment.Definition; });
+								const std::string name = effect == resourceEffects.end()
+									? "Missing effect" : effect->Name;
+								if (!matchesResourceSearch(name)) continue;
+								any = true;
+								ImGui::PushID(("resource_adjustment_" + std::to_string(adjustment.Id)).c_str());
+								const std::string label = "Track " + std::to_string(adjustment.Track + 1) + ": " + name + "##adjustment";
+								if (ImGui::Selectable(label.c_str(), g_SelectedSequenceModifier == adjustment.Id))
+							{
+								SelectSequenceModifier(adjustment);
+								setEditorPage(4);
+							}
+								if (ImGui::BeginPopupContextItem("resource_adjustment_context"))
+								{
+									if (ImGui::MenuItem("Open Adjustments")) { SelectSequenceModifier(adjustment); setEditorPage(4); }
+										if (ImGui::MenuItem("Delete adjustment") && MirvCam_RemoveSequenceModifier(adjustment.Id))
+										if (g_SelectedSequenceModifier == adjustment.Id) g_SelectedSequenceModifier = ~std::uint64_t(0);
+									ImGui::EndPopup();
+								}
+								if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", name.c_str());
+								ImGui::PopID();
+								++resourceSearchMatches;
+							}
+							if (!any) TextSecondary(resourceSearch[0] ? "No matching adjustments." : "No sequence adjustments yet.");
+						}
+						const auto &resourceCommands = g_CommandSystem.GetTickMarkers();
+						const std::string commandsLabel = "Command markers (" + std::to_string(resourceCommandCount) + ")";
+						if (browserCategory(commandsLabel, 5))
+						{
+							bool any = false;
+							for (const auto &marker : resourceCommands)
+							{
+								if (!matchesResourceSearch(marker.Name)) continue;
+								any = true;
+								ImGui::PushID(("resource_command_" + std::to_string(marker.Id)).c_str());
+								const std::string label = std::to_string(marker.Tick) + ": " + marker.Name;
+								if (ImGui::Selectable(label.c_str(), GetSequencerTimeline().SelectedCommand == marker.Id))
+								{
+									GetSequencerTimeline().SelectedCommand = marker.Id;
+									setEditorPage(5);
+									SetEditorInspectorContext(2);
+								}
+								if (ImGui::BeginPopupContextItem("resource_command_context"))
+								{
+									if (ImGui::MenuItem("Open Commands")) { setEditorPage(5); SetEditorInspectorContext(2); }
+										if (ImGui::MenuItem("Seek to marker")) Afx_GotoDemoTick(marker.Tick);
+										if (ImGui::MenuItem("Delete marker")) g_CommandSystem.RemoveTickMarker(marker.Id);
+										ImGui::EndPopup();
+								}
+								if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", marker.Name.c_str());
+								ImGui::PopID();
+								++resourceSearchMatches;
+							}
+							if (!any) TextSecondary(resourceSearch[0] ? "No matching command markers." : "No command markers yet.");
+						}
+					}
+					if (resourceSearch[0] && resourceSearchMatches == 0)
+						TextSecondary("No project resources match this search.");
+				}
+				ImGui::EndChild();
 
 				}
 				ImGui::EndChild();
