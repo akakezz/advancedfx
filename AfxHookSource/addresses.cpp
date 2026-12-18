@@ -2937,7 +2937,8 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 							case SourceSdkVer_TF2Classified:
 								{
 									// Dec 10 2026 TF2C client.dll: the RecordBones name reference is 0xA8 bytes into the function.
-									MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0xa8, refStrAddr - 0xa8 + 6)), "41 57 41 56 41 55");
+									// The helper returns the RIP displacement field (LEA starts 3 bytes earlier).
+									MemRange result = FindPatternString(textRange.And(MemRange(refStrAddr - 0xab, refStrAddr - 0xab + 6)), "41 57 41 56 41 55");
 									if(!result.IsEmpty())
 										AFXADDR_SET(tf2_client_C_BaseAnimating_RecordBones, result.Start);
 									else ErrorBox(MkErrStr(__FILE__, __LINE__));	
