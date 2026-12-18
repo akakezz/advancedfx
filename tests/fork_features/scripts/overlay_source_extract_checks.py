@@ -88,33 +88,48 @@ def main():
     check("resourceAdjustmentCountLabel" in overlay and "resourceCommandCountLabel" in overlay,
           "Resources counts sequence adjustments and command markers")
     check("void TextSecondary(const char *format, ...)" in overlay and
-          "g_FontHelper" in overlay and "ImGui::TextDisabledV(format, args)" in overlay,
-          "Secondary helper/status text uses a separate smaller font")
+          "ImGui::TextDisabledV(format, args)" in overlay and
+          "g_FontHelper" not in overlay and "helperFontConfig.SizePixels" not in overlay,
+          "Helper text keeps the active font size instead of using a blurry tiny bitmap font")
+    check('BeginMainTabBar("##hlae_tabs")' in overlay and
+          "EndMainTabBar();" in overlay and "BeginMainTabBar(const char *id)" in overlay,
+          "Primary workspaces use their own raised tab treatment")
+    main_tabs = braced_region(overlay, "bool BeginMainTabBar(const char *id)", "main tab style")
+    sub_tabs = braced_region(overlay, "bool BeginSubTabBar(const char *id)", "subtab style")
+    check("ImGuiStyleVar_TabRounding" in main_tabs and
+          "4.0f * g_UiScale" in main_tabs and
+          "style.FramePadding.y + 2.5f * g_UiScale" in main_tabs,
+          "Main tabs are larger, filled and more rounded")
+    check("ImGuiStyleVar_TabRounding" in sub_tabs and
+          "0.0f" in sub_tabs and "style.FramePadding.y * 0.42f" in sub_tabs,
+          "Nested tabs are flatter, square-edged and visually subordinate")
     subtab_end = braced_region(overlay, "void EndSubTabBar()", "subtab end helper")
     check("ImGui::EndTabBar();" in subtab_end and "EndSubTabBar();" not in subtab_end,
           "The nested-tab helper closes ImGui's tab bar without recursion")
-    check("bool BeginSubTabBar(const char *id)" in overlay and
-          "ImGui::PushStyleColor(ImGuiCol_TabActive" in overlay and
-          "void EndSubTabBar()" in overlay,
-          "Nested subtabs have a distinct, balanced visual treatment")
-    editor = braced_region(overlay, "if (ImGui::BeginTabItem(\"Editor\"", "editor workspace")
-    check('selectEditorPage("Clips", 3)' in editor and
-          "DrawCameraClipsPanel();" in editor,
-          "Resources includes the Camera clips page and its resource manager")
+    editor = braced_region(overlay, 'if (ImGui::BeginTabItem("Editor"', "editor workspace")
+    check('InputTextWithHint("##resource_project_search", "Search project..."' in editor and
+          '"Project assets ("' in editor and '"Sequence items ("' in editor,
+          "Resources is a searchable browser grouped into project assets and sequence items")
+    for category in ("pathsLabel", "camerasLabel", "effectsLabel", "clipsLabel",
+                     "adjustmentsLabel", "commandsLabel"):
+        check(f"browserCategory({category}," in editor,
+              f"Resources browser exposes the {category} category")
+    check("DrawCameraClipsPanel();" in editor and
+          "DrawSequenceModifierPanel(mapping, demo, interval, false);" in editor and
+          "DrawCommandMarkersPanel(int(g_SequencerFrame));" in editor,
+          "Resource categories open their dedicated editing pages")
     check("static void DrawSequencerDetails(int playhead)" not in overlay and
-          "DrawSequenceModifierPanel(mapping, demo, interval, false);" in overlay and
-          "DrawCommandMarkersPanel(int(g_SequencerFrame));" in overlay,
-          "Sequence adjustments and command markers live in Resources rather than a second Sequencer detail area")
-    check('selectEditorPage("Adjustments", 4)' in overlay and
-          'selectEditorPage("Commands", 5)' in overlay and
-          'selectEditorPage("Clips", 3)' in overlay,
-          "Resources exposes clip, adjustment and command lists as distinct destinations")
-    check("g_FocusSequenceModifierResources = true" in overlay and
+          "g_FocusSequenceModifierResources = true" in overlay and
           "g_FocusCommandMarkersResources = true" in overlay,
-          "Timeline-selected adjustments and commands route to their Resources pages")
-    clipTrack = braced_region(overlay, "static void DrawCameraClipTrack(", "camera clip timeline track")
-    check("g_FocusCameraClipsResources = true" in clipTrack,
-          "Selecting a timeline clip routes its management/inspector view to Resources")
+          "Timeline-selected adjustments and commands route to the Resources browser")
+    check('ImGui::BeginPopupContextItem("resource_camera_context")' in editor and
+          'ImGui::BeginPopupContextItem("resource_effect_context")' in editor and
+          'ImGui::BeginPopupContextItem("resource_clip_context")' in editor,
+          "The project browser exposes object-specific context actions")
+    cameras = braced_region(overlay, "static void DrawCamerasTab()", "camera resource manager")
+    check("cameraListWidth" in cameras and "cameraRowWidth" in cameras and
+          "ImVec2(cameraRowWidth, 0)" in cameras,
+          "Camera list rows use explicit full-width hit targets inside their child window")
     demos = braced_region(overlay, "if (BeginSubTabBar(\"##demos_workspace_sections\"))", "Demos workspace")
     check(demos.index('ImGui::BeginTabItem("Library")') <
           demos.index('ImGui::BeginTabItem("Current demo"'),
@@ -149,8 +164,21 @@ def main():
     check('ImGui::SmallButton("Zoom -")' in overlay and
           'ImGui::SmallButton("Zoom +")' in overlay and
           'ImGui::Checkbox("Snap", &timebase.Snap)' in overlay and
-          "ImGuiNeoSequencerCol_FramePointer" in overlay,
-          "Sequencer exposes zoom, musical snap and a palette consistent with the overlay accent")
+          'ImGui::SmallButton("Ruler")' in overlay and
+          'ImGui::BeginPopup("sequencer_timebase")' in overlay and
+          'ImGui::BeginNeoGroup("Sequence", &g_SequencerSequenceOpen)' in overlay,
+          "Sequencer toolbar consolidates zoom, snapping and ruler settings; sequence tracks are grouped")
+    neo_internal = (root / "shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_internal.cpp").read_text(encoding="utf-8")
+    neo_sequencer = (root / "shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp").read_text(encoding="utf-8")
+    command_track = (root / "AfxHookSource/CameraOverlayCommandMarkerTrack.cpp").read_text(encoding="utf-8")
+    check("IM_COL32(218, 228, 242, 210)" in neo_internal and
+          "IM_COL32(125, 143, 166, 92)" in neo_internal and
+          "blockHovered" in neo_sequencer and "blockHovered ?" in neo_sequencer,
+          "Sequencer ruler hierarchy and clip hover/selection outlines are visually differentiated")
+    check("IM_COL32(65, 126, 166, 230)" in overlay and
+          "IM_COL32(150, 105, 198, 210)" in overlay and
+          "IM_COL32(226, 170, 94, 255)" in command_track,
+          "Camera clips, adjustments and command markers use distinct category tints")
 
     project = (root / "AfxHookSource/CinematicProject.inl").read_text(encoding="utf-8")
     mirv = (root / "AfxHookSource/MirvCam.cpp").read_text(encoding="utf-8")
