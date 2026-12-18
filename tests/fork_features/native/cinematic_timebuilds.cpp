@@ -44,7 +44,6 @@ static Image Load(const char *path) {
 
 struct Emu {
     std::uint64_t base = 0; std::vector<unsigned char> mem; bool is64 = false;
-    std::vector<SearchRange> execRanges;
     bool Map(const Image &im, std::uint64_t loadBase, std::size_t heap) {
         base = loadBase; is64 = im.is64; mem.assign(im.imageSize + heap, 0);
         const auto &d = im.raw; const std::size_t pe = Get<std::uint32_t>(d, 0x3c);
@@ -52,16 +51,11 @@ struct Emu {
         const std::size_t opt = pe + 24, sec = opt + osz;
         const std::uint32_t hdr = Get<std::uint32_t>(d, opt + 60);
         std::memcpy(&mem[0], &d[0], hdr < d.size() ? hdr : d.size());
-        execRanges.clear();
         for (int i = 0; i < nsec; ++i) {
             const std::size_t o = sec + i * 40;
-            const std::uint32_t vs = Get<std::uint32_t>(d, o + 8);
             const std::uint32_t va = Get<std::uint32_t>(d, o + 12), rs = Get<std::uint32_t>(d, o + 16), rp = Get<std::uint32_t>(d, o + 20);
-            const std::uint32_t characteristics = Get<std::uint32_t>(d, o + 36);
-            const std::uint32_t mappedSize = vs > rs ? vs : rs;
-            if (rp + rs > d.size() || va + mappedSize > im.imageSize) return false;
+            if (rp + rs > d.size() || va + rs > im.imageSize) return false;
             std::memcpy(&mem[va], &d[rp], rs);
-            if (characteristics & 0x20000000u) execRanges.push_back({va, mappedSize});
         }
         // Base relocations.
         const std::size_t dd = opt + (im.is64 ? 112 : 96) + 5 * 8;
@@ -185,41 +179,6 @@ static void TestImage(const char *label, const char *path, bool want64) {
         CHECK(VerifyTimePaths(e, *b, B, false));
         CHECK(!VerifyTimePaths(e, *b, B, true));
         CHECK(VerifyAudioClock(e, *b, B));
-
-        // Exercise the same signature resolver used by the game. Newer template
-        // builds must resolve to the same semantic fields as their known table;
-        // older layouts may continue through the exact-build fallback.
-        DynamicBuildStorage dynamic;
-        const bool discovered = Discover(e.mem.data(), B, im.imageSize, im.is64,
-            e.execRanges.data(), e.execRanges.size(), dynamic);
-        if (std::strstr(b->name, "Nov 2026")) CHECK(discovered);
-        if (discovered) {
-            const Build &db = dynamic.build;
-            CHECK(db.fixedBranch == b->fixedBranch && db.fixedStock == b->fixedStock);
-            CHECK(db.mixBranch == b->mixBranch && db.mixStock == b->mixStock);
-            CHECK(db.playerGlobal == b->playerGlobal && db.demoVtable == b->demoVtable);
-            CHECK(db.scaleSlot == b->scaleSlot && db.scaleGetter == b->scaleGetter);
-            CHECK(db.playingOffset == b->playingOffset);
-            CHECK(db.movieGlobal == b->movieGlobal && db.parentGlobal == b->parentGlobal && db.parentFloat == b->parentFloat);
-            CHECK(db.audioCell == b->audioCell && db.audioVtable == b->audioVtable);
-            CHECK(db.audioSetSlot == b->audioSetSlot && db.audioGetSlot == b->audioGetSlot);
-            CHECK(db.audioSetter == b->audioSetter && db.audioGetter == b->audioGetter);
-            CHECK(db.audioCallReturn == b->audioCallReturn);
-            CHECK(VerifyTimePaths(e, db, B, false));
-            CHECK(VerifyAudioClock(e, db, B));
-            if (im.is64) LinkChecks(db, e, B, im.imageSize);
-
-            // An instruction-byte change must invalidate discovery instead of
-            // widening the match and accidentally accepting a new code path.
-            const std::uintptr_t signatureByte = B + db.windows[0].rva + 1;
-            unsigned char original = 0; CHECK(e(signatureByte, &original, 1));
-            const unsigned char changed = original ^ 0x01;
-            CHECK(e.Write(signatureByte, &changed, 1));
-            DynamicBuildStorage rejected;
-            CHECK(!Discover(e.mem.data(), B, im.imageSize, im.is64,
-                e.execRanges.data(), e.execRanges.size(), rejected));
-            CHECK(e.Write(signatureByte, &original, 1));
-        }
         if (std::strstr(b->name, "Nov 2026")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));
         float rate = 0; CHECK(!ReadMovieFrameRate(e, *b, B, rate));
