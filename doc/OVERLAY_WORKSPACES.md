@@ -148,7 +148,9 @@ sources, effect adjustments and command markers are grouped under a collapsible
 expansion state is persisted with the overlay preferences.
 
 A compact toolbar keeps track visibility, path view, frame selection, zoom,
-**Fit demo**, musical **Snap** and the **Ruler** settings together. Detailed
+**Fit demo**, musical **Snap** and the **Ruler** settings together. Its **Resources**
+shortcut focuses the Studio Editor without changing the current resource selection,
+so the browser can be used while the docked Sequencer remains visible. Detailed
 timebase configuration opens in a popup rather than taking persistent vertical
 space. Major/minor ruler marks and full-height grid lines remain legible in
 demo-tick, seconds and Bars & beats modes. Camera clips, adjustments and command
