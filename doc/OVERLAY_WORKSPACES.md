@@ -149,13 +149,11 @@ workspace/detail tabs use a flatter, shorter treatment so the two navigation
 levels are visually distinct. Helper/status explanations use a smaller muted
 font face; normal informational text retains the regular face.
 
-Open **Sequencer** from the Studio **Window** menu. Its timeline remains the
-central editing surface. The detail area separates:
-
-- **Camera clips** — camera source changes, transitions and clip effect instances.
-- **Sequence adjustments** — timing, fades, influence and shared effect selection
-  for sequence-level adjustments.
-- **Commands** — a command-marker list beside the selected marker inspector.
+Open **Sequencer** from the Studio **Window** menu. It is the timeline
+surface, not a separate detail-page container. Manage Camera clips, Sequence
+adjustments and Command markers from **Editor → Resources**; selecting a lane
+item or marker routes its properties to the shared HLAE Inspector. The timeline
+remains available for direct lane editing.
 
 Indexed demo events no longer have a separate Sequencer detail page. Selecting
 an event marker routes to **Demos → Current demo**, where the event browser and
