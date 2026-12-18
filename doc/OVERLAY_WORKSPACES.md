@@ -53,7 +53,9 @@ collection file actions, classic XML export, sequence/camera baking, and
 opening the separate **Project tools** window; Project tools appears only when
 explicitly requested or when a bake workflow needs it. The Studio toolbar shows
 **Saved** or **Unsaved changes** based on camera, path, command-marker and
-timeline-timebase state. **Preferences** opens its own utility window. The **Window** menu controls Project,
+timeline-timebase state. The compact status hint exposes the latest operation
+message on hover, and indicates when a campath recovery backup is available.
+**Preferences** opens its own utility window. The **Window** menu controls Project,
 Settings, Sequencer, Campath Graph, Inspector, Mirv Camera and Gizmo. Sequencer and
 Graph remain separate ImGui windows, but participate in the Studio dockspace.
 
@@ -81,7 +83,8 @@ The rail contains navigation to **Campath**, **Cameras**, **Effects**, and
 **Camera clips**, each with a muted count beneath it. Their lists and actions stay
 on the corresponding editor page. Camera clip selection from the timeline opens
 the clip resource page and shared Inspector, while the clip lane remains directly
-editable in the Sequencer. Right-click menus provide focused actions for paths,
+editable in the Sequencer. The resource page opens directly into its clip manager,
+without an additional one-item subtab. Right-click menus provide focused actions for paths,
 cameras, reusable effects and clips without permanently occupying panel space. The rail
 therefore remains navigation-only at every UI scale, while each page keeps its
 own resource list and actions together. Path selection switches the

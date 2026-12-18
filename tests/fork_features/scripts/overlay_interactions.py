@@ -240,6 +240,34 @@ bool MirvCam_SetModifier(MirvCameraModifier&m){if(!m.Id){m.Id=testModifiers.size
 bool MirvCam_SetModifierLive(MirvCameraModifier &m,std::uint64_t*){return MirvCam_SetModifier(m);}
 bool MirvCam_MakeSequenceModifierUnique(std::uint64_t id,advancedfx::SequenceModifierClip &c){for(auto &clip:testAdjustments)if(clip.Id==id){for(auto m:testModifiers)if(m.Id==clip.Definition){m.Id=0;m.Name+=" copy";if(!MirvCam_SetModifier(m))return false;clip.Definition=m.Id;c=clip;return true;}return false;}return false;}
 bool MirvCam_RemoveModifier(std::uint64_t id){testAdjustments.erase(std::remove_if(testAdjustments.begin(),testAdjustments.end(),[&](const auto&c){return c.Definition==id;}),testAdjustments.end());for(auto&c:testCameraClips)c.Modifiers.erase(std::remove_if(c.Modifiers.begin(),c.Modifiers.end(),[&](const auto&l){return l.Id==id;}),c.Modifiers.end());for(auto&c:testCameras)c.Modifiers.erase(std::remove_if(c.Modifiers.begin(),c.Modifiers.end(),[&](const auto&l){return l.Id==id;}),c.Modifiers.end());testModifiers.erase(std::remove_if(testModifiers.begin(),testModifiers.end(),[&](const auto&m){return m.Id==id;}),testModifiers.end());return true;}
+bool testProjectDirty=false;
+bool MirvCam_ProjectDirty(){return testProjectDirty;}
+bool MirvCam_ClearProjectContent(bool clearCameras,bool clearEffects,bool clearCameraClips,
+ bool clearSequenceAdjustments,const std::vector<std::uint64_t>&removedCampaths)
+{
+ bool changed=false;
+ if(clearCameras&&!testCameras.empty()){testCameras.clear();changed=true;}
+ if(clearEffects)
+ {
+  changed|=!testModifiers.empty();
+  testModifiers.clear();
+  for(auto&camera:testCameras)if(!camera.Modifiers.empty()){camera.Modifiers.clear();changed=true;}
+  for(auto&clip:testCameraClips)if(!clip.Modifiers.empty()){clip.Modifiers.clear();changed=true;}
+  if(!testAdjustments.empty()){testAdjustments.clear();changed=true;}
+ }
+ if(clearCameraClips&&!testCameraClips.empty()){testCameraClips.clear();changed=true;}
+ else if(clearCameras||!removedCampaths.empty())
+ {
+  const auto before=testCameraClips.size();
+  testCameraClips.erase(std::remove_if(testCameraClips.begin(),testCameraClips.end(),[&](const auto&clip){
+   return (clearCameras&&!clip.Campath)||
+    (clip.Campath&&std::find(removedCampaths.begin(),removedCampaths.end(),clip.Target)!=removedCampaths.end());
+  }),testCameraClips.end());
+  changed|=before!=testCameraClips.size();
+ }
+ if(clearSequenceAdjustments&&!testAdjustments.empty()){testAdjustments.clear();changed=true;}
+ return changed;
+}
 bool MirvCam_SetModifierLinks(std::uint64_t id,const std::vector<advancedfx::CameraModifierLink>&links){for(auto&c:testCameras)if(c.Id==id){c.Modifiers=links;return true;}return false;}
 bool MirvCam_EditAttachment(std::uint64_t id,int entity,const char*bone,int mode){for(auto &c:testCameras)if(c.Id==id){c.Attached=true;c.EntityAddress=entity;c.AttachMode=mode;c.BoneIndex=std::atoi(bone);c.BoneName.clear();return true;}return false;}
 bool MirvCam_EditCollision(std::uint64_t id,const std::optional<MirvCameraCollisionSettings>&v){if(v&&!v->Valid())return false;for(auto&c:testCameras)if(c.Id==id){c.CollisionOverride=v;return true;}return false;}
@@ -959,12 +987,12 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  // The adjustment clip inspector creates independent clips even before a camera sequence exists.
  {g_SelectedModifierDefinition=testModifiers.front().Id;
  const bool sequencerWasVisible=g_ShowSequencer;g_ShowSequencer=true;frame();frame();
- button("Sequence adjustments");button("Add modifier clip at playhead");check(testAdjustments.size()==1&&testCameraClips.empty()&&g_SelectedSequenceModifier==testAdjustments.front().Id&&g_OverlayPaths.editorInspectorContext==4,"Adjustment creation routes its selected clip into the shared Inspector");button("Adjustment enabled");check(!testAdjustments.front().Enabled,"Adjustment mute applies immediately");button("Adjustment enabled");check(testAdjustments.front().Enabled,"Adjustment can be re-enabled immediately");button("Duplicate adjustment at playhead");check(testAdjustments.size()==2&&testAdjustments[0].Track!=testAdjustments[1].Track,"Overlapping adjustment duplication picks another track");button("Remove adjustment");check(testAdjustments.size()==1,"Adjustment removal does not delete its effect");testAdjustments.clear();g_SelectedSequenceModifier=~std::uint64_t(0);g_OpenCameraClips=false;g_FocusModifierLibrary=false;g_ShowSequencer=sequencerWasVisible;frame();}
+ button("Sequence adjustments");button("Add modifier clip at playhead");check(testAdjustments.size()==1&&testCameraClips.empty()&&g_SelectedSequenceModifier==testAdjustments.front().Id&&g_OverlayPaths.editorInspectorContext==4,"Adjustment creation routes its selected clip into the shared Inspector");button("Adjustment enabled");check(!testAdjustments.front().Enabled,"Adjustment mute applies immediately");button("Adjustment enabled");check(testAdjustments.front().Enabled,"Adjustment can be re-enabled immediately");button("Duplicate adjustment at playhead");check(testAdjustments.size()==2&&testAdjustments[0].Track!=testAdjustments[1].Track,"Overlapping adjustment duplication picks another track");button("Remove adjustment");check(testAdjustments.size()==1,"Adjustment removal does not delete its effect");testAdjustments.clear();g_SelectedSequenceModifier=~std::uint64_t(0);g_FocusCameraClipsResources=false;g_FocusModifierLibrary=false;g_ShowSequencer=sequencerWasVisible;frame();}
  advancedfx::CameraClip modifierClip;modifierClip.Id=0;modifierClip.Target=0;modifierClip.Time=g_MirvTime.GetTime();testCameraClips={modifierClip};g_SelectedCameraClip=0;
- // Exercise clip editing through its real Sequencer and Inspector windows.
+ // Exercise clip editing through the Resources clip manager and shared Inspector.
  const bool clipSequencerWasVisible=g_ShowSequencer;
  g_ShowSequencer=true;
- g_OpenCameraClips=true;
+ g_FocusCameraClipsResources=true;
  frame();frame();
  check(g_OverlayPaths.editorInspectorContext==3,"Selected camera clip uses the shared Inspector Clip context");button("Clip modifiers");button("Link modifier");button("Shake");check(testCameraClips[0].Modifiers.size()==1,"Clip stack links an existing shared definition");
  button("Link modifier");button("Shake");check(testCameraClips[0].Modifiers.size()==1,"Reapplying a shared effect re-enables its existing clip instance");
@@ -996,14 +1024,14 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  button("Effects");frame();button("Shake");button("Delete modifier");frame();check(testModifiers.empty()&&testCameraClips[0].Modifiers.empty(),"Deleting a definition removes its clip instances");button("New modifier");frame();check(testModifiers[0].Name=="Shake","Recreating a deleted modifier reuses the available default name");
   // The Effect Inspector is active after recreating the definition. Restore the
   // Clip context by selecting this clip in the production Sequencer list.
-  g_ShowSequencer=true;g_OpenCameraClips=true;frame();frame();
+  g_ShowSequencer=true;g_FocusCameraClipsResources=true;frame();frame();
   auto clipEntry=std::find_if(widgets.begin(),widgets.end(),[](const auto&entry){return entry.first.find("##camera_clip_0")!=std::string::npos;});
-  check(clipEntry!=widgets.end(),"Recreated effect test finds the clip in the real Sequencer camera-clip list");
+  check(clipEntry!=widgets.end(),"Recreated effect test finds the clip in the Resources camera-clip list");
   const std::string clipEntryLabel=clipEntry->first;
   button(clipEntryLabel.c_str());
-  check(g_OverlayPaths.editorInspectorContext==3,"Selecting the camera clip in the Sequencer restores the Clip Inspector context");
+  check(g_OverlayPaths.editorInspectorContext==3,"Selecting the camera clip in Resources restores the Clip Inspector context");
   button("Link modifier");button("Shake");check(testCameraClips[0].Modifiers.size()==1,"Recreating and applying after deletion restores a clip link");
- testCameraClips.clear();g_SelectedCameraClip=~std::uint64_t(0);g_OpenCameraClips=false;g_ShowSequencer=clipSequencerWasVisible;frame();
+ testCameraClips.clear();g_SelectedCameraClip=~std::uint64_t(0);g_FocusCameraClipsResources=false;g_ShowSequencer=clipSequencerWasVisible;frame();
  // Clearing a selected clip does not implicitly restore the camera Inspector
  // context. Return through the actual editor and Inspector tabs before the
  // camera-only actions below.
@@ -1521,7 +1549,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  button("Seek actual demo here");check(commands.back().find("demo_gototick 300")!=std::string::npos,"Explicit actual-demo seek uses the cached playhead tick");check(sequencerLabels.count(300)&&sequencerLabels.at(300)==0,"Cached keyframes are drawn at historical ticks rather than the live clock offset");
 
  // Author a camera-source clip from the cached playhead through the actual panel.
- g_OpenCameraClips=true;frame();frame();check(widgets.count("Start tick")&&widgets.count("Add camera clip")&&widgets.count("New camera clip at playhead"),"Clip creation supports explicit tick and playhead shortcut");typeCommandField("Start tick","300");frame();button("Camera clip source");button(document.GetName(document.GetActive()).c_str());button("Add camera clip");check(testCameraClips.size()==1&&std::abs(testCameraClips.front().Time-10)<1e-6&&testCameraClips.front().Campath,"Camera clip creation maps the cached tick to its historical client time");frame();bool cameraSourceSpan=false;for(const auto&s:spans)cameraSourceSpan|=s.Caption==document.GetName(document.GetActive());check(cameraSourceSpan,"Camera source clips are drawn on their own timeline track");auto clipPoint=spanPoints.at(document.GetName(document.GetActive()));const double beforeClipDrag=testCameraClips.front().Time;
+ g_FocusCameraClipsResources=true;frame();frame();check(widgets.count("Start tick")&&widgets.count("Add camera clip")&&widgets.count("New camera clip at playhead"),"Clip creation supports explicit tick and playhead shortcut");typeCommandField("Start tick","300");frame();button("Camera clip source");button(document.GetName(document.GetActive()).c_str());button("Add camera clip");check(testCameraClips.size()==1&&std::abs(testCameraClips.front().Time-10)<1e-6&&testCameraClips.front().Campath,"Camera clip creation maps the cached tick to its historical client time");frame();bool cameraSourceSpan=false;for(const auto&s:spans)cameraSourceSpan|=s.Caption==document.GetName(document.GetActive());check(cameraSourceSpan,"Camera source clips are drawn on their own timeline track");auto clipPoint=spanPoints.at(document.GetName(document.GetActive()));const double beforeClipDrag=testCameraClips.front().Time;
   const auto clipBounds=spanBounds.at(document.GetName(document.GetActive()));
   // The source block extends beyond the synthetic 1600px display at this zoom.
   // Click its visible portion rather than the geometrical center, which can be
