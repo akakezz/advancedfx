@@ -109,8 +109,10 @@ def main():
     editor = braced_region(overlay, 'if (ImGui::BeginTabItem("Editor"', "editor workspace")
     check('InputTextWithHint("##resource_project_search", "Search project..."' in editor and
           '"Project assets ("' in editor and '"Sequence items ("' in editor and
-          "if (ImGui::IsItemClicked())" in editor and "setEditorPage(page);" in editor,
-          "Resources is a searchable browser whose category headers also open their managers")
+          "ImGui::Selectable(label.c_str(), g_OverlayPaths.editorWorkspaceTab == page" in editor and
+          'ImGui::ArrowButton("##resource_category_toggle"' in editor and
+          "resourceCategoryOpen[page]" in editor and "setEditorPage(page);" in editor,
+          "Resources is a searchable browser with selectable manager rows and independent disclosure arrows")
     for category in ("pathsLabel", "camerasLabel", "effectsLabel", "clipsLabel",
                      "adjustmentsLabel", "commandsLabel"):
         check(f"browserCategory({category}," in editor,
