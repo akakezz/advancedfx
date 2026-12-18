@@ -187,3 +187,10 @@ else()
     target_compile_options(campath_visualization_tests PRIVATE /UNDEBUG)
 endif()
 add_test(NAME campath_visualization COMMAND campath_visualization_tests)
+
+# Verifies TF2 cinematic timescale signature discovery, address relationships,
+# stock/active branch validation and exact-build fallback metadata. When
+# TF2_ENGINE_X64 / TF2_ENGINE_X86 are set, it also maps and checks those DLLs.
+add_executable(cinematic_timebuilds_tests native/cinematic_timebuilds.cpp)
+target_include_directories(cinematic_timebuilds_tests PRIVATE ../..)
+add_test(NAME cinematic_timebuilds COMMAND cinematic_timebuilds_tests)
