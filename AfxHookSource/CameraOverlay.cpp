@@ -1506,6 +1506,8 @@ static std::uint64_t g_SelectedModifierDefinition = 0;
 static bool g_FocusModifierLibrary = false;
 static bool g_FocusCameraClipsResources = false;
 static bool g_FocusSequenceModifierInspector = false;
+static bool g_FocusSequenceModifierResources = false;
+static bool g_FocusCommandMarkersResources = false;
 // One-shot inspector focus requests from the timeline context menus.
 enum class ClipInspectorFocus { None, CameraStart, CameraTransition, AdjustmentStart, AdjustmentEnd };
 static ClipInspectorFocus g_ClipInspectorFocus = ClipInspectorFocus::None;
@@ -2592,7 +2594,7 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	}
 	if (key == "EditorWorkspaceTab")
 	{
-		g_OverlayPaths.editorWorkspaceTab = std::clamp(std::atoi(val.c_str()), 0, 3);
+		g_OverlayPaths.editorWorkspaceTab = std::clamp(std::atoi(val.c_str()), 0, 5);
 		return;
 	}
 	if (key == "EditorInspectorContext")
@@ -5826,7 +5828,10 @@ static void DrawEditorInspectorWindow()
 		{
 			previousCommand = sequencerState.SelectedCommand;
 			if (!preservePendingContext && previousCommand)
-				SetEditorInspectorContext(2);
+				{
+					SetEditorInspectorContext(2);
+					g_FocusCommandMarkersResources = true;
+				}
 		}
 		static std::uint64_t previousCameraClip = ~std::uint64_t(0);
 		if (g_SelectedCameraClip != previousCameraClip)
@@ -7914,20 +7919,17 @@ static void DrawSharedCommandInspectorContents()
 
 }
 
-static void DrawSequencerDetails(int playhead)
+static void GetSequenceResourceClock(bool &mapping, double &demo, double &interval)
 {
-	g_SequencerPlayheadTick = playhead;
-	ApplyDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
-	auto &state = GetSequencerTimeline();
-	double demo = 0.0;
-	bool mapping = GetCurrentDemoTime(demo);
+	demo = 0.0;
+	mapping = GetCurrentDemoTime(demo);
 	const auto scene = GetSceneCacheTimelineSnapshot();
 	if (scene.Preview)
 	{
 		demo = scene.Cursor;
 		mapping = scene.HasFrames;
 	}
-	const double interval = SceneTickInterval();
+	interval = SceneTickInterval();
 	mapping = mapping && std::isfinite(interval) && interval > 0;
 	if (MirvCam_SequencePreviewActive())
 	{
@@ -7940,104 +7942,87 @@ static void DrawSequencerDetails(int playhead)
 	else if (MirvCampathPreview_IsActive())
 	{
 		double mapped = 0.0;
-		if (CinematicClock(MirvCampathPreview_GetTime() + g_Hook_VClient_RenderView.m_CamPath.GetOffset(),
-							 true, mapped, SceneCachePreviewActive()))
+		if (CinematicClock(MirvCampathPreview_GetTime() +
+			g_Hook_VClient_RenderView.m_CamPath.GetOffset(), true, mapped, SceneCachePreviewActive()))
 			demo = mapped;
 		else
 			mapping = false;
 	}
-	if (!BeginSubTabBar("Sequencer details"))
+}
+
+static void DrawCommandMarkersPanel(int playhead)
+{
+	auto &state = GetSequencerTimeline();
+	g_SequencerPlayheadTick = playhead;
+	bool enabled = g_CommandSystem.TickMarkersEnabled();
+	ImGui::BeginDisabled(!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() ||
+		!MirvCampath_CommandSeekObserverReady());
+	if (ImGui::Checkbox("Enable command execution", &enabled))
+		g_CommandSystem.EnableTickMarkers(enabled);
+	ImGui::EndDisabled();
+	if (!MirvCampath_CommandSeekObserverReady())
+		TextSecondary("Automatic commands require the TF2/TF2C native seek observer.");
+	if (!g_CommandSystem.Enabled)
+		TextSecondary("The global mirv_cmd scheduler is disabled.");
+	DrawCommandFiles();
+	const auto &markers = g_CommandSystem.GetTickMarkers();
+	if (markers.empty())
+		TextSecondary("No command markers yet. Add one at the current playhead.");
+	if (!ImGui::BeginTable("##command_marker_editor_layout", 1, ImGuiTableFlags_BordersInnerV))
 		return;
-	static bool restoreSequencerDetailsTab = true;
-	const int storedTab = g_OverlayPaths.demoLibrary.SequencerDetailsTab;
-	// Version 2 removes the Events page (now under Demos > Current demo).
-	// Preserve the remaining legacy selections and map the old sequence-adjustment
-	// page to its new index.
-	int savedTab = storedTab >= 200 && storedTab <= 203
-		? storedTab - 200
-		: storedTab == 103 ? 3
-		: storedTab == 101 || storedTab == 2 ? 1 : 0;
-	if (savedTab == 0) savedTab = 3;
-	const bool forcedTabSelection = g_FocusSequenceModifierInspector ||
-		state.FocusCommands;
-	const bool restoreTabNow = restoreSequencerDetailsTab && !forcedTabSelection;
-	auto rememberTab = [](int tab)
+	ImGui::TableSetupColumn("Markers", ImGuiTableColumnFlags_WidthStretch);
+	ImGui::TableNextRow();
+	ImGui::TableSetColumnIndex(0);
+	if (ImGui::Button("Add command at playhead"))
 	{
-		if (g_OverlayPaths.demoLibrary.SequencerDetailsTab != 200 + tab)
-		{
-			g_OverlayPaths.demoLibrary.SequencerDetailsTab = 200 + tab;
-			ImGui::MarkIniSettingsDirty();
-			SaveOverlayPreferences();
-		}
-	};
-	if (ImGui::BeginTabItem("Sequence adjustments", nullptr,
-		(g_FocusSequenceModifierInspector || (restoreTabNow && savedTab == 3))
-			? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None))
-	{
-		rememberTab(3);
-		g_FocusSequenceModifierInspector = false;
-		DrawSequenceModifierPanel(mapping, demo, interval, false);
-		ImGui::EndTabItem();
+		state.SelectedCommand = g_CommandSystem.AddTickMarker((std::max)(0, playhead), "Command", "");
+		if (!state.SelectedCommand)
+			state.Status = "Cannot add another command marker.";
+		else
+			SetEditorInspectorContext(2);
 	}
-	if (ImGui::BeginTabItem("Commands", nullptr,
-	        (state.FocusCommands || (restoreTabNow && savedTab == 1)) ? ImGuiTabItemFlags_SetSelected : 0))
+	if (ImGui::BeginChild("Command marker list", ImVec2(0, -1), true))
 	{
-		rememberTab(1);
-		state.FocusCommands = false;
-		bool enabled = g_CommandSystem.TickMarkersEnabled();
-		ImGui::BeginDisabled(!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() ||
-							 !MirvCampath_CommandSeekObserverReady());
-		if (ImGui::Checkbox("Enable command execution", &enabled))
-			g_CommandSystem.EnableTickMarkers(enabled);
-		ImGui::EndDisabled();
-		if (!MirvCampath_CommandSeekObserverReady())
-			TextSecondary("Automatic commands require the TF2/TF2C native seek observer.");
-		if (!g_CommandSystem.Enabled)
-			TextSecondary("The global mirv_cmd scheduler is disabled.");
-		const auto &markers = g_CommandSystem.GetTickMarkers();
-		if (!ImGui::BeginTable("##command_marker_editor_layout", 1, ImGuiTableFlags_BordersInnerV))
-		{
-			ImGui::EndTabItem();
-			return;
-		}
-		ImGui::TableSetupColumn("Markers", ImGuiTableColumnFlags_WidthStretch);
-		ImGui::TableNextRow();
-		ImGui::TableSetColumnIndex(0);
-		if (ImGui::Button("Add command at playhead"))
-		{
-			state.SelectedCommand = g_CommandSystem.AddTickMarker((std::max)(0, playhead), "Command", "");
-			if (!state.SelectedCommand)
-				state.Status = "Cannot add another command marker.";
-			else
-				SetEditorInspectorContext(2);
-		}
-		if (ImGui::BeginChild("Command marker list", ImVec2(0, -80), true))
-		{
-			ImGuiListClipper clipper;
-			clipper.Begin(int(markers.size()));
-			while (clipper.Step())
-				for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+		ImGuiListClipper clipper;
+		clipper.Begin(int(markers.size()));
+		while (clipper.Step())
+			for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+			{
+				const auto &marker = markers[size_t(i)];
+				ImGui::PushID(int(marker.Id));
+				std::string label = std::to_string(marker.Tick) + ": " + marker.Name +
+					(marker.Enabled ? "" : " [disabled]");
+				if (ImGui::Selectable(label.c_str(), state.SelectedCommand == marker.Id))
 				{
-					const auto &marker = markers[size_t(i)];
-					ImGui::PushID(int(marker.Id));
-					std::string label = std::to_string(marker.Tick) + ": " + marker.Name +
-					                    (marker.Enabled ? "" : " [disabled]");
-					if (ImGui::Selectable(label.c_str(), state.SelectedCommand == marker.Id))
+					state.SelectedCommand = marker.Id;
+					SetEditorInspectorContext(2);
+				}
+				if (ImGui::BeginPopupContextItem("command_marker_context"))
+				{
+					if (ImGui::MenuItem("Open in Inspector"))
 					{
 						state.SelectedCommand = marker.Id;
 						SetEditorInspectorContext(2);
 					}
-					ImGui::PopID();
+					if (ImGui::MenuItem("Seek to marker"))
+						Afx_GotoDemoTick(marker.Tick);
+					if (ImGui::MenuItem("Delete marker"))
+					{
+						g_CommandSystem.RemoveTickMarker(marker.Id);
+						if (state.SelectedCommand == marker.Id)
+							state.SelectedCommand = 0;
+					}
+					ImGui::EndPopup();
 				}
-		}
-		ImGui::EndChild();
-		ImGui::EndTable();
-		ImGui::EndTabItem();
+				ImGui::PopID();
+			}
 	}
-    
-	restoreSequencerDetailsTab = false;
-	EndSubTabBar();
+	ImGui::EndChild();
+	ImGui::EndTable();
+	if (!state.Status.empty())
+		TextSecondary("%s", state.Status.c_str());
 }
+
 
 static std::atomic<bool> g_PreviewHudDrawn{false};
 void ResetPreviewHudFrame() { g_PreviewHudDrawn.store(false); }
@@ -8239,7 +8224,8 @@ static void SelectSequenceModifier(const advancedfx::SequenceModifierClip &clip)
  // Keep the camera source selected: adjustment clips have independent properties.
  g_SelectedModifierDefinition = clip.Definition;
  g_FocusModifierLibrary = false;
- g_FocusSequenceModifierInspector = true;
+ g_FocusSequenceModifierInspector = false;
+ g_FocusSequenceModifierResources = true;
 }
 // Draw zero-duration fade handles too. Only Ctrl makes marker hit areas
 // interactive, so ordinary range drags and Alt-duplication are unchanged.
@@ -11392,6 +11378,22 @@ void Draw()
 				SaveOverlayPreferences();
 				SetEditorInspectorContext(3);
 			}
+			if (g_FocusSequenceModifierResources)
+			{
+				g_OverlayPaths.editorWorkspaceTab = 4;
+				g_FocusSequenceModifierResources = false;
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+				SetEditorInspectorContext(4);
+			}
+			if (g_FocusCommandMarkersResources)
+			{
+				g_OverlayPaths.editorWorkspaceTab = 5;
+				g_FocusCommandMarkersResources = false;
+				ImGui::MarkIniSettingsDirty();
+				SaveOverlayPreferences();
+				SetEditorInspectorContext(2);
+			}
 
 			const float editorContentWidth = ImGui::GetContentRegionAvail().x;
 			const float editorAvailableHeight = ImGui::GetContentRegionAvail().y;
@@ -11399,6 +11401,8 @@ void Draw()
 			const std::size_t resourceCameraCount = MirvCam_Cameras().size();
 			const std::size_t resourceEffectCount = MirvCam_Modifiers().size();
 			const std::size_t resourceClipCount = MirvCam_Clips().size();
+			const std::size_t resourceAdjustmentCount = MirvCam_SequenceModifiers().size();
+			const std::size_t resourceCommandCount = g_CommandSystem.GetTickMarkers().size();
 			auto &resourcePaths = g_Hook_VClient_RenderView.m_CamPaths;
 			const std::string resourcePathCountLabel =
 				std::to_string(resourcePaths.GetUserPathCount()) + " paths";
@@ -11408,7 +11412,11 @@ void Draw()
 				std::to_string(resourceEffectCount) + " definitions";
 			const std::string resourceClipCountLabel =
 				std::to_string(resourceClipCount) + " clips";
-			const char *resourceItemLabels[] = {"Resources", "Campath", "Cameras", "Effects", "Camera clips"};
+			const std::string resourceAdjustmentCountLabel =
+				std::to_string(resourceAdjustmentCount) + " adjustments";
+			const std::string resourceCommandCountLabel =
+				std::to_string(resourceCommandCount) + " markers";
+			const char *resourceItemLabels[] = {"Resources", "Campath", "Cameras", "Effects", "Clips", "Adjustments", "Commands"};
 			float resourceLabelWidth = 0.0f;
 			for (const char *label : resourceItemLabels)
 				resourceLabelWidth = (std::max)(resourceLabelWidth, ImGui::CalcTextSize(label).x);
@@ -11420,6 +11428,10 @@ void Draw()
 				ImGui::CalcTextSize(resourceEffectCountLabel.c_str()).x);
 			resourceLabelWidth = (std::max)(resourceLabelWidth,
 				ImGui::CalcTextSize(resourceClipCountLabel.c_str()).x);
+			resourceLabelWidth = (std::max)(resourceLabelWidth,
+				ImGui::CalcTextSize(resourceAdjustmentCountLabel.c_str()).x);
+			resourceLabelWidth = (std::max)(resourceLabelWidth,
+				ImGui::CalcTextSize(resourceCommandCountLabel.c_str()).x);
 			// This is the minimum column width needed by the outer Resources child.
 			// Path-name rows handle longer names with their own horizontal scrollbar.
 			const float resourceActionWidth = resourceLabelWidth +
@@ -11446,7 +11458,8 @@ void Draw()
 					ImGui::MarkIniSettingsDirty();
 					SaveOverlayPreferences();
 				}
-				SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 : page == 3 ? 3 : 5);
+				SetEditorInspectorContext(page == 0 ? 0 : page == 1 ? 1 :
+					page == 3 ? 3 : page == 4 ? 4 : page == 5 ? 2 : 5);
 			};
 			if (ImGui::BeginChild("##editor_resources_pane",
 				ImVec2(stackResources ? 0.0f : resourcesRailWidth,
@@ -11472,8 +11485,13 @@ void Draw()
 				TextSecondary("%s", resourceCameraCountLabel.c_str());
 				selectEditorPage("Effects", 2);
 				TextSecondary("%s", resourceEffectCountLabel.c_str());
-				selectEditorPage("Camera clips", 3);
+				selectEditorPage("Clips", 3);
 				TextSecondary("%s", resourceClipCountLabel.c_str());
+				TextSecondary("Sequence items");
+				selectEditorPage("Adjustments", 4);
+				TextSecondary("%s", resourceAdjustmentCountLabel.c_str());
+				selectEditorPage("Commands", 5);
+				TextSecondary("%s", resourceCommandCountLabel.c_str());
 				ImGui::Separator();
 
 				}
@@ -11723,8 +11741,17 @@ auto collision = MirvCameraCollisionGet();
 					DrawCamerasTab();
 				else if (g_OverlayPaths.editorWorkspaceTab == 2)
 					DrawCameraModifierLibrary(false);
-				else
+				else if (g_OverlayPaths.editorWorkspaceTab == 3)
 					DrawCameraClipsPanel();
+				else if (g_OverlayPaths.editorWorkspaceTab == 4)
+				{
+					bool mapping = false;
+					double demo = 0.0, interval = 0.0;
+					GetSequenceResourceClock(mapping, demo, interval);
+					DrawSequenceModifierPanel(mapping, demo, interval, false);
+				}
+				else
+					DrawCommandMarkersPanel(int(s_seqFrame));
 				}
 				ImGui::EndChild();
 			ImGui::EndTabItem();
@@ -13295,7 +13322,6 @@ bool wavAudio = Recording::WavAudioEnabled();
 				}
 				else Afx_GotoDemoTick((std::max)(0,GetSequencerTimeline().GoToTick));
 			}
-			DrawSequencerDetails(int(s_seqFrame));
 
 			// Cached mode routes pointer changes only to the historical preview clock.
 			static bool s_draggingPointer = false;
