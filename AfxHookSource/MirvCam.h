@@ -8,6 +8,7 @@
 
 #include <string>
 #include <functional>
+#include <vector>
 
 class CMirvCam
 {
@@ -146,6 +147,11 @@ bool MirvCam_RemoveClip(std::uint64_t id);
 bool MirvCam_EnableSequence(bool enabled);
 bool MirvCam_SequenceEnabled();
 void MirvCam_ClearClips();
+// Removes selected project asset groups as one camera-history transaction.
+// Campath clip references are pruned using the supplied IDs.
+bool MirvCam_ClearProjectContent(bool cameras, bool effects, bool cameraClips,
+	bool sequenceAdjustments, const std::vector<std::uint64_t> &removedCampaths);
+bool MirvCam_ProjectDirty();
 bool MirvCam_ResumeSequencePreview();
 
 bool MirvCam_SaveProject(const wchar_t *file);

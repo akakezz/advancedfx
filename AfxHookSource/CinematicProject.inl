@@ -222,6 +222,45 @@ bool ProjectWrite(const wchar_t *name, const std::string &data)
 }
 } // namespace
 extern CommandSystem g_CommandSystem;
+
+namespace
+{
+std::uint64_t g_CameraProjectSavedRevision = 0;
+unsigned long long g_CameraProjectSavedMarkerRevision = 0;
+std::string g_CameraProjectSavedTimebase;
+bool g_CameraProjectBaselineInitialized = false;
+
+std::string CameraProjectTimebaseSignature()
+{
+	std::ostringstream stream;
+	stream.imbue(std::locale::classic());
+	return advancedfx::TimelineTimebase().Write(stream) ? stream.str() : std::string();
+}
+void MarkCameraProjectSavepoint()
+{
+	g_CameraProjectSavedRevision = g_CameraCaptureRevision;
+	g_CameraProjectSavedMarkerRevision = g_CommandSystem.GetTickMarkerRevision();
+	g_CameraProjectSavedTimebase = CameraProjectTimebaseSignature();
+	g_CameraProjectBaselineInitialized = true;
+	g_Hook_VClient_RenderView.m_CamPaths.MarkSavedForProject();
+}
+}
+bool MirvCam_ProjectDirty()
+{
+	std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
+	if (!g_CameraProjectBaselineInitialized)
+	{
+		g_CameraProjectSavedRevision = g_CameraCaptureRevision;
+		g_CameraProjectSavedMarkerRevision = g_CommandSystem.GetTickMarkerRevision();
+		g_CameraProjectSavedTimebase = CameraProjectTimebaseSignature();
+		g_CameraProjectBaselineInitialized = true;
+	}
+	return g_CameraCaptureRevision != g_CameraProjectSavedRevision ||
+		g_CommandSystem.GetTickMarkerRevision() != g_CameraProjectSavedMarkerRevision ||
+		g_Hook_VClient_RenderView.m_CamPaths.IsDirty() ||
+		CameraProjectTimebaseSignature() != g_CameraProjectSavedTimebase;
+}
+
 bool MirvCam_SaveProject(const wchar_t *file)
 {
 	std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
@@ -284,7 +323,9 @@ bool MirvCam_SaveProject(const wchar_t *file)
    << m.FadeIn << ' ' << m.FadeOut << ' ' << m.Influence << ' ' << m.Enabled << '\n';
 	if (!advancedfx::TimelineTimebase().Write(out)) return false;
 	out << "END\n";
-	return bool(out) && ProjectWrite(file, out.str());
+	if (!bool(out) || !ProjectWrite(file, out.str())) return false;
+	MarkCameraProjectSavepoint();
+	return true;
 }
 bool MirvCam_LoadProject(const wchar_t *file)
 {
@@ -493,6 +534,7 @@ bool MirvCam_LoadProject(const wchar_t *file)
 		g_CommandSystem.SetTickMarker(m);
 	}
 	++g_CameraCaptureRevision;
+	MarkCameraProjectSavepoint();
 	AfxHookSource::CameraOverlay::ResetProjectRecovery();
 	return true;
 }

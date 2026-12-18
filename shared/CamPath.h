@@ -846,6 +846,8 @@ class CamPathCollection
 	bool LoadAll(const wchar_t *fileName, bool recovery = false);
 	bool IsDirty() const;
 	bool IsDirty(size_t index) const;
+	// Mark the current full collection as saved without discarding undo history.
+	void MarkSavedForProject() { MarkSaved(true); }
 	void BeginEdit();
 	void Observe();
 	void FinishEdit();

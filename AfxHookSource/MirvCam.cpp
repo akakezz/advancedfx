@@ -2468,6 +2468,83 @@ void MirvCam_ClearClips()
 	if (g_SequenceModifiers.empty()) {g_SequenceDemo.clear(); g_SequenceLevel = -1;}
 	++g_CameraCaptureRevision;
 }
+bool MirvCam_ClearProjectContent(bool clearCameras, bool clearEffects, bool clearCameraClips,
+	bool clearSequenceAdjustments, const std::vector<std::uint64_t> &removedCampaths)
+{
+	std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
+	SyncRigLevel();
+	const bool removeCameraSources = clearCameras;
+	const bool removeClipPaths = !removedCampaths.empty();
+	const bool removeCameras = clearCameras && !g_CameraRigs.empty();
+	const bool removeClips = clearCameraClips && !g_CameraClips.empty();
+	const bool removeAdjustments = clearSequenceAdjustments && !g_SequenceModifiers.empty();
+	const bool removePathReferences = removeClipPaths &&
+		std::any_of(g_CameraClips.begin(), g_CameraClips.end(), [&](const auto &clip)
+		{
+			return clip.Campath && std::find(removedCampaths.begin(), removedCampaths.end(), clip.Target) != removedCampaths.end();
+		});
+	const bool removeCameraReferences = removeCameraSources &&
+		std::any_of(g_CameraClips.begin(), g_CameraClips.end(), [](const auto &clip) { return !clip.Campath; });
+	const bool removeEffectLinks = clearEffects &&
+		(!g_CameraModifiers.empty() ||
+		 std::any_of(g_CameraRigs.begin(), g_CameraRigs.end(), [](const auto &entry) { return !entry.second.Modifiers.empty(); }) ||
+		 std::any_of(g_CameraClips.begin(), g_CameraClips.end(), [](const auto &clip) { return !clip.Modifiers.empty(); }) ||
+		 !g_SequenceModifiers.empty());
+	if (!removeCameras && !removeClips && !removeAdjustments && !removeEffectLinks &&
+		!removePathReferences && !removeCameraReferences)
+		return false;
+
+	CameraEditTransaction history;
+	if (removeCameras)
+	{
+		MirvCam_EndRigPreview();
+		MirvCam_ReleaseLiveAttachment();
+		g_CameraRigs.clear();
+		g_CameraRigName.clear();
+		g_EditingCameraName.clear();
+		g_LegacyCameraName.clear();
+		g_CameraSource = CameraSource::Legacy;
+		g_RigPreview = false;
+		g_SequenceCamera = ~0ull;
+		ClearCameraBlend();
+	}
+	if (removeCameraSources || removeClipPaths)
+	{
+		g_CameraClips.erase(std::remove_if(g_CameraClips.begin(), g_CameraClips.end(),
+			[&](const auto &clip)
+			{
+				return (removeCameraSources && !clip.Campath) ||
+					(removeClipPaths && clip.Campath &&
+					 std::find(removedCampaths.begin(), removedCampaths.end(), clip.Target) != removedCampaths.end());
+			}), g_CameraClips.end());
+	}
+	if (removeClips)
+		g_CameraClips.clear();
+	if (clearEffects)
+	{
+		for (auto &entry : g_CameraRigs)
+			entry.second.Modifiers.clear();
+		for (auto &clip : g_CameraClips)
+			clip.Modifiers.clear();
+		g_CameraModifiers.clear();
+		g_SequenceModifiers.clear();
+	}
+	else if (removeAdjustments)
+		g_SequenceModifiers.clear();
+
+	if (g_CameraClips.empty())
+	{
+		MirvCam_EnableSequence(false);
+		if (g_SequenceModifiers.empty())
+		{
+			g_SequenceDemo.clear();
+			g_SequenceLevel = -1;
+		}
+	}
+	++g_CameraCaptureRevision;
+	++g_TransitionGuideEditRevision;
+	return true;
+}
 bool MirvCam_SequenceEnabled()
 {
 	std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
