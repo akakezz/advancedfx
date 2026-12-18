@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <vector>
 
 #include "RenderView.h"
 #include "AfxStreams.h"
@@ -25,8 +26,8 @@ CMirvTime g_MirvTime;
 // The stock Replay player already uses both the fixed-frame timescale and
 // per-channel pitch paths. Extend their exact demo-only guards, not the
 // audio channel allocator or an external resampler.
-// Supported engine builds, their exact bytes and addresses live in
-// shared/CinematicTimeBuilds.h; anything else is refused without touching memory.
+// Discover the native timing/mixer paths from instruction signatures and verify
+// their relationships before patching. Exact-build tables remain as a safe fallback.
 namespace {
 using Address=std::uintptr_t;
 using TimeBuild=advancedfx::CinematicTimeBuilds::Build;
@@ -40,6 +41,7 @@ using AudioClockFn=void(__fastcall*)(void*,void*,float,float);
 AudioClockFn g_CinematicAudioClock=nullptr;
 Address g_CinematicEngine=0;
 const TimeBuild *g_CinematicBuild=nullptr;
+advancedfx::CinematicTimeBuilds::DynamicBuildStorage g_CinematicDynamicBuildStorage;
 std::atomic<DWORD> g_CinematicFrameThread{0};
 std::atomic<bool> g_CinematicEnabled{false};
 std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in TF2 cinematic time)."};
@@ -63,6 +65,59 @@ bool EngineIdentity(Address &base,std::uint32_t &stamp,std::uint32_t &size){
          dos.e_lfanew>0&&dos.e_lfanew<=0x1000&&ReadTimeValue(base+dos.e_lfanew,nt)&&nt.Signature==IMAGE_NT_SIGNATURE&&
          nt.FileHeader.Machine==machine))return false;
     stamp=nt.FileHeader.TimeDateStamp;size=nt.OptionalHeader.SizeOfImage;
+    return true;
+}
+
+// Copy readable PE sections into a contiguous image view for signature discovery.
+// Scanning is restricted to executable sections; data sections are used only for
+// validating the discovered globals and vtables.
+bool ReadEngineImage(Address base,std::uint32_t imageSize,
+    std::vector<unsigned char> &image,
+    std::vector<advancedfx::CinematicTimeBuilds::SearchRange> &execRanges)
+{
+    if(!base || !imageSize || imageSize>0x10000000u)return false;
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS nt{};
+    if(!ReadTimeValue(base,dos) || dos.e_magic!=IMAGE_DOS_SIGNATURE ||
+       dos.e_lfanew<=0 || dos.e_lfanew>0x1000 ||
+       !ReadTimeValue(base+dos.e_lfanew,nt) || nt.Signature!=IMAGE_NT_SIGNATURE ||
+       nt.OptionalHeader.SizeOfImage!=imageSize ||
+       nt.FileHeader.NumberOfSections==0 || nt.FileHeader.NumberOfSections>96)
+        return false;
+
+    image.assign(imageSize,0);
+    execRanges.clear();
+    const Address sectionTable=base+dos.e_lfanew+sizeof(DWORD)+sizeof(IMAGE_FILE_HEADER)+nt.FileHeader.SizeOfOptionalHeader;
+    for(WORD i=0;i<nt.FileHeader.NumberOfSections;++i) {
+        IMAGE_SECTION_HEADER section{};
+        if(!ReadTimeValue(sectionTable+i*sizeof(section),section))return false;
+        std::uint32_t sectionSize=section.Misc.VirtualSize;
+        if(section.SizeOfRawData>sectionSize)sectionSize=section.SizeOfRawData;
+        if(!sectionSize)continue;
+        if(section.VirtualAddress>=imageSize || sectionSize>imageSize-section.VirtualAddress)return false;
+        const bool executable=0!=(section.Characteristics&IMAGE_SCN_MEM_EXECUTE);
+        const bool readable=0!=(section.Characteristics&IMAGE_SCN_MEM_READ);
+        if(!executable&&!readable)continue;
+        SIZE_T got=0;
+        if(!ReadProcessMemory(GetCurrentProcess(),
+            reinterpret_cast<void*>(base+section.VirtualAddress),
+            image.data()+section.VirtualAddress,sectionSize,&got) || got!=sectionSize)
+            return false;
+        if(executable)
+            execRanges.push_back({section.VirtualAddress,sectionSize});
+    }
+    return !execRanges.empty();
+}
+
+bool DiscoverEngineBuild(Address base,std::uint32_t imageSize,const TimeBuild *&build)
+{
+    namespace B=advancedfx::CinematicTimeBuilds;
+    std::vector<unsigned char> image;
+    std::vector<B::SearchRange> execRanges;
+    if(!ReadEngineImage(base,imageSize,image,execRanges))return false;
+    if(!B::Discover(image.data(),base,imageSize,sizeof(void*)==8,
+        execRanges.data(),execRanges.size(),g_CinematicDynamicBuildStorage))return false;
+    build=&g_CinematicDynamicBuildStorage.build;
     return true;
 }
 #ifdef _WIN64
@@ -119,10 +174,15 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
         return fail("Stop recording and invoke on the engine frame thread.");
     Address base=0;std::uint32_t stamp=0,size=0;
     if(!EngineIdentity(base,stamp,size))return fail("Unavailable: this experiment requires TF2 and its engine.dll.");
-    const TimeBuild *build=B::Find(sizeof(void*)==8,stamp,size);
+    const TimeBuild *build=nullptr;
+    // Prefer instruction-based discovery so ordinary code movement between
+    // updates does not require a new PE timestamp/RVA table. Retain the exact
+    // verified build table as a fallback for older binaries with known layouts.
+    if(!DiscoverEngineBuild(base,size,build))
+        build=B::Find(sizeof(void*)==8,stamp,size);
     if(!build){
         std::snprintf(g_CinematicStatusText,sizeof(g_CinematicStatusText),
-            "Unsupported TF2 engine.dll build (%s, PE timestamp 0x%08x, image size 0x%x); see doc/CINEMATIC_TIMESCALE.md.",
+            "Unsupported TF2 engine.dll build or timing/mixer signatures (%s, PE timestamp 0x%08x, image size 0x%x); no memory was changed.",
             sizeof(void*)==8?"x64":"x86",static_cast<unsigned>(stamp),static_cast<unsigned>(size));
         return fail(g_CinematicStatusText);
     }
