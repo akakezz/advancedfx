@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 from overlay_source_extract import (
     braced_region,
@@ -42,8 +43,9 @@ def main():
           "node->TabBar->NextSelectedTabId = 0" in overlay and
           "node->TabBar->NextSelectedTabId = selection.TabId" not in overlay,
           "Tab restoration must not enqueue the selected tab as a focus request")
-    check("dockedWindow->TabId == selection.TabId" in overlay and
-          "FindWindowByID(selection.TabId)" not in overlay,
+    overlay_code = re.sub(r"//[^\\n]*|/\\*[\\s\\S]*?\\*/", "", overlay)
+    check("dockedWindow->TabId == selection.TabId" in overlay_code and
+          "FindWindowByID(selection.TabId)" not in overlay_code,
           "Saved dock tab IDs are matched against ImGuiWindow::TabId, not the distinct window ID")
     check("node->TabBar->NextSelectedTabId" in overlay[capture_at:dockspace_at],
           "A tab selection still queued when closing takes precedence over the previous selected ID")
@@ -83,6 +85,73 @@ def main():
           "All appearance options are read from and written to the existing ImGui settings file")
     check("ImVec4(0.62f, 0.65f, 0.69f, 1.0f)" in overlay,
           "The default and reset accent are neutral slate grey")
+
+    check("void TextSecondary(const char *format, ...)" in overlay and
+          "g_FontHelper" in overlay and "ImGui::TextDisabledV(format, args)" in overlay,
+          "Secondary helper/status text uses a separate smaller font")
+    check("bool BeginSubTabBar(const char *id)" in overlay and
+          "ImGui::PushStyleColor(ImGuiCol_TabActive" in overlay and
+          "void EndSubTabBar()" in overlay,
+          "Nested subtabs have a distinct, balanced visual treatment")
+    editor = braced_region(overlay, "if (ImGui::BeginTabItem(\"Editor\"", "editor workspace")
+    check('selectEditorPage("Camera clips", 3)' in editor and
+          "DrawCameraClipsPanel();" in editor,
+          "Resources includes the Camera clips page and its resource manager")
+    details = braced_region(overlay, "static void DrawSequencerDetails(int playhead)", "sequencer details")
+    check("DrawCameraClipsPanel" not in details and
+          'ImGui::BeginTabItem("Sequence adjustments"' in details and
+          'ImGui::BeginTabItem("Commands"' in details,
+          "The Sequencer details no longer hosts clip management but retains sequence adjustments and commands")
+    clipTrack = braced_region(overlay, "static void DrawCameraClipTrack(", "camera clip timeline track")
+    check("g_FocusCameraClipsResources = true" in clipTrack,
+          "Selecting a timeline clip routes its management/inspector view to Resources")
+    demos = braced_region(overlay, "if (BeginSubTabBar(\"##demos_workspace_sections\"))", "Demos workspace")
+    check(demos.index('ImGui::BeginTabItem("Library")') <
+          demos.index('ImGui::BeginTabItem("Current demo"'),
+          "New Demos workspace layouts put Library first")
+    menuStart = overlay.index('if (ImGui::BeginMenu("Project"))')
+    menuEnd = overlay.index('ImGui::EndMenu();', menuStart)
+    menuCode = overlay[menuStart:menuEnd]
+    openAction = menuCode[menuCode.index('ImGui::MenuItem("Open cinematic project...")'):
+                          menuCode.index('ImGui::MenuItem("Save cinematic project...")')]
+    saveAction = menuCode[menuCode.index('ImGui::MenuItem("Save cinematic project...")'):
+                          menuCode.index('ImGui::Separator();')]
+    check("g_ShowProjectWindow" not in openAction and "g_ShowProjectWindow" not in saveAction,
+          "Opening or saving a project from the menu does not open the Project tools window")
+    clear = braced_region(overlay, "static void DrawClearProjectContentsPopup()", "project clear dialog")
+    for label in ("Campaths", "Cameras", "Effects and their assignments", "Camera clips",
+                  "Sequence adjustments", "Command markers (not undoable)"):
+        check(f'ImGui::Checkbox("{label}"' in clear,
+              f"Project clear dialog exposes {label}")
+    check("MirvCam_ClearProjectContent(" in clear and "paths.BeginEdit();" in clear and
+          "paths.FinishEdit();" in clear and "g_CommandSystem.ClearTickMarkers();" in clear,
+          "Bulk reset uses grouped camera/path history and explicitly handles optional command markers")
+    check("Undo restores campaths and camera-side content in their respective history steps" in clear,
+          "Bulk reset explains the separate existing undo histories")
+    check('ImGui::BeginPopupContextItem("path_context")' in overlay and
+          'ImGui::BeginPopupContextItem("camera_context")' in overlay and
+          'ImGui::BeginPopupContextItem("effect_context")' in overlay and
+          'ImGui::BeginPopupContextItem("camera_clip_context")' in overlay,
+          "Project resources expose appropriate context actions")
+    check("MirvCam_ProjectDirty()" in overlay and
+          '"Unsaved changes" : "Saved"' in overlay,
+          "The Studio toolbar exposes the actual project saved/dirty state")
+    check('ImGui::SmallButton("Zoom -")' in overlay and
+          'ImGui::SmallButton("Zoom +")' in overlay and
+          'ImGui::Checkbox("Snap", &timebase.Snap)' in overlay and
+          "ImGuiNeoSequencerCol_FramePointer" in overlay,
+          "Sequencer exposes zoom, musical snap and a palette consistent with the overlay accent")
+
+    project = (root / "AfxHookSource/CinematicProject.inl").read_text(encoding="utf-8")
+    mirv = (root / "AfxHookSource/MirvCam.cpp").read_text(encoding="utf-8")
+    check("bool MirvCam_ProjectDirty()" in project and
+          "g_CommandSystem.GetTickMarkerRevision()" in project and
+          "m_CamPaths.IsDirty()" in project,
+          "Project dirty state accounts for camera state, command markers and path collection")
+    check("MarkCameraProjectSavepoint();" in project and
+          "bool MirvCam_ClearProjectContent(" in mirv and
+          "CameraEditTransaction history;" in mirv,
+          "Project save/load establishes savepoints and bulk camera clearing is one history transaction")
 
     sample = "prefix START body END suffix"
     check(marker_at(sample, "START", "test marker") == 7, "Marker lookup returns the exact offset")

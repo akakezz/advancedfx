@@ -8,7 +8,7 @@ redesign is finished.
 
 The main **HLAE Studio** window has four primary workspaces:
 
-- **Editor** — Campath, Cameras and reusable Effects.
+- **Editor** — Campath paths, Cameras, reusable Effects and Camera clips.
 - **Demos** — the current demo's event browser and the multi-demo Library.
 - **Playback Tools** — Observing, demo playback fixes, Scene Cache and Player repair.
 - **Capture** — recording output, capture settings, passes, audio, profiles and diagnostics.
@@ -48,9 +48,12 @@ remain transparent and pass input through while idle, but become valid docking
 targets during a window drag and its release frame.
 
 The **Project** menu exposes cinematic-project Open/Save, campath path and
-collection file actions, classic XML export, and sequence/camera baking. **Project
-tools** remains available for the detailed file workflow and bake-range controls.
-**Preferences** opens its own utility window. The **Window** menu controls Project,
+collection file actions, classic XML export, sequence/camera baking, and
+**Clear project contents**. Open/Save use the file dialogs without automatically
+opening the separate **Project tools** window; Project tools appears only when
+explicitly requested or when a bake workflow needs it. The Studio toolbar shows
+**Saved** or **Unsaved changes** based on camera, path, command-marker and
+timeline-timebase state. **Preferences** opens its own utility window. The **Window** menu controls Project,
 Settings, Sequencer, Campath Graph, Inspector, Mirv Camera and Gizmo. Sequencer and
 Graph remain separate ImGui windows, but participate in the Studio dockspace.
 
@@ -74,10 +77,12 @@ compound style values over time.
 ## Editor
 
 The Editor uses a persistent **Resources** rail beside the active editor pane.
-The rail contains navigation to **Campath**, **Cameras** and **Effects**, each
-with a muted count beneath it. Their resource lists live in the corresponding
-editor page: Campath owns the path list and New/Duplicate/Remove actions, Cameras
-owns the camera manager, and Effects owns the reusable definitions. The rail
+The rail contains navigation to **Campath**, **Cameras**, **Effects**, and
+**Camera clips**, each with a muted count beneath it. Their lists and actions stay
+on the corresponding editor page. Camera clip selection from the timeline opens
+the clip resource page and shared Inspector, while the clip lane remains directly
+editable in the Sequencer. Right-click menus provide focused actions for paths,
+cameras, reusable effects and clips without permanently occupying panel space. The rail
 therefore remains navigation-only at every UI scale, while each page keeps its
 own resource list and actions together. Path selection switches the
 active path and returns to Campath. The selected editor page is remembered in
@@ -104,6 +109,11 @@ overlay preferences.
   instead of forcing controls off the right edge. Global transitions and collision
   settings remain available when no camera is selected.
 - **Effects** manages reusable shared camera-effect definitions and presets.
+- **Camera clips** manages the reusable camera/campath source clips and routes
+  the selected clip's properties to HLAE Inspector.
+
+New users see **Demos → Library** first. Existing ImGui tab-bar selections are
+preserved, and timeline event navigation still selects **Current demo**.
 
 Camera clips remain listed in **Sequencer → Camera clips**. Selecting one switches
 the shared Inspector to **Clip**, where edit point, transition, source and clip
@@ -119,6 +129,20 @@ modifiers remain part of Campath Graph and are distinct from camera and sequence
 effect instances.
 
 ## Sequencer and Campath Graph
+
+The Sequencer's lower detail area is limited to **Sequence adjustments** and
+**Commands**; camera clip creation and resource management now live in
+**Editor → Resources → Camera clips**. The timeline remains the primary editing
+surface. Its toolbar adds playhead-centered zoom controls and a visible musical
+**Snap** toggle (enabled only for the Bars & beats ruler). The timeline uses the
+overlay's neutral palette and accent for the playhead, keyframe selection and
+zoom range while retaining its existing category/track semantics and editing
+gestures.
+
+Main workspace tabs retain the prominent button-like appearance. Nested
+workspace/detail tabs use a flatter, shorter treatment so the two navigation
+levels are visually distinct. Helper/status explanations use a smaller muted
+font face; normal informational text retains the regular face.
 
 Open **Sequencer** from the Studio **Window** menu. Its timeline remains the
 central editing surface. The detail area separates:
@@ -184,6 +208,22 @@ less frequently changed **Passes**, **Audio**, **Profiles** and **Diagnostics**
 start closed. Opening a jump target also expands that section and scrolls it into
 view. This keeps related settings accessible together without making the full
 page overwhelming.
+
+## Project reset and destructive actions
+
+**Project → Clear project contents** removes selected categories from the
+current in-memory project: Campaths, Cameras, Effects and their assignments,
+Camera clips, and Sequence adjustments. Removing Cameras also removes camera
+source clips, removing Campaths also removes clips that reference those paths,
+and removing Effects removes their assignments and effect-based adjustments.
+Campath collection edits and camera-side edits use their existing history
+systems, so Undo restores those domains as separate steps. Command markers are
+optional in the dialog and are explicitly identified as not undoable. Source
+files and saved project files on disk are not deleted.
+
+Resource rows expose contextual actions for selecting, duplicating, removing,
+opening in the Inspector, or deleting the relevant object. Camera selection
+continues to support Ctrl/Shift multi-selection and batch removal.
 
 ## Scrolling, help and docking
 
