@@ -9626,8 +9626,9 @@ static void DrawCamerasTab()
 	const ImVec2 cameraListAvailable = ImGui::GetContentRegionAvail();
 	// Keep one complete camera row visible when the pane can fit it. The
 	// enclosing Editor pane can scroll the footer on very short layouts.
-	const float minimumCameraRowHeight =
-		ImGui::GetFrameHeight() + 2.0f * ImGui::GetStyle().FramePadding.y;
+	const ImGuiStyle &cameraListStyle = ImGui::GetStyle();
+	const float minimumCameraRowHeight = ImGui::GetFrameHeight() +
+		2.0f * cameraListStyle.WindowPadding.y + 2.0f * cameraListStyle.ChildBorderSize;
 	const float cameraListHeight = cameraListAvailable.y >= minimumCameraRowHeight
 		? (std::max)(minimumCameraRowHeight, cameraListAvailable.y - footerHeight)
 		: cameraListAvailable.y;
