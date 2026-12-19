@@ -57,8 +57,15 @@ Address g_AudioClockTarget = 0;
 bool g_AudioClockHookInstalled = false;
 std::atomic<std::uint64_t> g_AudioClockHookCalls{0};
 std::atomic<std::uint64_t> g_AudioClockCallerMatches{0};
+std::atomic<std::uint64_t> g_AudioClockMovieFlagReadFailures{0};
+std::atomic<std::uint64_t> g_AudioClockMovieInactive{0};
+std::atomic<std::uint64_t> g_AudioClockMovieParentReadFailures{0};
+std::atomic<std::uint64_t> g_AudioClockMovieRateReadFailures{0};
 std::atomic<std::uint64_t> g_AudioClockMovieRateReads{0};
 std::atomic<std::uint64_t> g_AudioClockMovieMatches{0};
+std::atomic<std::uint64_t> g_AudioClockMovieDemoRejected{0};
+std::atomic<std::uint64_t> g_AudioClockCallerInputStepNs{0};
+std::atomic<std::uint64_t> g_AudioClockCallerOutputStepNs{0};
 std::atomic<std::uint64_t> g_AudioClockMovieInputStepNs{0};
 std::atomic<std::uint64_t> g_AudioClockMovieOutputStepNs{0};
 
@@ -287,19 +294,41 @@ void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simu
     // capture, without changing the timing policy being tested.
     if (build && g_GlobalDemoTimescale.IsEnabled() &&
         reinterpret_cast<Address>(_ReturnAddress()) == base + build->audioCallReturn) {
+        using namespace advancedfx::CinematicTimeBuilds;
         g_AudioClockCallerMatches.fetch_add(1, std::memory_order_relaxed);
+        AccumulateAudioStep(g_AudioClockCallerInputStepNs, simulationStep);
+
+        // Split the movie-rate lookup into its individual reads so the
+        // diagnostic identifies why a caller-matched step misses the override.
         TimeReader reader;
-        float outputRate = 0.0f;
-        if (advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader, *build, base, outputRate)) {
-            g_AudioClockMovieRateReads.fetch_add(1, std::memory_order_relaxed);
-            AccumulateAudioStep(g_AudioClockMovieInputStepNs, simulationStep);
-            if (advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader, *build, base)) {
-                g_AudioClockMovieMatches.fetch_add(1, std::memory_order_relaxed);
-                simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
-                    true, true, true, outputRate, simulationStep);
+        unsigned char movie = 0;
+        if (!reader(base + build->movieGlobal, &movie, 1)) {
+            g_AudioClockMovieFlagReadFailures.fetch_add(1, std::memory_order_relaxed);
+        } else if (!movie) {
+            g_AudioClockMovieInactive.fetch_add(1, std::memory_order_relaxed);
+        } else {
+            std::uint64_t parent = 0;
+            if (!ReadPointer(reader, *build, base + build->parentGlobal, parent) || !parent) {
+                g_AudioClockMovieParentReadFailures.fetch_add(1, std::memory_order_relaxed);
+            } else {
+                float outputRate = 0.0f;
+                if (!reader(static_cast<Address>(parent) + build->parentFloat, &outputRate, sizeof(outputRate))) {
+                    g_AudioClockMovieRateReadFailures.fetch_add(1, std::memory_order_relaxed);
+                } else {
+                    g_AudioClockMovieRateReads.fetch_add(1, std::memory_order_relaxed);
+                    AccumulateAudioStep(g_AudioClockMovieInputStepNs, simulationStep);
+                    if (OrdinaryDemo(reader, *build, base)) {
+                        g_AudioClockMovieMatches.fetch_add(1, std::memory_order_relaxed);
+                        simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
+                            true, true, true, outputRate, simulationStep);
+                        AccumulateAudioStep(g_AudioClockMovieOutputStepNs, simulationStep);
+                    } else {
+                        g_AudioClockMovieDemoRejected.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
             }
-            AccumulateAudioStep(g_AudioClockMovieOutputStepNs, simulationStep);
         }
+        AccumulateAudioStep(g_AudioClockCallerOutputStepNs, simulationStep);
     }
 #ifdef _WIN64
     g_TrueAudioClock(self, realStep, simulationStep);
@@ -582,12 +611,19 @@ void MirvTime_ScanGlobalDemoTimescale() {
 const char *MirvTime_GlobalDemoTimescaleStatus() {
     if (g_GlobalDemoTimescale.IsEnabled()) {
         std::snprintf(g_CinematicStatusText, sizeof(g_CinematicStatusText),
-            "Enabled: scale %.6g; audio calls %llu, caller %llu, movie-rate %llu, demo matches %llu; movie step input/output %.3f/%.3f s.",
+            "Enabled: scale %.6g; calls/caller %llu/%llu; movie flag fail/off %llu/%llu, parent/fps fail %llu/%llu; rate/demo %llu/%llu (demo skip %llu); step all %.3f/%.3f, movie %.3f/%.3f s.",
             static_cast<double>(g_GlobalDemoTimescale.GetScale()),
             static_cast<unsigned long long>(g_AudioClockHookCalls.load(std::memory_order_relaxed)),
             static_cast<unsigned long long>(g_AudioClockCallerMatches.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_AudioClockMovieFlagReadFailures.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_AudioClockMovieInactive.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_AudioClockMovieParentReadFailures.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_AudioClockMovieRateReadFailures.load(std::memory_order_relaxed)),
             static_cast<unsigned long long>(g_AudioClockMovieRateReads.load(std::memory_order_relaxed)),
             static_cast<unsigned long long>(g_AudioClockMovieMatches.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_AudioClockMovieDemoRejected.load(std::memory_order_relaxed)),
+            static_cast<double>(g_AudioClockCallerInputStepNs.load(std::memory_order_relaxed)) / 1.0e9,
+            static_cast<double>(g_AudioClockCallerOutputStepNs.load(std::memory_order_relaxed)) / 1.0e9,
             static_cast<double>(g_AudioClockMovieInputStepNs.load(std::memory_order_relaxed)) / 1.0e9,
             static_cast<double>(g_AudioClockMovieOutputStepNs.load(std::memory_order_relaxed)) / 1.0e9);
         return g_CinematicStatusText;
