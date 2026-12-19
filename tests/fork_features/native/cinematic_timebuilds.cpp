@@ -97,6 +97,7 @@ static void TableSanity() {
         auto checkWindows = [&](const Window *w, std::size_t c) {
             for (std::size_t k = 0; k < c; ++k) {
                 CHECK(w[k].size > 0 && w[k].bytes);
+                if (w[k].mask) CHECK(w[k].size > 0);
                 std::uint8_t last = 0; bool first = true;
                 for (std::uint8_t r = 0; r < w[k].relocCount; ++r) {
                     CHECK(!b.is64);                                  // RIP-relative x64 code has no absolute operands
@@ -127,16 +128,23 @@ static void LinkChecks(const Build &b, Emu &e, std::uintptr_t B, std::uint32_t i
             if (!b.is64) continue;
             for (std::size_t i = 0; i + 7 <= w[k].size; ++i) {
                 const unsigned char *q = w[k].bytes + i; std::int32_t d;
-                if (q[0] == 0x48 && q[1] == 0x8b && q[2] == 0x0d) { std::memcpy(&d, q + 3, 4); loads.push_back(w[k].rva + i + 7 + d); }
-                if (q[0] == 0x80 && q[1] == 0x3d && i + 7 <= w[k].size) { std::memcpy(&d, q + 2, 4); cmps.push_back(w[k].rva + i + 7 + d); }
+                if (q[0] == 0x48 && q[1] == 0x8b && q[2] == 0x0d) {
+                    bool masked = w[k].mask != nullptr;
+                    for (std::size_t j = 3; masked && j < 7; ++j) masked = w[k].mask[i + j] == 0;
+                    if (!masked) { std::memcpy(&d, q + 3, 4); loads.push_back(w[k].rva + i + 7 + d); }
+                }
+                if (q[0] == 0x80 && q[1] == 0x3d && i + 7 <= w[k].size) {
+                    bool masked = w[k].mask != nullptr;
+                    for (std::size_t j = 2; masked && j < 6; ++j) masked = w[k].mask[i + j] == 0;
+                    if (!masked) { std::memcpy(&d, q + 2, 4); cmps.push_back(w[k].rva + i + 7 + d); }
+                }
             }
         }
     };
     scan(b.windows, b.windowCount); scan(b.audioWindows, b.audioWindowCount);
     auto has = [](const std::vector<std::uint32_t> &v, std::uint32_t x) { for (auto y : v) if (y == x) return true; return false; };
     if (b.is64) {
-        CHECK(has(loads, b.playerGlobal)); CHECK(has(loads, b.audioCell)); CHECK(has(cmps, b.movieGlobal));
-        CHECK(has(loads, b.parentGlobal));
+        CHECK(VerifyBuildReferences(e, b, B));
     } else {
         CHECK(has(absolute, b.playerGlobal)); CHECK(has(absolute, b.audioCell)); CHECK(has(absolute, b.movieGlobal));
         CHECK(has(absolute, b.parentGlobal));
@@ -179,7 +187,7 @@ static void TestImage(const char *label, const char *path, bool want64) {
         CHECK(VerifyTimePaths(e, *b, B, false));
         CHECK(!VerifyTimePaths(e, *b, B, true));
         CHECK(VerifyAudioClock(e, *b, B));
-        if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026")) LinkChecks(*b, e, B, im.imageSize);
+        if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026") || std::strstr(b->name, "TF2C")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));
         float rate = 0; CHECK(!ReadMovieFrameRate(e, *b, B, rate));
 
@@ -219,6 +227,7 @@ static void TestImage(const char *label, const char *path, bool want64) {
         // Every byte of every window is checked: flip each one and expect a failure.
         auto flipAll = [&](const Window *w, std::size_t c, bool audio) {
             for (std::size_t k = 0; k < c; ++k) for (std::size_t i = 0; i < w[k].size; ++i) {
+                if (w[k].mask && w[k].mask[i] == 0) continue;
                 const std::uintptr_t at = B + w[k].rva + i; unsigned char v = 0; e(at, &v, 1);
                 unsigned char x = v ^ 0x40; e.Write(at, &x, 1);
                 const bool ok = audio ? VerifyAudioClock(e, *b, B) : VerifyTimePaths(e, *b, B, false);
@@ -227,6 +236,19 @@ static void TestImage(const char *label, const char *path, bool want64) {
             }
         };
         flipAll(b->windows, b->windowCount, false); flipAll(b->audioWindows, b->audioWindowCount, true);
+        if (b->is64) {
+            auto flipReference = [&](const Window &w, std::size_t offset) {
+                const std::uintptr_t at = B + w.rva + offset;
+                unsigned char v = 0; e(at, &v, 1);
+                unsigned char x = static_cast<unsigned char>(v ^ 1); e.Write(at, &x, 1);
+                CHECK(!VerifyTimePaths(e, *b, B, false));
+                e.Write(at, &v, 1);
+            };
+            flipReference(b->windows[0], 3);
+            flipReference(b->windows[1], 17);
+            flipReference(b->windows[9], 3);
+            flipReference(b->audioWindows[0], 8);
+        }
         CHECK(e.mem == before);
         // Patched-site opcodes are checked too.
         for (std::uintptr_t at : { B + b->fixedBranch, B + b->fixedBranch + 1, B + b->mixBranch }) {
