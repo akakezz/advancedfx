@@ -15,10 +15,10 @@ inline bool ValidSpeed(double speed) {
 // The audio system selects one of two clock values while recording a movie.
 // For a progressing ordinary demo, use the unscaled real-time step. At zero demo
 // speed, preserve the native (frozen) simulation clock instead of advancing it.
-inline float MovieAudioTime(bool enabled,bool ordinaryDemo,bool movie,
-                            float demoSpeed,float realTime,float nativeTime) {
+inline float MovieAudioStep(bool enabled,bool ordinaryDemo,bool movie,
+                            float demoSpeed,float realStep,float nativeStep) {
     if(!enabled||!ordinaryDemo||!movie||!std::isfinite(demoSpeed)||demoSpeed<=0||
-       !std::isfinite(realTime)) return nativeTime;
-    return realTime;
+       !std::isfinite(realStep)) return nativeStep;
+    return realStep;
 }
 } }
