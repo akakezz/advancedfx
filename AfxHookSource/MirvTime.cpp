@@ -503,6 +503,8 @@ bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
     }
 
     TimeReader reader;
+    if (g_DemoScaleGetterHookInstalled && g_DemoScaleGetterTarget != base + build->scaleGetter)
+        return fail("The installed demo-scale getter hook belongs to a different engine image; restart the game.");
     if (previous) {
         if (g_CinematicBuild != build || g_CinematicEngineBase != base)
             return fail("The active engine layout changed; restart the game before disabling this hook.");
@@ -542,9 +544,10 @@ bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
         // The field offset is part of the verified getter signature/layout.
         // Read the initial value directly; do not call the native getter as a
         // source of truth for HLAE's controller.
-        if (!ReadTimeValue(static_cast<Address>(playerAddress) + build->playingOffset + 8u, initialScale) ||
-            !advancedfx::GlobalDemoTimescale::ValidScale(initialScale))
-            return fail("The ordinary demo scale field is unreadable or outside the supported range.");
+        if (!ReadTimeValue(static_cast<Address>(playerAddress) + build->playingOffset + 8u, initialScale))
+            return fail("The ordinary demo scale field is unreadable.");
+        if (!advancedfx::GlobalDemoTimescale::ValidScale(initialScale))
+            initialScale = 1.0f;
 
         if (!InstallDemoScaleGetterHook(base + build->scaleGetter))
             return fail("Could not safely install the verified demo-scale getter detour.");

@@ -6,7 +6,7 @@ The engine still performs the work it is designed to do: host frame scheduling, 
 
 ## Usage
 
-Load and play an ordinary TF2 or TF2C demo, then run `mirv_timescale enable`. Set the playback scale with `mirv_timescale <0 or 0.05..8>`; `0` freezes simulation and requests zero pitch. Changes to the HLAE-owned scale are atomic and are allowed during recording. Enable/disable transitions must happen on the engine frame thread outside recording. `mirv_timescale off` restores the stock timing/mixer branches and leaves the getter detour installed in pass-through mode until process exit.
+Load and play an ordinary TF2 or TF2C demo, then run `mirv_timescale enable`. HLAE seeds its controller from the verified ordinary-player scale field (without calling the native getter). Set the playback scale with `mirv_timescale <0 or 0.05..8>`; `0` freezes simulation and requests zero pitch. Changes to the HLAE-owned scale are atomic and are allowed during recording. Enable/disable transitions must happen on the engine frame thread outside recording. When disabling, HLAE copies its final scale back to the verified ordinary-player field before restoring the stock timing/mixer branches, preventing a scale jump. The getter detour remains installed in pass-through mode until process exit.
 
 Capture FPS and `host_framerate` remain independent of demo speed. The controller does not seek or resume the demo. Existing HLAE sequencer and seek controls use the controller when active, while falling back to the native command for sessions where the controller is disabled.
 
