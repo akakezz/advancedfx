@@ -110,10 +110,10 @@ bool GetExactEngine(Address & base) {
 bool InstallSourceVoiceHook(void * voice) {
 	if (!voice) return false;
 	std::lock_guard<std::mutex> lock(g_VtableMutex);
-	if (g_SourceVoice.load(std::memory_order_acquire) == voice)
-		return true;
-
 	void ** originalVtable = *reinterpret_cast<void ***>(voice);
+	if (g_SourceVoice.load(std::memory_order_acquire) == voice && originalVtable &&
+		originalVtable[kSourceVoiceSubmitSlot] == reinterpret_cast<void *>(SubmitSourceBufferHook))
+		return true;
 	if (!originalVtable || !IsExecutableAddress(originalVtable[0]) ||
 		!IsExecutableAddress(originalVtable[kSourceVoiceSubmitSlot]))
 		return false;
@@ -187,14 +187,14 @@ void CaptureSubmittedPcm(const XAudioBuffer * buffer) {
 		if (!g_Wav->IsOpen()) {
 			g_Wav.reset();
 			g_WriteFailed.store(true, std::memory_order_release);
-			Tier0_Warning("TF2C PCM capture: could not create audio.wav.\\n");
+			Tier0_Warning("TF2C PCM capture: could not create audio.wav.\n");
 			return;
 		}
 	}
 
 	if (!g_Wav->AppendInterleaved(samples, sampleCount)) {
 		g_WriteFailed.store(true, std::memory_order_release);
-		Tier0_Warning("TF2C PCM capture: failed writing a PCM block; stopping WAV capture.\\n");
+		Tier0_Warning("TF2C PCM capture: failed writing a PCM block; stopping WAV capture.\n");
 		return;
 	}
 	g_BuffersWritten.fetch_add(1, std::memory_order_relaxed);
@@ -279,7 +279,7 @@ bool tf2c_Audio_StartRecording(const wchar_t * takeDir) {
 	if (g_Recording.load(std::memory_order_acquire))
 		tf2c_Audio_EndRecording();
 	if (!InstallTransferSamplesHook()) {
-		Tier0_Warning("TF2C PCM capture is unavailable for this engine build or audio layout.\\n");
+		Tier0_Warning("TF2C PCM capture is unavailable for this engine build or audio layout.\n");
 		return false;
 	}
 	{
@@ -293,7 +293,7 @@ bool tf2c_Audio_StartRecording(const wchar_t * takeDir) {
 		g_InvalidBuffers.store(0, std::memory_order_relaxed);
 	}
 	g_Recording.store(true, std::memory_order_release);
-	Tier0_Msg("TF2C PCM audio capture armed; recording mixed XAudio2 PCM directly.\\n");
+	Tier0_Msg("TF2C PCM audio capture armed; recording mixed XAudio2 PCM directly.\n");
 	return true;
 #else
 	(void)takeDir;
@@ -306,10 +306,11 @@ void tf2c_Audio_EndRecording() {
 	if (!g_Recording.exchange(false, std::memory_order_acq_rel)) return;
 	std::lock_guard<std::mutex> lock(g_WriterMutex);
 	g_Wav.reset();
-	Tier0_Msg("TF2C PCM WAV: submitted=%llu captured=%llu sample_frames=%llu invalid=%llu channels=%u rate=%u%s.\\n",
+	Tier0_Msg("TF2C PCM WAV: submitted=%llu captured=%llu sample_frames=%llu duration=%.3f s invalid=%llu channels=%u rate=%u%s.\n",
 		static_cast<unsigned long long>(g_BuffersSeen.load(std::memory_order_relaxed)),
 		static_cast<unsigned long long>(g_BuffersWritten.load(std::memory_order_relaxed)),
 		static_cast<unsigned long long>(g_FramesWritten.load(std::memory_order_relaxed)),
+		g_SampleRate.load(std::memory_order_relaxed) ? static_cast<double>(g_FramesWritten.load(std::memory_order_relaxed)) / g_SampleRate.load(std::memory_order_relaxed) : 0.0,
 		static_cast<unsigned long long>(g_InvalidBuffers.load(std::memory_order_relaxed)),
 		g_Channels.load(std::memory_order_relaxed),
 		g_SampleRate.load(std::memory_order_relaxed),
