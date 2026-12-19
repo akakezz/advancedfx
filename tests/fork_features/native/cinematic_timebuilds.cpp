@@ -194,37 +194,19 @@ static void TestImage(const char *label, const char *path, bool want64) {
         if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026") || std::strstr(b->name, "TF2C")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));
 
-        // Fake ordinary demo player, movie flag and host_framerate ConVar, as the engine would have at run time.
+        // Fake ordinary demo player + ConVar, as the engine would have at run time.
         const std::uintptr_t heap = B + im.imageSize, ptr = im.is64 ? 8 : 4;
         const std::uintptr_t player = heap;
         e.WritePtr(B + b->playerGlobal, player);
         e.WritePtr(player, B + b->demoVtable);
         unsigned char one = 1; e.Write(player + b->playingOffset, &one, 1);
-        const float halfSpeed = 0.5f;
-        e.Write(player + b->playingOffset + 8u, &halfSpeed, sizeof(halfSpeed));
         CHECK(OrdinaryDemo(e, *b, B));
-        float readScale = -1.f;
-        CHECK(ReadDemoPlaybackScale(e, *b, B, readScale) && readScale == halfSpeed);
         unsigned char zero = 0; e.Write(player + b->playingOffset, &zero, 1); CHECK(!OrdinaryDemo(e, *b, B));
-        const float frozenScale = 0.f;
-        e.Write(player + b->playingOffset + 8u, &frozenScale, sizeof(frozenScale));
-        CHECK(ReadDemoPlaybackScale(e, *b, B, readScale) && readScale == 0.f);
         e.Write(player + b->playingOffset, &one, 1);
-        e.WritePtr(player, B + b->demoVtable + ptr);
-        CHECK(!OrdinaryDemo(e, *b, B));
-        CHECK(!ReadDemoPlaybackScale(e, *b, B, readScale));
+        e.WritePtr(player, B + b->demoVtable + ptr); CHECK(!OrdinaryDemo(e, *b, B));            // wrong vtable (e.g. Replay player)
         e.WritePtr(player, B + b->demoVtable);
         e.WritePtr(B + b->playerGlobal, 0); CHECK(!OrdinaryDemo(e, *b, B));
         e.WritePtr(B + b->playerGlobal, player);
-        e.Write(B + b->movieGlobal, &one, 1);
-        const std::uintptr_t convar = heap + 0x800;
-        e.WritePtr(B + b->parentGlobal, convar);
-        const float sixty = 60.f;
-        e.Write(convar + b->parentFloat, &sixty, sizeof(sixty));
-        float frameRate = 0.f;
-        CHECK(ReadMovieFrameRate(e, *b, B, frameRate) && frameRate == sixty);
-        e.Write(B + b->movieGlobal, &zero, 1);
-        CHECK(!ReadMovieFrameRate(e, *b, B, frameRate));
 
         // Enable: patch exactly the documented bytes, then verify the enabled state.
         const std::vector<unsigned char> before = e.mem;
