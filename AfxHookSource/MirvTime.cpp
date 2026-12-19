@@ -321,10 +321,10 @@ void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simu
                         g_AudioClockMovieMatches.fetch_add(1, std::memory_order_relaxed);
                         simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
                             true, true, true, outputRate, simulationStep);
-                        AccumulateAudioStep(g_AudioClockMovieOutputStepNs, simulationStep);
                     } else {
                         g_AudioClockMovieDemoRejected.fetch_add(1, std::memory_order_relaxed);
                     }
+                    AccumulateAudioStep(g_AudioClockMovieOutputStepNs, simulationStep);
                 }
             }
         }
