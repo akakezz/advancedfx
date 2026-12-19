@@ -326,7 +326,7 @@ template<class Read> bool VerifyBuildReferences(Read &read, const Build &b, std:
         !read(base + b.windows[7].rva + 4, &scaleGetterFloatOffset, 4) ||
         !read(base + b.windows[8].rva + 3, &playingOffset, 4)) return false;
     if (parentFloat != b.parentFloat || scaleSlot != b.scaleSlot ||
-        scaleGetterFloatOffset != b.playingOffset + sizeof(float) ||
+        scaleGetterFloatOffset != b.playingOffset + 8u ||
         playingOffset != b.playingOffset ||
         b.audioCallReturn != b.windows[9].rva + b.windows[9].size) return false;
     return true;
