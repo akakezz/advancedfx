@@ -50,6 +50,10 @@ struct TimeReader{
     }
 };
 template<class T> bool ReadTimeValue(Address a,T &v){return TimeReader()(a,&v,sizeof(v));}
+template<class T> bool WriteTimeValue(Address a,const T &v){
+    SIZE_T written=0;
+    return a>=0x10000&&WriteProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(a),&v,sizeof(v),&written)&&written==sizeof(v);
+}
 // engine.dll of this process: TF2 / TF2C only, right machine type; reports PE timestamp and image size.
 bool EngineIdentity(Address &base,std::uint32_t &stamp,std::uint32_t &size){
     base=reinterpret_cast<Address>(GetModuleHandleA("engine.dll"));
@@ -514,15 +518,33 @@ bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
 
     float initialScale = 1.0f;
     std::uint64_t playerAddress = 0;
+    if (!enabled && g_VEngineClient && g_VEngineClient->IsPlayingDemo()) {
+        // Preserve playback continuity when returning control to the engine.
+        // The ordinary player and float field are verified against this build
+        // before copying HLAE's final scale into the native player object.
+        if (!B::ReadPointer(reader, *build, base + build->playerGlobal, playerAddress))
+            return fail("Could not read the active demo player while disabling.");
+        if (playerAddress) {
+            std::uint64_t vtable = 0, scaleMethod = 0;
+            if (!B::ReadPointer(reader, *build, static_cast<Address>(playerAddress), vtable) ||
+                vtable != base + build->demoVtable ||
+                !B::ReadPointer(reader, *build, vtable + build->scaleSlot, scaleMethod) ||
+                scaleMethod != base + build->scaleGetter)
+                return fail("The active demo player no longer matches the verified ordinary-player layout.");
+            const float finalScale = g_GlobalDemoTimescale.GetScale();
+            if (!WriteTimeValue(static_cast<Address>(playerAddress) + build->playingOffset + 8u, finalScale))
+                return fail("Could not preserve HLAE's final scale in the native demo player.");
+        }
+    }
     if (enabled) {
         if (!B::ReadPointer(reader, *build, base + build->playerGlobal, playerAddress) || !playerAddress)
             return fail("The ordinary demo player pointer is unavailable.");
-        PVOID nativeGetter = g_DemoScaleGetterHookInstalled
-            ? g_TrueDemoScaleGetter : reinterpret_cast<PVOID>(base + build->scaleGetter);
-        if (!nativeGetter) return fail("The native scale getter is unavailable.");
-        initialScale = reinterpret_cast<DemoScaleGetter>(nativeGetter)(
-            reinterpret_cast<void*>(static_cast<Address>(playerAddress)));
-        if (!advancedfx::GlobalDemoTimescale::ValidScale(initialScale)) initialScale = 1.0f;
+        // The field offset is part of the verified getter signature/layout.
+        // Read the initial value directly; do not call the native getter as a
+        // source of truth for HLAE's controller.
+        if (!ReadTimeValue(static_cast<Address>(playerAddress) + build->playingOffset + 8u, initialScale) ||
+            !advancedfx::GlobalDemoTimescale::ValidScale(initialScale))
+            return fail("The ordinary demo scale field is unreadable or outside the supported range.");
 
         if (!InstallDemoScaleGetterHook(base + build->scaleGetter))
             return fail("Could not safely install the verified demo-scale getter detour.");
