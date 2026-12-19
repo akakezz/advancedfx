@@ -108,31 +108,24 @@ void CinematicAudioClock(void *self,float realStep,float simStep){
 void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float simStep){
 #endif
     const TimeBuild *build=g_CinematicBuild;const Address base=g_CinematicEngine;
-    const bool track=g_SourceSdkVer==SourceSdkVer_TF2Classified;
-    const DWORD thread=GetCurrentThreadId();
-    const bool threadMatch=thread==g_CinematicFrameThread.load();
-    const bool returnMatch=build&&reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn;
-    if(track) {
+    if(g_SourceSdkVer==SourceSdkVer_TF2Classified) {
         auto &d=g_CinematicAudioClockDiagnostics;
         ++d.calls;
+        const bool threadMatch=GetCurrentThreadId()==g_CinematicFrameThread.load();
+        const bool returnMatch=build&&reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn;
         if(threadMatch) ++d.threadMatches;
         if(returnMatch) ++d.returnMatches;
-    }
-    if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&threadMatch&&returnMatch) {
-        if(track) ++g_CinematicAudioClockDiagnostics.guardMatches;
-        TimeReader reader;float rate=0;
-        const bool movieClockValid=advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate);
-        const bool ordinaryDemoValid=advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base);
-        if(track) {
-            auto &d=g_CinematicAudioClockDiagnostics;
+        if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&threadMatch&&returnMatch) {
+            ++d.guardMatches;
+            TimeReader reader;float rate=0;
+            const bool movieClockValid=advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate);
+            bool ordinaryDemoValid=false;
+            if(movieClockValid) ordinaryDemoValid=advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base);
             if(movieClockValid) ++d.movieClockValid;
             if(ordinaryDemoValid) ++d.ordinaryDemoValid;
-        }
-        if(movieClockValid&&ordinaryDemoValid) {
-            const float inputStep=simStep;
-            simStep=advancedfx::CinematicTimescale::MovieAudioStep(true,true,true,rate,simStep);
-            if(track) {
-                auto &d=g_CinematicAudioClockDiagnostics;
+            if(movieClockValid&&ordinaryDemoValid) {
+                const float inputStep=simStep;
+                simStep=advancedfx::CinematicTimescale::MovieAudioStep(true,true,true,rate,simStep);
                 ++d.applied;
                 if(simStep!=inputStep) ++d.changed;
                 StoreDiagnosticFloat(d.lastRateBits,rate);
@@ -141,6 +134,14 @@ void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float si
                 StoreDiagnosticFloat(d.lastSimStepOutBits,simStep);
             }
         }
+    } else if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&
+       GetCurrentThreadId()==g_CinematicFrameThread.load()&&
+       reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn) {
+        // Keep the known-good TF2 path unchanged by the TF2C diagnostics.
+        TimeReader reader;float rate=0;
+        if(advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
+           advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base))
+            simStep=advancedfx::CinematicTimescale::MovieAudioStep(true,true,true,rate,simStep);
     }
 #ifdef _WIN64
     g_CinematicAudioClock(self,realStep,simStep);
