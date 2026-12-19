@@ -56,7 +56,20 @@ AudioClockFn g_TrueAudioClock = nullptr;
 Address g_AudioClockTarget = 0;
 bool g_AudioClockHookInstalled = false;
 std::atomic<std::uint64_t> g_AudioClockHookCalls{0};
+std::atomic<std::uint64_t> g_AudioClockCallerMatches{0};
+std::atomic<std::uint64_t> g_AudioClockMovieRateReads{0};
 std::atomic<std::uint64_t> g_AudioClockMovieMatches{0};
+std::atomic<std::uint64_t> g_AudioClockMovieInputStepNs{0};
+std::atomic<std::uint64_t> g_AudioClockMovieOutputStepNs{0};
+
+// Record the duration values passed through the existing audio-clock setter.
+// Integer nanoseconds keep this diagnostic lock-free on the audio/frame path.
+void AccumulateAudioStep(std::atomic<std::uint64_t> &totalNs, float seconds) {
+    if (!std::isfinite(seconds) || seconds <= 0.0f || seconds > 10.0f) return;
+    const std::uint64_t ns = static_cast<std::uint64_t>(
+        static_cast<double>(seconds) * 1000000000.0 + 0.5);
+    totalNs.fetch_add(ns, std::memory_order_relaxed);
+}
 struct TimeReader{
     bool operator()(Address a,void *out,std::size_t n)const{
         SIZE_T got=0;return a>=0x10000&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(a),out,n,&got)&&got==n;
@@ -270,17 +283,22 @@ void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simu
     // The verified caller is Host_AccumulateTime's SetSoundFrametime(dt,
     // host_frametime) call. Its first argument is the real-time frame marker;
     // the second is the simulation/host frame duration used by WAV sampling.
-    // The exact return-address and movie/demo checks are sufficient to scope
-    // this override; do not depend on the render hook's thread identity.
+    // Measure the input and final duration passed to the engine during movie
+    // capture, without changing the timing policy being tested.
     if (build && g_GlobalDemoTimescale.IsEnabled() &&
         reinterpret_cast<Address>(_ReturnAddress()) == base + build->audioCallReturn) {
+        g_AudioClockCallerMatches.fetch_add(1, std::memory_order_relaxed);
         TimeReader reader;
         float outputRate = 0.0f;
-        if (advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader, *build, base, outputRate) &&
-            advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader, *build, base)) {
-            g_AudioClockMovieMatches.fetch_add(1, std::memory_order_relaxed);
-            simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
-                true, true, true, outputRate, simulationStep);
+        if (advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader, *build, base, outputRate)) {
+            g_AudioClockMovieRateReads.fetch_add(1, std::memory_order_relaxed);
+            AccumulateAudioStep(g_AudioClockMovieInputStepNs, simulationStep);
+            if (advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader, *build, base)) {
+                g_AudioClockMovieMatches.fetch_add(1, std::memory_order_relaxed);
+                simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
+                    true, true, true, outputRate, simulationStep);
+            }
+            AccumulateAudioStep(g_AudioClockMovieOutputStepNs, simulationStep);
         }
     }
 #ifdef _WIN64
@@ -564,10 +582,14 @@ void MirvTime_ScanGlobalDemoTimescale() {
 const char *MirvTime_GlobalDemoTimescaleStatus() {
     if (g_GlobalDemoTimescale.IsEnabled()) {
         std::snprintf(g_CinematicStatusText, sizeof(g_CinematicStatusText),
-            "Enabled: scale %.6g; audio hook calls %llu, movie-call matches %llu.",
+            "Enabled: scale %.6g; audio calls %llu, caller %llu, movie-rate %llu, demo matches %llu; movie step input/output %.3f/%.3f s.",
             static_cast<double>(g_GlobalDemoTimescale.GetScale()),
             static_cast<unsigned long long>(g_AudioClockHookCalls.load(std::memory_order_relaxed)),
-            static_cast<unsigned long long>(g_AudioClockMovieMatches.load(std::memory_order_relaxed)));
+            static_cast<unsigned long long>(g_AudioClockCallerMatches.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_AudioClockMovieRateReads.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_AudioClockMovieMatches.load(std::memory_order_relaxed)),
+            static_cast<double>(g_AudioClockMovieInputStepNs.load(std::memory_order_relaxed)) / 1.0e9,
+            static_cast<double>(g_AudioClockMovieOutputStepNs.load(std::memory_order_relaxed)) / 1.0e9);
         return g_CinematicStatusText;
     }
     return g_CinematicStatus.load();
