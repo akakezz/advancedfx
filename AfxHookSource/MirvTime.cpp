@@ -255,55 +255,136 @@ void MirvTime_ScanTf2Cinematic() {
 
     // Resolve the references embedded in unique matches. These RVAs, not the
     // TF2 table values, establish which engine globals TF2C actually uses.
-    auto printRipTarget = [&](const char *name, const ScanResult &result,
-                              std::size_t displacementOffset, std::size_t instructionEnd) {
-        if (result.count != 1) {
-            Tier0_Msg("  %-39s unresolved (%u pattern matches; expected exactly one)\n", name, result.count);
-            return;
-        }
+    auto resolveRipTarget = [&](const ScanResult &result, std::size_t displacementOffset,
+                                std::size_t instructionEnd, std::uint32_t &targetRva) {
+        if (result.count != 1) return false;
         std::int32_t displacement = 0;
         const DWORD matchRva = result.first[0];
-        if (!ReadTimeValue(base + matchRva + displacementOffset, displacement)) {
-            Tier0_Msg("  %-39s could not read displacement\n", name);
-            return;
-        }
+        if (!ReadTimeValue(base + matchRva + displacementOffset, displacement)) return false;
         const std::int64_t target = static_cast<std::int64_t>(matchRva) +
             static_cast<std::int64_t>(instructionEnd) + displacement;
-        if (target < 0 || target > 0xffffffffll) {
-            Tier0_Msg("  %-39s invalid target\n", name);
-            return;
-        }
-        Tier0_Msg("  %-39s match 0x%08x -> global RVA 0x%08x\n",
-            name, static_cast<unsigned>(matchRva), static_cast<unsigned>(target));
+        if (target < 0 || target > 0xffffffffll) return false;
+        targetRva = static_cast<std::uint32_t>(target);
+        return true;
     };
-    Tier0_Msg("Resolved RIP-relative globals:\n");
-    printRipTarget("host_framerate ConVar parent", timing[0], 3, 7);
-    printRipTarget("active demo player pointer", timing[1], 17, 21);
-    printRipTarget("audio system object cell", timing[9], 3, 7);
-    printRipTarget("movie-active flag", audio[0], 8, 13);
-
-    // Report field/slot values found in the getter instruction patterns.
-    auto printImmediate32 = [&](const char *name, const ScanResult &result, std::size_t offset) {
-        if (result.count != 1) {
+    auto printRipTarget = [&](const char *name, const ScanResult &result,
+                              std::size_t displacementOffset, std::size_t instructionEnd,
+                              std::uint32_t &targetRva) {
+        if (!resolveRipTarget(result, displacementOffset, instructionEnd, targetRva)) {
             Tier0_Msg("  %-39s unresolved (%u pattern matches)\n", name, result.count);
             return;
         }
-        std::uint32_t value = 0;
-        if (!ReadTimeValue(base + result.first[0] + offset, value)) {
-            Tier0_Msg("  %-39s unreadable\n", name);
-            return;
-        }
-        Tier0_Msg("  %-39s 0x%08x (match RVA 0x%08x)\n",
-            name, static_cast<unsigned>(value), static_cast<unsigned>(result.first[0]));
+        Tier0_Msg("  %-39s match 0x%08x -> global RVA 0x%08x\n",
+            name, static_cast<unsigned>(result.first[0]), static_cast<unsigned>(targetRva));
     };
-    Tier0_Msg("Getter layout values:\n");
-    if (timing[2].count == 1) {
-        unsigned char slot = 0;
-        if (ReadTimeValue(base + timing[2].first[0] + 5, slot))
-            Tier0_Msg("  demo scale virtual slot offset          0x%02x\n", static_cast<unsigned>(slot));
+    std::uint32_t parentGlobalRva = 0, playerGlobalRva = 0, audioCellRva = 0, movieGlobalRva = 0;
+    Tier0_Msg("Resolved RIP-relative globals:\n");
+    printRipTarget("host_framerate ConVar parent", timing[0], 3, 7, parentGlobalRva);
+    printRipTarget("active demo player pointer", timing[1], 17, 21, playerGlobalRva);
+    printRipTarget("audio system object cell", timing[9], 3, 7, audioCellRva);
+    printRipTarget("movie-active flag", audio[0], 8, 13, movieGlobalRva);
+
+    // The host timing block contains a virtual call through the active demo
+    // player's scale getter. Resolve that vtable slot from the actual matching
+    // call site rather than assuming every similar call in engine.dll is relevant.
+    DWORD scaleCallRva = 0;
+    bool haveScaleCall = false;
+    if (timing[0].count == 1 && timing[9].count == 1) {
+        for (DWORD candidate : timing[2].first) {
+            if (candidate > timing[0].first[0] && candidate < timing[9].first[0] &&
+                (!haveScaleCall || candidate < scaleCallRva)) {
+                scaleCallRva = candidate;
+                haveScaleCall = true;
+            }
+        }
     }
-    printImmediate32("demo scale field offset", timing[7], 4);
-    printImmediate32("demo playing-flag field offset", timing[8], 3);
+    unsigned char scaleSlot = 0;
+    const bool haveScaleSlot = haveScaleCall &&
+        ReadTimeValue(base + scaleCallRva + 5, scaleSlot);
+    Tier0_Msg("Live interface layout (read-only; active demo player may be required):\n");
+    if (haveScaleSlot) {
+        Tier0_Msg("  demo scale virtual slot offset          +0x%02x (call RVA 0x%08x)\n",
+            static_cast<unsigned>(scaleSlot), static_cast<unsigned>(scaleCallRva));
+    } else {
+        Tier0_Msg("  demo scale virtual slot offset          unresolved\n");
+    }
+
+    auto printFunctionRva = [&](const char *name, Address function) {
+        if (function < base || function - base >= imageSize) {
+            Tier0_Msg("  %-39s not inside engine.dll\n", name);
+            return false;
+        }
+        Tier0_Msg("  %-39s RVA 0x%08x\n", name, static_cast<unsigned>(function - base));
+        return true;
+    };
+    auto printGetterCandidates = [&](const char *name, const ScanResult &result, std::size_t offset) {
+        Tier0_Msg("  %-39s", name);
+        for (DWORD rva : result.first) {
+            std::uint32_t field = 0;
+            if (ReadTimeValue(base + rva + offset, field))
+                Tier0_Msg(" 0x%08x:+0x%x", static_cast<unsigned>(rva), static_cast<unsigned>(field));
+        }
+        if (result.count > result.first.size()) Tier0_Msg(" ...");
+        Tier0_Msg("\n");
+    };
+
+    Address demoPlayer = 0, demoVtable = 0;
+    if (playerGlobalRva && ReadTimeValue(base + playerGlobalRva, demoPlayer) &&
+        demoPlayer && ReadTimeValue(demoPlayer, demoVtable) &&
+        printFunctionRva("ordinary demo vtable", demoVtable)) {
+        if (haveScaleSlot) {
+            Address scaleGetter = 0;
+            if (ReadTimeValue(demoVtable + scaleSlot, scaleGetter) &&
+                printFunctionRva("demo scale getter", scaleGetter)) {
+                unsigned char getter[9]{};
+                if (ReadTimeValue(scaleGetter, getter) &&
+                    getter[0] == 0xf3 && getter[1] == 0x0f && getter[2] == 0x10 &&
+                    getter[3] == 0x81 && getter[8] == 0xc3) {
+                    std::uint32_t field = 0;
+                    std::memcpy(&field, getter + 4, sizeof(field));
+                    Tier0_Msg("  demo scale field offset                +0x%x\n", static_cast<unsigned>(field));
+                } else {
+                    Tier0_Msg("  demo scale getter layout                unrecognized\n");
+                }
+            } else {
+                Tier0_Msg("  demo scale getter                       unreadable\n");
+            }
+        }
+        Address playingGetter = 0;
+        if (ReadTimeValue(demoVtable + 6 * sizeof(Address), playingGetter) &&
+            printFunctionRva("demo playing-state getter", playingGetter)) {
+            unsigned char getter[8]{};
+            std::uint32_t field = 0;
+            if (ReadTimeValue(playingGetter, getter) &&
+                getter[0] == 0x0f && getter[1] == 0xb6 && getter[2] == 0x81 &&
+                getter[7] == 0xc3) {
+                std::memcpy(&field, getter + 3, sizeof(field));
+                Tier0_Msg("  demo playing-flag field offset          +0x%x\n", static_cast<unsigned>(field));
+            } else if (getter[0] == 0x8a && getter[1] == 0x81 && getter[6] == 0xc3) {
+                std::memcpy(&field, getter + 2, sizeof(field));
+                Tier0_Msg("  demo playing-flag field offset          +0x%x\n", static_cast<unsigned>(field));
+            } else {
+                Tier0_Msg("  demo playing-flag getter layout          unrecognized\n");
+            }
+        }
+    } else {
+        Tier0_Msg("  ordinary demo player/vtable              unavailable (load or play a demo to resolve it)\n");
+        printGetterCandidates("scale getter field candidates", timing[7], 4);
+        printGetterCandidates("playing flag field candidates", timing[8], 3);
+    }
+
+    Address audioObject = 0, audioVtable = 0;
+    if (audioCellRva && ReadTimeValue(base + audioCellRva, audioObject) &&
+        audioObject && ReadTimeValue(audioObject, audioVtable) &&
+        printFunctionRva("audio system vtable", audioVtable)) {
+        Address audioGetter = 0, audioSetter = 0;
+        if (ReadTimeValue(audioVtable + reference.audioGetSlot, audioGetter))
+            printFunctionRva("audio clock getter", audioGetter);
+        if (ReadTimeValue(audioVtable + reference.audioSetSlot, audioSetter))
+            printFunctionRva("audio clock setter", audioSetter);
+    } else {
+        Tier0_Msg("  audio system object/vtable               unavailable\n");
+    }
 
     // Candidate branch RVAs and actual stock displacements are reported separately.
     // Nothing in this scan path modifies engine memory.
