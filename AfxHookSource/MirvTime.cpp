@@ -46,8 +46,8 @@ std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in TF2/TF2C cinematic 
 char g_CinematicStatusText[256]="";
 
 // TF2C-only diagnostics for the movie audio-clock guard. These counters do not
-// affect timing; they show which runtime condition prevents the measured elapsed
-// step from being supplied to the native audio clock.
+// affect timing; they show which runtime condition prevents the fixed-rate step
+// from being supplied to the native audio clock.
 struct CinematicAudioClockDiagnostics {
     std::atomic<std::uint64_t> calls{0};
     std::atomic<std::uint64_t> threadMatches{0};
@@ -123,14 +123,9 @@ void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float si
             if(movieClockValid) ordinaryDemoValid=advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base);
             if(movieClockValid) ++d.movieClockValid;
             if(ordinaryDemoValid) ++d.ordinaryDemoValid;
-            const float fixedFrameSeconds=advancedfx::CinematicTimescale::FixedFrameSeconds(rate);
-            if(movieClockValid&&ordinaryDemoValid&&fixedFrameSeconds>0.0f&&realStep>0.0f&&realStep<=1.0f) {
+            if(movieClockValid&&ordinaryDemoValid) {
                 const float inputStep=simStep;
-                // TF2C's movie audio-clock caller supplies real elapsed time in its
-                // first argument. Its callback cadence is not the output FPS: using
-                // 1/host_framerate here under-advances the WAV clock when callbacks
-                // arrive less often than rendered frames.
-                simStep=realStep;
+                simStep=advancedfx::CinematicTimescale::MovieAudioStep(true,true,true,rate,simStep);
                 ++d.applied;
                 if(simStep!=inputStep) ++d.changed;
                 StoreDiagnosticFloat(d.lastRateBits,rate);
