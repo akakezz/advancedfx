@@ -1,5 +1,5 @@
 #include "MirvTime.h"
-#include "../shared/CinematicTimescale.h"
+#include "../shared/GlobalDemoTimescale.h"
 #include "../shared/CinematicTimeBuilds.h"
 #include "addresses.h"
 #include <atomic>
@@ -8,6 +8,8 @@
 #include <cstring>
 #include <utility>
 #include <vector>
+#include <tlhelp32.h>
+#include <deps/release/Detours/src/detours.h>
 
 #include "RenderView.h"
 #include "AfxStreams.h"
@@ -31,9 +33,15 @@ namespace {
 using Address=std::uintptr_t;
 using TimeBuild=advancedfx::CinematicTimeBuilds::Build;
 std::atomic<DWORD> g_CinematicFrameThread{0};
-std::atomic<bool> g_CinematicEnabled{false};
-std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in global demo timescale)."};
+std::atomic<const char*> g_CinematicStatus{"Disabled (HLAE-owned global demo timescale)."};
 char g_CinematicStatusText[256]="";
+advancedfx::GlobalDemoTimescale::Controller g_GlobalDemoTimescale;
+std::atomic<void*> g_CinematicDemoPlayer{nullptr};
+const TimeBuild *g_CinematicBuild = nullptr;
+Address g_CinematicEngineBase = 0;
+PVOID g_TrueDemoScaleGetter = nullptr;
+Address g_DemoScaleGetterTarget = 0;
+bool g_DemoScaleGetterHookInstalled = false;
 struct TimeReader{
     bool operator()(Address a,void *out,std::size_t n)const{
         SIZE_T got=0;return a>=0x10000&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(a),out,n,&got)&&got==n;
@@ -147,12 +155,93 @@ ScanResult ScanExecutablePattern(const std::vector<ScanSection> &sections,
 }
 
 
+#ifdef _WIN64
+using DemoScaleGetter = float (*)(void *);
+float HlaeDemoScaleGetter(void *player);
+#else
+using DemoScaleGetter = float (__thiscall *)(void *);
+float __fastcall HlaeDemoScaleGetter(void *player, void *edx);
+#endif
+float CallOriginalDemoScaleGetter(void *player) {
+    if (!g_TrueDemoScaleGetter) return 1.0f;
+    return reinterpret_cast<DemoScaleGetter>(g_TrueDemoScaleGetter)(player);
 }
-bool MirvTime_Tf2CinematicEnabled(){
-    return g_CinematicEnabled.load();
+#ifdef _WIN64
+float HlaeDemoScaleGetter(void *player) {
+#else
+float __fastcall HlaeDemoScaleGetter(void *player, void *) {
+#endif
+    if (g_GlobalDemoTimescale.IsEnabled() &&
+        player == g_CinematicDemoPlayer.load(std::memory_order_acquire))
+        return g_GlobalDemoTimescale.GetScale();
+    return CallOriginalDemoScaleGetter(player);
+}
+bool InstallDemoScaleGetterHook(Address target) {
+    if (g_DemoScaleGetterHookInstalled)
+        return g_DemoScaleGetterTarget == target && g_TrueDemoScaleGetter != nullptr;
+    g_TrueDemoScaleGetter = reinterpret_cast<PVOID>(target);
+    LONG error = DetourTransactionBegin();
+    if (error != NO_ERROR) return false;
+    std::vector<HANDLE> threads;
+    auto abort = [&]() {
+        DetourTransactionAbort();
+        for (HANDLE thread : threads) CloseHandle(thread);
+        threads.clear();
+        return false;
+    };
+    if (DetourUpdateThread(GetCurrentThread()) != NO_ERROR) return abort();
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return abort();
+    THREADENTRY32 entry{};
+    entry.dwSize = sizeof(entry);
+    if (!Thread32First(snapshot, &entry)) { CloseHandle(snapshot); return abort(); }
+    const DWORD processId = GetCurrentProcessId(), currentThread = GetCurrentThreadId();
+    do {
+        if (entry.th32OwnerProcessID != processId || entry.th32ThreadID == currentThread) continue;
+        HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT |
+            THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, entry.th32ThreadID);
+        if (!thread) {
+            if (GetLastError() == ERROR_INVALID_PARAMETER) continue;
+            CloseHandle(snapshot); return abort();
+        }
+        if (DetourUpdateThread(thread) != NO_ERROR) {
+            CloseHandle(thread); CloseHandle(snapshot); return abort();
+        }
+        threads.push_back(thread);
+    } while (Thread32Next(snapshot, &entry));
+    CloseHandle(snapshot);
+    error = DetourAttach(&g_TrueDemoScaleGetter, reinterpret_cast<PVOID>(HlaeDemoScaleGetter));
+    if (error != NO_ERROR) return abort();
+    error = DetourTransactionCommit();
+    for (HANDLE thread : threads) CloseHandle(thread);
+    threads.clear();
+    if (error != NO_ERROR) { g_TrueDemoScaleGetter = nullptr; return false; }
+    g_DemoScaleGetterTarget = target;
+    g_DemoScaleGetterHookInstalled = true;
+    return true;
+}
+void RefreshCinematicDemoPlayer() {
+    if (!g_GlobalDemoTimescale.IsEnabled() || !g_CinematicBuild || !g_CinematicEngineBase) return;
+    TimeReader reader;
+    if (advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader, *g_CinematicBuild, g_CinematicEngineBase)) {
+        std::uint64_t player = 0;
+        if (advancedfx::CinematicTimeBuilds::ReadPointer(reader, *g_CinematicBuild,
+            g_CinematicEngineBase + g_CinematicBuild->playerGlobal, player)) {
+            g_CinematicDemoPlayer.store(reinterpret_cast<void*>(static_cast<Address>(player)),
+                std::memory_order_release);
+            return;
+        }
+    }
+    g_CinematicDemoPlayer.store(nullptr, std::memory_order_release);
 }
 
-void MirvTime_ScanTf2Cinematic() {
+
+}
+bool MirvTime_GlobalDemoTimescaleEnabled(){
+    return g_GlobalDemoTimescale.IsEnabled();
+}
+
+void MirvTime_ScanGlobalDemoTimescale() {
     Address base = 0;
     std::uint32_t stamp = 0, imageSize = 0;
     if (!EngineIdentity(base, stamp, imageSize)) {
@@ -373,65 +462,129 @@ void MirvTime_ScanTf2Cinematic() {
 #endif
 }
 
-const char *MirvTime_Tf2CinematicStatus(){
+
+const char *MirvTime_GlobalDemoTimescaleStatus() {
+    if (g_GlobalDemoTimescale.IsEnabled()) {
+        std::snprintf(g_CinematicStatusText, sizeof(g_CinematicStatusText),
+            "Enabled: HLAE-owned demo scale %.6g; engine audio scheduling remains native.",
+            static_cast<double>(g_GlobalDemoTimescale.GetScale()));
+        return g_CinematicStatusText;
+    }
     return g_CinematicStatus.load();
 }
-bool MirvTime_SetTf2CinematicEnabled(bool enabled){
-    namespace B=advancedfx::CinematicTimeBuilds;
-    auto fail=[](const char *why){g_CinematicStatus=why;return false;};
-    const bool previous=g_CinematicEnabled.load();
-    if(previous==enabled)return true;
-    // Timing instructions run on this engine frame thread. Only transition
-    // while not recording; subsequent numerical speed changes are ordinary
-    // demo commands and don't alter code. The mixer branch is a one-byte
-    // displacement update: either old or new instruction is valid.
-    if(!g_CinematicFrameThread.load()||GetCurrentThreadId()!=g_CinematicFrameThread.load()||g_AfxStreams.IsRecording())
-        return fail("Stop recording and invoke on the engine frame thread.");
-    Address base=0;std::uint32_t stamp=0,size=0;
-    if(!EngineIdentity(base,stamp,size))return fail("Unavailable: this experiment requires TF2 or TF2C and its engine.dll.");
-    const TimeBuild *build=B::Find(sizeof(void*)==8,stamp,size);
-    // The PE timestamp may differ between games built from the same engine
-    // layout. A matching image size is only a candidate selector: every code
-    // window, patched branch, and runtime object/vtable is still verified below.
+bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
+    namespace B = advancedfx::CinematicTimeBuilds;
+    auto fail = [](const char *why) { g_CinematicStatus = why; return false; };
+    const bool previous = g_GlobalDemoTimescale.IsEnabled();
+    if (previous == enabled) return true;
+    if (!g_CinematicFrameThread.load() || GetCurrentThreadId() != g_CinematicFrameThread.load() ||
+        g_AfxStreams.IsRecording())
+        return fail("Stop recording and invoke enable/disable on the engine frame thread.");
+
+    Address base = 0;
+    std::uint32_t stamp = 0, size = 0;
+    if (!EngineIdentity(base, stamp, size))
+        return fail("Unavailable: this experiment requires TF2 or TF2C and a verified engine.dll.");
+
+    const TimeBuild *build = B::Find(sizeof(void*) == 8, stamp, size);
     const bool imageSizeCandidate = !build;
-    if(!build) build=B::FindByImageSize(sizeof(void*)==8,size);
-    if(!build){
-        std::snprintf(g_CinematicStatusText,sizeof(g_CinematicStatusText),
-            "Unsupported engine.dll build (%s, PE timestamp 0x%08x, image size 0x%x); no code was patched. See doc/CINEMATIC_TIMESCALE.md.",
-            sizeof(void*)==8?"x64":"x86",static_cast<unsigned>(stamp),static_cast<unsigned>(size));
+    if (!build) build = B::FindByImageSize(sizeof(void*) == 8, size);
+    if (!build) {
+        std::snprintf(g_CinematicStatusText, sizeof(g_CinematicStatusText),
+            "Unsupported engine.dll build (%s, timestamp 0x%08x, image size 0x%x); no code was patched.",
+            sizeof(void*) == 8 ? "x64" : "x86", static_cast<unsigned>(stamp), static_cast<unsigned>(size));
         return fail(g_CinematicStatusText);
     }
+
     TimeReader reader;
-    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail(imageSizeCandidate
-        ? "Matching image-size candidate failed timing/mixer byte verification; no timing branches were patched."
-        : "Known engine.dll identity, but its timing/mixer bytes differ (modified or incompatible).");
-    if(enabled&&(!B::OrdinaryDemo(reader,*build,base)||!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()))
-        return fail("Load an ordinary demo before enabling.");
-    auto *fixed=reinterpret_cast<void*>(B::FixedField(*build,base));
-    auto *mix=reinterpret_cast<volatile char*>(B::MixField(*build,base));
-    DWORD fixedProtect=0,mixProtect=0,ignored=0;
-    if(!VirtualProtect(fixed,4,PAGE_EXECUTE_READWRITE,&fixedProtect))return fail("Timing page protection failed.");
-    if(!VirtualProtect(const_cast<char*>(mix),1,PAGE_EXECUTE_READWRITE,&mixProtect)){
-        VirtualProtect(fixed,4,fixedProtect,&ignored);return fail("Mixer page protection failed.");
+    if (previous) {
+        if (g_CinematicBuild != build || g_CinematicEngineBase != base)
+            return fail("The active engine layout changed; restart the game before disabling this hook.");
+        if (!B::VerifyTimePaths(reader, *build, base, true, g_DemoScaleGetterHookInstalled))
+            return fail("Enabled timing/mixer bytes changed; refusing to restore unverified code.");
+    } else {
+        if (!B::VerifyTimePaths(reader, *build, base, false, g_DemoScaleGetterHookInstalled))
+            return fail("Timing/mixer bytes differ from the verified engine layout; nothing was changed.");
+        if (enabled && (!B::OrdinaryDemo(reader, *build, base) || !g_VEngineClient ||
+            !g_VEngineClient->IsPlayingDemo() || g_VEngineClient->IsSkippingDemo()))
+            return fail("Load and play an ordinary demo before enabling the global demo timescale.");
     }
-    if(!B::VerifyTimePaths(reader,*build,base,previous)){
-        VirtualProtect(const_cast<char*>(mix),1,mixProtect,&ignored);VirtualProtect(fixed,4,fixedProtect,&ignored);
-        return fail("Native branch bytes changed before publication.");
+
+    float initialScale = 1.0f;
+    std::uint64_t playerAddress = 0;
+    if (enabled) {
+        if (!B::ReadPointer(reader, *build, base + build->playerGlobal, playerAddress) || !playerAddress)
+            return fail("The ordinary demo player pointer is unavailable.");
+        PVOID nativeGetter = g_DemoScaleGetterHookInstalled
+            ? g_TrueDemoScaleGetter : reinterpret_cast<PVOID>(base + build->scaleGetter);
+        if (!nativeGetter) return fail("The native scale getter is unavailable.");
+        initialScale = reinterpret_cast<DemoScaleGetter>(nativeGetter)(
+            reinterpret_cast<void*>(static_cast<Address>(playerAddress)));
+        if (!advancedfx::GlobalDemoTimescale::ValidScale(initialScale)) initialScale = 1.0f;
+
+        if (!InstallDemoScaleGetterHook(base + build->scaleGetter))
+            return fail("Could not safely install the verified demo-scale getter detour.");
+        if (!B::VerifyTimePaths(reader, *build, base, false, true))
+            return fail("The scale getter detour changed more code than expected; timing branches were not patched.");
     }
-    const std::uint32_t displacement=B::FixedDisp(*build,enabled);
-    std::memcpy(fixed,&displacement,sizeof(displacement));
-    _InterlockedExchange8(mix,static_cast<char>(B::MixDisp(*build,enabled)));
-    const bool a=FlushInstructionCache(GetCurrentProcess(),fixed,4)!=0;
-    const bool b=FlushInstructionCache(GetCurrentProcess(),const_cast<char*>(mix),1)!=0;
-    const bool c=VirtualProtect(fixed,4,fixedProtect,&ignored)!=0;
-    const bool e=VirtualProtect(const_cast<char*>(mix),1,mixProtect,&ignored)!=0;
-    g_CinematicEnabled=enabled;
-    g_CinematicStatus=!(a&&b&&c&&e)?"Native branches changed; instruction-cache/protection restoration warning.":
-        enabled?(imageSizeCandidate
-            ? "Enabled (unknown PE timestamp; candidate layout passed byte and runtime checks): native fixed-frame demo timescale, per-channel pitch, native audio clock (unmodified)."
-            : "Enabled: native fixed-frame demo timescale, per-channel pitch, native audio clock (unmodified)."):
-        "Disabled: stock branches restored; native audio clock was never modified.";
+
+    auto *fixed = reinterpret_cast<void*>(B::FixedField(*build, base));
+    auto *mix = reinterpret_cast<volatile char*>(B::MixField(*build, base));
+    DWORD fixedProtect = 0, mixProtect = 0, ignored = 0;
+    if (!VirtualProtect(fixed, 4, PAGE_EXECUTE_READWRITE, &fixedProtect))
+        return fail("Fixed-frame timing page protection failed.");
+    if (!VirtualProtect(const_cast<char*>(mix), 1, PAGE_EXECUTE_READWRITE, &mixProtect)) {
+        VirtualProtect(fixed, 4, fixedProtect, &ignored);
+        return fail("Mixer timing page protection failed.");
+    }
+    if (!B::VerifyTimePaths(reader, *build, base, previous, g_DemoScaleGetterHookInstalled)) {
+        VirtualProtect(const_cast<char*>(mix), 1, mixProtect, &ignored);
+        VirtualProtect(fixed, 4, fixedProtect, &ignored);
+        return fail("Native timing/mixer instructions changed before publication.");
+    }
+
+    const std::uint32_t displacement = B::FixedDisp(*build, enabled);
+    std::memcpy(fixed, &displacement, sizeof(displacement));
+    _InterlockedExchange8(mix, static_cast<char>(B::MixDisp(*build, enabled)));
+    const bool fixedFlushed = FlushInstructionCache(GetCurrentProcess(), fixed, 4) != 0;
+    const bool mixFlushed = FlushInstructionCache(GetCurrentProcess(), const_cast<char*>(mix), 1) != 0;
+    const bool fixedRestored = VirtualProtect(fixed, 4, fixedProtect, &ignored) != 0;
+    const bool mixRestored = VirtualProtect(const_cast<char*>(mix), 1, mixProtect, &ignored) != 0;
+
+    if (enabled) {
+        g_CinematicBuild = build;
+        g_CinematicEngineBase = base;
+        g_CinematicDemoPlayer.store(reinterpret_cast<void*>(static_cast<Address>(playerAddress)),
+            std::memory_order_release);
+        g_GlobalDemoTimescale.SetScale(initialScale);
+        g_GlobalDemoTimescale.SetEnabled(true);
+        g_CinematicStatus = "Enabled: HLAE-owned scale drives fixed-frame timing and channel pitch; native audio clock is untouched.";
+    } else {
+        g_GlobalDemoTimescale.SetEnabled(false);
+        g_CinematicDemoPlayer.store(nullptr, std::memory_order_release);
+        g_CinematicStatus = "Disabled: getter is pass-through and stock timing/mixer branches are restored.";
+    }
+
+    if (!(fixedFlushed && mixFlushed && fixedRestored && mixRestored))
+        g_CinematicStatus = "Timing mode changed; instruction-cache or page-protection restoration reported a warning.";
+    else if (imageSizeCandidate && enabled)
+        g_CinematicStatus = "Enabled on an unknown timestamp candidate after byte and runtime-layout verification.";
     return true;
+}
+bool MirvTime_SetDemoPlaybackScale(double scale) {
+    if (!std::isfinite(scale) || scale < 0.0) return false;
+    if (g_GlobalDemoTimescale.IsEnabled()) return g_GlobalDemoTimescale.SetScale(scale);
+    if (!g_VEngineClient) return false;
+    char command[80];
+    std::snprintf(command, sizeof(command), "demo_timescale %.7g", scale);
+    g_VEngineClient->ClientCmd_Unrestricted(command);
+    return true;
+}
+double MirvTime_GetDemoPlaybackScale() {
+    if (g_GlobalDemoTimescale.IsEnabled()) return static_cast<double>(g_GlobalDemoTimescale.GetScale());
+    if (g_VEngineClient && g_VEngineClient->IsPlayingDemo())
+        if (auto *demo = g_VEngineClient->GetDemoInfoEx()) return demo->GetDemoPlaybackTimeScale();
+    return 1.0;
 }
 
 
@@ -512,6 +665,7 @@ float CMirvTime::GetFrameTime()
 void CMirvTime::OnFrameRenderStart()
 {
     g_CinematicFrameThread=GetCurrentThreadId();
+    RefreshCinematicDemoPlayer();
 	m_IsPaused = 0 == GetFrameTime();
 	m_DrivingByFps = false;
 
@@ -553,9 +707,7 @@ void CMirvTime::OnFrameRenderStart()
 		}
 		else
 		{
-			float demoTimeScale = 1;
-			WrpVEngineClientDemoInfoEx* di = g_VEngineClient ? g_VEngineClient->GetDemoInfoEx() : nullptr;
-			if (di) demoTimeScale = di->GetDemoPlaybackTimeScale();
+			float demoTimeScale = static_cast<float>(MirvTime_GetDemoPlaybackScale());
 
 			if (m_FirstDriveScale)
 			{
@@ -567,10 +719,7 @@ void CMirvTime::OnFrameRenderStart()
 
 			if (demoTimeScale != targetVal && g_VEngineClient)
 			{
-				char cmd[100];
-				sprintf_s(cmd, _TRUNCATE, "demo_timescale %f", targetVal);
-
-				g_VEngineClient->ExecuteClientCmd(cmd);
+				MirvTime_SetDemoPlaybackScale(targetVal);
 			}
 
 		}
@@ -610,10 +759,7 @@ void CMirvTime::SetDriveTimeEnabled(bool value)
 			{
 				if (g_VEngineClient)
 				{
-					char cmd[100];
-					sprintf_s(cmd, _TRUNCATE, "demo_timescale %f", m_FirstTimescale);
-
-					g_VEngineClient->ClientCmd_Unrestricted(cmd);
+					MirvTime_SetDemoPlaybackScale(m_FirstTimescale);
 				}
 			}
 		}

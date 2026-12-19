@@ -10,7 +10,7 @@ extern SOURCESDK::CreateInterfaceFn g_AppSystemFactory;
 
 #include "RenderView.h"
 #include "MirvTime.h"
-#include "../shared/CinematicTimescale.h"
+#include "../shared/GlobalDemoTimescale.h"
 #include "../shared/DemoPlaybackClock.h"
 #include "../shared/DemoSeekState.h"
 
@@ -1697,8 +1697,9 @@ bool MirvCampathPreview_SeekTick(int tick)
     advancedfx::DemoSeekState::Begin(g_CampathSeekState, fromTick, tick,
                                      g_CampathSeekMode, g_CampathSeekScale, GetTickCount());
 
+    MirvTime_SetDemoPlaybackScale(1.0);
     std::ostringstream command;
-    command << "demo_timescale 1;demo_resume;demo_gototick " << tick << " 0 1";
+    command << "demo_resume;demo_gototick " << tick << " 0 1";
     g_VEngineClient->ClientCmd_Unrestricted(command.str().c_str());
     return true;
 }
@@ -1749,16 +1750,16 @@ static void CampathPreview_FinishSeek()
 
     const int afterSeekMode = g_CampathSeekState.AfterSeekMode;
     const double afterSeekScale = g_CampathSeekState.AfterSeekScale;
-    std::ostringstream command;
-    if (afterSeekMode == 1)
-        command << "demo_timescale 1;demo_pause";
-    else
-        command << "demo_timescale " << (afterSeekMode == 2 ? 1 : afterSeekScale)
-                << ";demo_resume";
+    if (afterSeekMode == 1) {
+        MirvTime_SetDemoPlaybackScale(1.0);
+        g_VEngineClient->ClientCmd_Unrestricted("demo_pause");
+    } else {
+        MirvTime_SetDemoPlaybackScale(afterSeekMode == 2 ? 1.0 : afterSeekScale);
+        g_VEngineClient->ClientCmd_Unrestricted("demo_resume");
+    }
 
     advancedfx::DemoSeekState::Reset(g_CampathSeekState);
     g_CommandSystem.EndTickMarkerSeek(completedTick);
-    g_VEngineClient->ClientCmd_Unrestricted(command.str().c_str());
 }
 
 static void CampathPreview_StopTravel()
@@ -6441,9 +6442,8 @@ void MirvFix_PlayerAngleTraceFrame(int stage)
 		AngleTraceAppend(tick, phase, AngleTraceNamedField("interpolation_amount"),
 		                 gl->interpolation_amount_get());
 	}
-	if (auto demo = g_VEngineClient->GetDemoInfoEx())
-		AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_timescale"),
-		                 demo->GetDemoPlaybackTimeScale());
+	AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_timescale"),
+	                 MirvTime_GetDemoPlaybackScale());
 	AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_paused"), g_VEngineClient->IsPaused());
 	AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_skipping"), g_VEngineClient->IsSkippingDemo());
 	AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_hltv"), g_VEngineClient->IsHLTV());
@@ -7404,35 +7404,49 @@ CON_COMMAND(mirv_loadlibrary, "Load a DLL.")
 	);
 }
 
-// Actual demo clock, not cached scene navigation. Enable before a take;
- // numeric speed changes remain available during a take.
-CON_COMMAND(mirv_timescale, "Global demo timescale and pitch")
+// HLAE-owned actual demo time controller. Numeric changes are atomic and remain
+// available during recording; code-hook transitions must happen before a take.
+CON_COMMAND(mirv_timescale, "HLAE-owned global demo timescale and pitch")
 {
-    const char *op=args->ArgC()==2?args->ArgV(1):"status";
-    if(args->ArgC()==2&&!_stricmp(op,"scan")){
-        MirvTime_ScanTf2Cinematic();
+    const char *op = args->ArgC() == 2 ? args->ArgV(1) : "status";
+    if (args->ArgC() == 2 && !_stricmp(op, "scan")) {
+        MirvTime_ScanGlobalDemoTimescale();
         return;
     }
-    if(args->ArgC()==2&&(!_stricmp(op,"enable")||!_stricmp(op,"off"))){
-        const bool enable=!_stricmp(op,"enable");
-        if(!MirvTime_SetTf2CinematicEnabled(enable))Tier0_Warning("Global demo timescale transition declined.\n");
-        else if(!enable&&g_VEngineClient&&g_VEngineClient->IsPlayingDemo())g_VEngineClient->ClientCmd_Unrestricted("demo_timescale 1");
-    }else if(args->ArgC()==2&&_stricmp(op,"status")){
-        char *end=nullptr;errno=0;const double speed=std::strtod(op,&end);
-        if(end==op||*end||errno==ERANGE||!advancedfx::CinematicTimescale::ValidSpeed(speed)){
-            Tier0_Warning("mirv_timescale <0 or 0.05..8>|enable|off|status|scan\n");return;
+    if (args->ArgC() == 2 && (!_stricmp(op, "enable") || !_stricmp(op, "off"))) {
+        const bool enable = !_stricmp(op, "enable");
+        if (!MirvTime_SetGlobalDemoTimescaleEnabled(enable))
+            Tier0_Warning("Global demo timescale transition declined: %s\n",
+                MirvTime_GlobalDemoTimescaleStatus());
+    } else if (args->ArgC() == 2 && _stricmp(op, "status")) {
+        char *end = nullptr;
+        errno = 0;
+        const double scale = std::strtod(op, &end);
+        if (end == op || *end || errno == ERANGE ||
+            !advancedfx::GlobalDemoTimescale::ValidScale(scale)) {
+            Tier0_Warning("mirv_timescale <0 or 0.05..8>|enable|off|status|scan\n");
+            return;
         }
-        if(!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()||
-           (!MirvTime_Tf2CinematicEnabled()&&!MirvTime_SetTf2CinematicEnabled(true))){
-            Tier0_Warning("Global demo timescale unavailable: %s\n",MirvTime_Tf2CinematicStatus());return;
+        if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() ||
+            g_VEngineClient->IsSkippingDemo() ||
+            (!MirvTime_GlobalDemoTimescaleEnabled() &&
+                !MirvTime_SetGlobalDemoTimescaleEnabled(true))) {
+            Tier0_Warning("Global demo timescale unavailable: %s\n",
+                MirvTime_GlobalDemoTimescaleStatus());
+            return;
         }
-        char command[80];std::snprintf(command,sizeof(command),"demo_timescale %.7g",speed);
-        g_VEngineClient->ClientCmd_Unrestricted(command);
+        if (!MirvTime_SetDemoPlaybackScale(scale)) {
+            Tier0_Warning("Could not update HLAE's global demo scale.\n");
+            return;
+        }
     }
-    auto *demo=g_VEngineClient&&g_VEngineClient->IsPlayingDemo()?g_VEngineClient->GetDemoInfoEx():nullptr;
-    Tier0_Msg("mirv_timescale <0 or 0.05..8>|enable|off|status|scan. %s\n",MirvTime_Tf2CinematicStatus());
-    if(demo)Tier0_Msg("Actual demo scale: %.6g; capture FPS remains independent.\n",demo->GetDemoPlaybackTimeScale());
+    Tier0_Msg("mirv_timescale <0 or 0.05..8>|enable|off|status|scan. %s\n",
+        MirvTime_GlobalDemoTimescaleStatus());
+    if (g_VEngineClient && g_VEngineClient->IsPlayingDemo())
+        Tier0_Msg("Actual demo scale: %.6g; capture FPS remains independent.\n",
+            MirvTime_GetDemoPlaybackScale());
 }
+
 #ifndef _WIN64
 CON_COMMAND(mirv_time, "time control")
 {

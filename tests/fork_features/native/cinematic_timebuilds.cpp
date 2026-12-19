@@ -190,6 +190,15 @@ static void TestImage(const char *label, const char *path, bool want64) {
         // Stock bytes verify; "enabled" must not (until we patch).
         CHECK(VerifyTimePaths(e, *b, B, false));
         CHECK(!VerifyTimePaths(e, *b, B, true));
+        unsigned char getterBytes[5] = {}, detouredBytes[5] = {};
+        CHECK(e(B + b->windows[7].rva, getterBytes, sizeof(getterBytes)));
+        for (std::size_t i = 0; i < sizeof(detouredBytes); ++i)
+            detouredBytes[i] = static_cast<unsigned char>(getterBytes[i] ^ 0x80);
+        CHECK(e.Write(B + b->windows[7].rva, detouredBytes, sizeof(detouredBytes)));
+        CHECK(!VerifyTimePaths(e, *b, B, false));
+        CHECK(VerifyTimePaths(e, *b, B, false, true));
+        CHECK(e.Write(B + b->windows[7].rva, getterBytes, sizeof(getterBytes)));
+        CHECK(VerifyTimePaths(e, *b, B, false));
         CHECK(VerifyAudioClock(e, *b, B));
         if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026") || std::strstr(b->name, "TF2C")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));

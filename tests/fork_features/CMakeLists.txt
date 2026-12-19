@@ -187,3 +187,12 @@ else()
     target_compile_options(campath_visualization_tests PRIVATE /UNDEBUG)
 endif()
 add_test(NAME campath_visualization COMMAND campath_visualization_tests)
+
+
+add_executable(global_demo_timescale_tests native/global_demo_timescale.cpp)
+target_include_directories(global_demo_timescale_tests PRIVATE ../..)
+add_test(NAME global_demo_timescale_controller COMMAND global_demo_timescale_tests)
+
+add_executable(cinematic_timebuilds_tests native/cinematic_timebuilds.cpp)
+target_include_directories(cinematic_timebuilds_tests PRIVATE ../..)
+add_test(NAME cinematic_timebuild_layouts COMMAND cinematic_timebuilds_tests)

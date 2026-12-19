@@ -1,7 +1,5 @@
 #pragma once
-#include <cmath>
+#include "GlobalDemoTimescale.h"
 namespace advancedfx { namespace CinematicTimescale {
-inline bool ValidSpeed(double speed) {
-    return std::isfinite(speed)&&(speed==0||(speed>=.05&&speed<=8));
-}
+inline bool ValidSpeed(double s) { return GlobalDemoTimescale::ValidScale(s); }
 } }

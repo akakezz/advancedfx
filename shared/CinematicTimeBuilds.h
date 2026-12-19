@@ -312,7 +312,7 @@ template<class Read> bool VerifyRipReference(Read &read, std::uintptr_t base, co
     return target >= 0 && target <= 0xffffffffll && static_cast<std::uint32_t>(target) == expectedRva;
 }
 // Verify the global references and object-layout operands that were masked for cross-build scanning.
-template<class Read> bool VerifyBuildReferences(Read &read, const Build &b, std::uintptr_t base) {
+template<class Read> bool VerifyBuildReferences(Read &read, const Build &b, std::uintptr_t base, bool scaleGetterHooked = false) {
     if (!b.is64 || !b.windows[0].mask) return true; // Only the masked cross-build layout needs runtime operand checks.
     if (b.windowCount < 10 || b.audioWindowCount < 1) return false;
     unsigned char parentFloat = 0, scaleSlot = 0;
@@ -323,10 +323,10 @@ template<class Read> bool VerifyBuildReferences(Read &read, const Build &b, std:
         !VerifyRipReference(read, base, b.audioWindows[0], 8, 13, b.movieGlobal) ||
         !read(base + b.windows[0].rva + 11, &parentFloat, 1) ||
         !read(base + b.windows[2].rva + 5, &scaleSlot, 1) ||
-        !read(base + b.windows[7].rva + 4, &scaleGetterFloatOffset, 4) ||
+        (!scaleGetterHooked && !read(base + b.windows[7].rva + 4, &scaleGetterFloatOffset, 4)) ||
         !read(base + b.windows[8].rva + 3, &playingOffset, 4)) return false;
     if (parentFloat != b.parentFloat || scaleSlot != b.scaleSlot ||
-        scaleGetterFloatOffset != b.playingOffset + 8u ||
+        (!scaleGetterHooked && scaleGetterFloatOffset != b.playingOffset + 8u) ||
         playingOffset != b.playingOffset ||
         b.fixedBranch + 6 != b.windows[2].rva ||
         b.mixBranch + 2 != b.windows[4].rva ||
@@ -334,9 +334,12 @@ template<class Read> bool VerifyBuildReferences(Read &read, const Build &b, std:
     return true;
 }
 // Timing, mixer, getters and both patched sites (in the stock or the enabled state).
-template<class Read> bool VerifyTimePaths(Read &read, const Build &b, std::uintptr_t base, bool enabled) {
-    for (std::size_t i = 0; i < b.windowCount; ++i) if (!VerifyWindow(read, b, base, b.windows[i])) return false;
-    if (!VerifyBuildReferences(read, b, base)) return false;
+template<class Read> bool VerifyTimePaths(Read &read, const Build &b, std::uintptr_t base, bool enabled, bool scaleGetterHooked = false) {
+    for (std::size_t i = 0; i < b.windowCount; ++i) {
+        if (scaleGetterHooked && i == 7) continue;
+        if (!VerifyWindow(read, b, base, b.windows[i])) return false;
+    }
+    if (!VerifyBuildReferences(read, b, base, scaleGetterHooked)) return false;
     unsigned char fixedActual[6], fixedWant[6] = { 0x0f, 0x85 };
     const std::uint32_t fd = FixedDisp(b, enabled); std::memcpy(fixedWant + 2, &fd, 4);
     unsigned char mixActual[2], mixWant[2] = { 0x75, MixDisp(b, enabled) };
