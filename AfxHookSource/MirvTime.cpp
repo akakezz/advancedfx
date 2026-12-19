@@ -159,31 +159,23 @@ ScanResult ScanExecutablePattern(const std::vector<ScanSection> &sections,
 }
 
 #ifdef _WIN64
-void CinematicAudioClock(void *self,float realTime,float simulationTime){
+void CinematicAudioClock(void *self,float realStep,float simStep){
 #else
-void __fastcall CinematicAudioClock(void *self,void *edx,float realTime,float simulationTime){
+void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float simStep){
 #endif
     const TimeBuild *build=g_CinematicBuild;const Address base=g_CinematicEngine;
     if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&
        GetCurrentThreadId()==g_CinematicFrameThread.load()&&
        reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn){
-        TimeReader reader;float rate=0,demoSpeed=0;
-        // The engine supplies an unscaled real-time clock and a demo-simulation clock.
-        // During a movie, select the unscaled clock so WAV duration follows the
-        // output timeline. At speed zero retain the native frozen simulation
-        // clock; replacing it with 1/FPS incorrectly keeps audio advancing.
-        const bool ordinaryDemo=advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base);
-        if(ordinaryDemo&&
-           advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
-           advancedfx::CinematicTimescale::FixedFrameSeconds(rate)>0&&
-           advancedfx::CinematicTimeBuilds::ReadDemoPlaybackScale(reader,*build,base,demoSpeed))
-            simulationTime=advancedfx::CinematicTimescale::MovieAudioTime(
-                true,ordinaryDemo,true,demoSpeed,realTime,simulationTime);
+        TimeReader reader;float rate=0;
+        if(advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
+           advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base))
+            simStep=advancedfx::CinematicTimescale::MovieAudioStep(true,true,true,rate,simStep);
     }
 #ifdef _WIN64
-    g_CinematicAudioClock(self,realTime,simulationTime);
+    g_CinematicAudioClock(self,realStep,simStep);
 #else
-    g_CinematicAudioClock(self,edx,realTime,simulationTime);
+    g_CinematicAudioClock(self,edx,realStep,simStep);
 #endif
 }
 bool InstallAudioClock(Address base,const TimeBuild &build){
