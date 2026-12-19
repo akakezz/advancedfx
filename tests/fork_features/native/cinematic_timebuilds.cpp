@@ -201,10 +201,19 @@ static void TestImage(const char *label, const char *path, bool want64) {
         e.WritePtr(B + b->playerGlobal, player);
         e.WritePtr(player, B + b->demoVtable);
         unsigned char one = 1; e.Write(player + b->playingOffset, &one, 1);
+        const float halfSpeed = 0.5f;
+        e.Write(player + b->playingOffset + 8u, &halfSpeed, sizeof(halfSpeed));
         CHECK(OrdinaryDemo(e, *b, B));
+        float readScale = -1.f;
+        CHECK(ReadDemoPlaybackScale(e, *b, B, readScale) && readScale == halfSpeed);
         unsigned char zero = 0; e.Write(player + b->playingOffset, &zero, 1); CHECK(!OrdinaryDemo(e, *b, B));
+        // Playback scale must remain readable while the demo is frozen/paused.
+        const float frozenScale = 0.f;
+        e.Write(player + b->playingOffset + 8u, &frozenScale, sizeof(frozenScale));
+        CHECK(ReadDemoPlaybackScale(e, *b, B, readScale) && readScale == 0.f);
         e.Write(player + b->playingOffset, &one, 1);
         e.WritePtr(player, B + b->demoVtable + ptr); CHECK(!OrdinaryDemo(e, *b, B));            // wrong vtable (e.g. Replay player)
+        CHECK(!ReadDemoPlaybackScale(e, *b, B, readScale));
         e.WritePtr(player, B + b->demoVtable);
         e.WritePtr(B + b->playerGlobal, 0); CHECK(!OrdinaryDemo(e, *b, B));
         e.WritePtr(B + b->playerGlobal, player);
