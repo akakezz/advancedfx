@@ -22,11 +22,10 @@ extern WrpVEngineClient* g_VEngineClient;
 
 CMirvTime g_MirvTime;
 
-// Global TF2 / TF2C demo time: native fixed-frame timescale and per-channel pitch.
-// Independent of scene-cache history, native demo transport and WAV capture.
-// The stock Replay player already uses both the fixed-frame timescale and
-// per-channel pitch paths. Extend their exact demo-only guards, not the
-// audio channel allocator or an external resampler.
+// HLAE-owned global demo scale for TF2 / TF2C.
+// HLAE supplies the scale through a verified ordinary-demo getter detour;
+// existing engine paths still perform frame stepping and channel mixing.
+// The native sample clock and channel allocator remain untouched.
 // Supported engine builds, their exact bytes and addresses live in
 // shared/CinematicTimeBuilds.h; anything else is refused without touching memory.
 namespace {
