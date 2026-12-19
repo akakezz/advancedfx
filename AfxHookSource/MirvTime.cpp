@@ -298,15 +298,23 @@ void MirvTime_ScanTf2Cinematic() {
             }
         }
     }
-    unsigned char scaleSlot = 0;
+    unsigned char scaleSlot = 0, playingSlot = 0;
     const bool haveScaleSlot = haveScaleCall &&
         ReadTimeValue(base + scaleCallRva + 5, scaleSlot);
+    const bool havePlayingSlot = timing[1].count == 1 &&
+        ReadTimeValue(base + timing[1].first[0] + 5, playingSlot);
     Tier0_Msg("Live interface layout (read-only; active demo player may be required):\n");
     if (haveScaleSlot) {
         Tier0_Msg("  demo scale virtual slot offset          +0x%02x (call RVA 0x%08x)\n",
             static_cast<unsigned>(scaleSlot), static_cast<unsigned>(scaleCallRva));
     } else {
         Tier0_Msg("  demo scale virtual slot offset          unresolved\n");
+    }
+    if (havePlayingSlot) {
+        Tier0_Msg("  demo playing virtual slot offset        +0x%02x (call RVA 0x%08x)\n",
+            static_cast<unsigned>(playingSlot), static_cast<unsigned>(timing[1].first[0]));
+    } else {
+        Tier0_Msg("  demo playing virtual slot offset        unresolved\n");
     }
 
     auto printFunctionRva = [&](const char *name, Address function) {
@@ -351,7 +359,7 @@ void MirvTime_ScanTf2Cinematic() {
             }
         }
         Address playingGetter = 0;
-        if (ReadTimeValue(demoVtable + 6 * sizeof(Address), playingGetter) &&
+        if (havePlayingSlot && ReadTimeValue(demoVtable + playingSlot, playingGetter) &&
             printFunctionRva("demo playing-state getter", playingGetter)) {
             unsigned char getter[8]{};
             std::uint32_t field = 0;
