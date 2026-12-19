@@ -363,27 +363,6 @@ template<class Read> bool VerifyAudioClock(Read &read, const Build &b, std::uint
     for (std::size_t i = 0; i < b.audioWindowCount; ++i) if (!VerifyWindow(read, b, base, b.audioWindows[i])) return false;
     return true;
 }
-// ISoundServices::GetHostTime precedes GetViewEntity, GetHostFrametime and
-// SetSoundFrametime in the verified interface layout. Its slot is therefore
-// 0x20 on x64 and 0x10 on x86.
-inline std::uint32_t AudioHostTimeSlot(const Build &b) {
-    return b.is64 ? 0x20u : 0x10u;
-}
-
-// Resolve the audio service's GetHostTime implementation through the already
-// verified object and vtable. Keep the hook target inside this exact engine
-// image; do not guess an RVA across engine builds.
-template<class Read> bool ReadAudioHostTimeTarget(Read &read, const Build &b,
-    std::uintptr_t base, std::uintptr_t &target) {
-    std::uint64_t obj = 0, table = 0, method = 0;
-    if (!ReadPointer(read, b, base + b.audioCell, obj) || !obj ||
-        !ReadPointer(read, b, static_cast<std::uintptr_t>(obj), table) ||
-        table != base + b.audioVtable ||
-        !ReadPointer(read, b, static_cast<std::uintptr_t>(table) + AudioHostTimeSlot(b), method) ||
-        method < base || method >= base + b.imageSize) return false;
-    target = static_cast<std::uintptr_t>(method);
-    return true;
-}
 
 // host_framerate (the engine's own ConVar parent float) while a movie is active.
 template<class Read> bool ReadMovieFrameRate(Read &read, const Build &b, std::uintptr_t base, float &rate) {
