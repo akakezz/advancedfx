@@ -1,6 +1,6 @@
 // Verifies shared/CinematicTimeBuilds.h against real engine.dll files.
 //
-//   TF2_ENGINE_X64=<path to 64-bit engine.dll> TF2_ENGINE_X86=<path to 32-bit engine.dll> ./test
+//   TF2_ENGINE_X64=<TF2 x64 engine.dll> TF2_ENGINE_X86=<TF2 x86 engine.dll> TF2C_ENGINE_X64=<TF2C x64 engine.dll> ./test
 //
 // Each DLL is mapped into emulated memory (sections at their RVAs, base relocations
 // applied for a chosen load address), then the same verification code the game runs
@@ -179,7 +179,7 @@ static void TestImage(const char *label, const char *path, bool want64) {
         CHECK(VerifyTimePaths(e, *b, B, false));
         CHECK(!VerifyTimePaths(e, *b, B, true));
         CHECK(VerifyAudioClock(e, *b, B));
-        if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026")) LinkChecks(*b, e, B, im.imageSize);
+        if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026") || std::strstr(b->name, "TF2C")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));
         float rate = 0; CHECK(!ReadMovieFrameRate(e, *b, B, rate));
 
@@ -249,6 +249,7 @@ int main() {
     TableSanity();
     if (const char *p = std::getenv("TF2_ENGINE_X64")) TestImage("x64", p, true); else std::printf("x64: TF2_ENGINE_X64 not set, skipped\n");
     if (const char *p = std::getenv("TF2_ENGINE_X86")) TestImage("x86", p, false); else std::printf("x86: TF2_ENGINE_X86 not set, skipped\n");
+    if (const char *p = std::getenv("TF2C_ENGINE_X64")) TestImage("TF2C x64", p, true); else std::printf("TF2C x64: TF2C_ENGINE_X64 not set, skipped\n");
     if (g_failures) { std::printf("%d failure(s)\n", g_failures); return 1; }
     std::printf("cinematic_timebuilds_test PASS\n"); return 0;
 }
