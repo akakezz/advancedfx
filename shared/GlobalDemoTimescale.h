@@ -11,11 +11,13 @@ inline float FixedFrameSeconds(float rate) {
     return seconds >= 0.0001f && seconds <= 1.0f ? seconds : 0.0f;
 }
 
-// Movie output time follows the output frame interval; channel pitch is scaled separately.
+// The audio setter's first float argument is the clock increment returned by
+// its getter. During fixed-rate movie capture this follows output frames;
+// the separate simulation-step argument remains native.
 inline float MovieAudioStep(bool enabled, bool ordinaryDemo, bool movie,
-                            float outputRate, float nativeStep) {
+                            float outputRate, float nativeClockStep) {
     const float seconds = FixedFrameSeconds(outputRate);
-    return enabled && ordinaryDemo && movie && seconds > 0.0f ? seconds : nativeStep;
+    return enabled && ordinaryDemo && movie && seconds > 0.0f ? seconds : nativeClockStep;
 }
 
 class Controller {
