@@ -119,7 +119,7 @@ jobs:
           submodules: recursive
       - name: Check custom mode planning and fitted preview geometry
         run: python3 tests/fork_features/scripts/recording_resolution.py
-      - name: Check cinematic timescale command validation
+      - name: Check scale-aware cinematic movie audio-step selection
         run: c++ -std=c++17 -Wall -Wextra -I. tests/fork_features/native/cinematic_timescale.cpp -o /tmp/cinematic-time-tests && /tmp/cinematic-time-tests
       - name: Check supported TF2 engine build tables
         run: c++ -std=c++17 -Wall -Wextra -I. tests/fork_features/native/cinematic_timebuilds.cpp -o /tmp/cinematic-build-tests && /tmp/cinematic-build-tests

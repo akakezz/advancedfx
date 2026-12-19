@@ -361,4 +361,22 @@ template<class Read> bool VerifyAudioClock(Read &read, const Build &b, std::uint
     return true;
 }
 
+ // Read the ordinary demo player's native scale even when it is zero.
+template<class Read> bool ReadDemoPlaybackScale(Read &read, const Build &b, std::uintptr_t base, float &scale) {
+    std::uint64_t player = 0, table = 0, method = 0;
+    return ReadPointer(read, b, base + b.playerGlobal, player) && player &&
+           ReadPointer(read, b, static_cast<std::uintptr_t>(player), table) &&
+           table == base + b.demoVtable &&
+           ReadPointer(read, b, static_cast<std::uintptr_t>(table) + b.scaleSlot, method) &&
+           method == base + b.scaleGetter &&
+           read(static_cast<std::uintptr_t>(player) + b.playingOffset + 8u, &scale, sizeof(scale));
+}
+// host_framerate (as the engine's own ConVar parent float) while a movie is active.
+template<class Read> bool ReadMovieFrameRate(Read &read, const Build &b, std::uintptr_t base, float &rate) {
+    unsigned char movie = 0; std::uint64_t parent = 0;
+    return read(base + b.movieGlobal, &movie, 1) && movie &&
+           ReadPointer(read, b, base + b.parentGlobal, parent) && parent &&
+           read(static_cast<std::uintptr_t>(parent) + b.parentFloat, &rate, sizeof(rate));
+}
+
 } }

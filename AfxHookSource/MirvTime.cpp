@@ -2,6 +2,8 @@
 #include "../shared/CinematicTimescale.h"
 #include "../shared/CinematicTimeBuilds.h"
 #include "addresses.h"
+#include <shared/AfxDetours.h>
+#include <intrin.h>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -30,6 +32,14 @@ CMirvTime g_MirvTime;
 namespace {
 using Address=std::uintptr_t;
 using TimeBuild=advancedfx::CinematicTimeBuilds::Build;
+#ifdef _WIN64
+using AudioClockFn=void(*)(void*,float,float);
+#else
+using AudioClockFn=void(__fastcall*)(void*,void*,float,float);
+#endif
+AudioClockFn g_CinematicAudioClock=nullptr;
+Address g_CinematicEngine=0;
+const TimeBuild *g_CinematicBuild=nullptr;
 std::atomic<DWORD> g_CinematicFrameThread{0};
 std::atomic<bool> g_CinematicEnabled{false};
 std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in global demo timescale)."};
@@ -144,6 +154,45 @@ ScanResult ScanExecutablePattern(const std::vector<ScanSection> &sections,
         }
     }
     return result;
+}
+
+#ifdef _WIN64
+void CinematicAudioClock(void *self,float realStep,float simulationStep){
+#else
+void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float simulationStep){
+#endif
+    const TimeBuild *build=g_CinematicBuild;const Address base=g_CinematicEngine;
+    if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&
+       GetCurrentThreadId()==g_CinematicFrameThread.load()&&
+       reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn){
+        TimeReader reader;float rate=0,demoSpeed=0;
+        const bool ordinaryDemo=advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base);
+        if(ordinaryDemo&&
+           advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
+           advancedfx::CinematicTimescale::FixedFrameSeconds(rate)>0&&
+           advancedfx::CinematicTimeBuilds::ReadDemoPlaybackScale(reader,*build,base,demoSpeed)){
+            simulationStep=advancedfx::CinematicTimescale::MovieAudioStep(
+                true,ordinaryDemo,true,demoSpeed,realStep,simulationStep);
+        }
+    }
+#ifdef _WIN64
+    g_CinematicAudioClock(self,realStep,simulationStep);
+#else
+    g_CinematicAudioClock(self,edx,realStep,simulationStep);
+#endif
+}
+bool InstallAudioClock(Address base,const TimeBuild &build){
+    if(g_CinematicAudioClock)return g_CinematicEngine==base&&g_CinematicBuild==&build;
+    TimeReader reader;
+    if(!advancedfx::CinematicTimeBuilds::VerifyAudioClock(reader,build,base))return false;
+    g_CinematicEngine=base;g_CinematicBuild=&build;
+    g_CinematicAudioClock=reinterpret_cast<AudioClockFn>(base+build.audioSetter);
+    if(DetourTransactionBegin()!=NO_ERROR){g_CinematicAudioClock=nullptr;return false;}
+    LONG err=DetourUpdateThread(GetCurrentThread());
+    if(err==NO_ERROR)err=DetourAttach(reinterpret_cast<PVOID*>(&g_CinematicAudioClock),reinterpret_cast<PVOID>(CinematicAudioClock));
+    if(err!=NO_ERROR){DetourTransactionAbort();g_CinematicAudioClock=nullptr;return false;}
+    if(DetourTransactionCommit()!=NO_ERROR){g_CinematicAudioClock=nullptr;return false;}
+    return true;
 }
 
 
@@ -407,6 +456,9 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
         : "Known engine.dll identity, but its timing/mixer bytes differ (modified or incompatible).");
     if(enabled&&(!B::OrdinaryDemo(reader,*build,base)||!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()))
         return fail("Load an ordinary demo before enabling.");
+    if(enabled&&!InstallAudioClock(base,*build))return fail(imageSizeCandidate
+        ? "Timing/mixer bytes matched, but the candidate failed audio-clock vtable/code verification or hook installation."
+        : "Native movie audio-clock guard/hook failed.");
     auto *fixed=reinterpret_cast<void*>(B::FixedField(*build,base));
     auto *mix=reinterpret_cast<volatile char*>(B::MixField(*build,base));
     DWORD fixedProtect=0,mixProtect=0,ignored=0;
@@ -428,9 +480,9 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     g_CinematicEnabled=enabled;
     g_CinematicStatus=!(a&&b&&c&&e)?"Native branches changed; instruction-cache/protection restoration warning.":
         enabled?(imageSizeCandidate
-            ? "Enabled (unknown PE timestamp; candidate layout passed byte and runtime checks): native fixed-frame demo timescale, per-channel pitch, native audio clock (unmodified)."
-            : "Enabled: native fixed-frame demo timescale, per-channel pitch, native audio clock (unmodified)."):
-        "Disabled: stock branches restored; native audio clock was never modified.";
+            ? "Enabled (unknown PE timestamp; candidate layout passed byte and runtime checks): native fixed-frame demo timescale, per-channel pitch, scale-aware real-time movie audio step."
+            : "Enabled: native fixed-frame demo timescale, per-channel pitch, scale-aware real-time movie audio step."):
+        "Disabled: stock branches restored; audio-clock detour is inert.";
     return true;
 }
 
