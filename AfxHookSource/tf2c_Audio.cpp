@@ -27,9 +27,9 @@ constexpr std::uint32_t kEngineImageSize = 0x802000;
 constexpr Address kAudioXAudio2VtableRva = 0x3d6690;
 constexpr Address kAudioXAudio2TransferRva = 0x283a20;
 constexpr Address kSourceVoiceOffset = 0x30;
-// The target engine invokes Start at slot 19 and SubmitSourceBuffer at slot 21.
-// Its voice vtable has two implementation-prefix entries before GetVoiceDetails.
-constexpr std::size_t kSourceVoiceGetDetailsSlot = 2;
+// The engine's calls match IXAudio2SourceVoice: Start=19, Stop=20, SubmitSourceBuffer=21.
+// IXAudio2Voice::GetVoiceDetails is the first base-interface method, at slot 0.
+constexpr std::size_t kSourceVoiceGetDetailsSlot = 0;
 constexpr std::size_t kSourceVoiceSubmitSlot = 21;
 constexpr std::size_t kSourceVoiceVtableEntries = 29;
 
@@ -133,6 +133,9 @@ bool InstallSourceVoiceHook(void * voice) {
 	VoiceDetails details{};
 	auto getDetails = reinterpret_cast<GetVoiceDetailsFn>(originalVtable[kSourceVoiceGetDetailsSlot]);
 	getDetails(voice, &details);
+	// Keep the raw result for diagnostics even when the values fail validation.
+	g_Channels.store(details.InputChannels, std::memory_order_release);
+	g_SampleRate.store(details.InputSampleRate, std::memory_order_release);
 	if (0 == details.InputChannels || details.InputChannels > 8 ||
 		8000 > details.InputSampleRate || details.InputSampleRate > 192000) {
 		g_VoiceHookFailureStage.store(3, std::memory_order_relaxed);
