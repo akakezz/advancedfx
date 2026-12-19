@@ -161,17 +161,17 @@ ScanResult ScanExecutablePattern(const std::vector<ScanSection> &sections,
 #ifdef _WIN64
 void CinematicAudioClock(void *self,float realStep,float simulationStep){
 #else
-void __fastcall CinematicAudioClock(void *self,void *edx,float realTime,float simulationTime){
+void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float simulationStep){
 #endif
     const TimeBuild *build=g_CinematicBuild;const Address base=g_CinematicEngine;
     if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&
        GetCurrentThreadId()==g_CinematicFrameThread.load()&&
        reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn){
         TimeReader reader;float rate=0,demoSpeed=0;
-        // The engine passes an unscaled real-time step and a demo-scaled step. During a movie,
-        // select the unscaled real-time step for a progressing demo so WAV duration
-        // follows the output timeline. At speed zero retain the native frozen
-        // simulation clock; replacing it with 1/FPS incorrectly restarts it.
+        // The engine supplies an unscaled real-time step and a demo-scaled step.
+        // During a movie, select the unscaled step so WAV duration follows the
+        // output timeline. At speed zero retain the native frozen simulation
+        // step; replacing it with 1/FPS incorrectly keeps audio advancing.
         if(advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
            advancedfx::CinematicTimescale::FixedFrameSeconds(rate)>0&&
            advancedfx::CinematicTimeBuilds::ReadDemoPlaybackScale(reader,*build,base,demoSpeed))
