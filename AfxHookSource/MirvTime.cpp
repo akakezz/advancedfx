@@ -76,12 +76,16 @@ std::atomic<std::uint64_t> g_MovieAudioHostTimeGeneration{0};
 
 struct AudioHostTimeThreadState {
     std::uint64_t generation = 0;
+    Address pendingCallerFrame = 0;
+    Address pendingHostTimeCallSite = 0;
     float lastConsumedHostTime = 0.0f;
     float pendingHostTime = 0.0f;
-    float pendingFrameTime = 0.0f;
     bool pending = false;
 };
 thread_local AudioHostTimeThreadState g_AudioHostTimeThreadState;
+std::atomic<Address> g_AudioSampleClockCallerFrame{0};
+std::atomic<Address> g_AudioSampleClockHostTimeCallSite{0};
+std::atomic<Address> g_AudioSampleClockHostFrameTimeCallSite{0};
 std::atomic<std::uint64_t> g_AudioClockHookCalls{0};
 std::atomic<std::uint64_t> g_AudioClockCallerMatches{0};
 std::atomic<std::uint64_t> g_AudioClockMovieFlagReadFailures{0};
@@ -320,46 +324,53 @@ float HlaeAudioHostTime(void *self) {
 float __fastcall HlaeAudioHostTime(void *self, void *) {
 #endif
     const DWORD frameThread = g_CinematicFrameThread.load(std::memory_order_acquire);
+    const Address callSite = reinterpret_cast<Address>(_ReturnAddress());
     if (!g_GlobalDemoTimescale.IsEnabled() ||
-        !g_MovieAudioHostTimeActive.load(std::memory_order_acquire)) {
-        const float original = CallOriginalAudioHostTime(self);
-        if (GetCurrentThreadId() != frameThread) {
-            g_AudioHostTimeThreadState.generation = 0;
-            g_AudioHostTimeThreadState.lastConsumedHostTime = original;
-            g_AudioHostTimeThreadState.pending = false;
-        }
-        return original;
-    }
+        !g_MovieAudioHostTimeActive.load(std::memory_order_acquire) ||
+        GetCurrentThreadId() == frameThread)
+        return CallOriginalAudioHostTime(self);
 
-    const std::uint64_t generation = g_MovieAudioHostTimeGeneration.load(std::memory_order_acquire);
+    const Address knownCallSite =
+        g_AudioSampleClockHostTimeCallSite.load(std::memory_order_acquire);
+    const std::uint64_t generation =
+        g_MovieAudioHostTimeGeneration.load(std::memory_order_acquire);
     const float origin = g_MovieAudioHostTimeOrigin.load(std::memory_order_relaxed);
-    const std::uint64_t elapsedNs = g_MovieAudioHostTimeElapsedNs.load(std::memory_order_relaxed);
+    const std::uint64_t elapsedNs =
+        g_MovieAudioHostTimeElapsedNs.load(std::memory_order_relaxed);
     const float captureTime = origin +
         static_cast<float>(static_cast<double>(elapsedNs) / 1.0e9);
 
-    // The engine's asynchronous mixer can poll less often than video frames.
-    // Keep a per-mixer-thread sample of the synthetic capture clock; the paired
-    // GetHostFrametime call must receive all elapsed output time, not just one
-    // nominal video-frame interval.
-    if (GetCurrentThreadId() != frameThread) {
-        auto &state = g_AudioHostTimeThreadState;
-        if (state.generation != generation) {
-            state.generation = generation;
-            state.lastConsumedHostTime = origin;
-            state.pending = false;
-        }
-
-        const float elapsed = captureTime - state.lastConsumedHostTime;
-        if (std::isfinite(elapsed) && elapsed > 0.0f && elapsed <= 10.0f) {
-            state.pendingHostTime = captureTime;
-            state.pendingFrameTime = elapsed;
-            state.pending = true;
-        } else {
-            state.pending = false;
-        }
+    auto &state = g_AudioHostTimeThreadState;
+    if (state.generation != generation) {
+        state.generation = generation;
+        state.lastConsumedHostTime = origin;
+        state.pending = false;
     }
 
-    return captureTime;
+    if (knownCallSite) {
+        if (callSite != knownCallSite) {
+            state.pending = false;
+            return CallOriginalAudioHostTime(self);
+        }
+
+        state.pendingHostTime = captureTime;
+        state.pending = true;
+        return captureTime;
+    }
+
+    // Learn the GetSoundTime call site from its paired GetHostFrametime call.
+    // On the asynchronous mixer thread this pair is the first clock read in
+    // S_Update_Guts; other audio-system clock users stay on their native clock.
+    PVOID frames[2] = {};
+    if (CaptureStackBackTrace(0, 2, frames, nullptr) < 2) {
+        state.pending = false;
+        return CallOriginalAudioHostTime(self);
+    }
+    state.pendingCallerFrame = reinterpret_cast<Address>(frames[1]);
+    state.pendingHostTimeCallSite = callSite;
+    state.pendingHostTime = captureTime;
+    state.pending = true;
+    return CallOriginalAudioHostTime(self);
 }
 
 #ifdef _WIN64
@@ -368,20 +379,55 @@ float HlaeAudioHostFrameTime(void *self) {
 float __fastcall HlaeAudioHostFrameTime(void *self, void *) {
 #endif
     const DWORD frameThread = g_CinematicFrameThread.load(std::memory_order_acquire);
-    if (g_GlobalDemoTimescale.IsEnabled() &&
-        g_MovieAudioHostTimeActive.load(std::memory_order_acquire) &&
-        GetCurrentThreadId() != frameThread) {
-        auto &state = g_AudioHostTimeThreadState;
-        if (state.pending) {
-            const float elapsed = state.pendingFrameTime;
-            state.lastConsumedHostTime = state.pendingHostTime;
-            state.pending = false;
-            if (std::isfinite(elapsed) && elapsed > 0.0f && elapsed <= 10.0f)
-                return elapsed;
-        }
+    const Address callSite = reinterpret_cast<Address>(_ReturnAddress());
+    if (!g_GlobalDemoTimescale.IsEnabled() ||
+        !g_MovieAudioHostTimeActive.load(std::memory_order_acquire) ||
+        GetCurrentThreadId() == frameThread)
+        return CallOriginalAudioHostFrameTime(self);
+
+    auto &state = g_AudioHostTimeThreadState;
+    const Address knownCallSite =
+        g_AudioSampleClockHostFrameTimeCallSite.load(std::memory_order_acquire);
+
+    if (knownCallSite) {
+        if (callSite != knownCallSite || !state.pending)
+            return CallOriginalAudioHostFrameTime(self);
+
+        const float elapsed = state.pendingHostTime - state.lastConsumedHostTime;
+        state.lastConsumedHostTime = state.pendingHostTime;
+        state.pending = false;
+        if (std::isfinite(elapsed) && elapsed > 0.0f && elapsed <= 10.0f)
+            return elapsed;
+        return CallOriginalAudioHostFrameTime(self);
     }
 
-    return CallOriginalAudioHostFrameTime(self);
+    if (!state.pending || !state.pendingCallerFrame)
+        return CallOriginalAudioHostFrameTime(self);
+
+    PVOID frames[2] = {};
+    if (CaptureStackBackTrace(0, 2, frames, nullptr) < 2 ||
+        reinterpret_cast<Address>(frames[1]) != state.pendingCallerFrame) {
+        state.pending = false;
+        return CallOriginalAudioHostFrameTime(self);
+    }
+
+    const float elapsed = state.pendingHostTime - state.lastConsumedHostTime;
+    if (!std::isfinite(elapsed) || elapsed <= 0.0f || elapsed > 10.0f) {
+        state.pending = false;
+        return CallOriginalAudioHostFrameTime(self);
+    }
+
+    // Publish the exact two vtable call sites only after observing the pair
+    // in one caller frame. This keeps all other ISoundServices users untouched.
+    g_AudioSampleClockHostTimeCallSite.store(
+        state.pendingHostTimeCallSite, std::memory_order_relaxed);
+    g_AudioSampleClockHostFrameTimeCallSite.store(callSite, std::memory_order_relaxed);
+    g_AudioSampleClockCallerFrame.store(
+        state.pendingCallerFrame, std::memory_order_release);
+
+    state.lastConsumedHostTime = state.pendingHostTime;
+    state.pending = false;
+    return elapsed;
 }
 
 bool InstallAudioHostTimeHook(Address target) {
