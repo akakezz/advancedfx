@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #include "RenderView.h"
 #include "AfxStreams.h"
@@ -65,6 +67,97 @@ bool EngineIdentity(Address &base,std::uint32_t &stamp,std::uint32_t &size){
     stamp=nt.FileHeader.TimeDateStamp;size=nt.OptionalHeader.SizeOfImage;
     return true;
 }
+
+struct ScanSection {
+    DWORD rva;
+    std::vector<unsigned char> bytes;
+};
+struct ScanResult {
+    unsigned count = 0;
+    std::vector<DWORD> first;
+};
+
+bool ReadExecutableSections(Address base, std::vector<ScanSection> &out) {
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS nt{};
+    if (!ReadTimeValue(base, dos) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+        dos.e_lfanew <= 0 || dos.e_lfanew > 0x1000 ||
+        !ReadTimeValue(base + dos.e_lfanew, nt) || nt.Signature != IMAGE_NT_SIGNATURE ||
+        nt.FileHeader.NumberOfSections == 0 || nt.FileHeader.NumberOfSections > 96) return false;
+
+    const Address sectionTable = base + dos.e_lfanew + sizeof(DWORD) +
+        sizeof(IMAGE_FILE_HEADER) + nt.FileHeader.SizeOfOptionalHeader;
+    TimeReader reader;
+    for (unsigned i = 0; i < nt.FileHeader.NumberOfSections; ++i) {
+        IMAGE_SECTION_HEADER sh{};
+        if (!reader(sectionTable + i * sizeof(sh), &sh, sizeof(sh))) return false;
+        if (!(sh.Characteristics & IMAGE_SCN_MEM_EXECUTE)) continue;
+        const DWORD size = sh.Misc.VirtualSize ? sh.Misc.VirtualSize : sh.SizeOfRawData;
+        if (!size || sh.VirtualAddress >= nt.OptionalHeader.SizeOfImage ||
+            static_cast<std::uint64_t>(sh.VirtualAddress) + size > nt.OptionalHeader.SizeOfImage ||
+            size > 0x4000000) continue;
+
+        ScanSection section;
+        section.rva = sh.VirtualAddress;
+        section.bytes.resize(size);
+        if (!reader(base + section.rva, section.bytes.data(), section.bytes.size())) continue;
+        out.push_back(std::move(section));
+    }
+    return !out.empty();
+}
+
+bool InRange(std::size_t offset, std::size_t first, std::size_t last) {
+    return offset >= first && offset <= last;
+}
+
+// Ignore values that are expected to move between linked engine builds:
+// x64 RIP-relative displacements, relative branch displacements, and selected
+// object-member offsets. The opcode and surrounding instruction sequence remain
+// part of the signature.
+bool ScanWildcard(bool audio, std::size_t index, std::size_t offset) {
+    if (audio) {
+        return index == 0 && InRange(offset, 8, 11); // RIP-relative movie-flag reference.
+    }
+    switch (index) {
+    case 0: return InRange(offset, 3, 6) || InRange(offset, 16, 19) || offset == 24;
+    case 1: return InRange(offset, 10, 13) || InRange(offset, 17, 20) || InRange(offset, 24, 27);
+    case 2: return InRange(offset, 10, 13);
+    case 3: return InRange(offset, 7, 10) || offset == 17 ||
+                   InRange(offset, 21, 24) || InRange(offset, 28, 31);
+    case 4: return offset == 5; // Virtual call slot may differ between SDK branches.
+    case 5: return InRange(offset, 4, 7) || InRange(offset, 19, 22);
+    case 6: return InRange(offset, 4, 7);
+    case 7: return InRange(offset, 4, 7);
+    case 8: return InRange(offset, 3, 6);
+    case 9: return InRange(offset, 3, 6) || InRange(offset, 19, 22) ||
+                   InRange(offset, 27, 30) || offset == 35;
+    default: return false;
+    }
+}
+
+ScanResult ScanExecutablePattern(const std::vector<ScanSection> &sections,
+                                 const advancedfx::CinematicTimeBuilds::Window &window,
+                                 bool audio, std::size_t index) {
+    ScanResult result;
+    for (const ScanSection &section : sections) {
+        if (section.bytes.size() < window.size) continue;
+        const std::size_t last = section.bytes.size() - window.size;
+        for (std::size_t at = 0; at <= last; ++at) {
+            bool match = true;
+            for (std::size_t j = 0; j < window.size; ++j) {
+                if (!ScanWildcard(audio, index, j) && section.bytes[at + j] != window.bytes[j]) {
+                    match = false;
+                    break;
+                }
+            }
+            if (!match) continue;
+            ++result.count;
+            if (result.first.size() < 8) result.first.push_back(section.rva + static_cast<DWORD>(at));
+        }
+    }
+    return result;
+}
+
 #ifdef _WIN64
 void CinematicAudioClock(void *self,float realStep,float simStep){
 #else
@@ -103,6 +196,83 @@ bool InstallAudioClock(Address base,const TimeBuild &build){
 bool MirvTime_Tf2CinematicEnabled(){
     return g_CinematicEnabled.load();
 }
+
+void MirvTime_ScanTf2Cinematic() {
+    Address base = 0;
+    std::uint32_t stamp = 0, imageSize = 0;
+    if (!EngineIdentity(base, stamp, imageSize)) {
+        Tier0_Warning("Global demo timescale scan: engine.dll identity unavailable (TF2/TF2C only).\n");
+        return;
+    }
+#ifndef _WIN64
+    Tier0_Warning("Global demo timescale scan currently has x64 reference signatures only.\n");
+    return;
+#else
+    std::vector<ScanSection> sections;
+    if (!ReadExecutableSections(base, sections)) {
+        Tier0_Warning("Global demo timescale scan: could not read executable engine.dll sections.\n");
+        return;
+    }
+    namespace B = advancedfx::CinematicTimeBuilds;
+    const TimeBuild &reference = B::detail::kX64_2026_12;
+    static const char *const timingNames[] = {
+        "host timing / fixed-step setup",
+        "ordinary-vs-Replay demo branch",
+        "demo scale getter path",
+        "mixer function entry",
+        "mixer demo guard",
+        "channel pitch multiply",
+        "channel pitch restore",
+        "channel pitch getter",
+        "channel pitch-state getter",
+        "movie audio-clock call site"
+    };
+    static const char *const audioNames[] = {
+        "audio clock setter entry",
+        "audio clock setter body",
+        "audio clock getter body"
+    };
+    ScanResult timing[10], audio[3];
+    for (std::size_t i = 0; i < 10; ++i)
+        timing[i] = ScanExecutablePattern(sections, reference.windows[i], false, i);
+    for (std::size_t i = 0; i < 3; ++i)
+        audio[i] = ScanExecutablePattern(sections, reference.audioWindows[i], true, i);
+
+    Tier0_Msg("Global demo timescale signature scan (read-only): engine.dll timestamp 0x%08x, image size 0x%x.\n",
+        static_cast<unsigned>(stamp), static_cast<unsigned>(imageSize));
+    Tier0_Msg("Scanned %u executable section(s); reference patterns are from TF2 x64 Dec 2026.\n",
+        static_cast<unsigned>(sections.size()));
+    auto print = [](const char *name, const ScanResult &result) {
+        Tier0_Msg("  %-39s %u match(es)", name, result.count);
+        for (DWORD rva : result.first) Tier0_Msg(" 0x%08x", static_cast<unsigned>(rva));
+        if (result.count > result.first.size()) Tier0_Msg("  ...");
+        Tier0_Msg("\n");
+    };
+    Tier0_Msg("Timing and mixer patterns:\n");
+    for (std::size_t i = 0; i < 10; ++i) print(timingNames[i], timing[i]);
+    Tier0_Msg("Audio-clock patterns:\n");
+    for (std::size_t i = 0; i < 3; ++i) print(audioNames[i], audio[i]);
+
+    // When the nearby branch bytes still have the known TF2 arrangement, report
+    // the candidate patch sites for orientation only; this command never writes.
+    for (DWORD rva : timing[2].first) {
+        unsigned char branch[6]{};
+        if (rva >= 6 && ReadTimeValue(base + rva - 6, branch) &&
+            branch[0] == 0x0f && branch[1] == 0x85)
+            Tier0_Msg("  fixed-frame branch candidate (scale-getter pattern - 6): RVA 0x%08x\n",
+                static_cast<unsigned>(rva - 6));
+    }
+    for (DWORD rva : timing[4].first) {
+        unsigned char branch[2]{};
+        if (rva >= 2 && ReadTimeValue(base + rva - 2, branch) &&
+            branch[0] == 0x75)
+            Tier0_Msg("  mixer branch candidate (mixer-guard pattern - 2): RVA 0x%08x, displacement 0x%02x\n",
+                static_cast<unsigned>(rva - 2), static_cast<unsigned>(branch[1]));
+    }
+    Tier0_Msg("Scan only: no hooks installed and no engine memory modified.\n");
+#endif
+}
+
 const char *MirvTime_Tf2CinematicStatus(){
     return g_CinematicStatus.load();
 }

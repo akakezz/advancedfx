@@ -7409,6 +7409,10 @@ CON_COMMAND(mirv_loadlibrary, "Load a DLL.")
 CON_COMMAND(mirv_timescale, "Global demo timescale and pitch")
 {
     const char *op=args->ArgC()==2?args->ArgV(1):"status";
+    if(args->ArgC()==2&&!_stricmp(op,"scan")){
+        MirvTime_ScanTf2Cinematic();
+        return;
+    }
     if(args->ArgC()==2&&(!_stricmp(op,"enable")||!_stricmp(op,"off"))){
         const bool enable=!_stricmp(op,"enable");
         if(!MirvTime_SetTf2CinematicEnabled(enable))Tier0_Warning("Global demo timescale transition declined.\n");
@@ -7416,7 +7420,7 @@ CON_COMMAND(mirv_timescale, "Global demo timescale and pitch")
     }else if(args->ArgC()==2&&_stricmp(op,"status")){
         char *end=nullptr;errno=0;const double speed=std::strtod(op,&end);
         if(end==op||*end||errno==ERANGE||!advancedfx::CinematicTimescale::ValidSpeed(speed)){
-            Tier0_Warning("mirv_timescale <0 or 0.05..8>|enable|off|status\n");return;
+            Tier0_Warning("mirv_timescale <0 or 0.05..8>|enable|off|status|scan\n");return;
         }
         if(!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()||
            (!MirvTime_Tf2CinematicEnabled()&&!MirvTime_SetTf2CinematicEnabled(true))){
@@ -7426,7 +7430,7 @@ CON_COMMAND(mirv_timescale, "Global demo timescale and pitch")
         g_VEngineClient->ClientCmd_Unrestricted(command);
     }
     auto *demo=g_VEngineClient&&g_VEngineClient->IsPlayingDemo()?g_VEngineClient->GetDemoInfoEx():nullptr;
-    Tier0_Msg("mirv_timescale <0 or 0.05..8>|enable|off|status. %s\n",MirvTime_Tf2CinematicStatus());
+    Tier0_Msg("mirv_timescale <0 or 0.05..8>|enable|off|status|scan. %s\n",MirvTime_Tf2CinematicStatus());
     if(demo)Tier0_Msg("Actual demo scale: %.6g; capture FPS remains independent.\n",demo->GetDemoPlaybackTimeScale());
 }
 #ifndef _WIN64

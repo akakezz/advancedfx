@@ -10,6 +10,12 @@ The TF2C probe accepts TF2C as a candidate game. It first tries an exact PE iden
 
 This is a deliberately limited same-layout probe, not yet a general-purpose signature scanner. If TF2C has moved code or changed instructions, the next step is to locate the instruction sequences dynamically (with relocation operands masked) and validate their relationships and runtime objects. See "Adding a build".
 
+## Runtime signature scan (TF2C experiment)
+
+Run `mirv_timescale scan` in TF2C to perform a read-only search of executable `engine.dll` sections. It scans the TF2 x64 reference instruction windows while ignoring known RIP-relative displacements, relative branch displacements and selected member offsets. The command reports match counts and RVAs for the fixed-step timing, ordinary-demo guard, mixer, channel-pitch and audio-clock paths. It may also identify nearby candidate branch sites when the surrounding bytes retain the TF2 arrangement. It never installs hooks or modifies memory.
+
+This is an automated discovery aid, not a compatibility verdict: multiple matches, missing matches or changed instruction sequences require resolving the surrounding code and relationships before enabling the feature.
+
 ## Supported engine builds
 
 The feature is an opt-in executable patch and only runs on exact, verified builds (`shared/CinematicTimeBuilds.h`). The initial TF2C probe only broadens game identification; it does not whitelist TF2 addresses for TF2C. Before anything is written, every listed byte window (including the instructions around each patched site, the native getters, the audio-system vtable and the clock setter) is compared with the running engine. On x86 the absolute addresses inside the code are compared against the actual load address, so ASLR is fine.

@@ -80,3 +80,4 @@ extern CMirvTime g_MirvTime;
 bool MirvTime_Tf2CinematicEnabled();
 const char *MirvTime_Tf2CinematicStatus();
 bool MirvTime_SetTf2CinematicEnabled(bool enabled);
+void MirvTime_ScanTf2Cinematic();
