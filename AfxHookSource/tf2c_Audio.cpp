@@ -347,6 +347,6 @@ void tf2c_Audio_EndRecording() {
 		static_cast<unsigned long long>(g_InvalidBuffers.load(std::memory_order_relaxed)),
 		g_Channels.load(std::memory_order_relaxed),
 		g_SampleRate.load(std::memory_order_relaxed),
-		g_WriteFailed.load(std::memory_order_relaxed) ? " (write error)" : "")
+		g_WriteFailed.load(std::memory_order_relaxed) ? " (write error)" : "");
 #endif
 }
