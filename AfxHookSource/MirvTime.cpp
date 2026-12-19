@@ -170,6 +170,29 @@ bool MirvTime_Tf2CinematicEnabled(){
 const char *MirvTime_Tf2CinematicStatus(){
     return g_CinematicStatus.load();
 }
+
+const char *MirvTime_Tf2CinematicDiagnostics(){
+    static thread_local char text[640];
+    const auto &d=g_CinematicAudioClockDiagnostics;
+    std::snprintf(text,sizeof(text),
+        "TF2C audio-clock probe: calls=%llu thread=%llu return=%llu guard=%llu movie=%llu ordinary_demo=%llu applied=%llu changed=%llu; last rate=%.7g real=%.7g sim=%.7g->%.7g",
+        static_cast<unsigned long long>(d.calls.load()),
+        static_cast<unsigned long long>(d.threadMatches.load()),
+        static_cast<unsigned long long>(d.returnMatches.load()),
+        static_cast<unsigned long long>(d.guardMatches.load()),
+        static_cast<unsigned long long>(d.movieClockValid.load()),
+        static_cast<unsigned long long>(d.ordinaryDemoValid.load()),
+        static_cast<unsigned long long>(d.applied.load()),
+        static_cast<unsigned long long>(d.changed.load()),
+        LoadDiagnosticFloat(d.lastRateBits),
+        LoadDiagnosticFloat(d.lastRealStepBits),
+        LoadDiagnosticFloat(d.lastSimStepInBits),
+        LoadDiagnosticFloat(d.lastSimStepOutBits));
+    return text;
+}
+void MirvTime_ResetTf2CinematicDiagnostics(){
+    ResetCinematicAudioClockDiagnostics();
+}
 bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     namespace B=advancedfx::CinematicTimeBuilds;
     auto fail=[](const char *why){g_CinematicStatus=why;return false;};
