@@ -193,11 +193,10 @@ static void TestImage(const char *label, const char *path, bool want64) {
         CHECK(VerifyAudioClock(e, *b, B));
         if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026") || std::strstr(b->name, "TF2C")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));
-        float rate = 0; CHECK(!ReadMovieFrameRate(e, *b, B, rate));
 
         // Fake ordinary demo player + ConVar, as the engine would have at run time.
         const std::uintptr_t heap = B + im.imageSize, ptr = im.is64 ? 8 : 4;
-        const std::uintptr_t player = heap, convar = heap + 0x800;
+        const std::uintptr_t player = heap;
         e.WritePtr(B + b->playerGlobal, player);
         e.WritePtr(player, B + b->demoVtable);
         unsigned char one = 1; e.Write(player + b->playingOffset, &one, 1);
@@ -208,12 +207,6 @@ static void TestImage(const char *label, const char *path, bool want64) {
         e.WritePtr(player, B + b->demoVtable);
         e.WritePtr(B + b->playerGlobal, 0); CHECK(!OrdinaryDemo(e, *b, B));
         e.WritePtr(B + b->playerGlobal, player);
-
-        e.Write(B + b->movieGlobal, &one, 1); e.WritePtr(B + b->parentGlobal, convar);
-        const float sixty = 60.f; e.Write(convar + b->parentFloat, &sixty, 4);
-        CHECK(ReadMovieFrameRate(e, *b, B, rate) && rate == 60.f);
-        e.Write(B + b->movieGlobal, &zero, 1); CHECK(!ReadMovieFrameRate(e, *b, B, rate));
-        e.Write(B + b->movieGlobal, &zero, 1);
 
         // Enable: patch exactly the documented bytes, then verify the enabled state.
         const std::vector<unsigned char> before = e.mem;
