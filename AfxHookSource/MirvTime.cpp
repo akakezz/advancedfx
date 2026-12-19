@@ -159,7 +159,7 @@ ScanResult ScanExecutablePattern(const std::vector<ScanSection> &sections,
 }
 
 #ifdef _WIN64
-void CinematicAudioClock(void *self,float realTime,float simulationTime){
+void CinematicAudioClock(void *self,float realStep,float simulationStep){
 #else
 void __fastcall CinematicAudioClock(void *self,void *edx,float realTime,float simulationTime){
 #endif
@@ -168,20 +168,20 @@ void __fastcall CinematicAudioClock(void *self,void *edx,float realTime,float si
        GetCurrentThreadId()==g_CinematicFrameThread.load()&&
        reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn){
         TimeReader reader;float rate=0,demoSpeed=0;
-        // The engine passes two clock values, not frame deltas. During a movie,
-        // select the unscaled real clock for a progressing demo so WAV duration
+        // The engine passes an unscaled real-time step and a demo-scaled step. During a movie,
+        // select the unscaled real-time step for a progressing demo so WAV duration
         // follows the output timeline. At speed zero retain the native frozen
         // simulation clock; replacing it with 1/FPS incorrectly restarts it.
         if(advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
            advancedfx::CinematicTimescale::FixedFrameSeconds(rate)>0&&
            advancedfx::CinematicTimeBuilds::ReadDemoPlaybackScale(reader,*build,base,demoSpeed))
-            simulationTime=advancedfx::CinematicTimescale::MovieAudioTime(
-                true,true,true,demoSpeed,realTime,simulationTime);
+            simulationStep=advancedfx::CinematicTimescale::MovieAudioStep(
+                true,true,true,demoSpeed,realStep,simulationStep);
     }
 #ifdef _WIN64
-    g_CinematicAudioClock(self,realTime,simulationTime);
+    g_CinematicAudioClock(self,realStep,simulationStep);
 #else
-    g_CinematicAudioClock(self,edx,realTime,simulationTime);
+    g_CinematicAudioClock(self,edx,realStep,simulationStep);
 #endif
 }
 bool InstallAudioClock(Address base,const TimeBuild &build){
