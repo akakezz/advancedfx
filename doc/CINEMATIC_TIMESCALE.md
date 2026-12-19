@@ -20,8 +20,8 @@ The feature is an opt-in executable patch and only runs on recognized engine bui
 
 | Build | engine.dll SHA-256 | PE timestamp | Image size | Status |
 | --- | --- | --- | --- | --- |
-| TF2C x64, latest tested | not recorded | `0x6b170455` | `0x802000` | signature locations found; runtime checks and in-game behaviour pending |
-| TF2 x64, Dec 15 2026 update | `bbe98b3b31e1777eaca7b1a32c32dfa2198f6d80e701f2962524498501f504e9` | `0x6b219323` | `0x802000` | supplied DLL; byte and vtable checks completed, no in-game run yet |
+| TF2C x64, latest tested | not recorded | `0x6b170455` | `0x802000` | in-game enable and timescale operation confirmed; audio recording regression fix pending validation |
+| TF2 x64, Dec 15 2026 update | `bbe98b3b31e1777eaca7b1a32c32dfa2198f6d80e701f2962524498501f504e9` | `0x6b219323` | `0x802000` | byte/vtable checks and in-game timescale operation confirmed; audio recording regression fix pending validation |
 | TF2 x64, Nov 2026 update | `385eac2b2795735ee8c0b45e11f5ca69bca3ec71840c180de525db5d72bb6fd8` | `0x6b0495b3` | `0x822000` | derived from the DLL, no in-game run yet |
 | TF2 x86, Nov 2026 update | `fa53e6992f7eea0930fdd0c8a0b6d1171143e9480bb21d7dec6fd1f845f52d50` | `0x6b0495b6` | `0x6d2000` | derived from the DLL, no in-game run yet |
 | TF2 x64, Jun 2026 build | `4802a74ce0abb1175851d00e37fc88609085a96238aa52ac0eb224ae4a08ec80` | `0x6ac41507` | `0x822000` | carried over unchanged from the scene-cache branch, not re-verified |
