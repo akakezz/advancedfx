@@ -48,6 +48,22 @@ The November x64 build was compared with the June x64 one: every byte window mat
 3. Add a `Build` to `shared/CinematicTimeBuilds.h` and the `All`/`Find` lists. On x86 give every absolute operand inside a window as a `Reloc`.
 4. Run `tests/fork_features/native/cinematic_timebuilds.cpp` with `TF2_ENGINE_X64` / `TF2_ENGINE_X86` / `TF2C_ENGINE_X64` pointing at the corresponding DLLs. It maps each DLL at two load addresses, applies base relocations, runs the same verification the game runs, applies and reverts the patch, mutates every byte of every window and checks that each table address agrees with the code. Without those variables only the table checks run, so CI does not need Valve's binaries.
 
+## TF2C audio-clock probe
+
+The TF2C experiment has a read-only runtime probe for the movie audio-clock detour. It does not change the selected time step. After enabling the feature, run `mirv_timescale diag reset` immediately before a short recording, then run `mirv_timescale diag` after stopping.
+
+The counters mean:
+
+- `calls`: detour invocations.
+- `thread` / `return`: invocations on the recorded engine frame thread / at the exact TF2C host-timing return address.
+- `guard`: invocations satisfying both guards while the feature is enabled.
+- `movie`: the movie flag and host_framerate ConVar were readable.
+- `ordinary_demo`: the active player passed the native ordinary-demo identity checks.
+- `applied`: both validation checks passed and the fixed-rate output step was supplied.
+- `changed`: the supplied step differed from the native simulation step. The last rate and before/after step values are also printed.
+
+This distinguishes a hook that is not reached, a runtime guard that rejects TF2C, and a hook that successfully changes the audio-clock step even though the WAV still ends early. The diagnostic counters are collected only in TF2C; the known-good TF2 audio-clock path remains unchanged.
+
 ## Validation
 
 Fresh ordinary demo, fixed 60 FPS, WAV and video enabled. Record equivalent uninterrupted 5-demo-second ranges at 1x and 0.5x. Expect roughly 300 versus 600 output frames; half-speed audio roughly one octave lower with matching output duration (allow start/end boundary and 512-sample block quantization). Test mid-take 1 -> .5 -> 1 with a sustained sound, check no audio drift, pitch update and normal playback after off. Test both material queue modes, with and without Scene Cache recording; not a requirement to switch modes. Check pauses, range start/end, host_framerate unchanged. If the engine build is not recognised, do not force it. Potential limitations: native movie timing and sound exclusions require actual WAV verification; engine simulation at high effective rates may skip events, 0 freezes and is not a historical audio reconstruction. Keyframed time ramps and output-frame deterministic scheduling are future work, not part of this first global control.
