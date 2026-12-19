@@ -20,7 +20,7 @@ extern WrpVEngineClient* g_VEngineClient;
 
 CMirvTime g_MirvTime;
 
-// Global TF2 demo time: cinematic timescale and Replay pitch for ordinary demos.
+// Global TF2/TF2C demo time: cinematic timescale and Replay pitch for ordinary demos.
 // Independent of scene-cache history, native demo transport and WAV capture.
 // The stock Replay player already uses both the fixed-frame timescale and
 // per-channel pitch paths. Extend their exact demo-only guards, not the
@@ -128,9 +128,9 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
         return fail(g_CinematicStatusText);
     }
     TimeReader reader;
-    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail("Known TF2 engine build, but its timing/mixer bytes differ (modified or already patched).");
+    if(!B::VerifyTimePaths(reader,*build,base,previous))return fail("Known engine build, but its timing/mixer bytes differ (modified or already patched).");
     if(enabled&&(!B::OrdinaryDemo(reader,*build,base)||!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()))
-        return fail("Load an ordinary TF2 demo before enabling.");
+        return fail("Load an ordinary demo before enabling.");
     if(enabled&&!InstallAudioClock(base,*build))return fail("Native movie audio-clock guard/hook failed.");
     auto *fixed=reinterpret_cast<void*>(B::FixedField(*build,base));
     auto *mix=reinterpret_cast<volatile char*>(B::MixField(*build,base));
