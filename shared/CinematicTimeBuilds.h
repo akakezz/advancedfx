@@ -364,13 +364,4 @@ template<class Read> bool VerifyAudioClock(Read &read, const Build &b, std::uint
     return true;
 }
 
-// host_framerate (the engine's own ConVar parent float) while a movie is active.
-template<class Read> bool ReadMovieFrameRate(Read &read, const Build &b, std::uintptr_t base, float &rate) {
-    unsigned char movie = 0;
-    std::uint64_t parent = 0;
-    return read(base + b.movieGlobal, &movie, 1) && movie &&
-        ReadPointer(read, b, base + b.parentGlobal, parent) && parent &&
-        read(static_cast<std::uintptr_t>(parent) + b.parentFloat, &rate, sizeof(rate));
-}
-
 } }

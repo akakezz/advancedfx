@@ -14,7 +14,7 @@ Capture FPS and `host_framerate` remain independent of demo speed. The controlle
 
 The runtime verifies the engine PE identity, instruction windows, ordinary demo player vtable, scale getter, and patched branch bytes before changing executable memory. The getter detour is installed once and remains pass-through while disabled; the controller's enabled state and scale are atomic because the getter can be reached from the asynchronous sound mixer thread. Detours updates the extant process threads during installation. A build or layout mismatch is rejected without patching timing/mixer branches.
 
-The fixed-frame and mixer patches bypass only the native Replay-identity guards so the ordinary demo uses those existing engine paths. The HLAE getter replaces the timescale source. Channel allocation, channel sample positions, resampling, and the audio clock are not reimplemented by HLAE.
+The fixed-frame and mixer patches bypass only the native Replay-identity guards so the ordinary demo uses those existing engine paths. The HLAE getter replaces the timescale source. The audio-clock detour changes only the simulation-step argument at the verified movie callsite; the engine's audio system still owns the clock state, channel allocation, channel sample positions, resampling, mixing and WAV writing.
 
 ## Supported engine layouts
 
@@ -26,4 +26,4 @@ The scale getter is shared by the fixed-frame timing and per-channel pitch paths
 
 In-game validation is still required for audio muting/pitch at 0, 0.5x, 1x and higher playback scales; WAV duration and synchronization against video at those scales; recording with both material queue modes and with/without Scene Cache; pause/resume, seeks, work-range playback, and demo changes while enabled; and switching the controller off to confirm native playback is restored.
 
-The old WAV duration regression is not claimed fixed by this commit. It is intentionally isolated from the HLAE scale controller until the engine's movie-audio sample scheduler can be understood without risking another recording freeze.
+The output-frame clock policy is implemented, but the previous WAV-duration regression is not claimed fixed until an in-game recording confirms the resulting WAV duration and synchronization against video. The implementation deliberately uses the verified fixed output interval rather than substituting the engine's `realStep`, which caused the earlier hard-freeze regression.

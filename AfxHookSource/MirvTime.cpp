@@ -26,10 +26,10 @@ extern WrpVEngineClient* g_VEngineClient;
 
 CMirvTime g_MirvTime;
 
-// HLAE-owned global demo scale for TF2 / TF2C.
-// HLAE supplies the scale through a verified ordinary-demo getter detour;
-// existing engine paths still perform frame stepping and channel mixing.
-// The native sample clock and channel allocator remain untouched.
+// HLAE-owned global demo scale and movie audio-clock policy for TF2 / TF2C.
+// Verified getter and audio-clock detours supply HLAE's scale and fixed output
+// frame interval; the engine still performs frame stepping, channel mixing,
+// resampling and WAV writing.
 // Supported engine builds, their exact bytes and addresses live in
 // shared/CinematicTimeBuilds.h; anything else is refused without touching memory.
 namespace {
