@@ -159,23 +159,29 @@ ScanResult ScanExecutablePattern(const std::vector<ScanSection> &sections,
 }
 
 #ifdef _WIN64
-void CinematicAudioClock(void *self,float realStep,float simStep){
+void CinematicAudioClock(void *self,float realTime,float simulationTime){
 #else
-void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float simStep){
+void __fastcall CinematicAudioClock(void *self,void *edx,float realTime,float simulationTime){
 #endif
     const TimeBuild *build=g_CinematicBuild;const Address base=g_CinematicEngine;
     if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&
        GetCurrentThreadId()==g_CinematicFrameThread.load()&&
        reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn){
-        TimeReader reader;float rate=0;
+        TimeReader reader;float rate=0,demoSpeed=0;
+        // The engine passes two clock values, not frame deltas. During a movie,
+        // select the unscaled real clock for a progressing demo so WAV duration
+        // follows the output timeline. At speed zero retain the native frozen
+        // simulation clock; replacing it with 1/FPS incorrectly restarts it.
         if(advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
-           advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base))
-            simStep=advancedfx::CinematicTimescale::MovieAudioStep(true,true,true,rate,simStep);
+           advancedfx::CinematicTimescale::FixedFrameSeconds(rate)>0&&
+           advancedfx::CinematicTimeBuilds::ReadDemoPlaybackScale(reader,*build,base,demoSpeed))
+            simulationTime=advancedfx::CinematicTimescale::MovieAudioTime(
+                true,true,true,demoSpeed,realTime,simulationTime);
     }
 #ifdef _WIN64
-    g_CinematicAudioClock(self,realStep,simStep);
+    g_CinematicAudioClock(self,realTime,simulationTime);
 #else
-    g_CinematicAudioClock(self,edx,realStep,simStep);
+    g_CinematicAudioClock(self,edx,realTime,simulationTime);
 #endif
 }
 bool InstallAudioClock(Address base,const TimeBuild &build){
