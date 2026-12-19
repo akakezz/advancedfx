@@ -253,20 +253,76 @@ void MirvTime_ScanTf2Cinematic() {
     Tier0_Msg("Audio-clock patterns:\n");
     for (std::size_t i = 0; i < 3; ++i) print(audioNames[i], audio[i]);
 
-    // When the nearby branch bytes still have the known TF2 arrangement, report
-    // the candidate patch sites for orientation only; this command never writes.
+    // Resolve the references embedded in unique matches. These RVAs, not the
+    // TF2 table values, establish which engine globals TF2C actually uses.
+    auto printRipTarget = [&](const char *name, const ScanResult &result,
+                              std::size_t displacementOffset, std::size_t instructionEnd) {
+        if (result.count != 1) {
+            Tier0_Msg("  %-39s unresolved (%u pattern matches; expected exactly one)\n", name, result.count);
+            return;
+        }
+        std::int32_t displacement = 0;
+        const DWORD matchRva = result.first[0];
+        if (!ReadTimeValue(base + matchRva + displacementOffset, displacement)) {
+            Tier0_Msg("  %-39s could not read displacement\n", name);
+            return;
+        }
+        const std::int64_t target = static_cast<std::int64_t>(matchRva) +
+            static_cast<std::int64_t>(instructionEnd) + displacement;
+        if (target < 0 || target > 0xffffffffll) {
+            Tier0_Msg("  %-39s invalid target\n", name);
+            return;
+        }
+        Tier0_Msg("  %-39s match 0x%08x -> global RVA 0x%08x\n",
+            name, static_cast<unsigned>(matchRva), static_cast<unsigned>(target));
+    };
+    Tier0_Msg("Resolved RIP-relative globals:\n");
+    printRipTarget("host_framerate ConVar parent", timing[0], 3, 7);
+    printRipTarget("active demo player pointer", timing[1], 17, 21);
+    printRipTarget("audio system object cell", timing[9], 3, 7);
+    printRipTarget("movie-active flag", audio[0], 8, 13);
+
+    // Report field/slot values found in the getter instruction patterns.
+    auto printImmediate32 = [&](const char *name, const ScanResult &result, std::size_t offset) {
+        if (result.count != 1) {
+            Tier0_Msg("  %-39s unresolved (%u pattern matches)\n", name, result.count);
+            return;
+        }
+        std::uint32_t value = 0;
+        if (!ReadTimeValue(base + result.first[0] + offset, value)) {
+            Tier0_Msg("  %-39s unreadable\n", name);
+            return;
+        }
+        Tier0_Msg("  %-39s 0x%08x (match RVA 0x%08x)\n",
+            name, static_cast<unsigned>(value), static_cast<unsigned>(result.first[0]));
+    };
+    Tier0_Msg("Getter layout values:\n");
+    if (timing[2].count == 1) {
+        unsigned char slot = 0;
+        if (ReadTimeValue(base + timing[2].first[0] + 5, slot))
+            Tier0_Msg("  demo scale virtual slot offset          0x%02x\n", static_cast<unsigned>(slot));
+    }
+    printImmediate32("demo scale field offset", timing[7], 4);
+    printImmediate32("demo playing-flag field offset", timing[8], 3);
+
+    // Candidate branch RVAs and actual stock displacements are reported separately.
+    // Nothing in this scan path modifies engine memory.
     for (DWORD rva : timing[2].first) {
         unsigned char branch[6]{};
         if (rva >= 6 && ReadTimeValue(base + rva - 6, branch) &&
-            branch[0] == 0x0f && branch[1] == 0x85)
-            Tier0_Msg("  fixed-frame branch candidate (scale-getter pattern - 6): RVA 0x%08x\n",
-                static_cast<unsigned>(rva - 6));
+            branch[0] == 0x0f && branch[1] == 0x85) {
+            std::int32_t displacement = 0;
+            std::memcpy(&displacement, branch + 2, sizeof(displacement));
+            Tier0_Msg("  fixed-frame branch candidate RVA 0x%08x, displacement 0x%08x, target RVA 0x%08x\n",
+                static_cast<unsigned>(rva - 6), static_cast<unsigned>(displacement),
+                static_cast<unsigned>(static_cast<std::int64_t>(rva) + displacement));
+        }
     }
     for (DWORD rva : timing[4].first) {
         unsigned char branch[2]{};
         if (rva >= 2 && ReadTimeValue(base + rva - 2, branch) &&
             branch[0] == 0x75)
-            Tier0_Msg("  mixer branch candidate (mixer-guard pattern - 2): RVA 0x%08x, displacement 0x%02x\n",
+            Tier0_Msg("  mixer branch candidate RVA 0x%08x, displacement 0x%02x\n",
                 static_cast<unsigned>(rva - 2), static_cast<unsigned>(branch[1]));
     }
     Tier0_Msg("Scan only: no hooks installed and no engine memory modified.\n");
