@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 #include <cmath>
+#include <intrin.h>
 #include <tlhelp32.h>
 #include "../shared/AfxDetours.h"
 
@@ -44,6 +45,16 @@ Address g_CinematicEngineBase = 0;
 PVOID g_TrueDemoScaleGetter = nullptr;
 Address g_DemoScaleGetterTarget = 0;
 bool g_DemoScaleGetterHookInstalled = false;
+#ifdef _WIN64
+using AudioClockFn = void (*)(void *, float, float);
+void HlaeAudioClock(void *self, float realStep, float simulationStep);
+#else
+using AudioClockFn = void (__fastcall *)(void *, void *, float, float);
+void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simulationStep);
+#endif
+AudioClockFn g_TrueAudioClock = nullptr;
+Address g_AudioClockTarget = 0;
+bool g_AudioClockHookInstalled = false;
 struct TimeReader{
     bool operator()(Address a,void *out,std::size_t n)const{
         SIZE_T got=0;return a>=0x10000&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(a),out,n,&got)&&got==n;
@@ -182,25 +193,17 @@ float __fastcall HlaeDemoScaleGetter(void *player, void *) {
         return g_GlobalDemoTimescale.GetScale();
     return CallOriginalDemoScaleGetter(player);
 }
-bool InstallDemoScaleGetterHook(Address target) {
-    if (g_DemoScaleGetterHookInstalled)
-        return g_DemoScaleGetterTarget == target && g_TrueDemoScaleGetter != nullptr;
-    g_TrueDemoScaleGetter = reinterpret_cast<PVOID>(target);
-    LONG error = DetourTransactionBegin();
-    if (error != NO_ERROR) return false;
-    std::vector<HANDLE> threads;
-    auto abort = [&]() {
-        DetourTransactionAbort();
-        for (HANDLE thread : threads) CloseHandle(thread);
-        threads.clear();
-        return false;
-    };
-    if (DetourUpdateThread(GetCurrentThread()) != NO_ERROR) return abort();
+
+bool EnlistDetourThreads(std::vector<HANDLE> &threads) {
+    if (DetourUpdateThread(GetCurrentThread()) != NO_ERROR) return false;
     HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return abort();
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
     THREADENTRY32 entry{};
     entry.dwSize = sizeof(entry);
-    if (!Thread32First(snapshot, &entry)) { CloseHandle(snapshot); return abort(); }
+    if (!Thread32First(snapshot, &entry)) {
+        CloseHandle(snapshot);
+        return false;
+    }
     const DWORD processId = GetCurrentProcessId(), currentThread = GetCurrentThreadId();
     do {
         if (entry.th32OwnerProcessID != processId || entry.th32ThreadID == currentThread) continue;
@@ -208,24 +211,105 @@ bool InstallDemoScaleGetterHook(Address target) {
             THREAD_SET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, entry.th32ThreadID);
         if (!thread) {
             if (GetLastError() == ERROR_INVALID_PARAMETER) continue;
-            CloseHandle(snapshot); return abort();
+            CloseHandle(snapshot);
+            return false;
         }
         if (DetourUpdateThread(thread) != NO_ERROR) {
-            CloseHandle(thread); CloseHandle(snapshot); return abort();
+            CloseHandle(thread);
+            CloseHandle(snapshot);
+            return false;
         }
         threads.push_back(thread);
     } while (Thread32Next(snapshot, &entry));
     CloseHandle(snapshot);
+    return true;
+}
+
+void CloseDetourThreads(std::vector<HANDLE> &threads) {
+    for (HANDLE thread : threads) CloseHandle(thread);
+    threads.clear();
+}
+
+bool InstallDemoScaleGetterHook(Address target) {
+    if (g_DemoScaleGetterHookInstalled)
+        return g_DemoScaleGetterTarget == target && g_TrueDemoScaleGetter != nullptr;
+
+    g_TrueDemoScaleGetter = reinterpret_cast<PVOID>(target);
+    LONG error = DetourTransactionBegin();
+    if (error != NO_ERROR) return false;
+    std::vector<HANDLE> threads;
+    auto abort = [&]() {
+        DetourTransactionAbort();
+        CloseDetourThreads(threads);
+        return false;
+    };
+    if (!EnlistDetourThreads(threads)) return abort();
     error = DetourAttach(&g_TrueDemoScaleGetter, reinterpret_cast<PVOID>(HlaeDemoScaleGetter));
     if (error != NO_ERROR) return abort();
     error = DetourTransactionCommit();
-    for (HANDLE thread : threads) CloseHandle(thread);
-    threads.clear();
-    if (error != NO_ERROR) { g_TrueDemoScaleGetter = nullptr; return false; }
+    CloseDetourThreads(threads);
+    if (error != NO_ERROR) {
+        g_TrueDemoScaleGetter = nullptr;
+        return false;
+    }
     g_DemoScaleGetterTarget = target;
     g_DemoScaleGetterHookInstalled = true;
     return true;
 }
+
+#ifdef _WIN64
+void HlaeAudioClock(void *self, float realStep, float simulationStep) {
+#else
+void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simulationStep) {
+#endif
+    const TimeBuild *build = g_CinematicBuild;
+    const Address base = g_CinematicEngineBase;
+    if (build && g_GlobalDemoTimescale.IsEnabled() &&
+        GetCurrentThreadId() == g_CinematicFrameThread.load(std::memory_order_relaxed) &&
+        reinterpret_cast<Address>(_ReturnAddress()) == base + build->audioCallReturn) {
+        TimeReader reader;
+        float outputRate = 0.0f;
+        if (advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader, *build, base, outputRate) &&
+            advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader, *build, base)) {
+            simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
+                true, true, true, outputRate, simulationStep);
+        }
+    }
+#ifdef _WIN64
+    g_TrueAudioClock(self, realStep, simulationStep);
+#else
+    g_TrueAudioClock(self, edx, realStep, simulationStep);
+#endif
+}
+
+bool InstallAudioClockHook(Address target) {
+    if (g_AudioClockHookInstalled)
+        return g_AudioClockTarget == target && g_TrueAudioClock != nullptr;
+
+    g_TrueAudioClock = reinterpret_cast<AudioClockFn>(target);
+    LONG error = DetourTransactionBegin();
+    if (error != NO_ERROR) return false;
+    std::vector<HANDLE> threads;
+    auto abort = [&]() {
+        DetourTransactionAbort();
+        CloseDetourThreads(threads);
+        return false;
+    };
+    if (!EnlistDetourThreads(threads)) return abort();
+    error = DetourAttach(reinterpret_cast<PVOID*>(&g_TrueAudioClock),
+        reinterpret_cast<PVOID>(HlaeAudioClock));
+    if (error != NO_ERROR) return abort();
+    error = DetourTransactionCommit();
+    CloseDetourThreads(threads);
+    if (error != NO_ERROR) {
+        g_TrueAudioClock = nullptr;
+        return false;
+    }
+    g_AudioClockTarget = target;
+    g_AudioClockHookInstalled = true;
+    return true;
+}
+
 void RefreshCinematicDemoPlayer() {
     if (!g_GlobalDemoTimescale.IsEnabled() || !g_CinematicBuild || !g_CinematicEngineBase) return;
     TimeReader reader;
@@ -472,7 +556,7 @@ void MirvTime_ScanGlobalDemoTimescale() {
 const char *MirvTime_GlobalDemoTimescaleStatus() {
     if (g_GlobalDemoTimescale.IsEnabled()) {
         std::snprintf(g_CinematicStatusText, sizeof(g_CinematicStatusText),
-            "Enabled: HLAE-owned demo scale %.6g; engine audio scheduling remains native.",
+            "Enabled: HLAE-owned scale %.6g; HLAE fixed-rate movie clock, engine-native mixing.",
             static_cast<double>(g_GlobalDemoTimescale.GetScale()));
         return g_CinematicStatusText;
     }
@@ -503,6 +587,8 @@ bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
     }
 
     TimeReader reader;
+    if (g_AudioClockHookInstalled && g_AudioClockTarget != base + build->audioSetter)
+        return fail("The installed movie audio-clock hook belongs to a different engine image; restart the game.");
     if (g_DemoScaleGetterHookInstalled && g_DemoScaleGetterTarget != base + build->scaleGetter)
         return fail("The installed demo-scale getter hook belongs to a different engine image; restart the game.");
     if (previous) {
@@ -549,10 +635,16 @@ bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
         if (!advancedfx::GlobalDemoTimescale::ValidScale(initialScale))
             initialScale = 1.0f;
 
+        g_CinematicBuild = build;
+        g_CinematicEngineBase = base;
         if (!InstallDemoScaleGetterHook(base + build->scaleGetter))
             return fail("Could not safely install the verified demo-scale getter detour.");
         if (!B::VerifyTimePaths(reader, *build, base, false, true))
             return fail("The scale getter detour changed more code than expected; timing branches were not patched.");
+        if (!B::VerifyAudioClock(reader, *build, base))
+            return fail("Movie audio-clock object/vtable/code does not match the verified engine layout.");
+        if (!InstallAudioClockHook(base + build->audioSetter))
+            return fail("Could not safely install the verified movie audio-clock detour.");
     }
 
     auto *fixed = reinterpret_cast<void*>(B::FixedField(*build, base));
@@ -585,7 +677,7 @@ bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
             std::memory_order_release);
         g_GlobalDemoTimescale.SetScale(initialScale);
         g_GlobalDemoTimescale.SetEnabled(true);
-        g_CinematicStatus = "Enabled: HLAE-owned scale drives fixed-frame timing and channel pitch; native audio clock is untouched.";
+        g_CinematicStatus = "Enabled: HLAE owns demo scale and fixed-rate movie audio timing; engine performs channel mixing.";
     } else {
         g_GlobalDemoTimescale.SetEnabled(false);
         g_CinematicDemoPlayer.store(nullptr, std::memory_order_release);

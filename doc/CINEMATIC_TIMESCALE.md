@@ -2,7 +2,7 @@
 
 The actual demo playback scale is owned by HLAE. HLAE stores it in an atomic controller and detours the verified ordinary-demo scale getter; while enabled, that getter returns HLAE's value instead of reading the engine's Replay/demo-timescale field. HLAE does not call Replay-player functions or use the native `demo_timescale` command to change the active scale.
 
-The engine still performs the work it is designed to do: host frame scheduling, simulation stepping, channel resampling, per-channel pitch application, and movie WAV sample scheduling. HLAE routes ordinary demo playback through the engine's existing fixed-frame and mixer paths, but the scale value those paths consume is HLAE-owned. The native audio clock setter is not hooked or modified.
+The engine still performs simulation stepping, channel allocation, resampling and mixing. HLAE supplies the scale consumed by the fixed-frame and per-channel pitch paths. During movie capture, HLAE also hooks the verified audio-clock setter at its verified host-timing callsite and substitutes the fixed output-frame interval derived from `host_framerate`. This separates output sample scheduling from demo simulation speed; the engine still performs the actual sample mixing and WAV writing.
 
 ## Usage
 
@@ -22,7 +22,7 @@ Known layouts and byte-level verification live in `shared/CinematicTimeBuilds.h`
 
 ## Recording and audio validation
 
-The scale getter is shared by the fixed-frame timing and per-channel pitch paths, so both consume the same HLAE scale. HLAE deliberately leaves the engine audio clock arguments untouched: a previous fixed-interval audio-clock detour caused hard recording freezes and is not part of this design.
+The scale getter is shared by the fixed-frame timing and per-channel pitch paths, so both consume the same HLAE scale. During movie capture, the audio-clock hook substitutes the verified fixed output-frame interval, not the simulation or wall-clock `realStep`. The alternate-`realStep` experiment is deliberately not used because it caused hard recording freezes.
 
 In-game validation is still required for audio muting/pitch at 0, 0.5x, 1x and higher playback scales; WAV duration and synchronization against video at those scales; recording with both material queue modes and with/without Scene Cache; pause/resume, seeks, work-range playback, and demo changes while enabled; and switching the controller off to confirm native playback is restored.
 
