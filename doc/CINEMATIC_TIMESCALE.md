@@ -12,7 +12,7 @@ The enable path is still limited to exact builds or a same-image-size candidate 
 
 ## Runtime signature scan (TF2C experiment)
 
-Run `mirv_timescale scan` in TF2C to perform a read-only search of executable `engine.dll` sections. It scans the TF2 x64 reference instruction windows while ignoring known RIP-relative displacements, relative branch displacements and selected member offsets. The command reports match counts and RVAs for the fixed-step timing, ordinary-demo guard, mixer, channel-pitch and audio-clock paths. It may also identify nearby candidate branch sites when the surrounding bytes retain the TF2 arrangement. It never installs hooks or modifies memory.
+Run `mirv_timescale scan` in TF2C to perform a read-only search of executable `engine.dll` sections. It scans the TF2 x64 reference instruction windows while ignoring known RIP-relative displacements, relative branch displacements, selected member offsets and virtual-call slot values. The command reports match counts and RVAs for the fixed-step timing, ordinary-demo guard, mixer, channel-pitch and audio-clock paths. It may also identify nearby candidate branch sites when the surrounding bytes retain the TF2 arrangement. It never installs hooks or modifies memory.
 
 This is an automated discovery aid, not a compatibility verdict: multiple matches, missing matches or changed instruction sequences require resolving the surrounding code and relationships before enabling the feature.
 

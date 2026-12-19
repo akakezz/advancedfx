@@ -120,9 +120,9 @@ bool ScanWildcard(bool audio, std::size_t index, std::size_t offset) {
     }
     switch (index) {
     case 0: return InRange(offset, 3, 6) || InRange(offset, 16, 19) || offset == 24;
-    case 1: return InRange(offset, 10, 13) || InRange(offset, 17, 20) || InRange(offset, 24, 27);
-    case 2: return InRange(offset, 10, 13);
-    case 3: return InRange(offset, 7, 10) || offset == 17 ||
+    case 1: return offset == 5 || InRange(offset, 10, 13) || InRange(offset, 17, 20) || InRange(offset, 24, 27);
+    case 2: return offset == 5 || InRange(offset, 10, 13);
+    case 3: return offset == 13 || InRange(offset, 7, 10) || offset == 17 ||
                    InRange(offset, 21, 24) || InRange(offset, 28, 31);
     case 4: return offset == 5; // Virtual call slot may differ between SDK branches.
     case 5: return InRange(offset, 4, 7) || InRange(offset, 19, 22);
