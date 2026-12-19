@@ -44,6 +44,43 @@ std::atomic<DWORD> g_CinematicFrameThread{0};
 std::atomic<bool> g_CinematicEnabled{false};
 std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in TF2/TF2C cinematic time)."};
 char g_CinematicStatusText[256]="";
+
+// TF2C-only diagnostics for the movie audio-clock guard. These counters do not
+// affect timing; they show which runtime condition prevents the fixed-rate step
+// from being supplied to the native audio clock.
+struct CinematicAudioClockDiagnostics {
+    std::atomic<std::uint64_t> calls{0};
+    std::atomic<std::uint64_t> threadMatches{0};
+    std::atomic<std::uint64_t> returnMatches{0};
+    std::atomic<std::uint64_t> guardMatches{0};
+    std::atomic<std::uint64_t> movieClockValid{0};
+    std::atomic<std::uint64_t> ordinaryDemoValid{0};
+    std::atomic<std::uint64_t> applied{0};
+    std::atomic<std::uint64_t> changed{0};
+    std::atomic<std::uint32_t> lastRateBits{0};
+    std::atomic<std::uint32_t> lastRealStepBits{0};
+    std::atomic<std::uint32_t> lastSimStepInBits{0};
+    std::atomic<std::uint32_t> lastSimStepOutBits{0};
+} g_CinematicAudioClockDiagnostics;
+
+void StoreDiagnosticFloat(std::atomic<std::uint32_t> &target, float value) {
+    std::uint32_t bits=0;
+    std::memcpy(&bits,&value,sizeof(bits));
+    target.store(bits,std::memory_order_relaxed);
+}
+float LoadDiagnosticFloat(const std::atomic<std::uint32_t> &source) {
+    const std::uint32_t bits=source.load(std::memory_order_relaxed);
+    float value=0;
+    std::memcpy(&value,&bits,sizeof(value));
+    return value;
+}
+void ResetCinematicAudioClockDiagnostics() {
+    auto &d=g_CinematicAudioClockDiagnostics;
+    d.calls=0; d.threadMatches=0; d.returnMatches=0; d.guardMatches=0;
+    d.movieClockValid=0; d.ordinaryDemoValid=0; d.applied=0; d.changed=0;
+    d.lastRateBits=0; d.lastRealStepBits=0; d.lastSimStepInBits=0; d.lastSimStepOutBits=0;
+}
+
 struct TimeReader{
     bool operator()(Address a,void *out,std::size_t n)const{
         SIZE_T got=0;return a>=0x10000&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(a),out,n,&got)&&got==n;
@@ -71,13 +108,39 @@ void CinematicAudioClock(void *self,float realStep,float simStep){
 void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float simStep){
 #endif
     const TimeBuild *build=g_CinematicBuild;const Address base=g_CinematicEngine;
-    if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&
-       GetCurrentThreadId()==g_CinematicFrameThread.load()&&
-       reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn){
+    const bool track=g_SourceSdkVer==SourceSdkVer_TF2Classified;
+    const DWORD thread=GetCurrentThreadId();
+    const bool threadMatch=thread==g_CinematicFrameThread.load();
+    const bool returnMatch=build&&reinterpret_cast<Address>(_ReturnAddress())==base+build->audioCallReturn;
+    if(track) {
+        auto &d=g_CinematicAudioClockDiagnostics;
+        ++d.calls;
+        if(threadMatch) ++d.threadMatches;
+        if(returnMatch) ++d.returnMatches;
+    }
+    if(build&&g_CinematicEnabled.load(std::memory_order_relaxed)&&threadMatch&&returnMatch) {
+        if(track) ++g_CinematicAudioClockDiagnostics.guardMatches;
         TimeReader reader;float rate=0;
-        if(advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
-           advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base))
+        const bool movieClockValid=advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate);
+        const bool ordinaryDemoValid=advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base);
+        if(track) {
+            auto &d=g_CinematicAudioClockDiagnostics;
+            if(movieClockValid) ++d.movieClockValid;
+            if(ordinaryDemoValid) ++d.ordinaryDemoValid;
+        }
+        if(movieClockValid&&ordinaryDemoValid) {
+            const float inputStep=simStep;
             simStep=advancedfx::CinematicTimescale::MovieAudioStep(true,true,true,rate,simStep);
+            if(track) {
+                auto &d=g_CinematicAudioClockDiagnostics;
+                ++d.applied;
+                if(simStep!=inputStep) ++d.changed;
+                StoreDiagnosticFloat(d.lastRateBits,rate);
+                StoreDiagnosticFloat(d.lastRealStepBits,realStep);
+                StoreDiagnosticFloat(d.lastSimStepInBits,inputStep);
+                StoreDiagnosticFloat(d.lastSimStepOutBits,simStep);
+            }
+        }
     }
 #ifdef _WIN64
     g_CinematicAudioClock(self,realStep,simStep);
@@ -85,6 +148,7 @@ void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float si
     g_CinematicAudioClock(self,edx,realStep,simStep);
 #endif
 }
+
 bool InstallAudioClock(Address base,const TimeBuild &build){
     if(g_CinematicAudioClock)return g_CinematicEngine==base&&g_CinematicBuild==&build;
     TimeReader reader;
