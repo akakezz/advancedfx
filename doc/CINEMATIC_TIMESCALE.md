@@ -1,10 +1,10 @@
-# Global cinematic timescale (TF2 experiment, x64 and x86)
+# Global cinematic timescale (TF2 / TF2C experiment, x64; TF2 also x86)
 
 The feature controls actual demo playback, not Scene Cache. Cached speed/reverse/linkCamera remain preview-only tools. Native demo playback and recording can use the same time scale; negative actual demo playback is not supported.
 
 ## Usage
 
-Load a TF2 demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo time > Enable cinematic demo timescale and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global cinematic speed. Queue mode is untouched.
+Load an ordinary TF2 or TF2C demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo time > Enable cinematic demo timescale and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global cinematic speed. Queue mode is untouched.
 
 If the status line says "Unsupported TF2 engine.dll build (...)", the game's `engine.dll` is not one of the builds below. Nothing was patched. The message shows the PE timestamp and image size to look for. See "Adding a build".
 
@@ -15,11 +15,12 @@ The feature is an opt-in executable patch and only runs on exact, verified build
 | Build | engine.dll SHA-256 | PE timestamp | Image size | Status |
 | --- | --- | --- | --- | --- |
 | TF2 x64, Dec 15 2026 update | `bbe98b3b31e1777eaca7b1a32c32dfa2198f6d80e701f2962524498501f504e9` | `0x6b219323` | `0x802000` | supplied DLL; byte and vtable checks completed, no in-game run yet |
+| TF2C x64, Dec 7 2026 build | `183e515b59ac15afb6fc730b44ee03e5af0aa60144a1309b8f1d991119fa5120` | `0x6b170455` | `0x802000` | supplied TF2C DLL; byte, global-link and vtable checks completed offline; not yet tested in-game |
 | TF2 x64, Nov 2026 update | `385eac2b2795735ee8c0b45e11f5ca69bca3ec71840c180de525db5d72bb6fd8` | `0x6b0495b3` | `0x822000` | derived from the DLL, no in-game run yet |
 | TF2 x86, Nov 2026 update | `fa53e6992f7eea0930fdd0c8a0b6d1171143e9480bb21d7dec6fd1f845f52d50` | `0x6b0495b6` | `0x6d2000` | derived from the DLL, no in-game run yet |
 | TF2 x64, Jun 2026 build | `4802a74ce0abb1175851d00e37fc88609085a96238aa52ac0eb224ae4a08ec80` | `0x6ac41507` | `0x822000` | carried over unchanged from the scene-cache branch, not re-verified |
 
-The November x64 build was compared with the June x64 one: every byte window matches the old build apart from RIP-relative displacements, so each site is the same instruction as before. The x86 sites were found independently by matching the same code shape (same virtual slots, same call sequence). All addresses below are RVAs. The December x64 entry was derived independently from the supplied DLL: all ten timing/mixer windows and three audio-clock windows match at their recorded RVAs, and the active demo/audio vtable links resolve to the checked getter and setter functions.
+The November x64 build was compared with the June x64 one: every byte window matches the old build apart from RIP-relative displacements, so each site is the same instruction as before. The x86 sites were found independently by matching the same code shape (same virtual slots, same call sequence). All addresses below are RVAs. The TF2 Dec 15 and TF2C Dec 7 x64 entries were derived independently from their supplied DLLs. Each has its own exact timing/mixer and audio-clock signatures, and its active demo/audio vtable links resolve to the checked getter and setter functions. TF2C's fixed-time block and audio-clock caller use different RVAs from TF2; the TF2 offsets are not reused for those sites.
 
 | | x64 Dec 15 2026 | x64 Nov 2026 | x86 Nov 2026 |
 | --- | --- | --- | --- |
