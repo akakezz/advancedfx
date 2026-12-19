@@ -1,10 +1,10 @@
 #pragma once
-// Verified TF2 and TF2C engine.dll layouts supported by mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
+// Exact TF2 engine.dll builds supported by mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
 //
-// Every entry describes one engine build: the instructions to patch, the native
-// getters, the audio-clock setter and surrounding code. Exact builds are compared
-// byte-for-byte; masked cross-build entries additionally validate each masked
-// global reference and object-layout operand before anything is written.
+// Every entry describes one verified engine build: the instructions to patch, the
+// native getters, the audio-clock setter and the surrounding code. All of it is
+// compared byte-for-byte (32-bit absolute operands are compared against the actual
+// load address) before anything is written. A build that is not listed is refused.
 //
 // This header is deliberately free of Windows types so the verification logic can
 // be unit-tested against copies of engine.dll on any host.
@@ -20,8 +20,6 @@ struct Reloc { std::uint8_t offset; std::uint32_t target; };
 struct Window {
     std::uint32_t rva; std::uint8_t size; const unsigned char *bytes;
     const Reloc *relocs; std::uint8_t relocCount;
-    // Optional bit mask: 0 bits are build-dependent operands, 1 bits are verified.
-    const unsigned char *mask;
 };
 struct Build {
     const char *name; bool is64; std::uint32_t timestamp; std::uint32_t imageSize;
@@ -119,48 +117,6 @@ const Build kX64_2026_12={
     0x461010,0x35e030,0x38,0x30,0x18f40,0x18fa0,0x1a4210
 };
 
- // TF2C x64 latest engine.dll, located by the in-game signature scan.
- // The timing host block is 0x30 bytes later than TF2; mixer and audio code
- // retain their TF2 RVAs. Masked operands are independently checked by
- // VerifyBuildReferences and the runtime object/vtable validators.
- const unsigned char kX64_TF2C_w0_mask[28]={0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0x00,0xff,0xff,0xff};
-const unsigned char kX64_TF2C_w1_mask[28]={0xff,0xff,0xff,0xff,0xff,0x00,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0x00,0x00,0x00,0x00};
-const unsigned char kX64_TF2C_w2_mask[17]={0xff,0xff,0xff,0xff,0xff,0x00,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff};
-const unsigned char kX64_TF2C_w3_mask[32]={0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0x00,0xff,0xff,0xff,0x00,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0x00,0x00,0x00,0x00};
-const unsigned char kX64_TF2C_w4_mask[9]={0xff,0xff,0xff,0xff,0xff,0x00,0xff,0xff,0xff};
-const unsigned char kX64_TF2C_w5_mask[23]={0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00};
-const unsigned char kX64_TF2C_w6_mask[8]={0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00};
-const unsigned char kX64_TF2C_w7_mask[9]={0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff};
-const unsigned char kX64_TF2C_w8_mask[8]={0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff};
-const unsigned char kX64_TF2C_w9_mask[45]={0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0x00,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
-const unsigned char kX64_TF2C_a0_mask[16]={0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff};
- const Window kX64_TF2C_w[]={
-     {0x1a4046,28,kX64_2026_12_w0_b,nullptr,0,kX64_TF2C_w0_mask},
-     {0x1a4075,28,kX64_2026_12_w1_b,nullptr,0,kX64_TF2C_w1_mask},
-     {0x1a4097,17,kX64_2026_12_w2_b,nullptr,0,kX64_TF2C_w2_mask},
-     {0x41574,32,kX64_2026_12_w3_b,nullptr,0,kX64_TF2C_w3_mask},
-     {0x41596,9,kX64_2026_12_w4_b,nullptr,0,kX64_TF2C_w4_mask},
-     {0x41707,23,kX64_2026_12_w5_b,nullptr,0,kX64_TF2C_w5_mask},
-     {0x41819,8,kX64_2026_12_w6_b,nullptr,0,kX64_TF2C_w6_mask},
-     {0x73f80,9,kX64_2026_12_w7_b,nullptr,0,kX64_TF2C_w7_mask},
-     {0x74a80,8,kX64_2026_12_w8_b,nullptr,0,kX64_TF2C_w8_mask},
-     {0x1a4213,45,kX64_2026_12_w9_b,nullptr,0,kX64_TF2C_w9_mask},
- };
- const Window kX64_TF2C_a[]={
-     {0x18f40,16,kX64_2026_12_a0_b,nullptr,0,kX64_TF2C_a0_mask},
-     {0x18f80,5,kX64_2026_12_a1_b,nullptr,0,nullptr},
-     {0x18fa0,6,kX64_2026_12_a2_b,nullptr,0,nullptr},
- };
- const Build kX64_TF2C_latest={
-     "TF2C x64 (latest tested build; signature-discovered)",true,0x6b170455,0x802000,
-     0x1a4091,0x10c,0x41594,0x9,
-     kX64_TF2C_w,sizeof(kX64_TF2C_w)/sizeof(kX64_TF2C_w[0]),kX64_TF2C_a,sizeof(kX64_TF2C_a)/sizeof(kX64_TF2C_a[0]),
-     0x523f08,0x369838,0x60,0x73f80,0x5b0,
-     0x471aa0,0x755948,0x54,
-     0x461010,0x35e030,0x38,0x30,0x18f40,0x18fa0,0x1a4240
- };
- 
-
 const unsigned char kX86_2026_11_w0_b[]={0x8b,0x0d,0xcc,0x88,0x63,0x10,0xf3,0x0f,0x10,0x49,0x2c,0xf3,0x0f,0x10,0x05,0xb0,0x9c,0x2e,0x10,0x0f,0x2f,0xc8,0x76,0x07,0xf3,0x0f,0x5e};
 const Reloc kX86_2026_11_w0_r[]={{2,0x6388cc},{15,0x2e9cb0}};
 const unsigned char kX86_2026_11_w1_b[]={0x8b,0x01,0x8b,0x40,0x18,0xff,0xd0,0x84,0xc0,0x0f,0x84,0x6e,0x01,0x00,0x00,0x8b,0x0d,0xd4,0x82,0x46,0x10,0x3b,0x0d,0xf4,0xf8,0x3c,0x10};
@@ -246,7 +202,7 @@ const Build kX64_2026_06={
 } // namespace detail
 
 inline const Build *Find(bool is64, std::uint32_t timestamp, std::uint32_t imageSize) {
-    static const Build *const all[] = { &detail::kX64_TF2C_latest, &detail::kX64_2026_12, &detail::kX64_2026_11, &detail::kX86_2026_11, &detail::kX64_2026_06 };
+    static const Build *const all[] = { &detail::kX64_2026_12, &detail::kX64_2026_11, &detail::kX86_2026_11, &detail::kX64_2026_06 };
     for (const Build *b : all)
         if (b->is64 == is64 && b->timestamp == timestamp && b->imageSize == imageSize) return b;
     return nullptr;
@@ -254,22 +210,6 @@ inline const Build *Find(bool is64, std::uint32_t timestamp, std::uint32_t image
 inline const Build *const *All(std::size_t &count) {
     static const Build *const all[] = { &detail::kX64_2026_12, &detail::kX64_2026_11, &detail::kX86_2026_11, &detail::kX64_2026_06 };
     count = sizeof(all) / sizeof(all[0]); return all;
-}
-
-// Used only when the PE timestamp is unknown. A unique architecture + image-size
-// match is a candidate, never proof of compatibility; callers must run the full
-// byte-window and runtime-object verification before making any changes.
-inline const Build *FindByImageSize(bool is64, std::uint32_t imageSize) {
-    std::size_t count = 0;
-    const Build *const *all = All(count);
-    const Build *match = nullptr;
-    for (std::size_t i = 0; i < count; ++i) {
-        const Build *b = all[i];
-        if (b->is64 != is64 || b->imageSize != imageSize) continue;
-        if (match) return nullptr; // ambiguous: do not guess
-        match = b;
-    }
-    return match;
 }
 
 // Patch helpers shared by the game and the tests.
@@ -295,51 +235,14 @@ template<class Read> bool VerifyWindow(Read &read, const Build &, std::uintptr_t
             if (v != static_cast<std::uint32_t>(base + w.relocs[r].target)) return false;
             i += 4; ++r; continue;
         }
-        if (w.mask) {
-            if ((actual[i] & w.mask[i]) != (w.bytes[i] & w.mask[i])) return false;
-        } else if (actual[i] != w.bytes[i]) return false;
+        if (actual[i] != w.bytes[i]) return false;
         ++i;
     }
     return r == w.relocCount;
 }
-// Resolve a RIP-relative disp32 and require it to reference the global recorded in the build.
-template<class Read> bool VerifyRipReference(Read &read, std::uintptr_t base, const Window &w,
-                                             std::uint8_t displacementOffset, std::uint8_t instructionEnd,
-                                             std::uint32_t expectedRva) {
-    std::int32_t displacement = 0;
-    if (!read(base + w.rva + displacementOffset, &displacement, sizeof(displacement))) return false;
-    const std::int64_t target = static_cast<std::int64_t>(w.rva) + instructionEnd + displacement;
-    return target >= 0 && target <= 0xffffffffll && static_cast<std::uint32_t>(target) == expectedRva;
-}
-// Verify the global references and object-layout operands that were masked for cross-build scanning.
-template<class Read> bool VerifyBuildReferences(Read &read, const Build &b, std::uintptr_t base, bool scaleGetterHooked = false) {
-    if (!b.is64 || !b.windows[0].mask) return true; // Only the masked cross-build layout needs runtime operand checks.
-    if (b.windowCount < 10 || b.audioWindowCount < 1) return false;
-    unsigned char parentFloat = 0, scaleSlot = 0;
-    std::uint32_t scaleGetterFloatOffset = 0, playingOffset = 0;
-    if (!VerifyRipReference(read, base, b.windows[0], 3, 7, b.parentGlobal) ||
-        !VerifyRipReference(read, base, b.windows[1], 17, 21, b.playerGlobal) ||
-        !VerifyRipReference(read, base, b.windows[9], 3, 7, b.audioCell) ||
-        !VerifyRipReference(read, base, b.audioWindows[0], 8, 13, b.movieGlobal) ||
-        !read(base + b.windows[0].rva + 11, &parentFloat, 1) ||
-        !read(base + b.windows[2].rva + 5, &scaleSlot, 1) ||
-        (!scaleGetterHooked && !read(base + b.windows[7].rva + 4, &scaleGetterFloatOffset, 4)) ||
-        !read(base + b.windows[8].rva + 3, &playingOffset, 4)) return false;
-    if (parentFloat != b.parentFloat || scaleSlot != b.scaleSlot ||
-        (!scaleGetterHooked && scaleGetterFloatOffset != b.playingOffset + 8u) ||
-        playingOffset != b.playingOffset ||
-        b.fixedBranch + 6 != b.windows[2].rva ||
-        b.mixBranch + 2 != b.windows[4].rva ||
-        b.audioCallReturn != b.windows[9].rva + b.windows[9].size) return false;
-    return true;
-}
 // Timing, mixer, getters and both patched sites (in the stock or the enabled state).
-template<class Read> bool VerifyTimePaths(Read &read, const Build &b, std::uintptr_t base, bool enabled, bool scaleGetterHooked = false) {
-    for (std::size_t i = 0; i < b.windowCount; ++i) {
-        if (scaleGetterHooked && i == 7) continue;
-        if (!VerifyWindow(read, b, base, b.windows[i])) return false;
-    }
-    if (!VerifyBuildReferences(read, b, base, scaleGetterHooked)) return false;
+template<class Read> bool VerifyTimePaths(Read &read, const Build &b, std::uintptr_t base, bool enabled) {
+    for (std::size_t i = 0; i < b.windowCount; ++i) if (!VerifyWindow(read, b, base, b.windows[i])) return false;
     unsigned char fixedActual[6], fixedWant[6] = { 0x0f, 0x85 };
     const std::uint32_t fd = FixedDisp(b, enabled); std::memcpy(fixedWant + 2, &fd, 4);
     unsigned char mixActual[2], mixWant[2] = { 0x75, MixDisp(b, enabled) };
@@ -363,14 +266,11 @@ template<class Read> bool VerifyAudioClock(Read &read, const Build &b, std::uint
     for (std::size_t i = 0; i < b.audioWindowCount; ++i) if (!VerifyWindow(read, b, base, b.audioWindows[i])) return false;
     return true;
 }
-
-// host_framerate (the engine's own ConVar parent float) while a movie is active.
+// host_framerate (as the engine's own ConVar parent float) while a movie is active.
 template<class Read> bool ReadMovieFrameRate(Read &read, const Build &b, std::uintptr_t base, float &rate) {
-    unsigned char movie = 0;
-    std::uint64_t parent = 0;
-    return read(base + b.movieGlobal, &movie, 1) && movie &&
-        ReadPointer(read, b, base + b.parentGlobal, parent) && parent &&
-        read(static_cast<std::uintptr_t>(parent) + b.parentFloat, &rate, sizeof(rate));
+    unsigned char movie = 0; std::uint64_t parent = 0;
+    return read(base + b.movieGlobal, &movie, 1) && movie && ReadPointer(read, b, base + b.parentGlobal, parent) && parent &&
+           read(static_cast<std::uintptr_t>(parent) + b.parentFloat, &rate, 4);
 }
 
 } }

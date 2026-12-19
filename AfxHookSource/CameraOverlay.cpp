@@ -1399,11 +1399,11 @@ static bool StartWorkTransport(bool record)
 	g_WorkTransport = record ? WorkTransport::Armed : WorkTransport::Playback;
 	g_WorkPreviousTick = tick;
 	g_WorkStatus = record ? "Recording armed: waiting for In." : "Playing actual demo to Out.";
-	// Preserve an active HLAE scale for range takes. A frozen actual demo
-	// must resume at 1x so the range can make progress.
-	if (!MirvTime_GlobalDemoTimescaleEnabled() || MirvTime_GetDemoPlaybackScale() <= 0)
-		MirvTime_SetDemoPlaybackScale(1.0);
-	Afx_ExecClientCmd("demo_resume");
+	auto *timeInfo = g_VEngineClient->GetDemoInfoEx();
+	// The global cinematic clock is intentionally preserved for range takes.
+	// A frozen scene is not a progressing actual-demo range.
+	Afx_ExecClientCmd(MirvTime_Tf2CinematicEnabled() && timeInfo &&
+		timeInfo->GetDemoPlaybackTimeScale() > 0 ? "demo_resume" : "demo_timescale 1; demo_resume");
 	return true;
 }
 // Engine FRAME_START, even with the overlay closed. Never seek implicitly;
@@ -3077,7 +3077,7 @@ static void RestoreRecordingPreferences()
 	}
 	if (g_OverlayPaths.recordHideHudKnown)
 		Afx_ExecClientCmd(g_OverlayPaths.recordHideHud ? "cl_drawhud 0" : "cl_drawhud 1");
-	if (g_OverlayPaths.recordCinematicTimeKnown && (g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified))
+	if (g_OverlayPaths.recordCinematicTimeKnown && g_SourceSdkVer == SourceSdkVer_TF2)
 		Afx_ExecClientCmd(g_OverlayPaths.recordCinematicTime ? "mirv_timescale enable" : "mirv_timescale off");
 	if (g_OverlayPaths.recordResolutionConfigured && g_SourceSdkVer == SourceSdkVer_TF2)
 	{
@@ -12378,11 +12378,11 @@ ImGui::Separator();
 				ImGui::MarkIniSettingsDirty();
 				SaveOverlayPreferences();
 			}
-            if(g_SourceSdkVer==SourceSdkVer_TF2 || g_SourceSdkVer==SourceSdkVer_TF2Classified){
+            if(g_SourceSdkVer==SourceSdkVer_TF2){
                 ImGui::SeparatorText("Global demo time");
-                bool cinematicTime=MirvTime_GlobalDemoTimescaleEnabled();
+                bool cinematicTime=MirvTime_Tf2CinematicEnabled();
                 ImGui::BeginDisabled(Recording::IsActive());
-                if (ImGui::Checkbox("Enable global demo timescale and pitch",&cinematicTime))
+                if (ImGui::Checkbox("Enable cinematic demo timescale and pitch",&cinematicTime))
 				{
 					g_OverlayPaths.recordCinematicTime = cinematicTime;
 					g_OverlayPaths.recordCinematicTimeKnown = true;
@@ -12391,8 +12391,8 @@ ImGui::Separator();
 					SaveOverlayPreferences();
 				}
                 ImGui::EndDisabled();
-                DrawOverlayHint("HLAE-owned actual demo timing, independent of capture FPS and Scene Cache. Enable before recording; change mirv_timescale during a take without changing host_framerate.");
-                TextSecondary("%s",MirvTime_GlobalDemoTimescaleStatus());
+                DrawOverlayHint("Global demo timing, not a recording speed setting. Toggle before recording; use mirv_timescale <speed> to change actual demo speed and pitch, including during a take. Capture FPS and Scene Cache time are independent.");
+                TextSecondary("%s",MirvTime_Tf2CinematicStatus());
             }
 			const auto keyLabel = g_RecordCapturingHotkey
 				? std::string("Press a key... (Esc cancel, Backspace clear)")
@@ -13705,44 +13705,37 @@ bool wavAudio = Recording::WavAudioEnabled();
 			// Controls row
 			if (ImGui::SmallButton("Play"))
 			{
-				MirvTime_SetDemoPlaybackScale(1.0);
-				Afx_ExecClientCmd("demo_resume");
+				Afx_ExecClientCmd("demo_timescale 1;demo_resume");
 			}
 			ImGui::SameLine();
 			if (ImGui::SmallButton("Freeze"))
 			{
-				MirvTime_SetDemoPlaybackScale(0.0);
-				Afx_ExecClientCmd("demo_resume");
+				Afx_ExecClientCmd("demo_timescale 0;demo_resume");
 			}
 			ImGui::SameLine();
 			if (ImGui::SmallButton("0.2x"))
 			{
-				MirvTime_SetDemoPlaybackScale(0.2);
-				Afx_ExecClientCmd("demo_resume");
+				Afx_ExecClientCmd("demo_timescale 0.2;demo_resume");
 			}
 			ImGui::SameLine();
 			if (ImGui::SmallButton("0.5x"))
 			{
-				MirvTime_SetDemoPlaybackScale(0.5);
-				Afx_ExecClientCmd("demo_resume");
+				Afx_ExecClientCmd("demo_timescale 0.5;demo_resume");
 			}
 			ImGui::SameLine();
 			if (ImGui::SmallButton("1x"))
 			{
-				MirvTime_SetDemoPlaybackScale(1.0);
-				Afx_ExecClientCmd("demo_resume");
+				Afx_ExecClientCmd("demo_timescale 1;demo_resume");
 			}
 			ImGui::SameLine();
 			if (ImGui::SmallButton("2x"))
 			{
-				MirvTime_SetDemoPlaybackScale(2.0);
-				Afx_ExecClientCmd("demo_resume");
+				Afx_ExecClientCmd("demo_timescale 2;demo_resume");
 			}
 			ImGui::SameLine();
 			if (ImGui::SmallButton("5x"))
 			{
-				MirvTime_SetDemoPlaybackScale(5.0);
-				Afx_ExecClientCmd("demo_resume");
+				Afx_ExecClientCmd("demo_timescale 5;demo_resume");
 			}
 			ImGui::SameLine();
 			ImGui::Text("Start: %d  End: %d  Current: %d", (int)s_seqStart, (int)s_seqEnd, (int)s_seqFrame);
