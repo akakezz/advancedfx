@@ -52,6 +52,31 @@ void CMirvWav::Append(int numChannels, WORD * data)
 	++m_WaveSamplesWritten;
 }
 
+bool CMirvWav::AppendInterleaved(const WORD * data, size_t sampleCount)
+{
+	if (!m_File || !data || 0 == m_WaveHeader.fmt_chunk_pcm.wChannels)
+		return false;
+
+	const size_t channels = m_WaveHeader.fmt_chunk_pcm.wChannels;
+	if (0 != sampleCount % channels)
+		return false;
+
+	const size_t frames = sampleCount / channels;
+	if (frames > 0xffffffffu - m_WaveSamplesWritten)
+		return false;
+
+	if (0 != sampleCount && sampleCount != fwrite(data, sizeof(WORD), sampleCount, m_File))
+		return false;
+
+	m_WaveSamplesWritten += static_cast<DWORD>(frames);
+	return true;
+}
+
+bool CMirvWav::IsOpen() const
+{
+	return nullptr != m_File;
+}
+
 CMirvWav::~CMirvWav()
 {
 	if (!m_File) return;

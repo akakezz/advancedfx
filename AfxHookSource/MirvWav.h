@@ -1,6 +1,7 @@
 #pragma once
 
 #include <windows.h>
+#include <cstddef>
 #include <stdio.h>
 
 class CMirvWav
@@ -9,6 +10,8 @@ public:
 	CMirvWav(const wchar_t * fileName, int numChannels, DWORD samplesPerSec);
 
 	void Append(int numChannels, WORD * data);
+	bool AppendInterleaved(const WORD * data, size_t sampleCount);
+	bool IsOpen() const;
 
 	~CMirvWav();
 

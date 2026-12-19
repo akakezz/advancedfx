@@ -31,6 +31,7 @@
 #endif //#ifndef _WIN64
 
 #include "addresses.h"
+#include "tf2c_Audio.h"
 
 #ifndef _WIN64
 #include "MirvTime.h"
@@ -7605,13 +7606,18 @@ void CAfxStreams::Console_Record_Start2()
 
 		if (m_StartMovieWavUsed)
 		{
+#ifdef _WIN64
+			if (g_SourceSdkVer == SourceSdkVer_TF2Classified) {
+				if (!tf2c_Audio_StartRecording(m_TakeDir.c_str()))
+					Tier0_Warning("Error: Could not start TF2C PCM WAV audio recording!\n");
+			} else
+#endif
 #ifndef _WIN64	
 			if (g_SourceSdkVer == SourceSdkVer_CSGO || SourceSdkVer_CSCO == g_SourceSdkVer) {
 				if (!csgo_Audio_StartRecording(m_TakeDir.c_str()))
 					Tier0_Warning("Error: Could not start WAV audio recording!\n");
-			}
-			else
-#endif //#ifndef _WIN64				
+			} else
+#endif //#ifndef _WIN64
 			{
 				g_VEngineClient->ExecuteClientCmd("startmovie " ADVANCEDFX_STARTMOVIE_WAV_KEY " wav");
 			}
@@ -7711,17 +7717,20 @@ void CAfxStreams::Console_Record_End() {
 	{
 		Tier0_Msg("Finishing recording ... ");
 
-#ifndef _WIN64	
-		if (g_SourceSdkVer == SourceSdkVer_CSGO || SourceSdkVer_CSCO == g_SourceSdkVer) {
-
+#ifdef _WIN64
+		if (g_SourceSdkVer == SourceSdkVer_TF2Classified) {
 			if (m_StartMovieWavUsed)
-			{
-				csgo_Audio_EndRecording();
-			}
-
+				tf2c_Audio_EndRecording();
 			Console_Record_End2();
 		} else
-#endif //#ifndef _WIN64			
+#endif
+#ifndef _WIN64	
+		if (g_SourceSdkVer == SourceSdkVer_CSGO || SourceSdkVer_CSCO == g_SourceSdkVer) {
+			if (m_StartMovieWavUsed)
+				csgo_Audio_EndRecording();
+			Console_Record_End2();
+		} else
+#endif //#ifndef _WIN64
 		{
 			if (m_StartMovieWavUsed)
 			{

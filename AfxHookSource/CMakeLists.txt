@@ -181,6 +181,10 @@ target_sources(AfxHookSource PRIVATE
     AfxShaders.cpp
     AfxShaders.h
     AfxStreams.cpp
+    tf2c_Audio.cpp
+    tf2c_Audio.h
+    MirvWav.cpp
+    MirvWav.h
     GpuScreenCapture.cpp
     GpuScreenCapture.h
     ../shared/GpuSamplerSchedule.h
@@ -622,8 +626,6 @@ if(CMAKE_GENERATOR_PLATFORM STREQUAL "Win32")
         mirv_voice.h
         MirvPgl.cpp
         MirvPgl.h
-        MirvWav.cpp
-        MirvWav.h
 
         ../shared/AfxColorLut.cpp
         ../shared/AfxColorLut.h
