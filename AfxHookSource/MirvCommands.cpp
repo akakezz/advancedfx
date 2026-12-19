@@ -7412,11 +7412,11 @@ CON_COMMAND(mirv_timescale, "Global TF2/TF2C cinematic demo timescale and Replay
     if(args->ArgC()>=2&&!_stricmp(args->ArgV(1),"diag")) {
         if(args->ArgC()==3&&!_stricmp(args->ArgV(2),"reset")) {
             MirvTime_ResetTf2CinematicDiagnostics();
-            Tier0_Msg("TF2C audio-clock diagnostics reset. Record a short take, then run mirv_timescale diag.\\n");
+            Tier0_Msg("TF2C audio-clock diagnostics reset. Record a short take, then run mirv_timescale diag.\n");
         } else if(args->ArgC()==2) {
-            Tier0_Msg("%s\\n",MirvTime_Tf2CinematicDiagnostics());
+            Tier0_Msg("%s\n",MirvTime_Tf2CinematicDiagnostics());
         } else {
-            Tier0_Msg("mirv_timescale diag [reset]\\n");
+            Tier0_Msg("mirv_timescale diag [reset]\n");
         }
         return;
     }
