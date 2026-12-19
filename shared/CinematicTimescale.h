@@ -2,8 +2,8 @@
 #include <cmath>
 namespace advancedfx { namespace CinematicTimescale {
 // Source's host_framerate accepts either FPS (>1) or seconds (<=1).
-// Retain a separate output clock; never use the scaled simulation step
-// to schedule WAV samples while recording a fixed-rate movie.
+// This validates a configured fixed frame rate; it does not manufacture an
+// audio clock interval. MovieAudioTime uses the real clock value from the engine.
 inline float FixedFrameSeconds(float rate) {
     if(!std::isfinite(rate)||rate<=0)return 0;
     const float seconds=rate>1?1.f/rate:rate;
