@@ -172,11 +172,13 @@ void __fastcall CinematicAudioClock(void *self,void *edx,float realStep,float si
         // During a movie, select the unscaled step so WAV duration follows the
         // output timeline. At speed zero retain the native frozen simulation
         // step; replacing it with 1/FPS incorrectly keeps audio advancing.
-        if(advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
+        const bool ordinaryDemo=advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader,*build,base);
+        if(ordinaryDemo&&
+           advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader,*build,base,rate)&&
            advancedfx::CinematicTimescale::FixedFrameSeconds(rate)>0&&
            advancedfx::CinematicTimeBuilds::ReadDemoPlaybackScale(reader,*build,base,demoSpeed))
             simulationStep=advancedfx::CinematicTimescale::MovieAudioStep(
-                true,true,true,demoSpeed,realStep,simulationStep);
+                true,ordinaryDemo,true,demoSpeed,realStep,simulationStep);
     }
 #ifdef _WIN64
     g_CinematicAudioClock(self,realStep,simulationStep);
