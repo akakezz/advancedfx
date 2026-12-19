@@ -258,32 +258,31 @@ bool InstallDemoScaleGetterHook(Address target) {
 }
 
 #ifdef _WIN64
-void HlaeAudioClock(void *self, float audioClockStep, float simulationStep) {
+void HlaeAudioClock(void *self, float realStep, float simulationStep) {
 #else
-void __fastcall HlaeAudioClock(void *self, void *edx, float audioClockStep, float simulationStep) {
+void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simulationStep) {
 #endif
     const TimeBuild *build = g_CinematicBuild;
     const Address base = g_CinematicEngineBase;
+    // The verified caller is Host_AccumulateTime's SetSoundFrametime(dt,
+    // host_frametime) call. Its first argument is the real-time frame marker;
+    // the second is the simulation/host frame duration used by WAV sampling.
+    // The exact return-address and movie/demo checks are sufficient to scope
+    // this override; do not depend on the render hook's thread identity.
     if (build && g_GlobalDemoTimescale.IsEnabled() &&
-        GetCurrentThreadId() == g_CinematicFrameThread.load(std::memory_order_relaxed) &&
         reinterpret_cast<Address>(_ReturnAddress()) == base + build->audioCallReturn) {
         TimeReader reader;
         float outputRate = 0.0f;
         if (advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader, *build, base, outputRate) &&
             advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader, *build, base)) {
-            // At this verified callsite the first float argument is xmm1
-            // (loaded from xmm7). The setter stores it at audio-object +0x8,
-            // which is also what the verified audio-clock getter returns.
-            // Drive that clock by the output-frame interval; leave the
-            // second, simulation-step argument untouched.
-            audioClockStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
-                true, true, true, outputRate, audioClockStep);
+            simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
+                true, true, true, outputRate, simulationStep);
         }
     }
 #ifdef _WIN64
-    g_TrueAudioClock(self, audioClockStep, simulationStep);
+    g_TrueAudioClock(self, realStep, simulationStep);
 #else
-    g_TrueAudioClock(self, edx, audioClockStep, simulationStep);
+    g_TrueAudioClock(self, edx, realStep, simulationStep);
 #endif
 }
 
