@@ -368,10 +368,12 @@ float __fastcall HlaeAudioHostTime(void *self, void *) {
         state.pending = false;
         return CallOriginalAudioHostTime(self);
     }
-    state.pendingCallerFrame = reinterpret_cast<Address>(frames[1]);
-    state.pendingHostTimeCallSite = callSite;
-    state.pendingHostTime = captureTime;
-    state.pending = true;
+    if (!state.pending) {
+        state.pendingCallerFrame = reinterpret_cast<Address>(frames[1]);
+        state.pendingHostTimeCallSite = callSite;
+        state.pendingHostTime = captureTime;
+        state.pending = true;
+    }
     return CallOriginalAudioHostTime(self);
 }
 
