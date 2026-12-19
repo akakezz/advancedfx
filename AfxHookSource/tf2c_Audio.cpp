@@ -27,6 +27,9 @@ constexpr std::uint32_t kEngineImageSize = 0x802000;
 constexpr Address kAudioXAudio2VtableRva = 0x3d6690;
 constexpr Address kAudioXAudio2TransferRva = 0x283a20;
 constexpr Address kSourceVoiceOffset = 0x30;
+// The target engine invokes Start at slot 19 and SubmitSourceBuffer at slot 21.
+// Its voice vtable has two implementation-prefix entries before GetVoiceDetails.
+constexpr std::size_t kSourceVoiceGetDetailsSlot = 2;
 constexpr std::size_t kSourceVoiceSubmitSlot = 21;
 constexpr std::size_t kSourceVoiceVtableEntries = 29;
 
@@ -64,6 +67,10 @@ std::atomic<void *> g_SourceVoice{nullptr};
 std::atomic<SubmitSourceBufferFn> g_OriginalSubmitSourceBuffer{nullptr};
 std::atomic<std::uint32_t> g_Channels{0};
 std::atomic<std::uint32_t> g_SampleRate{0};
+std::atomic<std::uint64_t> g_TransferCalls{0};
+std::atomic<std::uint64_t> g_VoiceHookAttempts{0};
+std::atomic<std::uint64_t> g_VoiceHookFailures{0};
+std::atomic<std::uint32_t> g_VoiceHookFailureStage{0};
 std::atomic<std::uint64_t> g_BuffersSeen{0};
 std::atomic<std::uint64_t> g_BuffersWritten{0};
 std::atomic<std::uint64_t> g_FramesWritten{0};
@@ -108,32 +115,44 @@ bool GetExactEngine(Address & base) {
 }
 
 bool InstallSourceVoiceHook(void * voice) {
-	if (!voice) return false;
+	if (!voice) {
+		g_VoiceHookFailureStage.store(1, std::memory_order_relaxed);
+		return false;
+	}
 	std::lock_guard<std::mutex> lock(g_VtableMutex);
 	void ** originalVtable = *reinterpret_cast<void ***>(voice);
 	if (g_SourceVoice.load(std::memory_order_acquire) == voice && originalVtable &&
 		originalVtable[kSourceVoiceSubmitSlot] == reinterpret_cast<void *>(SubmitSourceBufferHook))
 		return true;
-	if (!originalVtable || !IsExecutableAddress(originalVtable[0]) ||
-		!IsExecutableAddress(originalVtable[kSourceVoiceSubmitSlot]))
+	if (!originalVtable || !IsExecutableAddress(originalVtable[kSourceVoiceGetDetailsSlot]) ||
+		!IsExecutableAddress(originalVtable[kSourceVoiceSubmitSlot])) {
+		g_VoiceHookFailureStage.store(2, std::memory_order_relaxed);
 		return false;
+	}
 
 	VoiceDetails details{};
-	auto getDetails = reinterpret_cast<GetVoiceDetailsFn>(originalVtable[0]);
+	auto getDetails = reinterpret_cast<GetVoiceDetailsFn>(originalVtable[kSourceVoiceGetDetailsSlot]);
 	getDetails(voice, &details);
 	if (0 == details.InputChannels || details.InputChannels > 8 ||
-		8000 > details.InputSampleRate || details.InputSampleRate > 192000)
+		8000 > details.InputSampleRate || details.InputSampleRate > 192000) {
+		g_VoiceHookFailureStage.store(3, std::memory_order_relaxed);
 		return false;
+	}
 
 	auto originalSubmit = reinterpret_cast<SubmitSourceBufferFn>(originalVtable[kSourceVoiceSubmitSlot]);
 	auto shadow = std::unique_ptr<void * []>(new (std::nothrow) void *[kSourceVoiceVtableEntries]);
-	if (!shadow) return false;
+	if (!shadow) {
+		g_VoiceHookFailureStage.store(4, std::memory_order_relaxed);
+		return false;
+	}
 	std::memcpy(shadow.get(), originalVtable, sizeof(void *) * kSourceVoiceVtableEntries);
 	shadow[kSourceVoiceSubmitSlot] = reinterpret_cast<void *>(SubmitSourceBufferHook);
 
 	DWORD oldProtection = 0;
-	if (!VirtualProtect(voice, sizeof(void *), PAGE_READWRITE, &oldProtection))
+	if (!VirtualProtect(voice, sizeof(void *), PAGE_READWRITE, &oldProtection)) {
+		g_VoiceHookFailureStage.store(5, std::memory_order_relaxed);
 		return false;
+	}
 	void ** shadowVtable = shadow.get();
 	g_ShadowVtables.emplace_back(std::move(shadow));
 	InterlockedExchangePointer(reinterpret_cast<PVOID volatile *>(voice), shadowVtable);
@@ -217,13 +236,18 @@ HRESULT WINAPI SubmitSourceBufferHook(void * voice, const XAudioBuffer * buffer,
 }
 
 void TransferSamplesHook(void * self, int format, const void * input) {
-	if (g_Recording.load(std::memory_order_acquire) && self &&
-		*reinterpret_cast<void ***>(self) == reinterpret_cast<void **>(g_EngineBase + kAudioXAudio2VtableRva)) {
-		void * voice = *reinterpret_cast<void **>(static_cast<BYTE *>(self) + kSourceVoiceOffset);
-		if (voice) {
-			void ** voiceVtable = *reinterpret_cast<void ***>(voice);
-			if (voiceVtable && voiceVtable[kSourceVoiceSubmitSlot] != reinterpret_cast<void *>(SubmitSourceBufferHook))
-				InstallSourceVoiceHook(voice);
+	if (g_Recording.load(std::memory_order_acquire)) {
+		g_TransferCalls.fetch_add(1, std::memory_order_relaxed);
+		if (self && *reinterpret_cast<void ***>(self) == reinterpret_cast<void **>(g_EngineBase + kAudioXAudio2VtableRva)) {
+			void * voice = *reinterpret_cast<void **>(static_cast<BYTE *>(self) + kSourceVoiceOffset);
+			if (voice) {
+				void ** voiceVtable = *reinterpret_cast<void ***>(voice);
+				if (voiceVtable && voiceVtable[kSourceVoiceSubmitSlot] != reinterpret_cast<void *>(SubmitSourceBufferHook)) {
+					g_VoiceHookAttempts.fetch_add(1, std::memory_order_relaxed);
+					if (!InstallSourceVoiceHook(voice))
+						g_VoiceHookFailures.fetch_add(1, std::memory_order_relaxed);
+				}
+			}
 		}
 	}
 	g_OriginalTransferSamples(self, format, input);
@@ -287,6 +311,10 @@ bool tf2c_Audio_StartRecording(const wchar_t * takeDir) {
 		g_Wav.reset();
 		g_TakeDirectory = takeDir;
 		g_WriteFailed.store(false, std::memory_order_relaxed);
+		g_TransferCalls.store(0, std::memory_order_relaxed);
+		g_VoiceHookAttempts.store(0, std::memory_order_relaxed);
+		g_VoiceHookFailures.store(0, std::memory_order_relaxed);
+		g_VoiceHookFailureStage.store(0, std::memory_order_relaxed);
 		g_BuffersSeen.store(0, std::memory_order_relaxed);
 		g_BuffersWritten.store(0, std::memory_order_relaxed);
 		g_FramesWritten.store(0, std::memory_order_relaxed);
@@ -306,7 +334,12 @@ void tf2c_Audio_EndRecording() {
 	if (!g_Recording.exchange(false, std::memory_order_acq_rel)) return;
 	std::lock_guard<std::mutex> lock(g_WriterMutex);
 	g_Wav.reset();
-	Tier0_Msg("TF2C PCM WAV: submitted=%llu captured=%llu sample_frames=%llu duration=%.3f s invalid=%llu channels=%u rate=%u%s.\n",
+	Tier0_Msg("TF2C PCM WAV: transfer=%llu voice_hooked=%u hook_attempts=%llu hook_failures=%llu failure_stage=%u submitted=%llu captured=%llu sample_frames=%llu duration=%.3f s invalid=%llu channels=%u rate=%u%s.\n",
+		static_cast<unsigned long long>(g_TransferCalls.load(std::memory_order_relaxed)),
+		g_SourceVoice.load(std::memory_order_relaxed) ? 1u : 0u,
+		static_cast<unsigned long long>(g_VoiceHookAttempts.load(std::memory_order_relaxed)),
+		static_cast<unsigned long long>(g_VoiceHookFailures.load(std::memory_order_relaxed)),
+		g_VoiceHookFailureStage.load(std::memory_order_relaxed),
 		static_cast<unsigned long long>(g_BuffersSeen.load(std::memory_order_relaxed)),
 		static_cast<unsigned long long>(g_BuffersWritten.load(std::memory_order_relaxed)),
 		static_cast<unsigned long long>(g_FramesWritten.load(std::memory_order_relaxed)),
@@ -314,6 +347,6 @@ void tf2c_Audio_EndRecording() {
 		static_cast<unsigned long long>(g_InvalidBuffers.load(std::memory_order_relaxed)),
 		g_Channels.load(std::memory_order_relaxed),
 		g_SampleRate.load(std::memory_order_relaxed),
-		g_WriteFailed.load(std::memory_order_relaxed) ? " (write error)" : "");
+		g_WriteFailed.load(std::memory_order_relaxed) ? " (write error)" : "")
 #endif
 }
