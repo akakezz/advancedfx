@@ -42,7 +42,7 @@ Address g_CinematicEngine=0;
 const TimeBuild *g_CinematicBuild=nullptr;
 std::atomic<DWORD> g_CinematicFrameThread{0};
 std::atomic<bool> g_CinematicEnabled{false};
-std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in TF2 cinematic time)."};
+std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in TF2/TF2C cinematic time)."};
 char g_CinematicStatusText[256]="";
 struct TimeReader{
     bool operator()(Address a,void *out,std::size_t n)const{
@@ -50,7 +50,7 @@ struct TimeReader{
     }
 };
 template<class T> bool ReadTimeValue(Address a,T &v){return TimeReader()(a,&v,sizeof(v));}
-// engine.dll of this process: TF2 only, right machine type; reports PE timestamp and image size.
+// engine.dll of this process: TF2/TF2C only, right machine type; reports PE timestamp and image size.
 bool EngineIdentity(Address &base,std::uint32_t &stamp,std::uint32_t &size){
     base=reinterpret_cast<Address>(GetModuleHandleA("engine.dll"));
     IMAGE_DOS_HEADER dos{};IMAGE_NT_HEADERS nt{};
@@ -59,7 +59,7 @@ bool EngineIdentity(Address &base,std::uint32_t &stamp,std::uint32_t &size){
 #else
     const WORD machine=IMAGE_FILE_MACHINE_I386;
 #endif
-    if(!(g_SourceSdkVer==SourceSdkVer_TF2&&base&&ReadTimeValue(base,dos)&&dos.e_magic==IMAGE_DOS_SIGNATURE&&
+    if(!((g_SourceSdkVer==SourceSdkVer_TF2||g_SourceSdkVer==SourceSdkVer_TF2Classified)&&base&&ReadTimeValue(base,dos)&&dos.e_magic==IMAGE_DOS_SIGNATURE&&
          dos.e_lfanew>0&&dos.e_lfanew<=0x1000&&ReadTimeValue(base+dos.e_lfanew,nt)&&nt.Signature==IMAGE_NT_SIGNATURE&&
          nt.FileHeader.Machine==machine))return false;
     stamp=nt.FileHeader.TimeDateStamp;size=nt.OptionalHeader.SizeOfImage;
@@ -118,11 +118,12 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     if(!g_CinematicFrameThread.load()||GetCurrentThreadId()!=g_CinematicFrameThread.load()||g_AfxStreams.IsRecording())
         return fail("Stop recording and invoke on the engine frame thread.");
     Address base=0;std::uint32_t stamp=0,size=0;
-    if(!EngineIdentity(base,stamp,size))return fail("Unavailable: this experiment requires TF2 and its engine.dll.");
+    if(!EngineIdentity(base,stamp,size))return fail("Unavailable: this experiment requires TF2 or TF2C and its engine.dll.");
     const TimeBuild *build=B::Find(sizeof(void*)==8,stamp,size);
     if(!build){
         std::snprintf(g_CinematicStatusText,sizeof(g_CinematicStatusText),
-            "Unsupported TF2 engine.dll build (%s, PE timestamp 0x%08x, image size 0x%x); see doc/CINEMATIC_TIMESCALE.md.",
+            "Unsupported %s engine.dll build (%s, PE timestamp 0x%08x, image size 0x%x); see doc/CINEMATIC_TIMESCALE.md.",
+            g_SourceSdkVer==SourceSdkVer_TF2Classified?"TF2C":"TF2",
             sizeof(void*)==8?"x64":"x86",static_cast<unsigned>(stamp),static_cast<unsigned>(size));
         return fail(g_CinematicStatusText);
     }
