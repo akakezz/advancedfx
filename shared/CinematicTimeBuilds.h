@@ -313,7 +313,7 @@ template<class Read> bool VerifyRipReference(Read &read, std::uintptr_t base, co
 }
 // Verify the global references and object-layout operands that were masked for cross-build scanning.
 template<class Read> bool VerifyBuildReferences(Read &read, const Build &b, std::uintptr_t base) {
-    if (!b.is64) return true; // x86 absolute references are checked through Reloc entries.
+    if (!b.is64 || !b.windows[0].mask) return true; // Only the masked cross-build layout needs runtime operand checks.
     if (b.windowCount < 10 || b.audioWindowCount < 1) return false;
     unsigned char parentFloat = 0, scaleSlot = 0;
     std::uint32_t scaleGetterFloatOffset = 0, playingOffset = 0;
@@ -328,6 +328,8 @@ template<class Read> bool VerifyBuildReferences(Read &read, const Build &b, std:
     if (parentFloat != b.parentFloat || scaleSlot != b.scaleSlot ||
         scaleGetterFloatOffset != b.playingOffset + 8u ||
         playingOffset != b.playingOffset ||
+        b.fixedBranch + 6 != b.windows[2].rva ||
+        b.mixBranch + 2 != b.windows[4].rva ||
         b.audioCallReturn != b.windows[9].rva + b.windows[9].size) return false;
     return true;
 }

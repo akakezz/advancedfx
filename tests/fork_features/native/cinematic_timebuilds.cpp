@@ -144,7 +144,11 @@ static void LinkChecks(const Build &b, Emu &e, std::uintptr_t B, std::uint32_t i
     scan(b.windows, b.windowCount); scan(b.audioWindows, b.audioWindowCount);
     auto has = [](const std::vector<std::uint32_t> &v, std::uint32_t x) { for (auto y : v) if (y == x) return true; return false; };
     if (b.is64) {
-        CHECK(VerifyBuildReferences(e, b, B));
+        if (b.windows[0].mask) CHECK(VerifyBuildReferences(e, b, B));
+        else {
+            CHECK(has(loads, b.playerGlobal)); CHECK(has(loads, b.audioCell)); CHECK(has(cmps, b.movieGlobal));
+            CHECK(has(loads, b.parentGlobal));
+        }
     } else {
         CHECK(has(absolute, b.playerGlobal)); CHECK(has(absolute, b.audioCell)); CHECK(has(absolute, b.movieGlobal));
         CHECK(has(absolute, b.parentGlobal));
