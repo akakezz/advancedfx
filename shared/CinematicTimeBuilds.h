@@ -354,13 +354,37 @@ template<class Read> bool OrdinaryDemo(Read &read, const Build &b, std::uintptr_
            read(static_cast<std::uintptr_t>(player) + b.playingOffset, &playing, 1) && playing != 0;
 }
 // Audio system object, vtable, setter/getter slots and their code.
-template<class Read> bool VerifyAudioClock(Read &read, const Build &b, std::uintptr_t base) {
+template<class Read> bool VerifyAudioClock(Read &read, const Build &b, std::uintptr_t base,
+    bool setterHooked = false, bool hostFrameTimeHooked = false) {
     std::uint64_t obj = 0, table = 0, set = 0, get = 0;
     if (!ReadPointer(read, b, base + b.audioCell, obj) || !obj || !ReadPointer(read, b, static_cast<std::uintptr_t>(obj), table) ||
         table != base + b.audioVtable || !ReadPointer(read, b, static_cast<std::uintptr_t>(table) + b.audioSetSlot, set) ||
         set != base + b.audioSetter || !ReadPointer(read, b, static_cast<std::uintptr_t>(table) + b.audioGetSlot, get) ||
         get != base + b.audioGetter) return false;
-    for (std::size_t i = 0; i < b.audioWindowCount; ++i) if (!VerifyWindow(read, b, base, b.audioWindows[i])) return false;
+    // Detours replace the entry prologue, but the vtable and the remaining
+    // verified method bodies must continue to match this exact engine build.
+    for (std::size_t i = 0; i < b.audioWindowCount; ++i) {
+        if ((i == 0 && setterHooked) || (i == 2 && hostFrameTimeHooked)) continue;
+        if (!VerifyWindow(read, b, base, b.audioWindows[i])) return false;
+    }
+    return true;
+}
+
+// ISoundServices method order: LevelAlloc, OnExtraUpdate, GetSoundSpatialization,
+// GetClientTime, GetHostTime, GetViewEntity, GetHostFrametime, SetSoundFrametime.
+inline std::uint32_t AudioHostTimeSlot(const Build &b) {
+    return b.is64 ? 0x20u : 0x10u;
+}
+
+template<class Read> bool ReadAudioHostTimeTarget(Read &read, const Build &b,
+    std::uintptr_t base, std::uintptr_t &target) {
+    std::uint64_t obj = 0, table = 0, method = 0;
+    if (!ReadPointer(read, b, base + b.audioCell, obj) || !obj ||
+        !ReadPointer(read, b, static_cast<std::uintptr_t>(obj), table) ||
+        table != base + b.audioVtable ||
+        !ReadPointer(read, b, static_cast<std::uintptr_t>(table) + AudioHostTimeSlot(b), method) ||
+        method < base || method >= base + b.imageSize) return false;
+    target = static_cast<std::uintptr_t>(method);
     return true;
 }
 
