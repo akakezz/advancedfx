@@ -55,6 +55,8 @@ void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simu
 AudioClockFn g_TrueAudioClock = nullptr;
 Address g_AudioClockTarget = 0;
 bool g_AudioClockHookInstalled = false;
+std::atomic<std::uint64_t> g_AudioClockHookCalls{0};
+std::atomic<std::uint64_t> g_AudioClockMovieMatches{0};
 struct TimeReader{
     bool operator()(Address a,void *out,std::size_t n)const{
         SIZE_T got=0;return a>=0x10000&&ReadProcessMemory(GetCurrentProcess(),reinterpret_cast<void*>(a),out,n,&got)&&got==n;
@@ -262,6 +264,7 @@ void HlaeAudioClock(void *self, float realStep, float simulationStep) {
 #else
 void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simulationStep) {
 #endif
+    g_AudioClockHookCalls.fetch_add(1, std::memory_order_relaxed);
     const TimeBuild *build = g_CinematicBuild;
     const Address base = g_CinematicEngineBase;
     // The verified caller is Host_AccumulateTime's SetSoundFrametime(dt,
@@ -275,6 +278,7 @@ void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simu
         float outputRate = 0.0f;
         if (advancedfx::CinematicTimeBuilds::ReadMovieFrameRate(reader, *build, base, outputRate) &&
             advancedfx::CinematicTimeBuilds::OrdinaryDemo(reader, *build, base)) {
+            g_AudioClockMovieMatches.fetch_add(1, std::memory_order_relaxed);
             simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
                 true, true, true, outputRate, simulationStep);
         }
@@ -560,8 +564,10 @@ void MirvTime_ScanGlobalDemoTimescale() {
 const char *MirvTime_GlobalDemoTimescaleStatus() {
     if (g_GlobalDemoTimescale.IsEnabled()) {
         std::snprintf(g_CinematicStatusText, sizeof(g_CinematicStatusText),
-            "Enabled: HLAE-owned scale %.6g; HLAE fixed-rate movie clock, engine-native mixing.",
-            static_cast<double>(g_GlobalDemoTimescale.GetScale()));
+            "Enabled: scale %.6g; audio hook calls %llu, movie-call matches %llu.",
+            static_cast<double>(g_GlobalDemoTimescale.GetScale()),
+            static_cast<unsigned long long>(g_AudioClockHookCalls.load(std::memory_order_relaxed)),
+            static_cast<unsigned long long>(g_AudioClockMovieMatches.load(std::memory_order_relaxed)));
         return g_CinematicStatusText;
     }
     return g_CinematicStatus.load();
@@ -680,6 +686,8 @@ bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
         g_CinematicDemoPlayer.store(reinterpret_cast<void*>(static_cast<Address>(playerAddress)),
             std::memory_order_release);
         g_GlobalDemoTimescale.SetScale(initialScale);
+        g_AudioClockHookCalls.store(0, std::memory_order_relaxed);
+        g_AudioClockMovieMatches.store(0, std::memory_order_relaxed);
         g_GlobalDemoTimescale.SetEnabled(true);
         g_CinematicStatus = "Enabled: HLAE owns demo scale and fixed-rate movie audio timing; engine performs channel mixing.";
     } else {
