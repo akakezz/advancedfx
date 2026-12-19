@@ -48,23 +48,13 @@ bool g_DemoScaleGetterHookInstalled = false;
 #ifdef _WIN64
 using AudioClockFn = void (*)(void *, float, float);
 void HlaeAudioClock(void *self, float realStep, float simulationStep);
-using AudioHostTimeFn = float (*)(void *);
-float HlaeAudioHostTime(void *self);
 #else
 using AudioClockFn = void (__fastcall *)(void *, void *, float, float);
 void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simulationStep);
-using AudioHostTimeFn = float (__thiscall *)(void *);
-float __fastcall HlaeAudioHostTime(void *self, void *edx);
 #endif
 AudioClockFn g_TrueAudioClock = nullptr;
 Address g_AudioClockTarget = 0;
 bool g_AudioClockHookInstalled = false;
-AudioHostTimeFn g_TrueAudioHostTime = nullptr;
-Address g_AudioHostTimeTarget = 0;
-bool g_AudioHostTimeHookInstalled = false;
-std::atomic<bool> g_MovieAudioHostTimeActive{false};
-std::atomic<float> g_MovieAudioHostTimeOrigin{0.0f};
-std::atomic<std::uint64_t> g_MovieAudioHostTimeElapsedNs{0};
 std::atomic<std::uint64_t> g_AudioClockHookCalls{0};
 std::atomic<std::uint64_t> g_AudioClockCallerMatches{0};
 std::atomic<std::uint64_t> g_AudioClockMovieFlagReadFailures{0};
@@ -289,24 +279,6 @@ bool InstallDemoScaleGetterHook(Address target) {
     return true;
 }
 
-float CallOriginalAudioHostTime(void *self) {
-    return g_TrueAudioHostTime ? g_TrueAudioHostTime(self) : 0.0f;
-}
-
-#ifdef _WIN64
-float HlaeAudioHostTime(void *self) {
-#else
-float __fastcall HlaeAudioHostTime(void *self, void *) {
-#endif
-    if (g_GlobalDemoTimescale.IsEnabled() &&
-        g_MovieAudioHostTimeActive.load(std::memory_order_acquire)) {
-        const float origin = g_MovieAudioHostTimeOrigin.load(std::memory_order_relaxed);
-        const std::uint64_t elapsed = g_MovieAudioHostTimeElapsedNs.load(std::memory_order_relaxed);
-        return origin + static_cast<float>(static_cast<double>(elapsed) / 1.0e9);
-    }
-    return CallOriginalAudioHostTime(self);
-}
-
 #ifdef _WIN64
 void HlaeAudioClock(void *self, float realStep, float simulationStep) {
 #else
@@ -315,13 +287,19 @@ void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simu
     g_AudioClockHookCalls.fetch_add(1, std::memory_order_relaxed);
     const TimeBuild *build = g_CinematicBuild;
     const Address base = g_CinematicEngineBase;
+    // The verified caller is Host_AccumulateTime's SetSoundFrametime(dt,
+    // host_frametime) call. Its first argument is the real-time frame marker;
+    // the second is the simulation/host frame duration used by WAV sampling.
+    // Measure the input and final duration passed to the engine during movie
+    // capture, without changing the timing policy being tested.
     if (build && g_GlobalDemoTimescale.IsEnabled() &&
         reinterpret_cast<Address>(_ReturnAddress()) == base + build->audioCallReturn) {
         using namespace advancedfx::CinematicTimeBuilds;
         g_AudioClockCallerMatches.fetch_add(1, std::memory_order_relaxed);
         AccumulateAudioStep(g_AudioClockCallerInputStepNs, simulationStep);
 
-        bool movieAudioClockActive = false;
+        // Split the movie-rate lookup into its individual reads so the
+        // diagnostic identifies why a caller-matched step misses the override.
         TimeReader reader;
         unsigned char movie = 0;
         if (!reader(base + build->movieGlobal, &movie, 1)) {
@@ -341,22 +319,8 @@ void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simu
                     AccumulateAudioStep(g_AudioClockMovieInputStepNs, simulationStep);
                     if (OrdinaryDemo(reader, *build, base)) {
                         g_AudioClockMovieMatches.fetch_add(1, std::memory_order_relaxed);
-                        const float movieStep = advancedfx::GlobalDemoTimescale::FixedFrameSeconds(outputRate);
-                        if (movieStep > 0.0f) {
-                            // GetSoundTime deduplicates movie audio updates by GetHostTime(),
-                            // not by the number of rendered frames. Use an audio-only
-                            // frame clock so every captured frame contributes one sample step.
-                            if (!g_MovieAudioHostTimeActive.load(std::memory_order_acquire)) {
-                                g_MovieAudioHostTimeOrigin.store(
-                                    CallOriginalAudioHostTime(self), std::memory_order_relaxed);
-                                g_MovieAudioHostTimeElapsedNs.store(0, std::memory_order_relaxed);
-                            }
-                            AccumulateAudioStep(g_MovieAudioHostTimeElapsedNs, movieStep);
-                            g_MovieAudioHostTimeActive.store(true, std::memory_order_release);
-
-                            simulationStep = movieStep;
-                            movieAudioClockActive = true;
-                        }
+                        simulationStep = advancedfx::GlobalDemoTimescale::MovieAudioStep(
+                            true, true, true, outputRate, simulationStep);
                     } else {
                         g_AudioClockMovieDemoRejected.fetch_add(1, std::memory_order_relaxed);
                     }
@@ -364,45 +328,13 @@ void __fastcall HlaeAudioClock(void *self, void *edx, float realStep, float simu
                 }
             }
         }
-        if (!movieAudioClockActive)
-            g_MovieAudioHostTimeActive.store(false, std::memory_order_release);
         AccumulateAudioStep(g_AudioClockCallerOutputStepNs, simulationStep);
-    } else if (!g_GlobalDemoTimescale.IsEnabled()) {
-        g_MovieAudioHostTimeActive.store(false, std::memory_order_release);
     }
 #ifdef _WIN64
     g_TrueAudioClock(self, realStep, simulationStep);
 #else
     g_TrueAudioClock(self, edx, realStep, simulationStep);
 #endif
-}
-
-bool InstallAudioHostTimeHook(Address target) {
-    if (g_AudioHostTimeHookInstalled)
-        return g_AudioHostTimeTarget == target && g_TrueAudioHostTime != nullptr;
-
-    g_TrueAudioHostTime = reinterpret_cast<AudioHostTimeFn>(target);
-    LONG error = DetourTransactionBegin();
-    if (error != NO_ERROR) return false;
-    std::vector<HANDLE> threads;
-    auto abort = [&]() {
-        DetourTransactionAbort();
-        CloseDetourThreads(threads);
-        return false;
-    };
-    if (!EnlistDetourThreads(threads)) return abort();
-    error = DetourAttach(reinterpret_cast<PVOID*>(&g_TrueAudioHostTime),
-        reinterpret_cast<PVOID>(HlaeAudioHostTime));
-    if (error != NO_ERROR) return abort();
-    error = DetourTransactionCommit();
-    CloseDetourThreads(threads);
-    if (error != NO_ERROR) {
-        g_TrueAudioHostTime = nullptr;
-        return false;
-    }
-    g_AudioHostTimeTarget = target;
-    g_AudioHostTimeHookInstalled = true;
-    return true;
 }
 
 bool InstallAudioClockHook(Address target) {
@@ -779,13 +711,6 @@ bool MirvTime_SetGlobalDemoTimescaleEnabled(bool enabled) {
             return fail("The scale getter detour changed more code than expected; timing branches were not patched.");
         if (!B::VerifyAudioClock(reader, *build, base))
             return fail("Movie audio-clock object/vtable/code does not match the verified engine layout.");
-        Address audioHostTimeTarget = 0;
-        if (!B::ReadAudioHostTimeTarget(reader, *build, base, audioHostTimeTarget))
-            return fail("Movie audio host-time getter does not match the verified engine image.");
-        if (g_AudioHostTimeHookInstalled && g_AudioHostTimeTarget != audioHostTimeTarget)
-            return fail("The installed movie audio host-time hook belongs to a different engine image; restart the game.");
-        if (!InstallAudioHostTimeHook(audioHostTimeTarget))
-            return fail("Could not safely install the verified movie audio host-time detour.");
         if (!InstallAudioClockHook(base + build->audioSetter))
             return fail("Could not safely install the verified movie audio-clock detour.");
     }
