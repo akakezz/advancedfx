@@ -1,5 +1,5 @@
 #pragma once
-// Exact TF2 engine.dll builds supported by mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
+// Exact TF2 and TF2C engine.dll builds supported by mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
 //
 // Every entry describes one verified engine build: the instructions to patch, the
 // native getters, the audio-clock setter and the surrounding code. All of it is
