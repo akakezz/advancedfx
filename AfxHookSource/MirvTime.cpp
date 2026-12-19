@@ -1,3 +1,5 @@
+#include <Windows.h>
+
 #include "MirvTime.h"
 #include "../shared/GlobalDemoTimescale.h"
 #include "../shared/CinematicTimeBuilds.h"
@@ -8,8 +10,9 @@
 #include <cstring>
 #include <utility>
 #include <vector>
+#include <cmath>
 #include <tlhelp32.h>
-#include <deps/release/Detours/src/detours.h>
+#include "../shared/AfxDetours.h"
 
 #include "RenderView.h"
 #include "AfxStreams.h"
