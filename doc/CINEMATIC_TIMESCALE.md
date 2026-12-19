@@ -8,7 +8,7 @@ Load a supported TF2 demo and run `mirv_timescale 0.5` before starting a take (o
 
 The TF2C probe accepts TF2C as a candidate game. It first tries an exact PE identity. If that is unknown, it may select a single existing layout with the same architecture and `SizeOfImage` as a candidate only; the timestamp and image size are not treated as proof of compatibility. The candidate must then pass the existing byte-for-byte timing/mixer window checks. When enabled, the active demo player, its vtable/getter, and the audio-system object, vtable, setter/getter and code are also verified before the timing branches are changed. Ambiguous candidates or any failed check are refused without patching the timing branches.
 
-This is a deliberately limited same-layout probe, not yet a general-purpose signature scanner. If TF2C has moved code or changed instructions, the next step is to locate the instruction sequences dynamically (with relocation operands masked) and validate their relationships and runtime objects. See "Adding a build".
+The enable path is still limited to exact builds or a same-image-size candidate that passes the full existing byte and runtime checks; the signature scan is discovery-only and cannot enable TF2C by itself. The next implementation step is to use the scan results to resolve the timing/mixer branch sites, global references, demo-player object and audio-system vtable as one internally consistent layout. See "Adding a build".
 
 ## Runtime signature scan (TF2C experiment)
 
