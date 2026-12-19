@@ -330,8 +330,10 @@ float __fastcall HlaeAudioHostTime(void *self, void *) {
         GetCurrentThreadId() == frameThread)
         return CallOriginalAudioHostTime(self);
 
-    const Address knownCallSite =
-        g_AudioSampleClockHostTimeCallSite.load(std::memory_order_acquire);
+    const Address learnedCaller =
+        g_AudioSampleClockCallerFrame.load(std::memory_order_acquire);
+    const Address knownCallSite = learnedCaller
+        ? g_AudioSampleClockHostTimeCallSite.load(std::memory_order_relaxed) : 0;
     const std::uint64_t generation =
         g_MovieAudioHostTimeGeneration.load(std::memory_order_acquire);
     const float origin = g_MovieAudioHostTimeOrigin.load(std::memory_order_relaxed);
@@ -386,8 +388,10 @@ float __fastcall HlaeAudioHostFrameTime(void *self, void *) {
         return CallOriginalAudioHostFrameTime(self);
 
     auto &state = g_AudioHostTimeThreadState;
-    const Address knownCallSite =
-        g_AudioSampleClockHostFrameTimeCallSite.load(std::memory_order_acquire);
+    const Address learnedCaller =
+        g_AudioSampleClockCallerFrame.load(std::memory_order_acquire);
+    const Address knownCallSite = learnedCaller
+        ? g_AudioSampleClockHostFrameTimeCallSite.load(std::memory_order_relaxed) : 0;
 
     if (knownCallSite) {
         if (callSite != knownCallSite || !state.pending)
