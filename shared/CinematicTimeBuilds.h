@@ -350,18 +350,6 @@ template<class Read> bool OrdinaryDemo(Read &read, const Build &b, std::uintptr_
            table == base + b.demoVtable && ReadPointer(read, b, table + b.scaleSlot, method) && method == base + b.scaleGetter &&
            read(static_cast<std::uintptr_t>(player) + b.playingOffset, &playing, 1) && playing != 0;
 }
-// Read the native demo scale without requiring the player to be advancing. A zero
-// scale still has a valid demo-player object and is needed to preserve its frozen
-// audio clock while recording.
-template<class Read> bool ReadDemoPlaybackScale(Read &read, const Build &b, std::uintptr_t base, float &scale) {
-    std::uint64_t player = 0, table = 0, method = 0;
-    return ReadPointer(read, b, base + b.playerGlobal, player) && player &&
-           ReadPointer(read, b, static_cast<std::uintptr_t>(player), table) &&
-           table == base + b.demoVtable &&
-           ReadPointer(read, b, static_cast<std::uintptr_t>(table) + b.scaleSlot, method) &&
-           method == base + b.scaleGetter &&
-           read(static_cast<std::uintptr_t>(player) + b.playingOffset + 8u, &scale, sizeof(scale));
-}
 // Audio system object, vtable, setter/getter slots and their code.
 template<class Read> bool VerifyAudioClock(Read &read, const Build &b, std::uintptr_t base) {
     std::uint64_t obj = 0, table = 0, set = 0, get = 0;
