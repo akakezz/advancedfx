@@ -6441,8 +6441,9 @@ void MirvFix_PlayerAngleTraceFrame(int stage)
 		AngleTraceAppend(tick, phase, AngleTraceNamedField("interpolation_amount"),
 		                 gl->interpolation_amount_get());
 	}
-	AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_timescale"),
-	                 MirvTime_GetDemoPlaybackScale());
+	if (auto demo = g_VEngineClient->GetDemoInfoEx())
+		AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_timescale"),
+		                 demo->GetDemoPlaybackTimeScale());
 	AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_paused"), g_VEngineClient->IsPaused());
 	AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_skipping"), g_VEngineClient->IsSkippingDemo());
 	AngleTraceAppend(tick, phase, AngleTraceNamedField("demo_hltv"), g_VEngineClient->IsHLTV());
