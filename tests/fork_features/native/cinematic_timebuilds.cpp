@@ -228,7 +228,7 @@ static void TestImage(const char *label, const char *path, bool want64) {
         CHECK(VerifyTimePaths(e, *b, B, false));
         CHECK(e.mem == before);                        // disable restores the exact original bytes
 
-        // Every byte of every window is checked: flip each one and expect a failure.
+        // Every fixed byte of each window is checked; masked operands have relationship tests below.
         auto flipAll = [&](const Window *w, std::size_t c, bool audio) {
             for (std::size_t k = 0; k < c; ++k) for (std::size_t i = 0; i < w[k].size; ++i) {
                 if (w[k].mask && w[k].mask[i] == 0) continue;

@@ -1,10 +1,10 @@
 #pragma once
 // Verified TF2 and TF2C engine.dll layouts supported by mirv_timescale (see doc/CINEMATIC_TIMESCALE.md).
 //
-// Every entry describes one verified engine build: the instructions to patch, the
-// native getters, the audio-clock setter and the surrounding code. All of it is
-// compared byte-for-byte (32-bit absolute operands are compared against the actual
-// load address) before anything is written. A build that is not listed is refused.
+// Every entry describes one engine build: the instructions to patch, the native
+// getters, the audio-clock setter and surrounding code. Exact builds are compared
+// byte-for-byte; masked cross-build entries additionally validate each masked
+// global reference and object-layout operand before anything is written.
 //
 // This header is deliberately free of Windows types so the verification logic can
 // be unit-tested against copies of engine.dll on any host.
