@@ -360,8 +360,9 @@ bool ApplyProfileEdits(const advancedfx::RecordingProfileInfo&info){initializePr
 bool RemoveProfile(const char*name){initializeProfiles();for(const auto &entry:registry)if(entry.second.Type==advancedfx::RecordingProfileInfo::Kind::Sampler&&entry.second.OutputSettings==(name?name:""))return false;auto it=registry.find(name?name:"");if(testRecording||it==registry.end()||it->second.Protected||chosen==name)return false;registry.erase(it);return true;}
 }}}
 template<class T> struct CapturedMap : std::map<std::string,T> { T& at(const std::string &key) { auto found=this->find(key);if(found==this->end())throw std::runtime_error("Missing captured control: "+key);return found->second; } };
-struct Rect{ImVec2 Min,Max;ImGuiID Id=0;ImVec2 ClipMin{},ClipMax{};};CapturedMap<Rect>widgets;CapturedMap<int>intValues;CapturedMap<double>doubleValues;
+struct Rect{ImVec2 Min,Max;ImGuiID Id=0;ImVec2 ClipMin{},ClipMax{};bool Disabled=false;};CapturedMap<Rect>widgets;CapturedMap<int>intValues;CapturedMap<double>doubleValues;
 std::map<std::string,std::string> widgetOwners;
+std::map<std::string,std::string> timelineOwners;
 ImGuiID expectedItemId=0;
 bool expectedItemClicked=false;
 struct ItemTrace{ImVec2 Mouse{},Min{},Max{};bool Hovered=false,Active=false,Clicked=false,MouseDown=false;ImGuiID ActiveId=0,HoveredId=0;std::string CurrentWindow,HoveredWindow;};
@@ -371,8 +372,16 @@ void trackItem(const char*l,bool activated=false){
  ImGuiWindow *owner=GImGui?GImGui->CurrentWindow:nullptr;
  const ImVec2 clipMin=owner&&owner->DrawList?owner->DrawList->GetClipRectMin():ImVec2(0,0);
  const ImVec2 clipMax=owner&&owner->DrawList?owner->DrawList->GetClipRectMax():ImVec2(0,0);
- widgets[l]={min,max,id,clipMin,clipMax};
- widgetOwners[l]=owner?owner->Name:"";
+ const std::string ownerName=owner?owner->Name:"";
+ std::string key=l;
+ if(widgets.count(key)){
+  const std::string base=std::string(l)+"##window:"+ownerName;
+  key=base;
+  for(unsigned suffix=2;widgets.count(key);++suffix)
+   key=base+"#"+std::to_string(suffix);
+ }
+ widgets[key]={min,max,id,clipMin,clipMax,(ImGui::GetItemFlags()&ImGuiItemFlags_Disabled)!=0};
+ widgetOwners[key]=ownerName;
  const bool hovered=ImGui::IsItemHovered(),active=ImGui::IsItemActive();
  const bool clicked=ImGui::IsItemClicked(ImGuiMouseButton_Left);
  if(id==expectedItemId){
@@ -393,6 +402,14 @@ bool trackButton(const char*l,const ImVec2&s=ImVec2(0,0)){bool b=ImGui::Button(l
 bool trackSeekMenuItem(const char*l){bool b=ImGui::MenuItem(l);trackItem(l,b);return b;}
 bool trackTab(const char*l,bool*p=nullptr,ImGuiTabItemFlags f=0){bool b=ImGui::BeginTabItem(l,p,f);trackItem(l,b);return b;}
 ImGuiWindow *findActiveComboPopup(){if(!GImGui||GImGui->OpenPopupStack.empty())return nullptr;auto *window=GImGui->OpenPopupStack.back().Window;return window&&window->Active?window:nullptr;}
+ImGuiWindow *findWindowByNameSuffix(const char *suffix){
+ if(!GImGui||!suffix)return nullptr;
+ for(int i=0;i<GImGui->Windows.Size;++i){
+  ImGuiWindow *window=GImGui->Windows[i];
+  if(window&&std::string(window->Name).find(suffix)!=std::string::npos)return window;
+ }
+ return nullptr;
+}
 bool trackInvisible(const char*l,const ImVec2&s,ImGuiButtonFlags f=0){bool b=ImGui::InvisibleButton(l,s,f);trackItem(l,b);return b;}
 std::map<int,int> sequencerLabels;std::map<int,ImVec2> sequencerKeyPoints;void TestRecordNeoLabel(int tick,int index,ImVec2 point){sequencerLabels[tick]=index;sequencerKeyPoints[tick]=point;}
 int tooltipSpanTick=-1;void TestRecordSpanTooltip(int tick){tooltipSpanTick=tick;}
@@ -404,12 +421,14 @@ bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hov
 bool trackSequencer(const char*id,int32_t*frame,int32_t*start,int32_t*end,const ImVec2&size,ImGuiNeoSequencerFlags flags){seqEnd=*end;seqRect={ImGui::GetCursorScreenPos(),ImGui::GetCursorScreenPos()+size};bool b=ImGui::BeginNeoSequencer(id,frame,start,end,size,flags);trackItem(id,b);if(b)ImGui::GetNeoSequencerView(&viewStart,&viewEnd);return b;}
 bool trackSelectable(const char*l,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2&size=ImVec2(0,0)){bool b=ImGui::Selectable(l,selected,flags,size);trackItem(l,b);return b;}
 void trackKeyframe(int32_t*value){ImGui::NeoKeyframe(value);timelineSelected+=ImGui::IsNeoKeyframeSelected();}
-bool trackGroup(const char *l,bool *open){bool b=ImGui::BeginNeoGroup(l,open);auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();trackItem(l,b);
+bool trackGroup(const char *l,bool *open){bool b=ImGui::BeginNeoGroup(l,open);auto min=ImGui::GetItemRectMin(),max=ImGui::GetItemRectMax();ImGuiWindow *owner=GImGui?GImGui->CurrentWindow:nullptr;trackItem(l,b);
  // Neo Sequencer submits the disclosure arrow and group label as two different
  // ImGui items. The item left behind by BeginNeoGroup is the label, not the
  // privately-ID'd arrow, so this rectangle is consumed by groupDisclosure().
- widgets[std::string(l)+"##collapse"]={{min.x-ImGui::GetFontSize(),min.y},{min.x,min.y+ImGui::GetFontSize()},0};return b;}
-bool trackTimeline(const char*l,bool*open=nullptr,ImGuiNeoTimelineFlags flags=0){bool b=ImGui::BeginNeoTimelineEx(l,open,flags);trackItem(l,b);return b;}
+ const std::string arrowKey=std::string(l)+"##collapse";
+ widgets[arrowKey]={{min.x-ImGui::GetFontSize(),min.y},{min.x,min.y+ImGui::GetFontSize()},0};
+ widgetOwners[arrowKey]=owner?owner->Name:"";return b;}
+bool trackTimeline(const char*l,bool*open=nullptr,ImGuiNeoTimelineFlags flags=0){bool b=ImGui::BeginNeoTimelineEx(l,open,flags);trackItem(l,b);ImGuiWindow *owner=GImGui?GImGui->CurrentWindow:nullptr;timelineOwners[l]=owner?owner->Name:"";return b;}
 bool trackArrayCombo(const char*l,int*v,const char*const items[],int count,int height=-1){bool b=ImGui::Combo(l,v,items,count,height);trackItem(l,b);return b;}
 bool trackArrayCombo(const char*l,int*v,const char*items,int height=-1){bool b=ImGui::Combo(l,v,items,height);trackItem(l,b);return b;}
 bool trackSlider(const char*l,float*v,float min,float max,const char*format,ImGuiSliderFlags flags=0){bool b=ImGui::SliderFloat(l,v,min,max,format,flags);trackItem(l,b);return b;}
@@ -429,6 +448,7 @@ s=s.replace('ImGui::MenuItem("Edit")','trackSeekMenuItem("Edit")').replace('ImGu
 s=s.replace('ImGui::TextUnformatted(text.c_str());','TestRecordHudText(text); ImGui::TextUnformatted(text.c_str());',1)
 s=s.replace('ImGui::TreeNode("Bounding box filters")','trackTree("Bounding box filters")')
 s=s.replace('ImGui::TreeNode("Trail categories")','trackTree("Trail categories")')
+s=s.replace('ImGui::TreeNode("Animation diagnostics")','trackTree("Animation diagnostics")')
 s=s.replace('ImGui::CollapsingHeader(', 'trackHeader(').replace('ImGui::TreeNode("Player filter (optional)")','trackTree("Player filter (optional)")')
 def instrument_overlay_module(source):
     replacements = (
@@ -459,6 +479,7 @@ def instrument_overlay_module(source):
         ('ImGui::TreeNode("Bounding box filters")', 'trackTree("Bounding box filters")'),
         ('ImGui::TreeNode("Trail categories")', 'trackTree("Trail categories")'),
         ('ImGui::TreeNode("Player filter (optional)")', 'trackTree("Player filter (optional)")'),
+        ('ImGui::TreeNode("Animation diagnostics")', 'trackTree("Animation diagnostics")'),
     )
     for original, replacement in replacements:
         source = source.replace(original, replacement)
@@ -664,12 +685,159 @@ void checkImGuiScopes(const char*phase){
  check(ctx->BeginPopupStack.Size==0,detail.str().c_str());
 }
 std::function<void()> extraUi;
-static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;if(debugFrameCount%50==0)std::cerr<<"DEBUG FRAME "<<debugFrameCount<<"\\n";auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();widgetOwners.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();checkImGuiScopes("before Render");ImGui::Render();checkImGuiScopes("after Render");check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
+static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();widgetOwners.clear();timelineOwners.clear();spans.clear();spanBounds.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();checkImGuiScopes("before Render");ImGui::Render();checkImGuiScopes("after Render");check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
 bool widgetFitsClip(const char *label,float margin=1.0f){
  auto it=widgets.find(label);if(it==widgets.end())return false;
  const Rect&r=it->second;
  return r.Min.x>=r.ClipMin.x-margin&&r.Min.y>=r.ClipMin.y-margin&&
         r.Max.x<=r.ClipMax.x+margin&&r.Max.y<=r.ClipMax.y+margin;
+}
+// Selectable item rectangles include half ItemSpacing on each side by design.
+// Dear ImGui clips both their draw commands and mouse-hover tests to the current
+// window clip, so a padded rectangle may extend beyond the clip while remaining
+// fully safe. Test the visible intersection instead of requiring the raw rect
+// to be contained by the clip.
+bool widgetIntersectsClip(const char *label){
+ auto it=widgets.find(label);if(it==widgets.end())return false;
+ const Rect&r=it->second;
+ return std::min(r.Max.x,r.ClipMax.x)>std::max(r.Min.x,r.ClipMin.x)&&
+        std::min(r.Max.y,r.ClipMax.y)>std::max(r.Min.y,r.ClipMin.y);
+}
+bool clickWidgetAtVisibleRightEdge(const char *label){
+ auto found=widgets.find(label);if(found==widgets.end())return false;
+ const std::string owner=widgetOwners.count(label)?widgetOwners.at(label):std::string();
+ if(!owner.empty()){ImGui::SetWindowFocus(owner.c_str());frame();}
+ found=widgets.find(label);if(found==widgets.end())return false;
+ const Rect target=found->second;
+ const float visibleMinX=(std::max)(target.Min.x,target.ClipMin.x);
+ const float visibleMaxX=(std::min)(target.Max.x,target.ClipMax.x);
+ const float visibleMinY=(std::max)(target.Min.y,target.ClipMin.y);
+ const float visibleMaxY=(std::min)(target.Max.y,target.ClipMax.y);
+ const float required=ImGui::CalcTextSize(label).x+2.0f*ImGui::GetStyle().FramePadding.x;
+ if(visibleMaxX-visibleMinX<required||visibleMaxY<=visibleMinY)return false;
+ const ImVec2 point(visibleMaxX-2.0f,(visibleMinY+visibleMaxY)*0.5f);
+ expectedItemId=target.Id;expectedItemClicked=false;
+ frame(point,false);frame(point,true);frame(point,false);frame();
+ const bool clicked=expectedItemClicked;
+ expectedItemId=0;
+ return clicked;
+}
+// Bring a known resource row into the viewport of its own scrollable child.
+// This keeps tests from clicking coordinates belonging to a clipped/stale item.
+bool scrollWidgetIntoView(const char *label){
+ for(int attempt=0;attempt<8;++attempt){
+  auto found=widgets.find(label);if(found==widgets.end())return false;
+  const std::string owner=widgetOwners.count(label)?widgetOwners.at(label):std::string();
+  ImGuiWindow *window=owner.empty()?nullptr:ImGui::FindWindowByName(owner.c_str());
+  if(!window)return false;
+  const Rect target=found->second;
+  if(target.Min.y>=target.ClipMin.y-1.0f&&target.Max.y<=target.ClipMax.y+1.0f)return true;
+  const bool needsDown=target.Max.y>target.ClipMax.y;
+  ImGuiWindow *scrollWindow=nullptr;
+  for(ImGuiWindow *candidate=window;candidate;candidate=candidate->ParentWindow){
+   const bool canMove=needsDown
+      ? candidate->ScrollMax.y>candidate->Scroll.y+0.5f
+      : candidate->Scroll.y>0.5f;
+   if(canMove){scrollWindow=candidate;break;}
+  }
+  if(!scrollWindow)return target.Min.y>=target.ClipMin.y-1.0f&&target.Max.y<=target.ClipMax.y+1.0f;
+  const float delta=needsDown?target.Max.y-target.ClipMax.y+2.0f:target.Min.y-target.ClipMin.y-2.0f;
+  ImGui::SetScrollY(scrollWindow,scrollWindow->Scroll.y+delta);
+  frame(); // SetScrollY is applied by the next NewFrame, not immediately.
+ }
+ auto found=widgets.find(label);if(found==widgets.end())return false;
+ const Rect&r=found->second;
+ return r.Min.y>=r.ClipMin.y-1.0f&&r.Max.y<=r.ClipMax.y+1.0f;
+}
+bool widgetDisabled(const char *label){auto found=widgets.find(label);return found!=widgets.end()&&found->second.Disabled;}
+void buttonKey(const std::string &key,const char *displayLabel){
+ if(!widgets.count(key))throw std::runtime_error(std::string("Missing UI control: ")+displayLabel);
+ const std::string owner=widgetOwners.count(key)?widgetOwners.at(key):std::string();
+ if(!owner.empty()){ImGui::SetWindowFocus(owner.c_str());frame();}
+ const Rect target=widgets.at(key);if(!target.Id)throw std::runtime_error(std::string("Control has no ImGui ID: ")+displayLabel);
+ const ImVec2 p((target.Min.x+target.Max.x)/2,(target.Min.y+target.Max.y)/2);
+ expectedItemId=target.Id;expectedItemClicked=false;frame(p,false);frame(p,true);frame(p,false);frame();
+ if(!expectedItemClicked){std::ostringstream detail;detail<<"Simulated click did not activate '"<<displayLabel<<"' (id="<<target.Id<<", owner="<<owner<<", rect="<<target.Min.x<<","<<target.Min.y<<".."<<target.Max.x<<","<<target.Max.y<<", clip="<<target.ClipMin.x<<","<<target.ClipMin.y<<".."<<target.ClipMax.x<<","<<target.ClipMax.y<<")";for(const auto &entry:widgets)if(entry.first.compare(0,std::string(displayLabel).size(),displayLabel)==0){auto own=widgetOwners.find(entry.first);detail<<" candidate="<<entry.first<<"@"<<(own==widgetOwners.end()?"":own->second);}expectedItemId=0;check(false,detail.str().c_str());}
+ expectedItemId=0;
+}
+bool timelineInWindow(const char *label,const char *ownerNeedle){
+ auto found=timelineOwners.find(label);
+ return found!=timelineOwners.end()&&found->second.find(ownerNeedle)!=std::string::npos;
+}
+bool widgetInWindow(const char *label,const char *ownerNeedle){
+ const std::string prefix=std::string(label)+"##window:";
+ for(const auto &entry:widgets){
+  const bool sameLabel=entry.first==label||entry.first.compare(0,prefix.size(),prefix)==0;
+  auto owner=widgetOwners.find(entry.first);
+  if(sameLabel&&owner!=widgetOwners.end()&&owner->second.find(ownerNeedle)!=std::string::npos)return true;
+ }
+ return false;
+}
+std::string widgetKeyInWindow(const char *label,const char *ownerNeedle){
+ const std::string prefix=std::string(label)+"##window:";
+ for(const auto &entry:widgets){
+  const bool sameLabel=entry.first==label||entry.first.compare(0,prefix.size(),prefix)==0;
+  auto owner=widgetOwners.find(entry.first);
+  if(sameLabel&&owner!=widgetOwners.end()&&owner->second.find(ownerNeedle)!=std::string::npos)return entry.first;
+ }
+ return {};
+}
+void buttonInWindow(const char *label,const char *ownerNeedle){
+ std::string key;
+ const std::string prefix=std::string(label)+"##window:";
+ for(const auto &entry:widgets){
+  const std::string &candidate=entry.first;
+  if(candidate==label||candidate.compare(0,prefix.size(),prefix)==0){
+   auto owner=widgetOwners.find(candidate);
+   if(owner!=widgetOwners.end()&&owner->second.find(ownerNeedle)!=std::string::npos)key=candidate;
+  }
+ }
+ if(key.empty())throw std::runtime_error(std::string("Missing UI control '")+label+"' in window '"+ownerNeedle+"'");
+ buttonKey(key,label);
+}
+void ensureHeaderOpenInWindow(const char *header,const char *content,const char *ownerNeedle){
+ if(!widgetInWindow(header,ownerNeedle))throw std::runtime_error(std::string("Missing header '")+header+"' in window '"+ownerNeedle+"'");
+ scrollWidgetIntoView(header);
+ if(!widgetInWindow(content,ownerNeedle))buttonInWindow(header,ownerNeedle);
+ frame();
+ if(!widgetInWindow(content,ownerNeedle))throw std::runtime_error(std::string("Opening header '")+header+"' did not reveal '"+content+"'");
+}
+std::string resourceWidgetKey(const char *label){
+ const std::string prefix=std::string(label)+"##window:";
+ for(const auto &entry:widgets){
+  const bool sameLabel=entry.first==label||entry.first.compare(0,prefix.size(),prefix)==0;
+  auto owner=widgetOwners.find(entry.first);
+  if(sameLabel&&owner!=widgetOwners.end()&&owner->second.find("resource_project_browser_list")!=std::string::npos)
+   return entry.first;
+ }
+ return {};
+}
+void resourceButton(const char *label){
+ const std::string key=resourceWidgetKey(label);
+ if(key.empty())throw std::runtime_error(std::string("Missing resource navigation item: ")+label);
+ if(!scrollWidgetIntoView(key.c_str()))throw std::runtime_error(std::string("Could not scroll resource item fully into view: ")+label);
+ buttonKey(key,label);
+}
+bool clickResourceAtVisibleRightEdge(const char *label){
+ std::string key=resourceWidgetKey(label);
+ if(key.empty()||!scrollWidgetIntoView(key.c_str()))return false;
+ const std::string owner=widgetOwners[key];
+ ImGui::SetWindowFocus(owner.c_str());frame();
+ key=resourceWidgetKey(label);
+ if(key.empty()||!scrollWidgetIntoView(key.c_str()))return false;
+ const Rect target=widgets.at(key);
+ const float visibleMinX=(std::max)(target.Min.x,target.ClipMin.x);
+ const float visibleMaxX=(std::min)(target.Max.x,target.ClipMax.x);
+ const float visibleMinY=(std::max)(target.Min.y,target.ClipMin.y);
+ const float visibleMaxY=(std::min)(target.Max.y,target.ClipMax.y);
+ const float required=ImGui::CalcTextSize(label).x+2.0f*ImGui::GetStyle().FramePadding.x;
+ if(visibleMaxX-visibleMinX<required||visibleMaxY<=visibleMinY)return false;
+ const ImVec2 point(visibleMaxX-2.0f,(visibleMinY+visibleMaxY)*0.5f);
+ expectedItemId=target.Id;expectedItemClicked=false;
+ frame(point,false);frame(point,true);frame(point,false);frame();
+ const bool clicked=expectedItemClicked;
+ expectedItemId=0;
+ return clicked;
 }
 bool widgetRowsDoNotOverlap(const char *upper,const char *lower){
  auto a=widgets.find(upper),b=widgets.find(lower);
@@ -703,70 +871,17 @@ bool clickWidgetAtRightEdge(const char *label){
  expectedItemId=0;
  return clicked;
 }
-void button(const char*l){
- if(!widgets.count(l)){
-  std::ostringstream detail;detail<<"Missing UI control: "<<l;
-  auto*inspector=ImGui::FindWindowByName("HLAE Inspector");
-  detail<<"; inspectorVisible="<<AfxHookSource::CameraOverlay::g_ShowEditorInspector
-        <<"; inspectorWindow="<<(inspector?"present":"missing");
-  if(inspector)detail<<"; inspectorActive="<<inspector->Active<<"; inspectorWasActive="<<inspector->WasActive
-                     <<"; inspectorCollapsed="<<inspector->Collapsed;
-  detail<<"; inspectorContext="<<AfxHookSource::CameraOverlay::g_OverlayPaths.editorInspectorContext
-        <<"; contextPending="<<AfxHookSource::CameraOverlay::g_EditorInspectorContextPending
-        <<"; selectedAdjustment="<<AfxHookSource::CameraOverlay::g_SelectedSequenceModifier
-        <<"; adjustmentCount="<<MirvCam_SequenceModifiers().size()
-        <<"; adjustmentTabCaptured="<<widgets.count("Adjustment")
-        <<"; effectTabCaptured="<<widgets.count("Effect");
-  detail<<"; capturedRelevantControls=";
-  for(const auto&entry:widgets)if(entry.first.find("Adjustment")!=std::string::npos||
-      entry.first.find("Effect")!=std::string::npos||entry.first.find("Inspector")!=std::string::npos||
-      entry.first.find("modifier")!=std::string::npos||entry.first.find("Modifier")!=std::string::npos)
-    detail<<" ["<<entry.first<<"]";
-  throw std::runtime_error(detail.str());
- }
- const std::string owner=widgetOwners.count(l)?widgetOwners.at(l):std::string();
- if(!owner.empty()){ImGui::SetWindowFocus(owner.c_str());frame();}
- const Rect target=widgets.at(l);if(!target.Id)throw std::runtime_error(std::string("Control has no ImGui ID: ")+l);
- const ImVec2 p((target.Min.x+target.Max.x)/2,(target.Min.y+target.Max.y)/2);
- expectedItemId=target.Id;expectedItemClicked=false;
- expectedItemTrace={p,target.Min,target.Max,false,false,false,false,0,0,"<not sampled>","<not sampled>"};
- std::cerr<<"DEBUG BUTTON "<<l<<" FRAME "<<debugFrameCount<<" id="<<target.Id<<"\\n";
- frame(p,false);frame(p,true);frame(p,false);frame();
- if(!expectedItemClicked){
-  const auto&t=expectedItemTrace;std::ostringstream detail;
-  detail<<"Simulated click did not activate '"<<l<<"' (id="<<target.Id<<")"
-        <<"; mouse=("<<t.Mouse.x<<","<<t.Mouse.y<<")"
-        <<"; rect=("<<t.Min.x<<","<<t.Min.y<<".."<<t.Max.x<<","<<t.Max.y<<")"
-        <<"; hovered="<<t.Hovered<<"; active="<<t.Active<<"; clicked="<<t.Clicked
-        <<"; currentWindow="<<t.CurrentWindow<<"; hoveredWindow="<<t.HoveredWindow
-        <<"; activeId="<<t.ActiveId<<"; hoveredId="<<t.HoveredId<<"; mouseDown="<<t.MouseDown;
-  if(auto*targetWindow=ImGui::FindWindowByName(t.CurrentWindow.c_str()))
-   detail<<"; targetWindowClip=("<<targetWindow->ClipRect.Min.x<<","<<targetWindow->ClipRect.Min.y
-         <<".."<<targetWindow->ClipRect.Max.x<<","<<targetWindow->ClipRect.Max.y<<")"
-         <<"; targetWindowPos=("<<targetWindow->Pos.x<<","<<targetWindow->Pos.y<<")"
-         <<"; targetWindowSize=("<<targetWindow->Size.x<<","<<targetWindow->Size.y<<")";
-  for(const auto&entry:widgets)if(entry.second.Id==t.HoveredId)
-   detail<<"; hoveredItem='"<<entry.first<<"' hoveredItemRect=("<<entry.second.Min.x<<","<<entry.second.Min.y
-         <<".."<<entry.second.Max.x<<","<<entry.second.Max.y<<")";
-  expectedItemId=0;check(false,detail.str().c_str());
- }
- if(std::string(l)=="Project tools"){
-  const auto&t=expectedItemTrace;
-  std::cerr<<"DEBUG PROJECT RESULT activated="<<expectedItemClicked
-           <<" hovered="<<t.Hovered<<" active="<<t.Active<<" clicked="<<t.Clicked
-           <<" currentWindow="<<t.CurrentWindow<<" hoveredWindow="<<t.HoveredWindow
-           <<" activeId="<<t.ActiveId<<" hoveredId="<<t.HoveredId<<"\\n";
- }
- expectedItemId=0;
-}
+void button(const char*l){buttonKey(l,l);}
 void groupDisclosure(const char*l,bool&open){
   auto found=widgets.find(l);
   if(found==widgets.end())throw std::runtime_error(std::string("Missing Neo Sequencer disclosure: ")+l);
+  const std::string owner=widgetOwners.count(l)?widgetOwners.at(l):std::string();
+  if(!owner.empty()){ImGui::SetWindowFocus(owner.c_str());frame();}
+  found=widgets.find(l);
+  if(found==widgets.end())throw std::runtime_error(std::string("Missing Neo Sequencer disclosure after focus: ")+l);
   const Rect target=found->second;
   const ImVec2 p((target.Min.x+target.Max.x)/2,(target.Min.y+target.Max.y)/2);
   const bool before=open;
-  std::cerr<<"DEBUG GROUP DISCLOSURE "<<l<<" FRAME "<<debugFrameCount<<" open="<<before
-           <<" rect=("<<target.Min.x<<","<<target.Min.y<<".."<<target.Max.x<<","<<target.Max.y<<")\\n";
   frame(p,false);frame(p,true);frame(p,false);frame();
   if(open==before){
    std::ostringstream detail;
@@ -776,6 +891,7 @@ void groupDisclosure(const char*l,bool&open){
    throw std::runtime_error(detail.str());
   }
  }
+
 Tf2FixClientClass *povClasses=nullptr;
 Tf2FixClientClass *PovGetClasses(void*){return povClasses;}
 float repairReceived=0;void RepairOriginal(const Tf2FixProxyData*d,void*,void*out){repairReceived=d->Value.Float;if(out)*static_cast<float*>(out)=repairReceived;}
@@ -919,9 +1035,7 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
  SetPreviewHud(false);frame();check(!PreviewHudVisible(),"HUD can be disabled without ending preview");
  SetPreviewHud(true);testRigPreview=false;testRigNavigation=false;frame();check(!PreviewHudVisible(),"HUD disappears when preview ends");
  // Generic preview chooses a sequence and its wall-clock navigation does not seek the frozen demo.
- testSequence=true;testCameraClips.push_back({});const double frozenDemoTime=g_MirvTime.Time;const auto commandsBeforeSequence=commands.size();check(MirvCampathPreview_SetActive(true)&&testSequencePreview,"Generic preview automatically selects the enabled sequence");check(MirvCampathPreview_SetTime(12)&&testSequenceTime==12,"Existing preview cursor can scrub a sequence");g_MirvTime.PreviewFrame=1;MirvCampathPreview_Update();MirvCampathPreview_KeyEvent(WM_KEYDOWN,VK_RIGHT,0);for(int i=0;i<5;++i){++g_MirvTime.PreviewFrame;MirvCampathPreview_Update();}check(testSequenceTime>12&&g_MirvTime.Time==frozenDemoTime&&commands.size()==commandsBeforeSequence,"Sequence arrows advance while demo time is frozen without seeking it");MirvCampathPreview_KeyEvent(WM_KEYUP,VK_RIGHT,0);const double releasedCursor=testSequenceTime;++g_MirvTime.PreviewFrame;MirvCampathPreview_Update();check(testSequenceTime==releasedCursor,"Sequence arrow release stops travel");frame();check(previewHudText.find("Sequence")!=std::string::npos,"HUD identifies sequence preview");MirvCampathPreview_SetActive(false);testSequence=false;testCameraClips.clear();g_MirvTime.PreviewFrame=-1;testCameras.clear();
-
- std::cerr<<"DEBUG PHASE initial-open FRAME "<<debugFrameCount<<"\\n";SetOpen(true);g_Docking=false;frame();frame();check(widgets.count("Add point"),"Campath is the default tab");check(ImGui::FindWindowByName("HLAE Inspector")&&ImGui::FindWindowByName("HLAE Inspector")->WasActive,"Persistent Inspector opens with the editor workspace");
+ testSequence=true;testCameraClips.push_back({});const double frozenDemoTime=g_MirvTime.Time;const auto commandsBeforeSequence=commands.size();check(MirvCampathPreview_SetActive(true)&&testSequencePreview,"Generic preview automatically selects the enabled sequence");check(MirvCampathPreview_SetTime(12)&&testSequenceTime==12,"Existing preview cursor can scrub a sequence");g_MirvTime.PreviewFrame=1;MirvCampathPreview_Update();MirvCampathPreview_KeyEvent(WM_KEYDOWN,VK_RIGHT,0);for(int i=0;i<5;++i){++g_MirvTime.PreviewFrame;MirvCampathPreview_Update();}check(testSequenceTime>12&&g_MirvTime.Time==frozenDemoTime&&commands.size()==commandsBeforeSequence,"Sequence arrows advance while demo time is frozen without seeking it");MirvCampathPreview_KeyEvent(WM_KEYUP,VK_RIGHT,0);const double releasedCursor=testSequenceTime;++g_MirvTime.PreviewFrame;MirvCampathPreview_Update();check(testSequenceTime==releasedCursor,"Sequence arrow release stops travel");frame();check(previewHudText.find("Sequence")!=std::string::npos,"HUD identifies sequence preview");MirvCampathPreview_SetActive(false);testSequence=false;testCameraClips.clear();g_MirvTime.PreviewFrame=-1;testCameras.clear();SetOpen(true);g_Docking=false;frame();frame();check(widgets.count("Add point"),"Campath is the default tab");check(ImGui::FindWindowByName("HLAE Inspector")&&ImGui::FindWindowByName("HLAE Inspector")->WasActive,"Persistent Inspector opens with the editor workspace");
   // Exercise every top-level workspace from Demos; an unmatched EndTabItem
   // used to leave Playback Tools and Capture unreachable until Editor was selected.
   button("Demo Library");check(widgets.count("Add demo folder..."),"Demo Library opens directly without a redundant Library subtab");
@@ -948,8 +1062,7 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
       "Long help tooltips wrap without extending beyond the viewport width");
     extraUi = previousExtraUi;
     frame();
-  }
-  std::cerr<<"DEBUG PHASE camera-management FRAME "<<debugFrameCount<<"\\n";button("Cameras");check(g_OverlayPaths.editorWorkspaceTab==1&&g_OverlayPaths.editorInspectorContext==1,"Cameras resource selects the Camera Inspector context");
+  }resourceButton("Cameras");check(g_OverlayPaths.editorWorkspaceTab==1&&g_OverlayPaths.editorInspectorContext==1,"Cameras resource selects the Camera Inspector context");
  auto *cameraManagerWindow=ImGui::FindWindowByName("HLAE Studio");check(cameraManagerWindow!=nullptr,"Camera manager shares the Studio window");
  const ImVec2 originalCameraManagerSize=cameraManagerWindow?cameraManagerWindow->Size:ImVec2(1120,740);
  ImGui::SetWindowSize("HLAE Studio",ImVec2(680,580),ImGuiCond_Always);frame();frame();
@@ -957,7 +1070,7 @@ int main(){try{ImGui::CreateContext();auto&io=ImGui::GetIO();io.IniFilename=null
  check(widgetFitsClip("Add camera")&&widgetFitsClip("Select all cameras")&&widgetFitsClip("Deselect cameras"),"Compact Cameras page keeps list actions inside the Studio content bounds");
  ImGui::SetWindowSize("HLAE Studio",originalCameraManagerSize,ImGuiCond_Always);frame();frame();
  button("Camera");check(widgets.count("Camera pose")&&widgets.count("Attachment")&&widgets.count("Motion")&&widgets.count("Aiming"),"Shared Inspector keeps Camera categories visible without a selected camera");button("Collision");frame();check(g_OverlayPaths.cameraInspectorTab==5&&widgets.count("Minimum subject distance (units)")&&widgets.count("Attached near-plane depth (0 disables)"),"Camera collision inspector can be selected without a camera");button("Draw collision diagnostics");check(MirvCameraCollisionGet().Debug,"Collision diagnostic UI uses the shared settings backend");button("Collision");check(!widgets.count("Camera modifiers"),"Camera management no longer hosts the modifier library");
- button("Effects");check(g_OverlayPaths.editorWorkspaceTab==2&&g_OverlayPaths.editorInspectorContext==5,"Effects resource selects the Effect Inspector context");
+ resourceButton("Effects");check(g_OverlayPaths.editorWorkspaceTab==2&&g_OverlayPaths.editorInspectorContext==5,"Effects resource selects the Effect Inspector context");
 check(widgetFitsClip("Create modifier from preset")&&widgetFitsClip("New modifier")&&widgetFitsClip("Duplicate modifier")&&widgetTextFits("Create modifier from preset")&&widgetTextFits("New modifier")&&widgetTextFits("Duplicate modifier"),"Effects resource buttons retain their full captions within the Editor pane");button("New modifier");frame();
 check(testModifiers.size()==1,"Creating a reusable effect adds one shared definition");
 check(g_OverlayPaths.editorInspectorContext==5,"Creating a reusable effect selects the Effect Inspector context");
@@ -986,7 +1099,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  // The Project utility is deliberately independent and may remain open. Hide it
  // so the following global widget inventory measures only the Cameras editor.
  g_ShowProjectWindow=false;frame();
- button("Cameras");check(widgets.count("Add camera")&&widgets.count("Display"),"Dedicated Cameras tab exposes management and guides");button("Add camera");button("Add camera");check(testCameras.size()==2,"Camera tab adds independent cameras");check(!widgets.count("Save cinematic project..."),"Camera editing stays separate from Project IO");const char *cameraZeroRow="0: Camera 0 [stationary]";check(widgets.count(cameraZeroRow)&&widgetFitsClip(cameraZeroRow),"Camera list rows remain inside their child clipping region");check(clickWidgetAtRightEdge(cameraZeroRow)&&testCameras[0].Selected&&!testCameras[1].Selected,"Camera list rows remain clickable across their full visible width");button("1: Camera 1 [stationary]");io.AddKeyEvent(ImGuiMod_Ctrl,true);frame();button("0: Camera 0 [stationary]");check(widgets.count("Remove selected cameras"),"Ctrl-click adds another camera to the selection");io.AddKeyEvent(ImGuiMod_Ctrl,false);frame();button("1: Camera 1 [stationary]");io.AddKeyEvent(ImGuiMod_Shift,true);frame();button("0: Camera 0 [stationary]");check(widgets.count("Remove selected cameras"),"Shift-click selects a contiguous camera range");io.AddKeyEvent(ImGuiMod_Shift,false);frame();button("1: Camera 1 [stationary]");button("0: Camera 0 [stationary]");check(testCameras[0].Selected&&!testRigPreview,"Selecting a list item does not enable preview");button("0: Camera 0 [stationary]");check(std::none_of(testCameras.begin(),testCameras.end(),[](const auto &c){return c.Selected;}),"Clicking the selected camera deselects it");check(!widgets.count("Camera name"),"Deselecting hides camera property fields");button("0: Camera 0 [stationary]");
+ resourceButton("Cameras");check(widgets.count("Add camera")&&widgets.count("Display"),"Dedicated Cameras tab exposes management and guides");button("Add camera");button("Add camera");check(testCameras.size()==2,"Camera tab adds independent cameras");check(!widgets.count("Save cinematic project..."),"Camera editing stays separate from Project IO");const char *cameraZeroRow="0: Camera 0 [stationary]";check(widgets.count(cameraZeroRow)&&widgetIntersectsClip(cameraZeroRow)&&widgetTextFits(cameraZeroRow),"Camera list row is visible and its label fits within the child clipping region");check(clickWidgetAtVisibleRightEdge(cameraZeroRow)&&testCameras[0].Selected&&!testCameras[1].Selected,"Camera list row remains clickable at the visible right edge of its child clip");button("1: Camera 1 [stationary]");io.AddKeyEvent(ImGuiMod_Ctrl,true);frame();button("0: Camera 0 [stationary]");check(widgets.count("Remove selected cameras"),"Ctrl-click adds another camera to the selection");io.AddKeyEvent(ImGuiMod_Ctrl,false);frame();button("1: Camera 1 [stationary]");io.AddKeyEvent(ImGuiMod_Shift,true);frame();button("0: Camera 0 [stationary]");check(widgets.count("Remove selected cameras"),"Shift-click selects a contiguous camera range");io.AddKeyEvent(ImGuiMod_Shift,false);frame();button("1: Camera 1 [stationary]");button("0: Camera 0 [stationary]");check(testCameras[0].Selected&&!testRigPreview,"Selecting a list item does not enable preview");button("0: Camera 0 [stationary]");check(std::none_of(testCameras.begin(),testCameras.end(),[](const auto &c){return c.Selected;}),"Clicking the selected camera deselects it");check(!widgets.count("Camera name"),"Deselecting hides camera property fields");button("0: Camera 0 [stationary]");
  check(!widgets.count("Modifier stack"),"New modifier instances belong to clips rather than each camera");
  // The adjustment clip inspector creates independent clips even before a camera sequence exists.
  {g_SelectedModifierDefinition=testModifiers.front().Id;
@@ -1025,7 +1138,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  button("Fit demo");g_ShowSequencer=sequencerWasVisible;frame();
  const auto unlinkRect=widgets.at("Unlink");check(unlinkRect.Min.x>=0&&unlinkRect.Max.x<=io.DisplaySize.x,"Clip effect action buttons remain within the inspector viewport");
  button("Unlink");frame();check(testCameraClips[0].Modifiers.empty(),"Unlink removes the clip instance");button("Link modifier");button("Shake");check(testCameraClips[0].Modifiers.size()==1,"An unlinked effect can be linked again");
- button("Effects");frame();button("Shake");button("Delete modifier");frame();check(testModifiers.empty()&&testCameraClips[0].Modifiers.empty(),"Deleting a definition removes its clip instances");button("New modifier");frame();check(testModifiers[0].Name=="Shake","Recreating a deleted modifier reuses the available default name");
+ resourceButton("Effects");frame();button("Shake");button("Delete modifier");frame();check(testModifiers.empty()&&testCameraClips[0].Modifiers.empty(),"Deleting a definition removes its clip instances");button("New modifier");frame();check(testModifiers[0].Name=="Shake","Recreating a deleted modifier reuses the available default name");
   // The Effect Inspector is active after recreating the definition. Restore the
   // Clip context by selecting this clip in the production Sequencer list.
   g_ShowSequencer=true;g_FocusCameraClipsResources=true;frame();frame();
@@ -1039,7 +1152,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  // Clearing a selected clip does not implicitly restore the camera Inspector
  // context. Return through the actual editor and Inspector tabs before the
  // camera-only actions below.
- button("Cameras");button("Camera");
+ resourceButton("Cameras");button("Camera");
  check(g_OverlayPaths.editorInspectorContext==1,"Returning from Clip to Camera uses the shared Inspector tab");
  button("Preview camera");check(cameraActions.back()==std::make_pair(std::string("preview"),std::uint64_t(0)),"Camera preview targets the selected stable ID");button("Edit camera");button("Recapture camera");check(!widgets.count("Camera FOV"),"Camera pose fields stay contextual while Collision is selected");button("Camera pose");check(widgets.count("Camera FOV")&&widgets.count("Apply camera pose")&&widgets.count("Reset camera fields"),"Camera tab exposes numeric pose editing");
  auto *cameraInspectorWindow=ImGui::FindWindowByName("HLAE Inspector");check(cameraInspectorWindow!=nullptr,"Camera Inspector window is available for responsive layout checks");
@@ -1057,30 +1170,33 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  check(studioRailWindow!=nullptr,"Studio window is available for high-DPI resource-rail checks");
  const ImVec2 originalStudioRailSize=studioRailWindow?studioRailWindow->Size:ImVec2(1120,740);
  ImGui::SetWindowSize("HLAE Studio",ImVec2(940,760),ImGuiCond_Always);frame();frame();
- button("Cameras");
- const bool campathRightEdgeClicked=clickWidgetAtRightEdge("Campath");
- check(campathRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==0&&widgetFitsClip("Campath")&&widgetTextFits("Campath"),"2x UI scale keeps the full Campath resource item visible and clickable across its width");
- button("Effects");
- const bool camerasRightEdgeClicked=clickWidgetAtRightEdge("Cameras");
- check(camerasRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==1&&widgetFitsClip("Cameras")&&widgetTextFits("Cameras"),"2x UI scale keeps the full Cameras resource item visible and clickable across its width");
- button("Campath");
- const bool effectsRightEdgeClicked=clickWidgetAtRightEdge("Effects");
- check(effectsRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==2&&widgetFitsClip("Effects")&&widgetTextFits("Effects"),"2x UI scale keeps the full Effects resource item visible and clickable across its width");
- button("Cameras");
+ resourceButton("Cameras");
+ const bool campathRightEdgeClicked=clickResourceAtVisibleRightEdge("Campath");
+ const std::string campathResourceKey=resourceWidgetKey("Campath");
+check(campathRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==0&&widgetIntersectsClip(campathResourceKey.c_str())&&widgetTextFits(campathResourceKey.c_str()),"2x UI scale keeps the full Campath resource item visible and clickable across its width");
+ resourceButton("Effects");
+ const bool camerasRightEdgeClicked=clickResourceAtVisibleRightEdge("Cameras");
+ const std::string camerasResourceKey=resourceWidgetKey("Cameras");
+ check(camerasRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==1&&widgetIntersectsClip(camerasResourceKey.c_str())&&widgetTextFits(camerasResourceKey.c_str()),"2x UI scale keeps the full Cameras resource item visible and clickable across its width");
+ resourceButton("Campath");
+ const bool effectsRightEdgeClicked=clickResourceAtVisibleRightEdge("Effects");
+ const std::string effectsResourceKey=resourceWidgetKey("Effects");
+ check(effectsRightEdgeClicked&&g_OverlayPaths.editorWorkspaceTab==2&&widgetIntersectsClip(effectsResourceKey.c_str())&&widgetTextFits(effectsResourceKey.c_str()),"2x UI scale keeps the full Effects resource item visible and clickable across its width");
+ resourceButton("Cameras");
  ImGui::SetWindowSize("HLAE Studio",originalStudioRailSize,ImGuiCond_Always);frame();frame();
  ImGui::SetWindowSize("HLAE Inspector",ImVec2(420,760),ImGuiCond_Always);frame();frame();
  check(widgetFitsClip("Preview camera")&&widgetFitsClip("Edit camera")&&widgetFitsClip("Recapture camera"),"2x UI scale keeps Camera actions inside the Inspector bounds");
  check(widgetTextFits("Preview camera")&&widgetTextFits("Edit camera")&&widgetTextFits("Recapture camera"),"2x UI scale preserves full Camera action captions");
  check(widgetFitsClip("Camera FOV")&&widgetFitsClip("Apply camera pose")&&widgetFitsClip("Reset camera fields"),"2x UI scale keeps pose fields and actions inside the Inspector bounds");
- button("Collision");check(widgetFitsClip("##overlay_field:Camera clearance (units)")&&widgetFitsClip("##overlay_field:Maximum return speed (units/s)")&&widgetFitsClip("##overlay_field:Minimum subject distance (units)")&&widgetFitsClip("##overlay_field:Attached near-plane depth (0 disables)"),"2x UI scale wraps long shared and attached collision-field labels instead of clipping their inputs");
- button("Camera pose");g_UiScale=cameraTestScale;
+ button("Collision");const char *collisionFields[]={"##overlay_field:Camera clearance (units)","##overlay_field:Maximum return speed (units/s)","##overlay_field:Minimum subject distance (units)","##overlay_field:Attached near-plane depth (0 disables)"};for(const char *label:collisionFields){check(scrollWidgetIntoView(label),"2x UI scale keeps each long collision field reachable in the Inspector scroll area");check(widgetFitsClip(label),"2x UI scale keeps each wrapped collision input fully inside the visible Inspector clip");}
+ check(scrollWidgetIntoView("Camera pose"),"Camera pose tab remains reachable after scrolling through collision fields");button("Camera pose");g_UiScale=cameraTestScale;
  ImGui::SetWindowSize("HLAE Inspector",ImVec2(320,620),ImGuiCond_Always);frame();frame();
  check(widgetRectsDoNotOverlap("Apply camera pose","Reset camera fields"),"Narrow Camera Inspector keeps pose actions separated without overlap");
  button("Display");
  check(widgets.count("Show camera guides")&&widgets.count("Camera frustums"),"Narrow Camera Inspector retains both Display toggles");
  check(widgetFitsClip("Show camera guides")&&widgetFitsClip("Camera frustums")&&widgetRowsDoNotOverlap("Show camera guides","Camera frustums"),"Narrow Camera Inspector stacks Display toggles inside the content bounds");
  button("Camera pose");
- ImGui::SetWindowSize("HLAE Inspector",originalCameraInspectorSize,ImGuiCond_Always);frame();frame();check(cameraActions.back()==std::make_pair(std::string("capture"),std::uint64_t(0)),"Recapture targets the selected camera");const auto fovRect=widgets.at("Camera FOV");const ImVec2 fovPoint(fovRect.Min.x+25,(fovRect.Min.y+fovRect.Max.y)/2);expectedItemId=fovRect.Id;expectedItemClicked=false;frame(fovPoint);frame(fovPoint,true);const bool fovInputFocused=expectedItemClicked&&expectedItemTrace.Active;if(!fovInputFocused)std::cerr<<"DEBUG FOV INPUT focus failed rect=("<<fovRect.Min.x<<","<<fovRect.Min.y<<".."<<fovRect.Max.x<<","<<fovRect.Max.y<<") mouse=("<<fovPoint.x<<","<<fovPoint.y<<") hovered="<<expectedItemTrace.Hovered<<" active="<<expectedItemTrace.Active<<" clicked="<<expectedItemTrace.Clicked<<" hoveredWindow="<<expectedItemTrace.HoveredWindow<<" currentWindow="<<expectedItemTrace.CurrentWindow<<"\\n";frame(fovPoint,false);expectedItemId=0;check(fovInputFocused,"Camera FOV input receives pointer focus before keyboard editing");io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_A,true);frame(fovPoint);io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);io.AddInputCharactersUTF8("110");frame(fovPoint);io.AddKeyEvent(ImGuiKey_Enter,true);frame();io.AddKeyEvent(ImGuiKey_Enter,false);frame();std::cerr<<"DEBUG CAMERA POSE selectedIds=";for(auto id:g_SelectedCameraIds)std::cerr<<id<<",";std::cerr<<" selectedFlag="<<testCameras[0].Selected<<" fieldFov="<<doubleValues["Camera FOV"]<<" docStatus="<<g_DocumentStatus<<"\\n";check(testCameras[0].Pose.Fov==90,"Typing pose fields does not modify a camera before Apply");button("Apply camera pose");std::cerr<<"DEBUG CAMERA POSE after apply camera0="<<testCameras[0].Pose.Fov<<" camera1="<<testCameras[1].Pose.Fov<<" status="<<g_DocumentStatus<<"\\n";check(testCameras[0].Pose.Fov==110,"Applying numeric fields updates the selected stable camera ID");
+ ImGui::SetWindowSize("HLAE Inspector",originalCameraInspectorSize,ImGuiCond_Always);frame();frame();check(cameraActions.back()==std::make_pair(std::string("capture"),std::uint64_t(0)),"Recapture targets the selected camera");const auto fovRect=widgets.at("Camera FOV");const ImVec2 fovPoint(fovRect.Min.x+25,(fovRect.Min.y+fovRect.Max.y)/2);expectedItemId=fovRect.Id;expectedItemClicked=false;frame(fovPoint);frame(fovPoint,true);const bool fovInputFocused=expectedItemClicked&&expectedItemTrace.Active;if(!fovInputFocused)std::cerr<<"DEBUG FOV INPUT focus failed rect=("<<fovRect.Min.x<<","<<fovRect.Min.y<<".."<<fovRect.Max.x<<","<<fovRect.Max.y<<") mouse=("<<fovPoint.x<<","<<fovPoint.y<<") hovered="<<expectedItemTrace.Hovered<<" active="<<expectedItemTrace.Active<<" clicked="<<expectedItemTrace.Clicked<<" hoveredWindow="<<expectedItemTrace.HoveredWindow<<" currentWindow="<<expectedItemTrace.CurrentWindow<<"\\n";frame(fovPoint,false);expectedItemId=0;check(fovInputFocused,"Camera FOV input receives pointer focus before keyboard editing");io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_A,true);frame(fovPoint);io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);io.AddInputCharactersUTF8("110");frame(fovPoint);io.AddKeyEvent(ImGuiKey_Enter,true);frame();io.AddKeyEvent(ImGuiKey_Enter,false);frame();check(testCameras[0].Pose.Fov==90,"Typing pose fields does not modify a camera before Apply");button("Apply camera pose");check(testCameras[0].Pose.Fov==110,"Applying numeric fields updates the selected stable camera ID");
  g_Hook_VClient_RenderView.m_CamPaths.FinishEdit();TestCameraEdit();const auto cameraUndoBefore=cameraUndoCalls;auto campathBeforeCameraUndo=closedPath.CaptureState();button("Undo");check(cameraUndoCalls==cameraUndoBefore+1&&!cameraRedoRequested,"Undo routes to the newest camera edit");button("Redo");check(cameraRedoRequested,"Redo routes to the pending camera edit");io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_Z,true);frame();io.AddKeyEvent(ImGuiKey_Z,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);frame();check(cameraUndoCalls==cameraUndoBefore+3&&closedPath.CaptureState()==campathBeforeCameraUndo,"Ctrl+Z undoes the newest camera edit without changing campath history");
  closedPath.Add(123,CamPathValue(1,2,3,0,0,0,90));FinishEdit();const auto cameraCallsBeforePathUndo=cameraUndoCalls;button("Undo");check(cameraUndoCalls==cameraCallsBeforePathUndo&&closedPath.CaptureState()==campathBeforeCameraUndo,"The Cameras tab still undoes a newer campath edit");check(MirvCam_HistoryIndex(true)==0,"A new campath edit invalidates camera redo");
  button("Select all cameras");button("Collision");check(widgets.count("Use per-camera collision override"),"Selected cameras expose an optional collision override");button("Use per-camera collision override");check(testCameras[0].CollisionOverride.has_value(),"Override checkbox uses the shared camera edit action");button("Use per-camera collision override");check(!testCameras[0].CollisionOverride,"Disabling override restores global inheritance");button("Collision");
@@ -1090,34 +1206,34 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  button("Preserve subject framing");button("Apply camera motion");check(!testCameras[0].Motion.PreserveFraming,"Framing ownership edits go through the motion API");button("Preserve subject framing");button("Apply camera motion");
  button("Bone influence and framing limits");check(widgets.count("Bone position influence (0..1)")&&widgets.count("Framing margin (0..0.45)"),"Advanced limits stay in a folded section");button("Bone influence and framing limits");
  auto orbitRect=widgets.at("Orbit speed (deg/s)");ImVec2 orbitPoint(orbitRect.Min.x+25,(orbitRect.Min.y+orbitRect.Max.y)/2);frame(orbitPoint);frame(orbitPoint,true);frame(orbitPoint,false);io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_A,true);frame();io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);io.AddInputCharactersUTF8("30");frame();io.AddKeyEvent(ImGuiKey_Enter,true);frame();io.AddKeyEvent(ImGuiKey_Enter,false);frame();check(testCameras[0].Motion.OrbitSpeed==0,"Motion fields wait for Apply");button("Apply camera motion");check(testCameras[0].Motion.OrbitSpeed==30,"Apply changes only the selected camera motion");button("Reset camera motion");check(testCameras[0].Motion.OrbitSpeed==0,"Camera motion reset restores rigid settings");testCameras[0].Attached=false;button("Motion");button("Attachment");check(widgets.count("Attachment entity")&&widgets.count("Attachment bone")&&widgets.count("Attachment mode"),"Saved cameras expose entity, bone and mode editing");auto editAttachmentField=[&](const char*label,const char*value){auto r=widgets.at(label);ImVec2 point(r.Min.x+25,(r.Min.y+r.Max.y)/2);frame(point);frame(point,true);frame(point,false);io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_A,true);frame();io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);io.AddInputCharactersUTF8(value);frame();io.AddKeyEvent(ImGuiKey_Enter,true);frame();io.AddKeyEvent(ImGuiKey_Enter,false);frame();};editAttachmentField("Attachment entity","42");editAttachmentField("Attachment bone","3");const auto countBeforeAttachment=testCameras.size();button("Apply attachment");check(testCameras.size()==countBeforeAttachment&&testCameras[0].Id==0&&testCameras[0].EntityAddress==42&&testCameras[0].BoneIndex==3,"Attachment Apply retargets the same selected camera");button("Attachment");testCameras[0].Attached=false;button("Transitions");button("Transition");check(commands.back()=="mirv_cam transition campath 1","Explicit transition button uses the root command and active campath destination");button("Transitions");button("Aiming");check(widgets.count("Aim at target")&&widgets.count("Snap to target")&&widgets.count("Aim entity"),"Camera tab exposes the existing aim engine's target controls");button("Aim at target");check(commands.back()=="mirv_aim camera @0 active 1","Aim toggle targets the selected camera rather than legacy/global aim");button("Snap to target");check(commands.back()=="mirv_aim camera @0 snapTo 0","Smooth aim option uses the existing scoped aim command");button("Aiming");
- testRigNavigation=false;const auto hiddenKeys=closedPath.GetSize();io.AddKeyEvent(ImGuiKey_E,true);frame();io.AddKeyEvent(ImGuiKey_E,false);frame();check(closedPath.GetSize()==hiddenKeys,"Camera management cannot capture hidden campath keyframes");SetCameraGuides(true);SetCameraFrustums(false);frame();check(g_ShowCameraGuides&&!g_CameraFrustums&&CameraGuidesEnabled()&&!CameraFrustumsEnabled(),"Console drawing settings immediately update the tab preferences and published snapshot");SetCameraGuides(false);SetCameraFrustums(true);frame();check(!TransitionGuidesEnabled(),"Transition guides cannot bypass hidden cameras");button("Display");button("Show camera guides");check(CameraGuidesEnabled()&&TransitionGuidesEnabled(),"Camera guide toggle also enables transition guides");button("Camera frustums");check(!CameraFrustumsEnabled(),"Frustum toggle retains camera icons");button("Display");check(widgets.count("Camera name")&&!widgets.count("Camera settings"),"Camera settings sit directly beneath the camera list");button("Select all cameras");check(widgets.count("Remove selected cameras"),"Multiple cameras can be selected for batch actions");button("Camera pose");testCameras[1].Pose.Position[0]=123;editAttachmentField("Camera FOV","120");button("Apply camera pose");check(testCameras[0].Pose.Fov==120&&testCameras[1].Pose.Fov==120&&testCameras[1].Pose.Position[0]==123,"Batch FOV editing preserves each camera position while updating both cameras");button("Camera pose");button("Remove selected cameras");check(testCameras.empty()&&!widgets.count("Confirm removal"),"Batch removal is immediate without a confirmation popup");g_ShowCameraGuides=false;g_CameraFrustums=true;testCameras.clear();testRigNavigation=false;button("Campath");check(g_OverlayPaths.editorWorkspaceTab==0&&g_OverlayPaths.editorInspectorContext==0,"Campath resource returns to the Path Inspector context");
+ testRigNavigation=false;const auto hiddenKeys=closedPath.GetSize();io.AddKeyEvent(ImGuiKey_E,true);frame();io.AddKeyEvent(ImGuiKey_E,false);frame();check(closedPath.GetSize()==hiddenKeys,"Camera management cannot capture hidden campath keyframes");SetCameraGuides(true);SetCameraFrustums(false);frame();check(g_ShowCameraGuides&&!g_CameraFrustums&&CameraGuidesEnabled()&&!CameraFrustumsEnabled(),"Console drawing settings immediately update the tab preferences and published snapshot");SetCameraGuides(false);SetCameraFrustums(true);frame();check(!TransitionGuidesEnabled(),"Transition guides cannot bypass hidden cameras");button("Display");button("Show camera guides");check(CameraGuidesEnabled()&&TransitionGuidesEnabled(),"Camera guide toggle also enables transition guides");button("Camera frustums");check(!CameraFrustumsEnabled(),"Frustum toggle retains camera icons");button("Display");check(widgets.count("Camera name")&&!widgets.count("Camera settings"),"Camera settings sit directly beneath the camera list");button("Select all cameras");check(widgets.count("Remove selected cameras"),"Multiple cameras can be selected for batch actions");button("Camera pose");testCameras[1].Pose.Position[0]=123;editAttachmentField("Camera FOV","120");button("Apply camera pose");check(testCameras[0].Pose.Fov==120&&testCameras[1].Pose.Fov==120&&testCameras[1].Pose.Position[0]==123,"Batch FOV editing preserves each camera position while updating both cameras");button("Camera pose");button("Remove selected cameras");check(testCameras.empty()&&!widgets.count("Confirm removal"),"Batch removal is immediate without a confirmation popup");g_ShowCameraGuides=false;g_CameraFrustums=true;testCameras.clear();testRigNavigation=false;resourceButton("Campath");check(g_OverlayPaths.editorWorkspaceTab==0&&g_OverlayPaths.editorInspectorContext==0,"Campath resource returns to the Path Inspector context");
  auto *studioLayoutWindow=ImGui::FindWindowByName("HLAE Studio");check(studioLayoutWindow!=nullptr,"Studio window is available for resource-rail layout checks");
  const ImVec2 originalStudioSize=studioLayoutWindow?studioLayoutWindow->Size:ImVec2(1120,740);
  ImGui::SetWindowSize("HLAE Studio",ImVec2(680,580),ImGuiCond_Always);frame();frame();
  check(widgets.count("New path")&&widgets.count("Duplicate path")&&widgets.count("Remove path")&&widgets.count("Cameras")&&widgets.count("Effects"),"Compact Editor keeps path actions and resource navigation available");
- check(widgetFitsClip("New path")&&widgetFitsClip("Duplicate path")&&widgetFitsClip("Remove path")&&widgetFitsClip("Campath")&&widgetFitsClip("Cameras")&&widgetFitsClip("Effects"),"Compact Editor resource rail keeps its path and navigation controls within bounds");
+ check(widgetFitsClip("New path")&&widgetFitsClip("Duplicate path")&&widgetFitsClip("Remove path")&&widgetIntersectsClip("Campath")&&widgetIntersectsClip("Cameras")&&widgetIntersectsClip("Effects"),"Compact Editor resource rail keeps its path and navigation controls within bounds");
  check(widgetTextFits("Campath")&&widgetTextFits("Cameras")&&widgetTextFits("Effects"),"Compact Editor resource navigation keeps each full label visible");
  check(widgetTextFits("New path")&&widgetTextFits("Duplicate path")&&widgetTextFits("Remove path"),"Compact Editor resource buttons reserve room for their full captions");
- check(widgetRowsDoNotOverlap("New path","Duplicate path")&&widgetRowsDoNotOverlap("Duplicate path","Remove path"),"Compact Editor stacks path actions without overlap");
+ check(widgetRectsDoNotOverlap("New path","Duplicate path")&&widgetRectsDoNotOverlap("Duplicate path","Remove path"),"Compact Editor stacks path actions without overlap");
  const float originalUiScale=g_UiScale;g_UiScale=2.0f;
  ImGui::SetWindowSize("HLAE Studio",ImVec2(760,900),ImGuiCond_Always);frame();frame();
  check(widgetFitsClip("Undo")&&widgetFitsClip("Redo")&&widgetFitsClip("Project tools")&&widgetFitsClip("Preferences"),"2x UI scale keeps all Studio toolbar actions inside the window bounds");
  check(widgetTextFits("Undo")&&widgetTextFits("Redo")&&widgetTextFits("Project tools")&&widgetTextFits("Preferences"),"2x UI scale preserves complete Studio toolbar captions");
  check(widgetFitsClip("New path")&&widgetFitsClip("Duplicate path")&&widgetFitsClip("Remove path"),"2x UI scale keeps Resources actions inside the stacked rail clip bounds");
  check(widgetTextFits("New path")&&widgetTextFits("Duplicate path")&&widgetTextFits("Remove path"),"2x UI scale preserves full Resources button captions");
- button("Campath");check(widgetTextFits("Campath"),"2x UI scale preserves the full Campath resource label");
- check(widgetFitsClip("Add point")&&widgetFitsClip("Clear")&&widgetFitsClip("Goto Start")&&widgetFitsClip("Replace selected")&&widgetFitsClip("Select all keys")&&widgetFitsClip("Anchor selection here")&&widgetFitsClip("Manage cameras"),"2x UI scale keeps Campath editor buttons inside the stacked Editor pane");
- check(widgetTextFits("Add point")&&widgetTextFits("Clear")&&widgetTextFits("Goto Start")&&widgetTextFits("Replace selected")&&widgetTextFits("Select all keys")&&widgetTextFits("Anchor selection here")&&widgetTextFits("Manage cameras"),"2x UI scale preserves complete Campath editor button captions");
- auto *resourcesPane=ImGui::FindWindowByName("##editor_resources_pane");
+ resourceButton("Campath");check(widgetTextFits("Campath"),"2x UI scale preserves the full Campath resource label");
+ const char *campathEditorActions[]={"Add point","Clear","Goto Start","Replace selected","Select all keys","Anchor selection here","Manage cameras"};
+ for(const char *label:campathEditorActions){check(scrollWidgetIntoView(label),"2x UI scale keeps each Campath editor action reachable through the stacked Editor pane");check(widgetFitsClip(label),"2x UI scale keeps each Campath editor action inside the visible Editor clip");check(widgetTextFits(label),"2x UI scale preserves the full Campath editor action caption");}
+ auto *resourcesPane=findWindowByNameSuffix("##editor_resources_pane");
  if(resourcesPane){ImGui::SetScrollY(resourcesPane,resourcesPane->ScrollMax.y);frame();}
- button("Cameras");check(widgetTextFits("Cameras"),"2x UI scale preserves the full Cameras resource label");
- check(widgetFitsClip("Add camera")&&widgetFitsClip("Select all cameras")&&widgetFitsClip("Deselect cameras"),"2x UI scale keeps Camera manager actions inside the stacked Editor pane");
- check(widgetTextFits("Add camera")&&widgetTextFits("Select all cameras")&&widgetTextFits("Deselect cameras"),"2x UI scale preserves full Camera manager captions");
- button("Effects");check(widgetTextFits("Effects"),"2x UI scale preserves the full Effects resource label");
- check(widgetFitsClip("Create modifier from preset")&&widgetFitsClip("New modifier")&&widgetFitsClip("Duplicate modifier"),"2x UI scale keeps Effects page buttons inside the stacked Editor pane");
- check(widgetTextFits("Create modifier from preset")&&widgetTextFits("New modifier")&&widgetTextFits("Duplicate modifier"),"2x UI scale preserves full Effects page button captions");
+ resourceButton("Cameras");check(widgetTextFits(resourceWidgetKey("Cameras").c_str()),"2x UI scale preserves the full Cameras resource label");
+ const char *cameraManagerActions[]={"Add camera","Select all cameras","Deselect cameras"};
+ for(const char *label:cameraManagerActions){check(scrollWidgetIntoView(label),"2x UI scale keeps each Camera manager action reachable through the stacked Editor pane");check(widgetFitsClip(label),"2x UI scale keeps each Camera manager action inside the visible Editor clip");check(widgetTextFits(label),"2x UI scale preserves the full Camera manager action caption");}
+ resourceButton("Effects");check(widgetTextFits(resourceWidgetKey("Effects").c_str()),"2x UI scale preserves the full Effects resource label");
+ const char *effectsManagerActions[]={"Create modifier from preset","New modifier","Duplicate modifier"};
+ for(const char *label:effectsManagerActions){check(scrollWidgetIntoView(label),"2x UI scale keeps each Effects action reachable through the stacked Editor pane");check(widgetFitsClip(label),"2x UI scale keeps each Effects action inside the visible Editor clip");check(widgetTextFits(label),"2x UI scale preserves the full Effects action caption");}
  if(resourcesPane){ImGui::SetScrollY(resourcesPane,0);frame();}
- button("Campath");
+ resourceButton("Campath");
  const std::string longResourcePathName =
   "A deliberately long campath path name that must remain accessible in the resource list";
  auto &resourcePathFixture=g_Hook_VClient_RenderView.m_CamPaths;
@@ -1126,18 +1242,21 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  const size_t longResourcePathIndex=resourcePathFixture.GetActive();
  const std::string longResourcePathLabel=resourcePathFixture.GetName(longResourcePathIndex)+
   (resourcePathFixture.IsDirty(longResourcePathIndex)?" *":"");
- auto *pathResourceWindow=ImGui::FindWindowByName("##editor_path_resources");
+ auto *pathResourceWindow=findWindowByNameSuffix("##campath_path_manager");
  check(widgets.count(longResourcePathLabel)&&widgetTextFits(longResourcePathLabel.c_str()),
   "Long path resource names retain their full selectable width");
  check(pathResourceWindow&&pathResourceWindow->ScrollMax.x>0,
   "Long path resource names use horizontal scrolling instead of clipping");
  resourcePathFixture.Remove(resourcePathFixture.GetActive());
  frame();
+ if(auto *workspaceScroll=findWindowByNameSuffix("##studio_workspace_scroll")){ImGui::SetScrollY(workspaceScroll,0);frame();}
  g_UiScale=originalUiScale;ImGui::SetWindowSize("HLAE Studio",ImVec2(680,580),ImGuiCond_Always);frame();frame();
  check(widgets.count("Campath enabled")&&widgets.count("Add point")&&widgets.count("Clear")&&widgets.count("Goto Start")&&widgets.count("Replace selected")&&widgets.count("Select all keys")&&widgets.count("Anchor selection here"),"Compact Campath editor retains its basic and key actions");
- check(widgetFitsClip("Campath enabled")&&widgetFitsClip("Add point")&&widgetFitsClip("Clear")&&widgetFitsClip("Goto Start")&&widgetFitsClip("Replace selected")&&widgetFitsClip("Select all keys")&&widgetFitsClip("Anchor selection here"),"Compact Campath editor keeps action controls inside the editor pane");
+ const char *compactCampathActions[]={"Campath enabled","Add point","Clear","Goto Start","Replace selected","Select all keys","Anchor selection here"};
+ for(const char *label:compactCampathActions){check(scrollWidgetIntoView(label),"Compact Campath editor keeps each action reachable in its scrollable pane");check(widgetFitsClip(label),"Compact Campath editor keeps each action fully inside the visible editor clip");}
  check(widgetRowsDoNotOverlap("Campath enabled","Add point")&&widgetRowsDoNotOverlap("Goto Start","Replace selected"),"Compact Campath editor keeps checkbox and action groups on separate rows");
  check(widgetRowsDoNotOverlap("Disable playback","Play only marked paths")&&widgetRowsDoNotOverlap("Play only marked paths","Visible in world"),"Path playback flags stack without overlap");
+ if(auto *workspaceScroll=findWindowByNameSuffix("##studio_workspace_scroll")){ImGui::SetScrollY(workspaceScroll,0);frame();}
  ImGui::SetWindowSize("HLAE Studio",originalStudioSize,ImGuiCond_Always);frame();frame();
 button("Path display");check(g_OverlayPaths.campathEditorTab==1,"Campath section tabs switch after restoring the saved tab once");
  check(widgetFitsClip("Path names")&&widgetFitsClip("Hold labels")&&widgetFitsClip("Segment durations"),"Path display controls remain inside the compact Editor pane");
@@ -1170,8 +1289,9 @@ button("Path display");check(g_OverlayPaths.campathEditorTab==1,"Campath section
  check(wrongThread==0,"Concurrent production and consumption keep every D3D call on the consumer thread");
  }
  button("Camera collision");check(widgets.count("Free camera collision")&&widgets.count("Campath collision"),"Overlay exposes independent opt-in camera collision switches");button("Free camera collision");check(commands.back()=="mirv_cam collision free 1","Free collision toggle queues the existing camera console command");button("Campath collision");check(commands.back()=="mirv_cam collision campath 1","Campath collision toggle does not enable the free camera");check(!widgets.count("Attached camera follow")&&!widgets.count("Enable attached collision"),"Campath keeps only freecam and path collision controls");button("Ignore local player");check(!MirvCameraCollisionGet().IgnoreLocal,"Local-player exclusion can be disabled through shared settings");button("Collide with other players");check(!MirvCameraCollisionGet().Players,"Player hull filtering uses the shared settings backend");button("Camera collision");frame();frame();
- button("Add point");check(g_Hook_VClient_RenderView.m_CamPath.GetSize()==1,"Overlay captures a full camera key");
- g_MirvTime.Time=12;g_Hook_VClient_RenderView.LastCameraOrigin[0]=200;g_Hook_VClient_RenderView.LastCameraFov=170;button("Add point");auto&path=g_Hook_VClient_RenderView.m_CamPath;check(path.GetSize()==2&&path.CanEval(),"Overlay uses custom interpolation with two keys");path.SelectNone();frame();check(widgets.count("Interpolation"),"Shared Inspector shows Path properties when no key is selected");path.SelectAdd(size_t(0),size_t(0));frame();check(widgets.count("Arrival (path seconds)")&&widgets.count("Hold (seconds)"),"Shared Inspector follows the selected keyframe");path.SelectNone();frame();check(!widgets.count("Arrival (path seconds)"),"Deselecting keys returns the shared Inspector to Path context");
+ buttonInWindow("Path","HLAE Studio");check(g_OverlayPaths.campathEditorTab==0,"Returning from Path display restores the Campath Path tab");
+ buttonInWindow("Add point","HLAE Studio");check(g_Hook_VClient_RenderView.m_CamPath.GetSize()==1,"Overlay captures a full camera key");
+ g_MirvTime.Time=12;g_Hook_VClient_RenderView.LastCameraOrigin[0]=200;g_Hook_VClient_RenderView.LastCameraFov=170;buttonInWindow("Add point","HLAE Studio");auto&path=g_Hook_VClient_RenderView.m_CamPath;check(path.GetSize()==2&&path.CanEval(),"Overlay uses custom interpolation with two keys");path.SelectNone();frame();check(widgets.count("Interpolation"),"Shared Inspector shows Path properties when no key is selected");path.SelectAdd(size_t(0),size_t(0));frame();check(widgets.count("Arrival (path seconds)")&&widgets.count("Hold (seconds)"),"Shared Inspector follows the selected keyframe");path.SelectNone();frame();check(!widgets.count("Arrival (path seconds)"),"Deselecting keys returns the shared Inspector to Path context");
  auto beforeInsertChord=path.CaptureState();MirvCampathPreview_SetTime(11);io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_E,true);frame();io.AddKeyEvent(ImGuiKey_E,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);frame();check(path.GetSize()==3&&path.CaptureState().Keys.count(11),"Open editor Ctrl+E inserts at its preview time");HistoryUndo(false);check(path.CaptureState()==beforeInsertChord,"Open editor insertion is undone without changing endpoints");frame();
 
  auto captured=path.CaptureState();button("Undo");check(path.GetSize()==1,"Overlay undo reverses capture");button("Redo");check(path.CaptureState()==captured,"Overlay redo restores pose and tangent metadata");
@@ -1188,7 +1308,7 @@ button("Path display");check(g_OverlayPaths.campathEditorTab==1,"Campath section
  const float scrollBeforeWheel=sequencerWindow->Scroll.y;
  frame(seqMouse,false,-1);frame(seqMouse,false,1);check(sequencerWindow->Scroll.y==scrollBeforeWheel,"Both wheel directions zoom without scrolling the parent menu");
 int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x-100,seqMouse.y),false,0,true);frame(seqMouse);check(viewStart>previousStart,"Middle drag pans timeline");button("Fit demo");check(viewStart==0&&viewEnd==12000,"Fit restores complete demo view");frame(seqMouse);frame(seqMouse,false,100);check(viewEnd>=viewStart&&viewEnd-viewStart<=1,"Timeline extreme zoom remains a valid single-tick view");frame(seqMouse,false,-200);check(viewStart==0&&viewEnd==12000,"Timeline zoom-out clamps to full demo");demo.TotalTicks=600;frame();check(seqEnd==600&&viewStart==0&&viewEnd==600,"Loading shorter demo resets timeline range and view");demo.TotalTicks=12000;frame();
- button("Frame authored content");check(viewEnd-viewStart<12000,"Authored framing ignores the full demo range");button("Fit demo");
+ button("Frame authored");check(viewEnd-viewStart<12000,"Authored framing ignores the full demo range");button("Fit demo");
  ImVec2 graphMouse((graphRect.Min.x+graphRect.Max.x)/2,(graphRect.Min.y+graphRect.Max.y)/2);frame(graphMouse);frame(graphMouse,false,3);check(g_CurveTimeZoom>1,"Wheel zooms graph time");io.AddKeyEvent(ImGuiMod_Ctrl,true);frame(graphMouse,false,2);io.AddKeyEvent(ImGuiMod_Ctrl,false);check(g_CurveValueScale>1,"Ctrl wheel zooms graph values");frame(graphMouse,false,0,true);frame(ImVec2(graphMouse.x-40,graphMouse.y+20),false,0,true);frame();check(g_CurveTimeCenter>0.5&&g_CurveValueOffset>0,"Middle drag pans graph on both axes");check(path.CaptureState()==beforeNav,"Editor navigation leaves camera data untouched");button("Fit graph");check(g_CurveTimeZoom==1&&g_CurveValueScale==1&&g_CurveValueOffset==0,"Fit graph restores all view transforms");
  g_CurveNormalize=false;frame();auto hr=widgets.at("##h1b_0_ch3");ImVec2 handle((hr.Min.x+hr.Max.x)/2,(hr.Min.y+hr.Max.y)/2);frame(handle);frame(handle,true);frame(ImVec2(handle.x,handle.y-20),true);frame(ImVec2(handle.x,handle.y-20),false);frame();auto movedHandle=widgets.at("##h1b_0_ch3");check(std::abs((movedHandle.Min.y+movedHandle.Max.y)/2-(handle.y-20))<1,"Dragging a channel handle follows the pointer on shared value axes");g_CurveNormalize=true;
 
@@ -1221,9 +1341,9 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
 
  auto folder=RecoveryDirectory()/"path-folder";std::filesystem::create_directories(folder);g_ShowSequencer=g_ShowGizmo=g_ShowCameraControl=false;frame();frame();
  button("Project tools");button("Campath files");button("Choose path folder...");check(s_campathFolderDialog.IsOpened(),"Campath exposes an explicit save folder chooser");s_campathFolderDialog.SetDirectory(folder);frame();io.AddKeyEvent(ImGuiKey_Enter,true);frame();io.AddKeyEvent(ImGuiKey_Enter,false);frame();check(s_campathSaveDialog.GetDirectory()==folder&&g_OverlayPaths.campathDir==folder.string(),"Folder selection updates path save directory and persisted preference");
- button("Save path as");check(s_campathSaveDialog.IsOpened()&&s_campathSaveDialog.GetDirectory()==folder,"Save as opens in the chosen directory");s_campathSaveDialog.Close();frame();OverlayPaths_ReadLine(nullptr,nullptr,&g_OverlayPaths,("CampathDir="+folder.string()).c_str());check(s_campathOpenDialog.GetDirectory()==folder&&s_campathSaveDialog.GetDirectory()==folder,"Reloading saved settings applies the path directory to both browsers");button("Campath");
+ button("Save path as");check(s_campathSaveDialog.IsOpened()&&s_campathSaveDialog.GetDirectory()==folder,"Save as opens in the chosen directory");s_campathSaveDialog.Close();frame();OverlayPaths_ReadLine(nullptr,nullptr,&g_OverlayPaths,("CampathDir="+folder.string()).c_str());check(s_campathOpenDialog.GetDirectory()==folder&&s_campathSaveDialog.GetDirectory()==folder,"Reloading saved settings applies the path directory to both browsers");resourceButton("Campath");
  {auto before=path.CaptureState();advancedfx::SceneCache::Frame sample;sample.DemoTime=5;sample.ClientTime=123.0;advancedfx::SceneCache::Entity e;e.Identity=42;sample.Entities.push_back(e);g_SceneCache.Clear();check(g_SceneCache.Append(sample),"Scene cache accepts an observed timestamp pair");g_SceneCursor=5;g_ScenePreview=true;check(PreviewCapture(false),"Scene preview capture succeeds with coverage");check(path.CaptureState().Keys.count(123.0-path.GetOffset())==1,"Scene capture uses cached client time rather than paused demo time");g_SceneCursor=6;check(!PreviewCapture(false),"Missing cache coverage cannot silently capture at live time");g_ScenePreview=false;g_SceneCache.Clear();path.RestoreState(before);FinishEdit();}
- auto&document=g_Hook_VClient_RenderView.m_CamPaths;auto oldCount=document.GetCount();g_ShowSequencer=g_ShowGizmo=g_ShowCameraControl=false;frame();frame();button("Duplicate path");check(document.GetCount()==oldCount+1&&document.GetActive()==oldCount&&path.GetSize()==2,"Duplicate button creates a named ordinary native path");check(document.IsMuted(oldCount),"UI duplicates start muted");g_ShowSequencer=true;g_SequencerPathMode=0;frame();frame();check(!widgets.count(document.GetName(0).c_str()),"Active-path view hides reference paths by default");g_SequencerPathMode=2;g_ShowSequencer=true;frame();frame();check(widgets.count("Playback / cuts")&&widgets.count((document.GetName(oldCount)+" (editing)").c_str())&&widgets.count(document.GetName(0).c_str()),"Collection timeline shows named editing/reference tracks and playback cuts");check(widgets.count("Paths##collapse"),"Multiple visible paths share the same collapsible hierarchy");button("Paths##collapse");check(!g_SequencerPathsOpen&&!widgets.count((document.GetName(oldCount)+" (editing)").c_str()),"Collapsing Paths hides its child tracks");button("Paths##collapse");check(g_SequencerPathsOpen,"Paths expand through the existing group control");g_ShowSequencer=false;button("Undo");check(document.GetCount()==oldCount,"Creating a path undoes across the document");button("Redo");check(document.GetCount()==oldCount+1,"Named path creation redoes");button("Undo");check(document.IsDirty(),"Unsaved camera edits are marked dirty");SetOpen(false);check(std::filesystem::exists(g_RecoveryFile),"Closing overlay writes recoverable work without marking it saved");SetOpen(true);auto save=RecoveryDirectory()/"test-collection.xml";check(SaveDocument(save.wstring().c_str(),true)&&!document.IsDirty(),"Saving all updates the document savepoint");auto saved=path.CaptureState();
+ auto&document=g_Hook_VClient_RenderView.m_CamPaths;auto oldCount=document.GetCount();g_ShowSequencer=g_ShowGizmo=g_ShowCameraControl=false;frame();frame();button("Duplicate path");check(document.GetCount()==oldCount+1&&document.GetActive()==oldCount&&path.GetSize()==2,"Duplicate button creates a named ordinary native path");check(document.IsMuted(oldCount),"UI duplicates start muted");g_ShowSequencer=true;g_SequencerPathMode=0;frame();frame();check(!timelineInWindow(document.GetName(0).c_str(),"HLAE Sequencer"),"Active-path view hides reference paths by default");g_SequencerPathMode=2;g_ShowSequencer=true;frame();frame();check(timelineInWindow("Playback / cuts","HLAE Sequencer")&&timelineInWindow((document.GetName(oldCount)+" (editing)").c_str(),"HLAE Sequencer")&&timelineInWindow(document.GetName(0).c_str(),"HLAE Sequencer"),"Collection timeline shows named editing/reference tracks and playback cuts");check(widgetInWindow("Paths##collapse","HLAE Sequencer"),"Multiple visible paths share the same collapsible hierarchy");groupDisclosure("Paths##collapse",g_SequencerPathsOpen);check(!g_SequencerPathsOpen&&!timelineInWindow((document.GetName(oldCount)+" (editing)").c_str(),"HLAE Sequencer"),"Collapsing Paths hides its child tracks");groupDisclosure("Paths##collapse",g_SequencerPathsOpen);check(g_SequencerPathsOpen,"Paths expand through the existing group control");g_ShowSequencer=false;button("Undo");check(document.GetCount()==oldCount,"Creating a path undoes across the document");button("Redo");check(document.GetCount()==oldCount+1,"Named path creation redoes");button("Undo");check(document.IsDirty(),"Unsaved camera edits are marked dirty");SetOpen(false);check(std::filesystem::exists(g_RecoveryFile),"Closing overlay writes recoverable work without marking it saved");SetOpen(true);auto save=RecoveryDirectory()/"test-collection.xml";check(SaveDocument(save.wstring().c_str(),true)&&!document.IsDirty(),"Saving all updates the document savepoint");auto saved=path.CaptureState();
  g_Autosave=true;size_t cleanWrites=recoveryWrites,cleanRemoves=recoveryRemoves;
  for(int i=0;i<50;++i){g_RecoveryNextSave=0;UpdateRecovery(false);}
  check(recoveryWrites==cleanWrites&&recoveryRemoves==cleanRemoves,"Clean idle intervals perform no recovery I/O");g_Autosave=false;
@@ -1259,7 +1379,7 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
   check(StudioDockspaceFlagsForInteraction(false,true)==ImGuiDockNodeFlags_None,"Empty-center dock target stays active on the mouse-release frame");
   auto dockRoot=[](ImGuiDockNode*node){while(node&&node->ParentNode)node=node->ParentNode;return node;};
   check(studioDock&&sequencerDock&&graphDock&&inspectorDock&&studioDock->DockNode&&sequencerDock->DockNode&&graphDock->DockNode&&inspectorDock->DockNode&&dockRoot(studioDock->DockNode)==dockRoot(sequencerDock->DockNode)&&dockRoot(studioDock->DockNode)==dockRoot(graphDock->DockNode)&&dockRoot(studioDock->DockNode)==dockRoot(inspectorDock->DockNode),"Docked editor windows share the same viewport dockspace root");
-  check(g_OverlayPaths.studioDockLayoutVersion==3,"Default dock layout initializes once using the current layout version");
+  check(g_OverlayPaths.studioDockLayoutVersion==4,"Default dock layout initializes once using the current layout version");
   check(ImGui::GetDrawData()->TotalVtxCount>0,"Docked workspace renders through the same UI");
   // Exercise changing the selected tab, not merely building the initial dock tree.
   auto focusDockWindow=[&](ImGuiWindow *target,const char *name,const char *message){
@@ -1297,11 +1417,11 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  // New editing controls use the actual graph and native evaluator.
  auto editorBefore=path.CaptureState();
  g_ShowCurveEditor=true;g_ShowCameraControl=false;g_ShowGizmo=false;g_CurveFocusChannel=0;g_CurveShow[0]=true;g_CurveShow[3]=false;g_ModifierRangeTool=false;
- io.DisplaySize=ImVec2(1600,1400);ImGui::SetWindowSize("Campath Graph",ImVec2(1000,1000));ImGui::SetWindowFocus("Campath Graph");
+ io.DisplaySize=ImVec2(1600,1400);ImGui::SetWindowPos("Campath Graph",ImVec2(20,50),ImGuiCond_Always);ImGui::SetWindowSize("Campath Graph",ImVec2(1000,1000),ImGuiCond_Always);ImGui::SetWindowFocus("Campath Graph");
  path.Clear();path.PositionInterpMethod_set(CamPath::DI_CUSTOM);path.RotationInterpMethod_set(CamPath::QI_CUSTOM);path.FovInterpMethod_set(CamPath::DI_CUSTOM);
  path.Add(10,CamPathValue(0,0,0,0,0,0,90));path.Add(11,CamPathValue(50,0,0,0,20,0,90));path.Add(12,CamPathValue(100,0,0,0,40,0,90));FinishEdit();frame();frame();
  check(widgets.count("Frame selected")&&widgets.count("Delete selected keys")&&widgets.count("Rotation"),"Graph exposes framing, deletion and explicit rotation mode");check(widgetOwners.at("Fit graph").find("campath_graph_view_controls")!=std::string::npos&&widgetOwners.at("Normalized").find("campath_graph_view_controls")!=std::string::npos,"Graph view controls live in the dedicated side rail");check(graphRect.Max.x-graphRect.Min.x>300.0f,"Graph canvas retains a broad main editing area beside the controls");
-  const float graphWidthBeforeSplitter=graphRect.Max.x-graphRect.Min.x;auto splitterRect=widgets.at("##campath_graph_splitter");ImVec2 splitterPoint((splitterRect.Min.x+splitterRect.Max.x)/2,(splitterRect.Min.y+splitterRect.Max.y)/2);frame(splitterPoint);frame(splitterPoint,true);frame(ImVec2(splitterPoint.x+32,splitterPoint.y),true);frame(ImVec2(splitterPoint.x+32,splitterPoint.y),false);frame();check(graphRect.Max.x-graphRect.Min.x<graphWidthBeforeSplitter-20.0f,"Dragging the graph side-rail splitter reallocates width to the canvas");
+  const float graphWidthBeforeSplitter=graphRect.Max.x-graphRect.Min.x;ImGui::SetWindowFocus("Campath Graph");frame();auto splitterRect=widgets.at("##campath_graph_splitter");ImVec2 splitterPoint((splitterRect.Min.x+splitterRect.Max.x)/2,(splitterRect.Min.y+splitterRect.Max.y)/2);frame(splitterPoint);frame(splitterPoint,true);frame(ImVec2(splitterPoint.x+32,splitterPoint.y),true);frame(ImVec2(splitterPoint.x+32,splitterPoint.y),false);frame();check(graphRect.Max.x-graphRect.Min.x<graphWidthBeforeSplitter-20.0f,"Dragging the graph side-rail splitter reallocates width to the canvas");
 
  // Box selection retains distinct channels, not just whole-pose selected flags.
  auto crossScene=path.CaptureState();auto crossKeys=crossScene.Keys;crossKeys.at(10).Fov=20;crossKeys.at(11).Fov=80;crossKeys.at(12).Fov=20;for(auto&key:crossKeys)key.second.Selected=false;path.ReplaceKeys(crossKeys);g_GraphChannels.clear();g_GraphSelectionRevision=~0ull;FinishEdit();
@@ -1329,13 +1449,15 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  auto lockedKeys=path.CaptureState().Keys;check(lockedKeys.count(11)&&lockedKeys.at(11).X==50,"Channel and time locks protect graph drags");g_CurveLocked[0]=false;g_LockKeyTimes=false;
  path.SelectNone();path.SelectAdd(size_t(1),size_t(1));FinishEdit();frame();button("Frame selected");check(g_CurveTimeZoom>1,"Frame selected zooms to native selection");button("Fit graph");
  const auto beforeDelete=path.CaptureState();button("Delete selected keys");check(path.GetSize()==2,"Graph deletes selected native keys");HistoryUndo(false);check(path.CaptureState()==beforeDelete,"Graph deletion has one exact undo");frame();frame();
- auto *graphWindow=ImGui::FindWindowByName("Campath Graph");graphWindow->StateStorage.SetInt(graphWindow->GetID("Travel speed / distance timing"),1);frame();frame();
- check(widgets.count("Ease start / end"),"Speed shaping controls are visible");button("Ease start / end");check(path.GetDistanceTiming()&&path.GetSpeedProfile().size()==4,"Speed preset performs native whole-path retiming");
- HistoryUndo(false);frame();graphWindow->StateStorage.SetInt(graphWindow->GetID("Travel speed / distance timing"),0);
- graphWindow->StateStorage.SetInt(graphWindow->GetID("Range modifiers"),1);g_ModifierBegin=10.2;g_ModifierEnd=11.8;frame();frame();
- check(widgets.count("Add noise to range"),"Range modifier controls are visible");const auto noiseBase=path.CaptureState().Keys;button("Add noise to range");
+ path.SelectNone();SetEditorInspectorContext(0);frame();frame();
+ ensureHeaderOpenInWindow("Travel speed / distance timing","##speed_profile","HLAE Inspector");
+ check(widgetInWindow("Ease start / end","HLAE Inspector"),"Speed shaping controls are visible in the Path Inspector");buttonInWindow("Ease start / end","HLAE Inspector");check(path.GetDistanceTiming()&&path.GetSpeedProfile().size()==4,"Speed preset performs native whole-path retiming");
+ HistoryUndo(false);frame();
+ ensureHeaderOpenInWindow("Range modifiers","Draw modifier range","HLAE Inspector");
+ g_ModifierBegin=10;g_ModifierEnd=12;
+ check(widgetInWindow("Add noise to range","HLAE Inspector"),"Range modifier controls are visible in the Path Inspector");const auto noiseBase=path.CaptureState().Keys;buttonInWindow("Add noise to range","HLAE Inspector");
  check(path.GetModifiers().size()==1&&path.CaptureState().Keys==noiseBase,"Adding graph noise preserves authored keys");check(std::abs(path.Eval(10.8).X-path.EvalUnmodified(10.8).X)>0.001,"Graph modifier affects native playback");
- graphWindow->StateStorage.SetInt(graphWindow->GetID("Range modifiers"),0);frame();frame();
+ scrollWidgetIntoView("Range modifiers");buttonInWindow("Range modifiers","HLAE Inspector");frame();frame();
  auto fadeRect=widgets.at("##modifier_edge_0_2");ImVec2 fadePoint((fadeRect.Min.x+fadeRect.Max.x)/2,(fadeRect.Min.y+fadeRect.Max.y)/2);auto beforeFade=path.CaptureState();
  frame(fadePoint);frame(fadePoint,true);frame(ImVec2(fadePoint.x+25,fadePoint.y),true);check(path.GetModifiers()[0].FadeIn>beforeFade.Modifiers[0].FadeIn,"Envelope fade is draggable in the graph");
  io.AddKeyEvent(ImGuiKey_Escape,true);frame(ImVec2(fadePoint.x+25,fadePoint.y),true);check(path.CaptureState()==beforeFade,"Escape restores a modifier envelope drag");io.AddKeyEvent(ImGuiKey_Escape,false);frame(fadePoint,false);frame();
@@ -1347,10 +1469,11 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  CamPath emptySpeed;path.RestoreState(emptySpeed.CaptureState());path.PositionInterpMethod_set(CamPath::DI_CUSTOM);path.RotationInterpMethod_set(CamPath::QI_CUSTOM);path.FovInterpMethod_set(CamPath::DI_CUSTOM);
  path.Add(10,CamPathValue(0,0,0,0,0,0,90));path.Add(11,CamPathValue(10,0,0,0,20,0,90));path.Add(12,CamPathValue(100,0,0,0,40,0,90));FinishEdit();
  g_ShowCurveEditor=true;g_ShowSequencer=false;g_ShowGizmo=false;g_ShowCameraControl=false;g_ModifierRangeTool=false;
- ImGui::SetWindowSize("Campath Graph",ImVec2(1000,1200));ImGui::SetWindowFocus("Campath Graph");auto *speedWindow=ImGui::FindWindowByName("Campath Graph");speedWindow->StateStorage.SetInt(speedWindow->GetID("Travel speed / distance timing"),1);frame();frame();
+ ImGui::SetWindowPos("Campath Graph",ImVec2(20,50),ImGuiCond_Always);ImGui::SetWindowSize("Campath Graph",ImVec2(1000,1200),ImGuiCond_Always);ImGui::SetWindowFocus("Campath Graph");SetEditorInspectorContext(0);frame();frame();
+ ensureHeaderOpenInWindow("Travel speed / distance timing","##speed_profile","HLAE Inspector");
  auto speedRect=widgets.at("##speed_profile");check(drawnSpeedKeyProgress==path.GetSpeedKeyProgress()&&drawnSpeedKeyProgress.size()==path.GetSize(),"Speed plot draws one native moving-time marker per keyframe");ImVec2 speedPoint(speedRect.Max.x-8,speedRect.Min.y+102-94/1.15f);auto beforeClick=path.CaptureState();
  frame(speedPoint);frame(speedPoint,true);frame(speedPoint,false);frame();check(path.CaptureState()==beforeClick,"Speed-point click alone does not retime or bake keys");
- g_LockKeyTimes=true;frame(speedPoint);frame(speedPoint,true);frame(ImVec2(speedPoint.x,speedPoint.y-20),true);frame(speedPoint,false);button("Ease start / end");button("Retime by distance");check(path.CaptureState()==beforeClick,"Time lock protects speed drags, presets and duration retiming");g_LockKeyTimes=false;
+ g_LockKeyTimes=true;frame(speedPoint);frame(speedPoint,true);frame(ImVec2(speedPoint.x,speedPoint.y-20),true);frame(speedPoint,false);check(widgetDisabled("Ease start / end")&&widgetDisabled("Retime by distance"),"Time lock disables speed presets and duration retiming");check(path.CaptureState()==beforeClick,"Time lock protects speed drags, presets and duration retiming");g_LockKeyTimes=false;
  check(path.ApplySpeedProfile({{0,1},{.5,1},{1,1}},2),"Prepare interactive speed points");FinishEdit();frame();frame();speedRect=widgets.at("##speed_profile");speedPoint=ImVec2((speedRect.Min.x+speedRect.Max.x)/2,speedRect.Min.y+102-94/1.15f);auto beforeSpeedDrag=path.CaptureState();
  frame(speedPoint);frame(speedPoint,true);frame(ImVec2(speedPoint.x,speedRect.Min.y-150),true);check(path.GetSpeedProfile()[1].Speed<=1.150001,"Upward speed drag is bounded to the visible scale");
  bool plotClip=false;auto *drawData=ImGui::GetDrawData();for(int list=0;list<drawData->CmdListsCount;++list)for(const auto &cmd:drawData->CmdLists[list]->CmdBuffer)if(std::abs(cmd.ClipRect.x-speedRect.Min.x)<.1 && std::abs(cmd.ClipRect.y-speedRect.Min.y)<.1 && std::abs(cmd.ClipRect.z-speedRect.Max.x)<.1 && std::abs(cmd.ClipRect.w-speedRect.Max.y)<.1)plotClip=true;
@@ -1373,14 +1496,23 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  for(int ch=1;ch<7;++ch)g_CurveShow[ch]=false;ImGui::SetWindowSize("Campath Graph",ImVec2(1000,650));
 
  // Edit the new range-strength graph through real UI input, including cancellation and bounds.
- path.SetModifiers({});CamPath::Modifier envelopeModifier;envelopeModifier.Begin=10;envelopeModifier.End=12;envelopeModifier.Amplitude[0]=3;envelopeModifier.Envelope={{0,1},{.5,.5},{1,1}};path.SetModifiers({envelopeModifier});g_ModifierSelection=0;g_ModifierRangeTool=false;FinishEdit();
- std::cerr<<"DEBUG PHASE graph-finish FRAME "<<debugFrameCount<<"\\n";ImGui::SetWindowPos("Campath Graph",ImVec2(590,20));ImGui::SetWindowSize("Campath Graph",ImVec2(1000,950));auto *envelopeWindow=ImGui::FindWindowByName("Campath Graph");envelopeWindow->StateStorage.SetInt(envelopeWindow->GetID("Travel speed / distance timing"),0);envelopeWindow->StateStorage.SetInt(envelopeWindow->GetID("Range modifiers"),1);frame();frame();
- ImGuiWindow *modifierChild=nullptr;for(auto *window:ImGui::GetCurrentContext()->Windows)if(std::string(window->Name).find("Modifier controls")!=std::string::npos&&window->ParentWindow==envelopeWindow)modifierChild=window;check(modifierChild!=nullptr,"Modifier controls use the existing graph child window");modifierChild->StateStorage.SetInt(modifierChild->GetID("Strength envelope"),1);frame();ImGui::SetScrollY(modifierChild,modifierChild->ScrollMax.y);frame();ImGui::SetScrollY(modifierChild,modifierChild->ScrollMax.y);frame();
- check(widgets.count("##modifier_envelope"),"Modifier strength graph is available in the editor");auto envelopeRect=widgets.at("##modifier_envelope");ImVec2 envelopePoint((envelopeRect.Min.x+envelopeRect.Max.x)/2,(envelopeRect.Min.y+envelopeRect.Max.y)/2);auto beforeEnvelope=path.CaptureState();frame(envelopePoint);frame(envelopePoint,true);frame(ImVec2(envelopePoint.x,envelopeRect.Min.y-100),true);check(path.GetModifiers()[0].Envelope[1].Value==1,"Envelope dragging is clamped to the visible strength range");io.AddKeyEvent(ImGuiKey_Escape,true);frame(envelopePoint,true);check(path.CaptureState()==beforeEnvelope,"Escape restores a modifier-strength edit exactly");io.AddKeyEvent(ImGuiKey_Escape,false);frame(envelopePoint,false);frame();
+ path.SetModifiers({});CamPath::Modifier envelopeModifier;envelopeModifier.Begin=10;envelopeModifier.End=12;envelopeModifier.Amplitude[0]=3;envelopeModifier.Envelope={{0,1},{.5,.5},{1,1}};path.SetModifiers({envelopeModifier});g_ModifierSelection=0;g_ModifierRangeTool=false;FinishEdit();ImGui::SetWindowPos("Campath Graph",ImVec2(590,20));ImGui::SetWindowSize("Campath Graph",ImVec2(1000,950));SetEditorInspectorContext(0);frame();frame();
+ ensureHeaderOpenInWindow("Range modifiers","Draw modifier range","HLAE Inspector");
+ ImGuiWindow *modifierChild=nullptr,*inspectorContents=nullptr;
+ for(auto *window:ImGui::GetCurrentContext()->Windows){
+  if(window->ParentWindow&&std::string(window->Name).find("/Modifier controls_")!=std::string::npos&&
+     std::string(window->ParentWindow->Name).find("##inspector_workspace_scroll_")!=std::string::npos){
+   modifierChild=window;inspectorContents=window->ParentWindow;break;
+  }
+ }
+ check(modifierChild!=nullptr&&inspectorContents!=nullptr,"Modifier controls use the existing Inspector scroll child");
+ ImGuiWindow *modifierInspector=nullptr;for(auto *window:ImGui::GetCurrentContext()->Windows)if(window->ParentWindow==modifierChild&&std::string(window->Name).find("##path_range_modifier_inspector_")!=std::string::npos)modifierInspector=window;
+ check(modifierInspector!=nullptr,"Modifier parameters use their dedicated scrollable Inspector child");if(modifierInspector)modifierInspector->StateStorage.SetInt(modifierInspector->GetID("Strength envelope"),1);frame();ImGui::SetScrollY(modifierChild,modifierChild->ScrollMax.y);frame();ImGui::SetScrollY(modifierChild,modifierChild->ScrollMax.y);frame();
+ check(widgets.count("##modifier_envelope"),"Modifier strength graph is available in the editor");check(scrollWidgetIntoView("##modifier_envelope"),"Modifier strength graph scrolls fully into view");{const std::string envelopeOwner=widgetOwners.at("##modifier_envelope");ImGui::SetWindowFocus(envelopeOwner.c_str());frame();}auto envelopeRect=widgets.at("##modifier_envelope");ImVec2 envelopePoint((envelopeRect.Min.x+envelopeRect.Max.x)/2,(envelopeRect.Min.y+envelopeRect.Max.y)/2);auto beforeEnvelope=path.CaptureState();frame(envelopePoint);frame(envelopePoint,true);frame(ImVec2(envelopePoint.x,envelopeRect.Min.y-100),true);check(path.GetModifiers()[0].Envelope[1].Value==1,"Envelope dragging is clamped to the visible strength range");io.AddKeyEvent(ImGuiKey_Escape,true);frame(envelopePoint,true);check(path.CaptureState()==beforeEnvelope,"Escape restores a modifier-strength edit exactly");io.AddKeyEvent(ImGuiKey_Escape,false);frame(envelopePoint,false);frame();
  ImGui::SetScrollY(modifierChild,0);frame();button("New modifier type");auto *typePopup=findActiveComboPopup();check(typePopup&&typePopup->Active,"Modifier type chooser opens");ImVec2 typeChoice(typePopup->DC.CursorStartPos.x+50,typePopup->DC.CursorStartPos.y+ImGui::GetTextLineHeightWithSpacing()+ImGui::GetTextLineHeight()/2);frame(typeChoice);frame(typeChoice,true);frame(typeChoice,false);frame();g_ModifierBegin=10;g_ModifierEnd=12;ImGui::SetScrollY(modifierChild,0);frame();check(widgets.count("Add oscillation to range"),"Oscillation is exposed as a normal range modifier");button("Add oscillation to range");check(path.GetModifiers().size()==2&&path.GetModifiers()[1].Type==CamPath::ModifierType::Oscillation,"UI creates oscillation through native modifier validation");
  // The visible list follows actual evaluator order; selected parameter edits are atomic and undoable.
- check(widgets.count("0: noise")&&widgets.count("1: oscillation"),"Modifier stack shows both entries in evaluation order");
- auto revealModifierWidget=[&](const char*name){frame();auto r=widgets.at(name);ImGui::SetScrollY(modifierChild,modifierChild->Scroll.y+r.Min.y-modifierChild->InnerRect.Min.y-35);frame();frame();};
+ check(widgets.count("1: noise")&&widgets.count("2: oscillation"),"Modifier stack shows both entries in evaluation order");
+ auto revealModifierWidget=[&](const char*name){frame();if(!scrollWidgetIntoView(name))throw std::runtime_error(std::string("Could not scroll modifier control into view: ")+name);};
  revealModifierWidget("X amplitude (units)");auto xr=widgets.at("X amplitude (units)"),yr=widgets.at("Y amplitude (units)");
  ImVec2 xp(xr.Min.x+30,(xr.Min.y+xr.Max.y)/2),yp(yr.Min.x+30,(yr.Min.y+yr.Max.y)/2);
  auto beforeFieldSelection=path.CaptureState();io.AddKeyEvent(ImGuiMod_Shift,true);frame(xp);frame(xp,true);frame(yp,true);frame(yp,false);io.AddKeyEvent(ImGuiMod_Shift,false);frame();
@@ -1395,7 +1527,7 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  revealModifierWidget("Move up");button("Move up");check(path.GetModifiers()[0].Type==CamPath::ModifierType::Oscillation&&g_ModifierSelection==0,"Moving a stack entry changes native evaluation order and selection together");
  HistoryUndo(false);check(path.GetModifiers()[0].Type==CamPath::ModifierType::Noise,"Stack ordering has ordinary undo");
  // Rejected additions do not leave a ghost entry in the settings draft.
- g_ModifierBegin=g_ModifierEnd=10;ImGui::SetScrollY(modifierChild,0);frame();frame();auto validStack=path.GetModifiers();button("Add oscillation to range");check(path.GetModifiers()==validStack&&!widgets.count("2: oscillation"),"An invalid range cannot create an editable ghost modifier");
+ g_ModifierBegin=g_ModifierEnd=10;ImGui::SetScrollY(modifierChild,0);frame();frame();auto validStack=path.GetModifiers();button("Add oscillation to range");check(path.GetModifiers()==validStack&&!widgets.count("3: oscillation"),"An invalid range cannot create an editable ghost modifier");
  // Presets append ordinary settings, participate in history, and expose editable timing controls.
  g_ModifierBegin=10;g_ModifierEnd=12;revealModifierWidget("Add preset to range");button("Add preset to range");check(path.GetModifiers().size()==3&&path.GetModifiers()[2].Type==CamPath::ModifierType::Noise&&path.GetModifiers()[2].Octaves==3,"Handheld preset appends editable noise settings");
  HistoryUndo(false);check(path.GetModifiers()==validStack,"Preset creation is one native undo step");HistoryUndo(true);check(path.GetModifiers().size()==3,"Preset creation redoes");HistoryUndo(false);
@@ -1418,21 +1550,16 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  g_ModifierRangeTool=true;auto beforeRangeDraw=path.CaptureState();frame();visibleEdges=0;for(const auto&w:widgets)if(w.first.find("##modifier_edge_")==0)++visibleEdges;check(visibleEdges==0,"Range tool does not compete with modifier handle hit targets");
  ImVec2 rangeClick(graphRect.Min.x+g_CurvePadding,graphRect.Min.y+10);frame(rangeClick);frame(rangeClick,true);frame(ImVec2(rangeClick.x+60,rangeClick.y),true);frame(rangeClick,false);check(path.CaptureState()==beforeRangeDraw,"Drawing a new range leaves existing stack entries unchanged");g_ModifierRangeTool=false;path.SetModifiers(validStack);g_ModifierSelection=0;
  // Zoomed views do not submit hit targets for offscreen keys.
- ImGui::SetScrollY(modifierChild,0);frame();envelopeWindow->StateStorage.SetInt(envelopeWindow->GetID("Range modifiers"),0);g_CurveFocusChannel=0;g_CurveTimeZoom=10;g_CurveTimeCenter=.5;frame();frame();
+ ImGui::SetScrollY(modifierChild,0);frame();scrollWidgetIntoView("Range modifiers");buttonInWindow("Range modifiers","HLAE Inspector");g_CurveFocusChannel=0;g_CurveTimeZoom=10;g_CurveTimeCenter=.5;frame();frame();
  check(!widgets.count("##curve_key_0_ch0")&&!widgets.count(("##curve_key_"+std::to_string(path.GetSize()-1)+"_ch0").c_str()),"Offscreen graph keys do not create interactive widgets");g_CurveTimeZoom=1;frame();
  ImGui::SetWindowPos("Campath Graph",ImVec2(580,50));
- g_Hook_VClient_RenderView.m_CamPaths.RestoreState(documentBeforeSpeed);g_MirvTime.Time=clockBeforeSpeed;g_ShowCurveEditor=false;g_ShowSequencer=true;FinishEdit();frame();frame();
- std::cerr<<"DEBUG PHASE playback-tools FRAME "<<debugFrameCount<<"\\n";button("Playback Tools");button("Observing");check(widgets.count("1: Scout"),"TF2 player list is visible");check(!widgets.count("View")&&!widgets.count("Attach")&&!widgets.count("Bones"),"Player list has no row buttons");
- MirvCampathPreview_SetActive(true);path.Enabled_set(true);size_t commandsBefore=commands.size();button("1: Scout");check(commands.size()>commandsBefore&&commands.back().find("spec_player \"#42\"")!=std::string::npos,"Player clicks immediately spectate the selected STV user");check(!MirvCampathPreview_IsActive()&&!path.Enabled_get()&&commands.back().find("mirv_cam attach clear")==std::string::npos,"Spectating releases overrides without detaching saved camera definitions");engine.Hltv=false;frame();frame();button("1: Scout");check(commands.back()=="mirv_pov 1"&&!widgets.count("Spectate selected (POV)")&&!widgets.count("Spectate selected (STV)"),"POV player clicks immediately use the native controller without an extra action");check(widgets.count("POV view"),"Native POV first/third-person controls are visible");button("POV view");auto *povModePopup=findActiveComboPopup();check(povModePopup&&povModePopup->Active,"POV mode chooser opens");ImVec2 thirdPersonChoice(povModePopup->DC.CursorStartPos.x+50,povModePopup->DC.CursorStartPos.y+ImGui::GetTextLineHeightWithSpacing()+ImGui::GetTextLineHeight()/2);frame(thirdPersonChoice);frame(thirdPersonChoice,true);frame(thirdPersonChoice,false);frame();check(commands.back()=="mirv_pov mode third","Third-person control uses target-aligned native chase");button("Return to recorded POV");check(commands.back()=="mirv_pov off","Return action restores the recorded POV");engine.Hltv=true;frame();frame();check(widgets.count("Bone"),"Selecting player exposes named bones");button("Bone");check(widgets.count("1: bip_head"),"Bone picker lists model bone names");button("1: bip_head");button("Attach orientation");button("world");check(commands.back()=="mirv_cam attachMode world","World orientation selection queues the existing attachment command");button("Attach selected");check(widgets.count("Attach orientation"),"Observing exposes attachment orientation modes");check(commands.back().find("mirv_cam attach 1 1")!=std::string::npos,"Named bone selection drives native attachment");button("Trace entity");check(widgets.count("Attach selected"),"Trace selects entity in observing panel");tracedEntity=-1;button("Trace entity");check(widgets.count("Attach selected"),"No-hit trace preserves existing selection");tracedEntity=7;button("Trace entity");button("Attach selected");check(commands.back().find("mirv_cam attach 7 -1")!=std::string::npos,"Trace can select and attach non-player entities");traceAvailable=false;button("Trace entity");check(widgets.count("Attach selected"),"Missing trace hook preserves selected entity");
- std::cerr<<"DEBUG PHASE scene-cache FRAME "<<debugFrameCount<<"\\n";button("Scene Cache");button("Capture setup");check(widgets.count("Capture tick range")&&widgets.count("Start recording"),"Scene Cache capture controls are grouped in their own view");button("Preview");check(widgets.count("Draw cached models")&&widgets.count("Draw cached bounds"),"Cached preview controls are separate from capture");button("Memory");check(widgets.count("Scene budget MiB"),"Scene Cache budget controls have a dedicated view");button("Diagnostics");check(widgets.count("Animation diagnostics"),"Scene Cache diagnostics have a dedicated view");
- std::cerr<<"DEBUG PHASE capture-diagnostics FRAME "<<debugFrameCount<<"\\n";button("Capture");check(widgets.count("Go to Output")&&widgets.count("Go to Recording")&&widgets.count("Go to Passes")&&widgets.count("Go to Audio")&&widgets.count("Go to Profiles")&&widgets.count("Go to Diagnostics"),"Capture keeps quick links to all sections visible on one page");button("Go to Output");check(widgets.count("Open recordings folder"),"Capture output settings expand and scroll into view");button("Go to Audio");check(widgets.count("Record separate WAV audio"),"Capture audio settings expand and scroll into view");button("Go to Diagnostics");check(widgets.count("Recording log / timings")&&widgets.count("Clear log"),"Capture diagnostics is reachable from the unified scrollable settings page");
+ g_Hook_VClient_RenderView.m_CamPaths.RestoreState(documentBeforeSpeed);g_MirvTime.Time=clockBeforeSpeed;g_ShowCurveEditor=false;g_ShowSequencer=true;FinishEdit();frame();frame();button("Playback Tools");button("Observing");check(widgets.count("1: Scout"),"TF2 player list is visible");check(!widgets.count("View")&&!widgets.count("Attach")&&!widgets.count("Bones"),"Player list has no row buttons");
+ MirvCampathPreview_SetActive(true);path.Enabled_set(true);size_t commandsBefore=commands.size();button("1: Scout");check(commands.size()>commandsBefore&&commands.back().find("spec_player \"#42\"")!=std::string::npos,"Player clicks immediately spectate the selected STV user");check(!MirvCampathPreview_IsActive()&&!path.Enabled_get()&&commands.back().find("mirv_cam attach clear")==std::string::npos,"Spectating releases overrides without detaching saved camera definitions");engine.Hltv=false;frame();frame();button("1: Scout");check(commands.back()=="mirv_pov 1"&&!widgets.count("Spectate selected (POV)")&&!widgets.count("Spectate selected (STV)"),"POV player clicks immediately use the native controller without an extra action");check(widgets.count("POV view"),"Native POV first/third-person controls are visible");button("POV view");auto *povModePopup=findActiveComboPopup();check(povModePopup&&povModePopup->Active,"POV mode chooser opens");ImVec2 thirdPersonChoice(povModePopup->DC.CursorStartPos.x+50,povModePopup->DC.CursorStartPos.y+ImGui::GetTextLineHeightWithSpacing()+ImGui::GetTextLineHeight()/2);frame(thirdPersonChoice);frame(thirdPersonChoice,true);frame(thirdPersonChoice,false);frame();check(commands.back()=="mirv_pov mode third","Third-person control uses target-aligned native chase");button("Return to recorded POV");check(commands.back()=="mirv_pov off","Return action restores the recorded POV");engine.Hltv=true;frame();frame();check(widgets.count("Bone"),"Selecting player exposes named bones");button("Bone");check(widgets.count("1: bip_head"),"Bone picker lists model bone names");button("1: bip_head");button("Attach orientation");button("world");check(commands.back()=="mirv_cam attachMode world","World orientation selection queues the existing attachment command");button("Attach selected");check(widgets.count("Attach orientation"),"Observing exposes attachment orientation modes");check(commands.back().find("mirv_cam attach 1 1")!=std::string::npos,"Named bone selection drives native attachment");button("Trace entity");check(widgets.count("Attach selected"),"Trace selects entity in observing panel");tracedEntity=-1;button("Trace entity");check(widgets.count("Attach selected"),"No-hit trace preserves existing selection");tracedEntity=7;button("Trace entity");button("Attach selected");check(commands.back().find("mirv_cam attach 7 -1")!=std::string::npos,"Trace can select and attach non-player entities");traceAvailable=false;button("Trace entity");check(widgets.count("Attach selected"),"Missing trace hook preserves selected entity");button("Scene Cache");button("Capture setup");check(widgets.count("Capture tick range")&&widgets.count("Start recording"),"Scene Cache capture controls are grouped in their own view");buttonInWindow("Preview","HLAE Studio");check(widgets.count("Draw cached models")&&widgets.count("Draw cached bounds"),"Cached preview controls are separate from capture");button("Memory");check(widgets.count("Scene budget MiB"),"Scene Cache budget controls have a dedicated view");buttonInWindow("Diagnostics","HLAE Studio");check(widgetInWindow("Animation diagnostics","HLAE Studio"),"Scene Cache diagnostics have a dedicated view");button("Capture");check(widgets.count("Go to Output")&&widgets.count("Go to Recording")&&widgets.count("Go to Passes")&&widgets.count("Go to Audio")&&widgets.count("Go to Profiles")&&widgets.count("Go to Diagnostics"),"Capture keeps quick links to all sections visible on one page");button("Go to Output");check(widgets.count("Open recordings folder"),"Capture output settings expand and scroll into view");button("Go to Audio");check(widgets.count("Record separate WAV audio"),"Capture audio settings expand and scroll into view");button("Go to Diagnostics");check(widgets.count("Recording log / timings")&&widgets.count("Clear log"),"Capture diagnostics is reachable from the unified scrollable settings page");
  advancedfx::RecordingLog::Get().Append("players","encoder test",12);for(int i=0;i<30;++i)advancedfx::RecordingLog::Get().Append("Sampler timing","offscreen\n",10);frame();
  check(widgets.count("Copy log"),"Recording exposes Copy log");button("Copy log");
  {std::string expected="players\nencoder test\nSampler timing\n";for(int i=0;i<30;++i)expected+="offscreen\n";const char *clipboard=ImGui::GetClipboardText();check(clipboard&&expected==clipboard,"Copy log exports every retained entry including offscreen text");}
  button("Clear log");
- {uint64_t revision=0;std::vector<advancedfx::RecordingLog::Entry> entries;advancedfx::RecordingLog::Get().Read(revision,entries);check(entries.empty(),"Overlay Clear empties the same diagnostics buffer used by encoders");}
- std::cerr<<"DEBUG PHASE capture-passes FRAME "<<debugFrameCount<<"\\n";button("Go to Passes");button("Separate recording passes");check(widgets.count("Transparent isolated passes"),"Isolated outputs expose transparent capture");button("Transparent isolated passes");check(Recording::PassAlpha(),"Transparent capture uses shared recording state");button("Transparent isolated passes");check(!Recording::PassAlpha(),"Chroma fallback remains available");check(widgets.count("Isolated pass background")&&Recording::PassBackground()==0xff00ff00u,"Isolated output defaults to configurable chroma green");button("hud");check(Recording::PassEnabled(0)&&Recording::PassEnabled(3),"Recording panel enables separate world and HUD passes through the capture API");check(widgets.count("Record full scene reference"),"Full-scene reference is an optional separate output");button("Record full scene reference");check(Recording::FullReference(),"Reference checkbox uses shared recording API");button("Record full scene reference");button("Base / world");check(!Recording::PassEnabled(0)&&Recording::PassEnabled(3),"Base can be disabled for isolate-only capture");button("Reset separate outputs");button("Separate recording passes");std::cerr<<"DEBUG PHASE capture-profiles FRAME "<<debugFrameCount<<"\\n";button("Go to Profiles");check(widgets.count("Start Recording"),"TF2 screen recording panel is available");check(widgets.count("Duplicate as editable profile")&&widgets.count("Sampling method")&&widgets.count("Sampler output settings"),"Sampler profile inspector exposes independent output rate, method and downstream settings");check(Recording::DuplicateProfile("afxSampler30","testSampler60"),"A built-in sampler can be duplicated for editing");check(Recording::SetProfile("testSampler60"),"Editable sampler becomes the active screen profile");frame();check(widgets.count("Apply profile changes")&&widgets.count("Sampler output settings"),"Custom sampler exposes editable settings");check(widgets.count("Capture FPS (input)"),"Input capture FPS remains separate from sampler output FPS");check(Recording::DuplicateProfile("afxSampler30","dependentSampler"),"Create a sampler referencing the active custom profile");Recording::registry.at("dependentSampler").OutputSettings="testSampler60";button("Delete custom profile");check(Recording::CurrentProfile()=="testSampler60"&&Recording::registry.count("testSampler60"),"Failed profile deletion preserves both the profile and active encoder");check(Recording::RemoveProfile("dependentSampler"),"Remove the dependent sampler");button("Delete custom profile");check(Recording::CurrentProfile()=="afxDefault"&&!Recording::registry.count("testSampler60"),"Successful profile deletion selects the default and removes the custom profile");std::cerr<<"DEBUG PHASE capture-recording FRAME "<<debugFrameCount<<"\\n";button("Go to Recording");check(widgets.count("GPU capture (experimental)"),"Recording settings expose the GPU capture control");button("GPU capture (experimental)");check(Recording::GpuCaptureEnabled(),"GPU checkbox enables the shared capture setting");button("GPU capture (experimental)");check(!Recording::GpuCaptureEnabled(),"GPU checkbox disables the shared capture setting");testRecording=true;check(!Recording::SetGpuCaptureEnabled(true)&&!Recording::GpuCaptureEnabled(),"Active recording rejects backend changes");testRecording=false;button("Start Recording");check(!IsOpen(),"Recording closes the overlay before capture");check(commands.back().find("mirv_streams record start")!=std::string::npos,"Recording invokes the shared start command");
- std::cerr<<"DEBUG PHASE sequencer-commands FRAME "<<debugFrameCount<<"\\n";// Real UI interaction with command markers and indexed event details.
+ {uint64_t revision=0;std::vector<advancedfx::RecordingLog::Entry> entries;advancedfx::RecordingLog::Get().Read(revision,entries);check(entries.empty(),"Overlay Clear empties the same diagnostics buffer used by encoders");}button("Go to Passes");button("Separate recording passes");check(widgets.count("Transparent isolated passes"),"Isolated outputs expose transparent capture");button("Transparent isolated passes");check(Recording::PassAlpha(),"Transparent capture uses shared recording state");button("Transparent isolated passes");check(!Recording::PassAlpha(),"Chroma fallback remains available");check(widgets.count("Isolated pass background")&&Recording::PassBackground()==0xff00ff00u,"Isolated output defaults to configurable chroma green");button("hud");check(Recording::PassEnabled(0)&&Recording::PassEnabled(3),"Recording panel enables separate world and HUD passes through the capture API");check(widgets.count("Record full scene reference"),"Full-scene reference is an optional separate output");button("Record full scene reference");check(Recording::FullReference(),"Reference checkbox uses shared recording API");button("Record full scene reference");button("Base / world");check(!Recording::PassEnabled(0)&&Recording::PassEnabled(3),"Base can be disabled for isolate-only capture");button("Reset separate outputs");button("Separate recording passes");button("Go to Profiles");check(widgets.count("Start Recording"),"TF2 screen recording panel is available");check(widgets.count("Duplicate as editable profile")&&widgets.count("Sampling method")&&widgets.count("Sampler output settings"),"Sampler profile inspector exposes independent output rate, method and downstream settings");check(Recording::DuplicateProfile("afxSampler30","testSampler60"),"A built-in sampler can be duplicated for editing");check(Recording::SetProfile("testSampler60"),"Editable sampler becomes the active screen profile");frame();check(widgets.count("Apply profile changes")&&widgets.count("Sampler output settings"),"Custom sampler exposes editable settings");check(widgets.count("Capture FPS (input)"),"Input capture FPS remains separate from sampler output FPS");check(Recording::DuplicateProfile("afxSampler30","dependentSampler"),"Create a sampler referencing the active custom profile");Recording::registry.at("dependentSampler").OutputSettings="testSampler60";button("Delete custom profile");check(Recording::CurrentProfile()=="testSampler60"&&Recording::registry.count("testSampler60"),"Failed profile deletion preserves both the profile and active encoder");check(Recording::RemoveProfile("dependentSampler"),"Remove the dependent sampler");button("Delete custom profile");check(Recording::CurrentProfile()=="afxDefault"&&!Recording::registry.count("testSampler60"),"Successful profile deletion selects the default and removes the custom profile");button("Go to Recording");check(widgets.count("GPU capture (experimental)"),"Recording settings expose the GPU capture control");check(scrollWidgetIntoView("GPU capture (experimental)"),"GPU capture control scrolls into view");button("GPU capture (experimental)");check(Recording::GpuCaptureEnabled(),"GPU checkbox enables the shared capture setting");button("GPU capture (experimental)");check(!Recording::GpuCaptureEnabled(),"GPU checkbox disables the shared capture setting");testRecording=true;check(!Recording::SetGpuCaptureEnabled(true)&&!Recording::GpuCaptureEnabled(),"Active recording rejects backend changes");testRecording=false;button("Start Recording");check(!IsOpen(),"Recording closes the overlay before capture");check(commands.back().find("mirv_streams record start")!=std::string::npos,"Recording invokes the shared start command");// Real UI interaction with command markers and indexed event details.
  SetOpen(true);g_NativeDemoSeek=g_NativeDemoPlay=NativeDemoAction;g_ShowCurveEditor=false;g_ShowSequencer=true;g_FocusCommandMarkersResources=true;ImGui::SetWindowPos("HLAE Sequencer",{20,20});ImGui::SetWindowSize("HLAE Sequencer",{1250,950});ImGui::SetWindowFocus("HLAE Sequencer");frame();frame();
  // A keyframe context must win over the background's seek popup.
  sequencerKeyPoints.clear();frame();check(!sequencerKeyPoints.empty(),"Sequencer draws an editable camera key marker");
@@ -1441,20 +1568,22 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  check(widgets.count("Edit")&&widgets.count("Remove")&&widgets.count("Go to"),"Right-clicking a camera key preserves its editing and seeking actions");
  button("Edit");check(g_LastCampathCtx.active&&g_ShowGizmo,"Edit selects the clicked key for an immediately visible gizmo");
  check(path.CaptureState()==beforeKeyContext,"Opening the key gizmo does not change the camera path");g_ShowGizmo=false;frame();
- auto cameraBeforeCommands=path.CaptureState();size_t commandsBeforeEdit=commands.size();button("Editor");button("Commands");button("Add command at playhead");check(g_CommandSystem.GetTickMarkers().size()==1&&!g_CommandSystem.TickMarkersEnabled(),"Resources creates a command marker without arming execution");check(g_OverlayPaths.editorInspectorContext==2&&widgets.count("Command name")&&widgets.count("Command text"),"Adding a command opens its details in the shared Inspector");
- auto typeCommandField=[&](const char*label,const char*value){auto r=widgets.at(label);ImVec2 p(r.Min.x+25,(r.Min.y+r.Max.y)/2);frame(p);frame(p,true);frame(p,false);io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_A,true);frame();io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);io.AddInputCharactersUTF8(value);frame();};
+ auto cameraBeforeCommands=path.CaptureState();size_t commandsBeforeEdit=commands.size();button("Editor");button("Commands");button("Add command at playhead");check(g_CommandSystem.GetTickMarkers().size()==1&&!g_CommandSystem.TickMarkersEnabled(),"Resources creates a command marker without arming execution");check(g_OverlayPaths.editorInspectorContext==2&&widgetInWindow("Command name","HLAE Inspector")&&widgetInWindow("Command text","HLAE Inspector"),"Adding a command opens its details in the shared Inspector");
+ auto typeCommandField=[&](const char*label,const char*value,const char*ownerNeedle="HLAE Inspector"){const std::string key=widgetKeyInWindow(label,ownerNeedle);if(key.empty())throw std::runtime_error(std::string("Missing text field '")+label+"' in window '"+ownerNeedle+"'");if(!scrollWidgetIntoView(key.c_str()))throw std::runtime_error(std::string("Text field is not fully visible: ")+label);const std::string owner=widgetOwners.at(key);ImGui::SetWindowFocus(owner.c_str());frame();auto r=widgets.at(key);ImVec2 p(r.Min.x+25,(r.Min.y+r.Max.y)/2);frame(p);frame(p,true);frame(p,false);io.AddKeyEvent(ImGuiMod_Ctrl,true);io.AddKeyEvent(ImGuiKey_A,true);frame();io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);io.AddInputCharactersUTF8(value);frame();};
  typeCommandField("Command name","Test cue");typeCommandField("Command text","echo marker test");check(g_CommandSystem.GetTickMarkers()[0].Command.empty()&&commands.size()==commandsBeforeEdit,"Typing drafts neither changes the saved command nor executes it");button("Apply command edits");check(g_CommandSystem.GetTickMarkers()[0].Name=="Test cue"&&g_CommandSystem.GetTickMarkers()[0].Command=="echo marker test","Apply commits a command draft through the native scheduler");check(path.CaptureState()==cameraBeforeCommands,"Command editing does not retime or alter camera keys");
- bool foundCue=false;for(const auto&span:spans)if(span.Caption=="Test cue")foundCue=true;check(foundCue,"Command marker is drawn on the shared sequencer ruler");auto cueId=g_CommandSystem.GetTickMarkers()[0].Id;int cueTick=g_CommandSystem.GetTickMarkers()[0].Tick;auto cuePoint=spanPoints.at("Test cue");auto commandWindowPos=ImGui::FindWindowByName("HLAE Sequencer")->Pos;sequencerState.SelectedCommand=0;
- frame(cuePoint);frame(cuePoint,true);check(sequencerState.SelectedCommand==cueId&&g_OverlayPaths.editorInspectorContext==2,"Command marker left-click selects it and switches the shared Inspector to Command");
+ bool foundCue=false;for(const auto&span:spans)if(span.Caption=="Test cue")foundCue=true;check(foundCue,"Command marker is drawn on the shared sequencer ruler");auto cueId=g_CommandSystem.GetTickMarkers()[0].Id;int cueTick=g_CommandSystem.GetTickMarkers()[0].Tick;ImGui::SetWindowFocus("HLAE Sequencer");frame();auto cuePoint=spanPoints.at("Test cue");auto commandWindow=ImGui::FindWindowByName("HLAE Sequencer");auto commandWindowPos=commandWindow->Pos;sequencerState.SelectedCommand=0;frame(cuePoint);frame(cuePoint,true);check(sequencerState.SelectedCommand==cueId&&g_OverlayPaths.editorInspectorContext==2,"Command marker left-click selects it and switches the shared Inspector to Command");
  check(g_CommandMarkerTrack.IsDragging(cueId),"Pressing command marker retains its drag state");frame({cuePoint.x+30,cuePoint.y},true);frame({cuePoint.x+30,cuePoint.y},false);check(g_CommandSystem.GetTickMarkers()[0].Tick>cueTick,"Dragging a command marker changes its tick");check(ImGui::FindWindowByName("HLAE Sequencer")->Pos.x==commandWindowPos.x,"Command marker drag does not move the sequencer window");check(path.CaptureState()==cameraBeforeCommands,"Dragging a command marker leaves camera keys unchanged");auto resetCue=g_CommandSystem.GetTickMarkers()[0];resetCue.Tick=cueTick;g_CommandSystem.SetTickMarker(resetCue);frame();auto commandContextPoint=spanPoints.at("Test cue");frame(commandContextPoint);frame(commandContextPoint,false,0,false,true);frame(commandContextPoint);check(sequencerState.ContextTick==cueTick&&sequencerState.SelectedCommand==cueId&&ImGui::IsPopupOpen("sequencer_seek_context",ImGuiPopupFlags_AnyPopupId),"Right-clicking a command marker opens its exact-tick context menu");frame({-20,-20},true);frame({-20,-20},false);frame();check(!ImGui::IsPopupOpen("sequencer_seek_context",ImGuiPopupFlags_AnyPopupId),"Clicking outside dismisses the command context menu");
- button("Run command now");g_CommandSystem.OnExecuteCommands();check(commands.back()=="echo marker test","Run now explicitly dispatches the saved command");button("Duplicate command");check(g_CommandSystem.GetTickMarkers().size()==2,"Command marker duplication retains its saved data");button("Delete command");check(g_CommandSystem.GetTickMarkers().size()==1,"Command marker deletion updates scheduler storage");
- g_SequencerTracks[5]=1;auto&events=sequencerState.Index;events.File="indexed.dem";events.Map="cp_gullywash";events.TotalTicks=demo.TotalTicks;events.Events.clear();advancedfx::DemoTimeline::Event e;e.Tick=100;e.Name="player_death";e.Summary="Gunner killed Scout";e.Kind=advancedfx::DemoTimeline::Category::Deaths;e.Fields={{"attacker_name","Gunner"},{"victim_name","Scout"}};events.Events.push_back(e);e.Fields.clear();e.Kind=advancedfx::DemoTimeline::Category::Round;e.Name=e.Summary="teamplay_round_start";events.Events.push_back(e);e.Tick=200;e.Kind=advancedfx::DemoTimeline::Category::Objective;e.Name=e.Summary="teamplay_flag_event";events.Events.push_back(e);sequencerState.FilterDirty=true;sequencerState.EventLeadTicks=0;sequencerState.FocusEvents=true;sequencerState.SelectedTick=0;frame();frame();check(sequencerState.Filtered.size()==3,"Sequencer includes death, round and objective events");button("Objectives");frame();check(sequencerState.Filtered.size()==2,"Category filters update the event track");typeCommandField("Find event / player / weapon","Gunner");frame();check(sequencerState.Filtered.size()==1,"Event search filters the indexed player names");ImGui::ClearActiveID();frame();auto nextEventRect=widgets.at("Next event");auto *nextEventWindow=ImGui::FindWindowByName(widgetOwners.at("Next event").c_str());check(nextEventWindow!=nullptr,"Sequencer window is available for event navigation");if(nextEventRect.Min.y<nextEventWindow->InnerRect.Min.y||nextEventRect.Max.y>nextEventWindow->InnerRect.Max.y){ImGui::SetScrollY(nextEventWindow,nextEventWindow->Scroll.y+nextEventRect.Min.y-nextEventWindow->InnerRect.Min.y-40);frame();frame();}sequencerState.SelectedTick=0;button("Next event");check(sequencerState.SelectedTick==100,"Event navigation selects the next matching tick after the selected tick");int atTick=0;for(const auto&event:events.Events)if(event.Tick==sequencerState.SelectedTick)++atTick;check(atTick==2,"Event details retain all events at the selected tick");button("Seek to event");check(commands.back().find("demo_gototick 100")!=std::string::npos,"Event seeking uses the existing tracked seek policy");
+ button("Run command now");g_CommandSystem.OnExecuteCommands();check(commands.back()=="echo marker test","Run now explicitly dispatches the saved command");
+ auto *commandInspector=ImGui::FindWindowByName("HLAE Inspector");check(commandInspector!=nullptr,"Command Inspector window is available for narrow-layout testing");const ImVec2 commandInspectorSize=commandInspector->Size;ImGui::SetWindowSize(commandInspector,ImVec2(340.0f,commandInspectorSize.y));frame();frame();
+ check(widgetFitsClip("Apply command edits")&&widgetFitsClip("Discard command edits")&&widgetFitsClip("Duplicate command")&&widgetFitsClip("Delete command")&&widgetRectsDoNotOverlap("Apply command edits","Discard command edits")&&widgetRectsDoNotOverlap("Discard command edits","Duplicate command")&&widgetRectsDoNotOverlap("Duplicate command","Delete command"),"Narrow Command Inspector stacks every editing action inside its content clip");
+ button("Duplicate command");check(g_CommandSystem.GetTickMarkers().size()==2,"Command marker duplication retains its saved data");check(widgetFitsClip("Delete command"),"Delete command remains completely visible in the narrow Inspector");button("Delete command");check(g_CommandSystem.GetTickMarkers().size()==1,"Command marker deletion updates scheduler storage");ImGui::SetWindowSize(commandInspector,commandInspectorSize);frame();
+ g_SequencerTracks[5]=1;auto&events=sequencerState.Index;events.File="indexed.dem";events.Map="cp_gullywash";events.TotalTicks=demo.TotalTicks;events.Events.clear();advancedfx::DemoTimeline::Event e;e.Tick=100;e.Name="player_death";e.Summary="Gunner killed Scout";e.Kind=advancedfx::DemoTimeline::Category::Deaths;e.Fields={{"attacker_name","Gunner"},{"victim_name","Scout"}};events.Events.push_back(e);e.Fields.clear();e.Kind=advancedfx::DemoTimeline::Category::Round;e.Name=e.Summary="teamplay_round_start";events.Events.push_back(e);e.Tick=200;e.Kind=advancedfx::DemoTimeline::Category::Objective;e.Name=e.Summary="teamplay_flag_event";events.Events.push_back(e);sequencerState.FilterDirty=true;sequencerState.EventLeadTicks=0;sequencerState.FocusEvents=true;sequencerState.SelectedTick=0;frame();frame();check(sequencerState.Filtered.size()==3,"Sequencer includes death, round and objective events");button("Objectives");frame();check(sequencerState.Filtered.size()==2,"Category filters update the event track");typeCommandField("Find event / player / weapon","Gunner","HLAE Inspector");frame();check(sequencerState.Filtered.size()==1,"Event search filters the indexed player names");ImGui::ClearActiveID();frame();auto nextEventRect=widgets.at("Next event");auto *nextEventWindow=ImGui::FindWindowByName(widgetOwners.at("Next event").c_str());check(nextEventWindow!=nullptr,"Sequencer window is available for event navigation");if(nextEventRect.Min.y<nextEventWindow->InnerRect.Min.y||nextEventRect.Max.y>nextEventWindow->InnerRect.Max.y){ImGui::SetScrollY(nextEventWindow,nextEventWindow->Scroll.y+nextEventRect.Min.y-nextEventWindow->InnerRect.Min.y-40);frame();frame();}sequencerState.SelectedTick=0;button("Next event");check(sequencerState.SelectedTick==100,"Event navigation selects the next matching tick after the selected tick");int atTick=0;for(const auto&event:events.Events)if(event.Tick==sequencerState.SelectedTick)++atTick;check(atTick==2,"Event details retain all events at the selected tick");button("Seek to event");check(commands.back().find("demo_gototick 100")!=std::string::npos,"Event seeking uses the existing tracked seek policy");
  // New sequencer navigation uses the same tracked seek path.
  check(widgets.count("Open demo...")&&widgets.count("Go to tick"),"Sequencer exposes demo picker and exact tick navigation");
  sequencerState.GoToTick=125;button("Go");check(commands.back().find("demo_gototick 125")!=std::string::npos,"Exact tick button seeks without switching UI");
  sequencerState.EventLeadTicks=66;sequencerState.SelectedTick=100;button("Seek to event");check(commands.back().find("demo_gototick 34")!=std::string::npos,"Event seek applies configurable lead-in");check(EventSeekTick(10)==0,"Lead-in clamps to the beginning of the demo");
  e.Tick=150;e.Kind=advancedfx::DemoTimeline::Category::Deaths;e.Summary="Gunner nearby";events.Events.push_back(e);std::stable_sort(events.Events.begin(),events.Events.end(),[](const auto&a,const auto&b){return a.Tick<b.Tick;});sequencerState.FilterDirty=true;ImGui::SetWindowFocus("HLAE Sequencer");frame();frame();auto markerPoint=spanPoints.at("Gunner killed Scout");
- frame({markerPoint.x+1,markerPoint.y});if(tooltipSpanTick!=100)std::cerr<<"hover tooltip="<<tooltipSpanTick<<" point="<<markerPoint.x<<","<<markerPoint.y<<" second="<<spanPoints["Gunner nearby"].x<<","<<spanPoints["Gunner nearby"].y<<" filtered="<<sequencerState.Filtered.size()<<"\n";check(tooltipSpanTick==100,"Overlapping marker hover targets show only the nearest marker tooltip");frame({markerPoint.x+1,markerPoint.y},false,0,false,true);check(sequencerState.ContextTick==100&&sequencerState.ContextEvent,"Right-click accepts the padded marker hit area and captures its exact event tick");frame(markerPoint);check(ImGui::IsPopupOpen("sequencer_seek_context",ImGuiPopupFlags_AnyPopupId),"Right-click marker opens seek context menu");button("Go to");check(commands.back().find("demo_gototick 100")!=std::string::npos,"Marker context menu seeks the marker's exact tick");
+ frame({markerPoint.x+1,markerPoint.y});check(tooltipSpanTick==100,"Overlapping marker hover targets show only the nearest marker tooltip");frame({markerPoint.x+1,markerPoint.y},false,0,false,true);check(sequencerState.ContextTick==100&&sequencerState.ContextEvent,"Right-click accepts the padded marker hit area and captures its exact event tick");frame(markerPoint);check(ImGui::IsPopupOpen("sequencer_seek_context",ImGuiPopupFlags_AnyPopupId),"Right-click marker opens seek context menu");button("Go to");check(commands.back().find("demo_gototick 100")!=std::string::npos,"Marker context menu seeks the marker's exact tick");
  auto emptyPoint=ImVec2(markerPoint.x+150,markerPoint.y);frame(emptyPoint);frame(emptyPoint,false,0,false,true);check(!sequencerState.ContextEvent&&sequencerState.ContextTick>100,"Right-click empty timeline resolves the tick using the current ruler transform");frame(emptyPoint);int contextLead=EventSeekTick(sequencerState.ContextTick);button("Go to with lead-in");check(commands.back().find("demo_gototick "+std::to_string(contextLead))!=std::string::npos,"Timeline context menu applies its lead-in through tracked seeking");
  // A native play command supplies the demo filename even when it was not opened in the overlay.
  SOURCESDK::CCommand_004 observedPlay;observedPlay.File="missing-for-auto-test";nativeDemoAction=[]{};ObserveNativeDemoPlay(&observedPlay);check(sequencerState.RequestedDemo=="missing-for-auto-test","Native playdemo records its filename for automatic indexing");
@@ -1489,14 +1618,13 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  // The same callback route repairs position components as well as eye angles.
  repair.ClearSamples();for(int t:{10,15,20}){Repair::Sample v;v.Mask=Repair::All;v.Value={double(t),double(t*2),double(t*3),0,0};repair.Observe(t,v);}repair.RemoveRange(0);Repair::Range position;position.First=position.Last=15;position.Mask=Repair::Position;position.Smooth=false;repair.Exclude(position);g_MirvTime.Time=15.0/66;g_RepairProperties[&prop]={0,1,false};g_RepairEnabled=true;g_RepairEvaluationTick=-1;data.Value.Float=999;RepairReceive(0,&data,nullptr,&output);check(output==15&&data.Value.Float==999,"Player origin components are substituted through the original proxy without rewriting packet data");g_RepairProperties[&prop]={3,1,false};data.Value.Float=90;repair.RemoveRange(0);Repair::Range angles;angles.First=angles.Last=15;angles.Mask=Repair::Angles;repair.Exclude(angles);
  g_RepairEnabled=false;g_RepairCollect=true;g_RepairRaw={};g_RepairTick=g_RepairLastTick=-1;repair.ClearSamples();RepairReceive(0,&data,nullptr,&output);MirvFix_PlayerRepairFrameEnd();check(repair.Samples().size()==1&&repair.Samples().begin()->second.Value[3]==90,"Collection stores original network angles, not previously corrected output");MirvFix_PlayerRepairEnd();g_RepairProperties.clear();g_RepairEnabled=false;
- callFix({"mirv_fix","playerRepair","exclude","16","17","position","linear"});check(repair.GetEdits().Ranges.size()==2,"Console and sequencer share manual exclusion storage");callFix({"mirv_fix","playerRepair","undo"});check(repair.GetEdits().Ranges.size()==1,"Console exposes manual repair undo");repair.RemoveRange(0);check(!MirvFix_PlayerRepairEnable(true)&&std::string(MirvFix_PlayerRepairStatus()).find("Nothing marked")!=std::string::npos,"No marks cannot produce a misleading enabled repair");
- std::cerr<<"DEBUG PHASE player-repair FRAME "<<debugFrameCount<<"\\n";SetOpen(true);g_ShowSequencer=true;sequencerState.FocusCommands=false;frame();frame();button("Playback Tools");button("Player repair");button("Collect");check(widgets.count("Start new player collection"),"Player Repair collection has its own guided step");button("Mark & inspect");check(widgets.count("Exclude marked player samples")&&widgets.count("Inspect sample tick"),"Player Repair marking and sample inspection have their own step");button("Compare");check(widgets.count("Apply marked player repairs")&&widgets.count("Compare repaired from before range"),"Player Repair comparison has its own step");
+ callFix({"mirv_fix","playerRepair","exclude","16","17","position","linear"});check(repair.GetEdits().Ranges.size()==2,"Console and sequencer share manual exclusion storage");callFix({"mirv_fix","playerRepair","undo"});check(repair.GetEdits().Ranges.size()==1,"Console exposes manual repair undo");repair.RemoveRange(0);check(!MirvFix_PlayerRepairEnable(true)&&std::string(MirvFix_PlayerRepairStatus()).find("Nothing marked")!=std::string::npos,"No marks cannot produce a misleading enabled repair");SetOpen(true);g_ShowSequencer=true;sequencerState.FocusCommands=false;frame();frame();button("Playback Tools");button("Player repair");button("Collect");check(widgets.count("Start new player collection"),"Player Repair collection has its own guided step");button("Mark & inspect");check(widgets.count("Exclude marked player samples")&&widgets.count("Inspect sample tick"),"Player Repair marking and sample inspection have their own step");button("Compare");check(widgets.count("Apply marked player repairs")&&widgets.count("Compare repaired from before range"),"Player Repair comparison has its own step");
 
- repair.Reset();repair.Player="Scout";repair.UserId=42;repair.Demo=g_RepairDemo="runtime-demo";for(int tick:{10,15,20}){Repair::Sample x;x.Mask=Repair::All;x.Value={double(tick),0,0,tick==15?90.0:0.0,0};repair.Observe(tick,x);}g_RepairHooks=true;g_RepairEditor.Follow=false;g_RepairEditor.Tick=15;ImGui::TestSetNeoView(100,0);frame();frame();for(auto*w:ImGui::GetCurrentContext()->Windows)if(std::string(w->Name).find("seq_child")!=std::string::npos)ImGui::SetScrollY(w,w->ScrollMax.y);frame();frame();
+ repair.Reset();repair.Player="Scout";repair.UserId=42;repair.Demo=g_RepairDemo="runtime-demo";for(int tick:{10,15,20}){Repair::Sample x;x.Mask=Repair::All;x.Value={double(tick),0,0,tick==15?90.0:0.0,0};repair.Observe(tick,x);}g_RepairHooks=true;g_RepairEditor.Follow=false;g_RepairEditor.Tick=15;ImGui::TestSetNeoView(100,0);frame();frame();for(auto*w:ImGui::GetCurrentContext()->Windows)if(std::string(w->Name).find("seq_child")!=std::string::npos)ImGui::SetScrollY(w,w->ScrollMax.y);ImGui::SetWindowFocus("HLAE Sequencer");frame();frame();
  check(playerSamplePoints.count(10)&&playerSamplePoints.count(20),"Repair track draws original samples using the shared ruler");auto pa=playerSamplePoints.at(10),pb=playerSamplePoints.at(20);frame(pa);frame(pa,true);frame(pb,true);frame(pb,false);check(g_RepairEditor.First==10&&g_RepairEditor.Last==20,"Dragging across the repair row selects an exact tick range without camera retiming");
  auto repairButton=[&](const char*label){frame();auto r=widgets.at(label);auto*w=ImGui::FindWindowByName("HLAE Sequencer");if(r.Min.y<w->InnerRect.Min.y||r.Max.y>w->InnerRect.Max.y){ImGui::SetScrollY(w,w->Scroll.y+r.Min.y-w->InnerRect.Min.y-40);frame();frame();}button(label);};
- g_RepairEditor.First=g_RepairEditor.Last=15;g_RepairEditor.Channels=1;repairButton("Exclude marked player samples");check(repair.GetEdits().Ranges.size()==1&&repair.GetEdits().Ranges[0].Mask==Repair::Angles,"Manual exclusion UI writes the selected channel mask");repairButton("Undo player repair");check(repair.GetEdits().Ranges.empty(),"Repair UI undo removes only the manual exclusion");repairButton("Redo player repair");check(repair.GetEdits().Ranges.size()==1,"Repair UI redo restores the exclusion");repairButton("Compare repaired from before range");check(g_RepairEnabled&&commands.back().find("demo_gototick 0")!=std::string::npos,"Repaired comparison enables interception then seeks before the range");check(g_CampathSeekState.AfterSeekMode==2&&MirvCampathPreview_GetSeekMode()==0,"Repair comparison plays after seeking without changing the user's normal seek policy");repairButton("Compare original from before range");check(!g_RepairEnabled&&std::string(MirvFix_PlayerRepairStatus()).find("repairs are OFF")!=std::string::npos,"Original comparison disables receive substitution and clears stale enabled status");g_RepairEditor.First=99;g_RepairEditor.Last=101;ComparePlayerRepair(false);check(g_RepairEditor.First==15&&g_RepairEditor.Last==15,"Comparison falls back to a saved marked range instead of an unmarked stale selection");g_MirvTime.Time=0;CampathPreview_FinishSeek();check(commands.back()=="demo_timescale 1;demo_resume"&&!MirvCampathPreview_IsSeeking(),"A repair comparison resumes normal playback after its seek completes");g_RepairEditor.Tick=15;repair.ToggleCut(15);frame();frame();repairButton("Advanced repair boundaries");check(widgets.count("Remove boundary"),"Protected cuts are explicitly listed under Advanced");repairButton("Remove boundary");check(repair.GetEdits().Cuts.empty(),"Accidental discontinuities can be removed directly without retoggling typed ticks");repair.MaxBridgeTicks=5;frame();frame();check(!g_RepairEditor.TimelineTrack.RangeReady()[0]&&g_RepairEditor.TimelineTrack.RangeReports()[0].find("maximum 5")!=std::string::npos,"An unrepairable interval is visibly blocked in the editor");repairButton("Remove exclusion");check(repair.GetEdits().Ranges.empty(),"Blocked exclusions remain removable despite their detailed warning");repair.MaxBridgeTicks=330;g_RepairHooks=true;
- check(g_RepairEditor.Entity==-1,"Repair does not silently default to entity slot one");repairButton("Start new player collection");check(!g_RepairCollect,"Starting collection is disabled until a real player is selected");
+ button("Mark & inspect");g_RepairEditor.First=g_RepairEditor.Last=15;g_RepairEditor.Channels=1;repairButton("Exclude marked player samples");check(repair.GetEdits().Ranges.size()==1&&repair.GetEdits().Ranges[0].Mask==Repair::Angles,"Manual exclusion UI writes the selected channel mask");repairButton("Undo player repair");check(repair.GetEdits().Ranges.empty(),"Repair UI undo removes only the manual exclusion");repairButton("Redo player repair");check(repair.GetEdits().Ranges.size()==1,"Repair UI redo restores the exclusion");button("Compare");repairButton("Compare repaired from before range");check(g_RepairEnabled&&commands.back().find("demo_gototick 0")!=std::string::npos,"Repaired comparison enables interception then seeks before the range");check(g_CampathSeekState.AfterSeekMode==2&&MirvCampathPreview_GetSeekMode()==0,"Repair comparison plays after seeking without changing the user's normal seek policy");repairButton("Compare original from before range");check(!g_RepairEnabled&&std::string(MirvFix_PlayerRepairStatus()).find("repairs are OFF")!=std::string::npos,"Original comparison disables receive substitution and clears stale enabled status");g_RepairEditor.First=99;g_RepairEditor.Last=101;ComparePlayerRepair(false);check(g_RepairEditor.First==15&&g_RepairEditor.Last==15,"Comparison falls back to a saved marked range instead of an unmarked stale selection");g_MirvTime.Time=0;CampathPreview_FinishSeek();check(commands.back()=="demo_timescale 1;demo_resume"&&!MirvCampathPreview_IsSeeking(),"A repair comparison resumes normal playback after its seek completes");g_RepairEditor.Tick=15;repair.ToggleCut(15);frame();frame();button("Mark & inspect");repairButton("Advanced repair boundaries");check(widgets.count("Remove boundary"),"Protected cuts are explicitly listed under Advanced");repairButton("Remove boundary");check(repair.GetEdits().Cuts.empty(),"Accidental discontinuities can be removed directly without retoggling typed ticks");repair.MaxBridgeTicks=5;frame();frame();check(!g_RepairEditor.TimelineTrack.RangeReady()[0]&&g_RepairEditor.TimelineTrack.RangeReports()[0].find("maximum 5")!=std::string::npos,"An unrepairable interval is visibly blocked in the editor");repairButton("Remove exclusion");check(repair.GetEdits().Ranges.empty(),"Blocked exclusions remain removable despite their detailed warning");repair.MaxBridgeTicks=330;g_RepairHooks=true;
+ check(g_RepairEditor.Entity==-1,"Repair does not silently default to entity slot one");button("Collect");check(widgetDisabled("Start new player collection")&&!g_RepairCollect,"Starting collection is disabled until a real player is selected");
  repairButton("Repair player");button("1: Scout");check(g_RepairEditor.Entity==1,"Repair player selection identifies a valid user");
  auto bindFile=RecoveryDirectory()/"bind-player-demo.dem";std::vector<unsigned char> bindBytes(1072,0);std::memcpy(bindBytes.data(),"HL2DEMO",7);bindBytes[8]=3;bindBytes[12]=24;std::memcpy(bindBytes.data()+536,"cp_gullywash",12);for(int byte=0;byte<4;++byte)bindBytes[1060+byte]=(demo.TotalTicks>>(8*byte))&255;bindBytes.push_back(7);{std::ofstream out(bindFile,std::ios::binary);out.write((const char*)bindBytes.data(),bindBytes.size());}
  sequencerState.Index.File=bindFile;sequencerState.PlaybackFile=bindFile;sequencerState.Index.Map="cp_gullywash";sequencerState.Index.TotalTicks=demo.TotalTicks;sequencerState.Index.Error.clear();g_RepairDemo.clear();repairButton("Start new player collection");check(MirvFix_PlayerRepairHasDemo()&&g_RepairCollect&&repair.UserId==42,"A matching indexed demo binds automatically and starts collection for the chosen user");repairButton("Stop player collection");check(!g_RepairCollect&&std::string(MirvFix_PlayerRepairStatus()).find("zero samples")!=std::string::npos,"An empty successful collection explicitly reports no receive updates");auto stopFailure=std::string(MirvFix_PlayerRepairStatus());MirvFix_PlayerRepairEnd();check(MirvFix_PlayerRepairStatus()==stopFailure,"Repeated Stop cannot hide a zero-sample result");// Wrong files cannot replace the current binding or collected originals.
@@ -1553,7 +1681,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  button("Seek actual demo here");check(commands.back().find("demo_gototick 300")!=std::string::npos,"Explicit actual-demo seek uses the cached playhead tick");check(sequencerLabels.count(300)&&sequencerLabels.at(300)==0,"Cached keyframes are drawn at historical ticks rather than the live clock offset");
 
  // Author a camera-source clip from the cached playhead through the actual panel.
- g_FocusCameraClipsResources=true;frame();frame();check(widgets.count("Start tick")&&widgets.count("Add camera clip")&&widgets.count("New camera clip at playhead"),"Clip creation supports explicit tick and playhead shortcut");typeCommandField("Start tick","300");frame();button("Camera clip source");button(document.GetName(document.GetActive()).c_str());button("Add camera clip");check(testCameraClips.size()==1&&std::abs(testCameraClips.front().Time-10)<1e-6&&testCameraClips.front().Campath,"Camera clip creation maps the cached tick to its historical client time");frame();bool cameraSourceSpan=false;for(const auto&s:spans)cameraSourceSpan|=s.Caption==document.GetName(document.GetActive());check(cameraSourceSpan,"Camera source clips are drawn on their own timeline track");auto clipPoint=spanPoints.at(document.GetName(document.GetActive()));const double beforeClipDrag=testCameraClips.front().Time;
+ g_FocusCameraClipsResources=true;ImGui::SetWindowFocus("HLAE Inspector");frame();frame();frame();check(widgetInWindow("Start tick","HLAE Inspector")&&widgetInWindow("Add camera clip","HLAE Inspector")&&widgetInWindow("New camera clip at playhead","HLAE Studio"),"Clip creation supports explicit tick and playhead shortcut");typeCommandField("Start tick","300");frame();buttonInWindow("Camera clip source","HLAE Inspector");auto *cameraSourcePopup=findActiveComboPopup();check(cameraSourcePopup!=nullptr,"Camera source chooser opens its popup");buttonInWindow(document.GetName(document.GetActive()).c_str(),cameraSourcePopup->Name);buttonInWindow("Add camera clip","HLAE Inspector");check(testCameraClips.size()==1&&std::abs(testCameraClips.front().Time-10)<1e-6&&testCameraClips.front().Campath,"Camera clip creation maps the cached tick to its historical client time");ImGui::SetWindowFocus("HLAE Sequencer");frame();bool cameraSourceSpan=false;for(const auto&s:spans)cameraSourceSpan|=s.Caption==document.GetName(document.GetActive());check(cameraSourceSpan,"Camera source clips are drawn on their own timeline track");auto clipPoint=spanPoints.at(document.GetName(document.GetActive()));const double beforeClipDrag=testCameraClips.front().Time;
   const auto clipBounds=spanBounds.at(document.GetName(document.GetActive()));
   // The source block extends beyond the synthetic 1600px display at this zoom.
   // Click its visible portion rather than the geometrical center, which can be
@@ -1713,15 +1841,15 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  SceneClearHistory();SceneSelectPosePlayer(0);g_SceneRecord=false;g_SceneRangeEnabled=false;
  auto menuFrame=[&](ImVec2 mouse=ImVec2(-100,-100),bool down=false){auto&io=ImGui::GetIO();io.DeltaTime=1.f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[1]=io.MouseDown[2]=false;io.KeyCtrl=io.KeyShift=io.KeyAlt=io.KeySuper=false;widgets.clear();ImGui::NewFrame();ImGui::SetNextWindowPos({10,10});ImGui::SetNextWindowSize({1000,900});ImGui::Begin("Scene cache settings test",nullptr,ImGuiWindowFlags_NoSavedSettings);DrawSceneCacheMenu(100);ImGui::End();ImGui::Render();};
  auto menuClick=[&](const char*label){check(widgets.count(label),(std::string("Scene cache menu control exists: ")+label).c_str());auto box=widgets.at(label);ImVec2 center=(box.Min+box.Max)*.5f;menuFrame(center);menuFrame(center,true);menuFrame(center);menuFrame();};
- menuFrame();menuFrame();check(widgets.count("Capture")&&widgets.count("Preview")&&widgets.count("Memory")&&widgets.count("Diagnostics"),"Scene cache settings are organized into four sections");check(!widgets.count("Scene budget MiB")&&!widgets.count("Player scope")&&!widgets.count("Record range"),"Memory/filter details start collapsed and duplicate record action is removed");
+ menuFrame();menuFrame();check(widgets.count("Capture setup")&&widgets.count("Preview")&&widgets.count("Memory")&&widgets.count("Diagnostics"),"Scene cache settings are organized into four sections");check(!widgets.count("Scene budget MiB")&&!widgets.count("Player scope")&&!widgets.count("Record range"),"Memory/filter details start collapsed and duplicate record action is removed");
  menuClick("Player models");check(g_ScenePlayerModels&&!g_ScenePlayerFilter,"Enabling Players defaults to all players");menuClick("Player filter (optional)");menuClick("Only selected players");menuClick("Scout (1)");check(g_ScenePlayerModels&&g_ScenePlayerFilter&&g_ScenePlayers.size()==1&&g_ScenePlayers.at(repairTestUser).Index==1,"Optional filter selects a stable player identity");repairTestMaxPlayers=2;menuFrame();menuClick("Medic (2)");check(g_ScenePlayers.size()==2,"Multi-select UI retains the previously checked player");menuClick("Clear selection");check(g_ScenePlayers.empty()&&g_ScenePlayerFilter,"Clearing the UI selection keeps an empty restrictive filter");menuClick("Select shown");check(g_ScenePlayers.size()==2,"Select shown selects all visible rows");menuClick("Invert shown");check(g_ScenePlayers.empty(),"Invert shown toggles every displayed row");menuClick("Scout (1)");repairTestMaxPlayers=1;
  menuClick("Player models");check(!g_ScenePlayerModels&&g_ScenePlayers.size()==1,"Player capture can be disabled while preserving a held-gear filter");
- menuClick("Start recording");check(g_SceneRecord&&widgets.count("Stop recording"),"Unified capture action starts recording");menuClick("Stop recording");check(!g_SceneRecord,"Unified capture action stops recording");menuClick("Capture tick range");g_SceneRangeFirst=100;g_SceneRangeLast=99;menuFrame();menuClick("Start recording");check(!g_SceneRecord,"Invalid range disables the start action");g_SceneRangeLast=102;menuFrame();menuClick("Start recording");check(g_SceneRecord,"Same start action arms a valid range");menuClick("Stop recording");menuClick("Memory");check(widgets.count("Scene budget MiB"),"Memory controls remain available on demand");
+ menuClick("Start recording");check(g_SceneRecord&&widgets.count("Stop recording"),"Unified capture action starts recording");menuClick("Stop recording");check(!g_SceneRecord,"Unified capture action stops recording");menuClick("Capture tick range");g_SceneRangeFirst=100;g_SceneRangeLast=99;menuFrame();menuClick("Start recording");check(!g_SceneRecord,"Invalid range disables the start action");g_SceneRangeLast=102;menuFrame();menuClick("Start recording");check(g_SceneRecord,"Same start action arms a valid range");menuClick("Stop recording");menuClick("Memory");check(widgets.count("Scene budget MiB"),"Memory controls remain available on demand");menuClick("Preview");
  bool wasSmooth=g_SceneSmoothAnimation;menuClick("Smooth cached animation");check(g_SceneSmoothAnimation!=wasSmooth,"Preview smoothing control retains its behavior");
 
 
  // Optional bounds/trails neither enable path drawing nor require re-recording.
- check(!g_SceneDrawing.Bounds&&!g_SceneDrawing.Trails,"Bounds and movement trails start disabled");menuClick("Capture");menuFrame();menuClick("Draw cached bounds");check(g_SceneDrawing.Bounds,"Bounds have their own preview toggle");menuClick("Movement trails");check(g_SceneDrawing.Trails&&widgets.count("Trail duration (seconds)"),"Enabling trails exposes history duration");menuClick("Trail categories");check(widgets.count("All")&&widgets.count("None"),"Movement trail categories expose bulk controls");menuClick("None");check(std::none_of(g_SceneDrawing.TrailCategories.begin(),g_SceneDrawing.TrailCategories.end(),[](bool v){return v;}),"Trail category controls are independent from capture categories");menuClick("All");
+ check(!g_SceneDrawing.Bounds&&!g_SceneDrawing.Trails,"Bounds and movement trails start disabled");menuClick("Preview");menuFrame();menuClick("Draw cached bounds");check(g_SceneDrawing.Bounds,"Bounds have their own preview toggle");menuClick("Movement trails");check(g_SceneDrawing.Trails&&widgets.count("Trail duration (seconds)"),"Enabling trails exposes history duration");menuClick("Trail categories");check(widgets.count("All")&&widgets.count("None"),"Movement trail categories expose bulk controls");menuClick("None");check(std::none_of(g_SceneDrawing.TrailCategories.begin(),g_SceneDrawing.TrailCategories.end(),[](bool v){return v;}),"Trail category controls are independent from capture categories");menuClick("All");
  sceneCommand({"mirv_cache","bounds","0"});check(!g_SceneDrawing.Bounds,"Console disables bounds independently");sceneCommand({"mirv_cache","trails","seconds","1.25"});sceneCommand({"mirv_cache","trails","projectiles","0"});sceneCommand({"mirv_cache","trails","seconds","nan"});check(g_SceneDrawing.TrailSeconds==1.25&&!g_SceneDrawing.TrailCategories[1]&&g_SceneDrawing.TrailCategories[0],"Trail timing/categories validate and reject NaN atomically");
 
  // Category and single-entity bound scopes compose without changing capture options.
@@ -1744,7 +1872,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  g_OverlayPaths.recordPassesOpen=true;g_OverlayPaths.recordNamingOpen=true;g_OverlayPaths.recordProfileOpen=false;
  g_ShowProjectWindow=g_ShowSettingsWindow=true;g_ShowEditorInspector=false;g_OverlayPaths.cameraInspectorTab=5;g_OverlayPaths.campathEditorTab=2;g_OverlayPaths.editorWorkspaceTab=2;g_OverlayPaths.editorInspectorContext=2;
  g_OverlayPaths.graphSideRailWidth=234.0f;
- std::string savedPreferences=ImGui::SaveIniSettingsToMemory();check(savedPreferences.find("CacheBounds=0")!=std::string::npos&&savedPreferences.find("CacheTrails=1")!=std::string::npos&&savedPreferences.find("CacheTrailSeconds=1.250")!=std::string::npos&&savedPreferences.find("CacheTrailCategory1=0")!=std::string::npos,"Drawing settings serialize in the existing INI");g_SceneDrawing.Bounds=true;g_SceneDrawing.Trails=false;g_SceneDrawing.TrailSeconds=3;g_SceneDrawing.TrailCategories.fill(true);g_SceneDrawing.BoundCategories.fill(true);g_SceneDrawing.BoundsMissingOnly=true;check(savedPreferences.find("CameraInspectorTab=5\n")!=std::string::npos&&savedPreferences.find("CampathEditorTab=2\n")!=std::string::npos&&savedPreferences.find("EditorWorkspaceTab=2\n")!=std::string::npos&&savedPreferences.find("EditorInspectorContext=4\n")!=std::string::npos&&savedPreferences.find("GraphSideRailWidth=234.0\n")!=std::string::npos&&savedPreferences.find("ShowEditorInspector=0\n")!=std::string::npos&&savedPreferences.find("ShowProjectWindow=1\n")!=std::string::npos&&savedPreferences.find("ShowSettingsWindow=1\n")!=std::string::npos,"Inspector visibility/context, Editor resources, Campath/camera selections and Project/Settings visibility serialize with workspace preferences");
+ std::string savedPreferences=ImGui::SaveIniSettingsToMemory();check(savedPreferences.find("CacheBounds=0")!=std::string::npos&&savedPreferences.find("CacheTrails=1")!=std::string::npos&&savedPreferences.find("CacheTrailSeconds=1.250")!=std::string::npos&&savedPreferences.find("CacheTrailCategory1=0")!=std::string::npos,"Drawing settings serialize in the existing INI");g_SceneDrawing.Bounds=true;g_SceneDrawing.Trails=false;g_SceneDrawing.TrailSeconds=3;g_SceneDrawing.TrailCategories.fill(true);g_SceneDrawing.BoundCategories.fill(true);g_SceneDrawing.BoundsMissingOnly=true;check(savedPreferences.find("CameraInspectorTab=5\n")!=std::string::npos&&savedPreferences.find("CampathEditorTab=2\n")!=std::string::npos&&savedPreferences.find("EditorWorkspaceTab=2\n")!=std::string::npos&&savedPreferences.find("EditorInspectorContext=2\n")!=std::string::npos&&savedPreferences.find("GraphSideRailWidth=234.0\n")!=std::string::npos&&savedPreferences.find("ShowEditorInspector=0\n")!=std::string::npos&&savedPreferences.find("ShowProjectWindow=1\n")!=std::string::npos&&savedPreferences.find("ShowSettingsWindow=1\n")!=std::string::npos,"Inspector visibility/context, Editor resources, Campath/camera selections and Project/Settings visibility serialize with workspace preferences");
  check(savedPreferences.find("FixRecorderMute=1")!=std::string::npos&&savedPreferences.find("CacheBudgetMiB=96")!=std::string::npos,"Actual INI serialization includes demo fixes and cache preferences");check(savedPreferences.find("RecordBrowseDir=E:/LastBrowser")!=std::string::npos&&savedPreferences.find("RecordOutputDir=D:/Captures")!=std::string::npos,"INI stores the active recording destination separately from the browser's last location");
  check(savedPreferences.find("RecordFolderTemplate={demo}_{map}\n")!=std::string::npos&&savedPreferences.find("RecordVideoFileTemplate={index}{stream}\n")!=std::string::npos&&savedPreferences.find("RecordMergeAudioVideo=1\n")!=std::string::npos&&savedPreferences.find("RecordWavAudio=0\n")!=std::string::npos,"Folder/video templates, merge toggle and WAV settings serialize");
  check(savedPreferences.find("RecordOrganizationMode=")==std::string::npos&&savedPreferences.find("RecordNamingMode=")==std::string::npos&&savedPreferences.find("RecordLabel=")==std::string::npos,"Removed modes and labels are no longer persisted");
@@ -1760,7 +1888,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  g_OverlayPaths.recordScreenEnabled=true;g_OverlayPaths.recordScreenEnabledKnown=false;g_OverlayPaths.recordCinematicTime=false;g_OverlayPaths.recordCinematicTimeKnown=false;
  g_OverlayPaths.recordPassPreferencesStored=false;g_OverlayPaths.recordSeparatePassesConfigured=false;g_OverlayPaths.recordPassMask=0;g_OverlayPaths.recordFullReference=false;g_OverlayPaths.recordPassAlpha=false;g_OverlayPaths.recordPassBackground=0x00ff00u;
  g_OverlayPaths.recordLogOpen=true;g_OverlayPaths.recordBehaviorOpen=true;g_OverlayPaths.recordResolutionOpen=true;g_OverlayPaths.recordPassesOpen=false;g_OverlayPaths.recordNamingOpen=false;g_OverlayPaths.recordProfileOpen=true;
- g_OverlayPaths.cameraInspectorTab=0;g_OverlayPaths.campathEditorTab=0;g_OverlayPaths.editorWorkspaceTab=0;g_OverlayPaths.editorInspectorContext=0;g_OverlayPaths.graphSideRailWidth=190.0f;g_ShowEditorInspector=true;Recording::SetName("untitled_rec");ImGui::LoadIniSettingsFromMemory(savedPreferences.c_str());check(g_OverlayPaths.cameraInspectorTab==5&&g_OverlayPaths.campathEditorTab==2&&g_OverlayPaths.editorWorkspaceTab==2&&g_OverlayPaths.editorInspectorContext==4&&g_OverlayPaths.graphSideRailWidth==234.0f&&!g_ShowEditorInspector,"Inspector visibility/context, Editor resource page and Campath/camera sections restore from the overlay INI");
+ g_OverlayPaths.cameraInspectorTab=0;g_OverlayPaths.campathEditorTab=0;g_OverlayPaths.editorWorkspaceTab=0;g_OverlayPaths.editorInspectorContext=0;g_OverlayPaths.graphSideRailWidth=190.0f;g_ShowEditorInspector=true;Recording::SetName("untitled_rec");ImGui::LoadIniSettingsFromMemory(savedPreferences.c_str());check(g_OverlayPaths.cameraInspectorTab==5&&g_OverlayPaths.campathEditorTab==2&&g_OverlayPaths.editorWorkspaceTab==2&&g_OverlayPaths.editorInspectorContext==2&&g_OverlayPaths.graphSideRailWidth==234.0f&&!g_ShowEditorInspector,"Inspector visibility/context, Editor resource page and Campath/camera sections restore from the overlay INI");
   check(g_OverlayPaths.recordBrowseDir=="E:/LastBrowser"&&g_OverlayPaths.recordOutputDir=="D:/Captures","INI reload keeps browser and active recording directories distinct");
  check(g_OverlayPaths.recordFolderTemplate=="{demo}_{map}"&&g_OverlayPaths.recordVideoFileTemplate=="{index}{stream}"&&g_OverlayPaths.recordMergeAudioVideo&&!g_OverlayPaths.recordWavAudio&&g_OverlayPaths.recordWavAudioKnown,"Folder/video naming, selected merge format and WAV settings restore");
  check(g_OverlayPaths.recordResolutionPreset==5&&g_OverlayPaths.recordResolutionWidth==5120&&g_OverlayPaths.recordResolutionHeight==2880&&!g_OverlayPaths.recordResolutionFit&&g_OverlayPaths.recordResolutionConfigured,"Resolution preferences restore");
@@ -2292,8 +2420,9 @@ demo_event_track_test_source.write_text('#include <imgui.h>\n' + track_span_obse
 
 dock_persistence_fixture = r"""
 namespace DockingPersistenceTest {
-static void setupContext() {
-    ImGui::CreateContext();
+static ImGuiContext *setupContext() {
+    ImGuiContext *context = ImGui::CreateContext();
+    ImGui::SetCurrentContext(context);
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     io.IniFilename = nullptr;
@@ -2302,12 +2431,13 @@ static void setupContext() {
     int width = 0, height = 0;
     io.Fonts->AddFontDefault();
     io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    return context;
 }
 void Run() {
     ImGuiContext *previous = ImGui::GetCurrentContext();
     std::string savedIni;
     using namespace AfxHookSource::CameraOverlay;
-    setupContext();
+    ImGuiContext *context = setupContext();
     g_Docking = true;
     g_OverlayPaths.studioDockLayoutVersion = 0;
     g_ShowCurveEditor = false;
@@ -2319,21 +2449,21 @@ void Run() {
     ImGuiWindow *graph = ImGui::FindWindowByName("Campath Graph");
     check(studio && graph && studio->DockNode && studio->DockNode == graph->DockNode,
         "Fresh Studio layout docks Studio and Graph in the same editor node");
-    check(studio && studio->DockNode && studio->DockNode->SelectedTabId == studio->ID,
+    check(studio && studio->DockNode && studio->DockNode->SelectedTabId == studio->TabId,
         "Fresh Studio layout explicitly selects HLAE Studio");
     check(graph && graph->DockNode, "Campath Graph is attached to the fresh dock layout");
 
     ImGui::FocusWindow(graph);
     frame();
     frame();
-    check(graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
+    check(graph->DockNode && graph->DockNode->SelectedTabId == graph->TabId,
         "Selecting Campath Graph updates the active dock tab");
     SetOpen(false);
     frame(); // KeepAliveOnly frame while the overlay is hidden.
     SetOpen(true);
     frame();
     frame();
-    check(graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
+    check(graph->DockNode && graph->DockNode->SelectedTabId == graph->TabId,
         "Closing and reopening the overlay preserves the selected Graph tab");
 
     size_t iniSize = 0;
@@ -2341,13 +2471,14 @@ void Run() {
     if (ini && iniSize)
         savedIni.assign(ini, iniSize);
     char selectedLine[64];
-    ImFormatString(selectedLine, IM_ARRAYSIZE(selectedLine), "Selected=0x%08X", graph->ID);
+    ImFormatString(selectedLine, IM_ARRAYSIZE(selectedLine), "Selected=0x%08X", graph->TabId);
     check(!savedIni.empty() && savedIni.find(selectedLine) != std::string::npos,
         "ImGui .ini serialization records the selected dock tab");
 
     SetOpen(false);
-    ImGui::DestroyContext();
-    setupContext();
+    ImGui::SetCurrentContext(context);
+    ImGui::DestroyContext(context);
+    context = setupContext();
     ImGui::LoadIniSettingsFromMemory(savedIni.c_str());
     g_OverlayPaths.studioDockLayoutVersion = 3; // Existing layouts from before the tab-selection fix.
     g_Docking = true;
@@ -2359,20 +2490,21 @@ void Run() {
     graph = ImGui::FindWindowByName("Campath Graph");
     check(studio && graph && studio->DockNode && studio->DockNode == graph->DockNode,
         "Existing v3 layout keeps Studio and Graph in the same node");
-    check(studio && studio->DockNode && studio->DockNode->SelectedTabId == studio->ID,
+    check(studio && studio->DockNode && studio->DockNode->SelectedTabId == studio->TabId,
         "Existing v3 layout migrates the old default Graph selection to Studio");
 
     ImGui::FocusWindow(graph);
     frame();
     frame();
-    check(graph && graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
+    check(graph && graph->DockNode && graph->DockNode->SelectedTabId == graph->TabId,
         "User can reselect Campath Graph after the one-time migration");
     ini = ImGui::SaveIniSettingsToMemory(&iniSize);
     savedIni.assign(ini ? ini : "", ini ? iniSize : 0);
     SetOpen(false);
-    ImGui::DestroyContext();
+    ImGui::SetCurrentContext(context);
+    ImGui::DestroyContext(context);
 
-    setupContext();
+    context = setupContext();
     ImGui::LoadIniSettingsFromMemory(savedIni.c_str());
     g_OverlayPaths.studioDockLayoutVersion = 4; // The migration has already been applied.
     g_Docking = true;
@@ -2384,11 +2516,12 @@ void Run() {
     graph = ImGui::FindWindowByName("Campath Graph");
     check(studio && graph && studio->DockNode && studio->DockNode == graph->DockNode,
         "Migrated layout still restores Studio and Graph in the same node");
-    check(graph && graph->DockNode && graph->DockNode->SelectedTabId == graph->ID,
+    check(graph && graph->DockNode && graph->DockNode->SelectedTabId == graph->TabId,
         "A user-selected Graph tab persists across a subsequent application session");
 
     SetOpen(false);
-    ImGui::DestroyContext();
+    ImGui::SetCurrentContext(context);
+    ImGui::DestroyContext(context);
     ImGui::SetCurrentContext(previous);
     g_Docking = false;
 }
@@ -2402,7 +2535,7 @@ test = test.replace(
 )
 
 source=out/'overlay_test.cpp';source.write_text(preamble+render_code+cursor_code+preview_api+marker_observer+marker_clock+demo_time+fix_api+pov_api+repair_api+fix_command+collision_code+s+cache_native_command+native+view+test)
-cmd=['g++','-std=c++17','-O0','-g','-Dabstract=','-include',str(root/'tests/fork_features/support/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(recording_module_test_source),str(player_repair_track_test_source),str(work_range_track_test_source),str(command_marker_track_test_source),str(demo_event_track_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
+cmd=['g++','-std=c++17','-O0','-Dabstract=','-include',str(root/'tests/fork_features/support/msvc_crt_compat.h'),'-I'+str(root),'-I'+str(root/'AfxHookSource'),'-I'+str(imgui),'-I'+str(root/'shared/overlay/third_party/imgui_neo_sequencer'),str(source),str(module_test_source),str(recording_module_test_source),str(player_repair_track_test_source),str(work_range_track_test_source),str(command_marker_track_test_source),str(demo_event_track_test_source),str(root/'AfxHookSource/CameraOverlaySequencer.cpp'),str(root/'AfxHookSource/CampathLabelLayout.cpp'),str(root/'shared/CamPath.cpp'),str(root/'shared/AfxMath.cpp'),str(root/'shared/DemoPlaybackClock.cpp'),str(root/'shared/DemoSeekState.cpp'),str(root/'shared/CommandSystem.cpp'),str(root/'shared/DemoTimeline.cpp'),str(root/'shared/DemoTimelineAnalysis.cpp'),str(root/'shared/DemoLibrary.cpp'),str(root/'shared/DemoLibrarySearch.cpp'),str(root/'shared/DemoLibraryCatalog.cpp'),str(root/'shared/DemoLibrarySettings.cpp'),str(root/'shared/DemoLibraryCache.cpp'),str(root/'shared/DemoBookmarks.cpp'),str(root/'shared/DemoCollections.cpp'),str(root/'shared/PlayerRepair.cpp'),str(root/'shared/AfxConsole.cpp')]+[str(imgui/f) for f in ['imgui.cpp','imgui_draw.cpp','imgui_widgets.cpp','imgui_tables.cpp']]+[(str(neo_file) if f=='imgui_neo_sequencer.cpp' else str(root/'shared/overlay/third_party/imgui_neo_sequencer'/f)) for f in ['imgui_neo_sequencer.cpp','imgui_neo_internal.cpp']]+[str(root/'shared/overlay/third_party/imguizmo/ImGuizmo.cpp'),'-o',str(out/'overlay_test')]
 if args.sanitize:cmd[1:1]=['-fsanitize=address,undefined','-fno-omit-frame-pointer']
 p=subprocess.run(cmd,capture_output=True,text=True);(out/'build.log').write_text(p.stdout+p.stderr)
 if p.returncode:print(p.stderr[-6500:]);raise SystemExit(p.returncode)

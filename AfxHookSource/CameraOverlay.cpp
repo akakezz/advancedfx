@@ -5754,6 +5754,7 @@ static void DrawCurveEditor()
 
 static void DrawSharedCameraInspectorContents();
 static void DrawSharedCameraModifierInspectorContents();
+static bool OverlayButtonRowFits(const char *const *labels, std::size_t count);
 static void DrawSharedCommandInspectorContents();
 struct CameraClipEditorDraft
 {
@@ -7942,7 +7943,14 @@ static void DrawSharedCommandInspectorContents()
 			ImGui::Checkbox("Run on seek", &state.Draft.RunOnSeek);
 			ImGui::InputTextMultiline("Command text", state.CommandBody, sizeof(state.CommandBody),
 			                          ImVec2(-1, 90));
-			if (ImGui::Button("Apply command edits"))
+			// The Inspector can be narrowed substantially when docked. Keep the
+			// full action captions reachable instead of forcing a long row beyond
+			// the content clip.
+			const char *editActions[] = {
+				"Apply command edits", "Discard command edits", "Duplicate command", "Delete command"};
+			const bool editActionsInline = OverlayButtonRowFits(editActions, IM_ARRAYSIZE(editActions));
+			const ImVec2 editActionSize = editActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+			if (ImGui::Button("Apply command edits", editActionSize))
 			{
 				state.Draft.Name = state.CommandName;
 				state.Draft.Command = state.CommandBody;
@@ -7950,11 +7958,11 @@ static void DrawSharedCommandInspectorContents()
 				                   ? "Command updated; no command executed."
 				                   : "Invalid command tick or track size.";
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Discard command edits"))
+			if (editActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Discard command edits", editActionSize))
 				state.DraftRevision = ~0ull;
-			ImGui::SameLine();
-			if (ImGui::Button("Duplicate command"))
+			if (editActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Duplicate command", editActionSize))
 			{
 				auto copy = state.Draft;
 				copy.Name = state.CommandName;
@@ -7966,17 +7974,20 @@ static void DrawSharedCommandInspectorContents()
 					state.SelectedCommand = copy.Id;
 				}
 			}
-			ImGui::SameLine();
-			if (ImGui::Button("Delete command"))
+			if (editActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Delete command", editActionSize))
 			{
 				g_CommandSystem.RemoveTickMarker(state.SelectedCommand);
 				state.SelectedCommand = 0;
 			}
 			ImGui::BeginDisabled(!g_VEngineClient || !g_VEngineClient->IsPlayingDemo());
-			if (ImGui::Button("Run command now"))
+			const char *playbackActions[] = {"Run command now", "Seek to command"};
+			const bool playbackActionsInline = OverlayButtonRowFits(playbackActions, IM_ARRAYSIZE(playbackActions));
+			const ImVec2 playbackActionSize = playbackActionsInline ? ImVec2(0, 0) : ImVec2(-FLT_MIN, 0);
+			if (ImGui::Button("Run command now", playbackActionSize))
 				g_CommandSystem.RunTickMarker(state.SelectedCommand);
-			ImGui::SameLine();
-			if (ImGui::Button("Seek to command"))
+			if (playbackActionsInline) ImGui::SameLine();
+			if (ImGui::Button("Seek to command", playbackActionSize))
 				Afx_GotoDemoTick(state.Draft.Tick);
 			ImGui::EndDisabled();
 		}
