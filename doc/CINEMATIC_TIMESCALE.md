@@ -1,14 +1,14 @@
-# Global demo timescale (TF2 and TF2C experiment)
+# Global demo timescale (TF2 and TF2C)
 
 The feature controls actual demo playback, not Scene Cache. Cached speed/reverse/linkCamera remain preview-only tools. Native demo playback and recording can use the same time scale; negative actual demo playback is not supported.
 
 ## Usage
 
-Load a supported TF2 or TF2C demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo time > Enable global demo timescale and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global cinematic speed. Queue mode is untouched.
+Load a supported TF2 or TF2C demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo time > Enable global demo timescale and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global demo speed. Queue mode is untouched.
 
-TF2C is supported experimentally on the latest tested x64 build (PE timestamp `0x6b170455`, image size `0x802000`). Its signature scan found the fixed-frame timing block at a `+0x30` shift while the mixer and audio-clock code retained the TF2 RVAs. Build-dependent relative operands are masked, then checked against the expected globals and object layout at runtime. The ordinary demo player and audio-system vtables are also verified before anything is patched.
+TF2 and TF2C use the same runtime implementation with separate engine-build profiles. TF2C support currently covers only the latest tested x64 build (PE timestamp `0x6b170455`, image size `0x802000`); older TF2C builds and TF2C x86 are not included. Its signature scan found the fixed-frame timing block at a `+0x30` shift while the mixer and audio-clock code retained the TF2 RVAs. Build-dependent relative operands are masked, then checked against the expected globals and object layout at runtime. The ordinary demo player and audio-system vtables are also verified before anything is patched. Unknown or ambiguous builds are rejected rather than guessed.
 
-## Runtime signature scan (TF2C experiment)
+## Runtime signature scan (TF2C)
 
 Run `mirv_timescale scan` in TF2C to perform a read-only search of executable `engine.dll` sections. It scans the TF2 x64 reference instruction windows while ignoring known RIP-relative displacements, relative branch displacements, selected member offsets and virtual-call slot values. The command reports match counts and RVAs for the fixed-step timing, ordinary-demo guard, mixer, channel-pitch and audio-clock paths. It may also identify nearby candidate branch sites when the surrounding bytes retain the TF2 arrangement. It never installs hooks or modifies memory.
 
@@ -20,13 +20,13 @@ The feature is an opt-in executable patch and only runs on recognized engine bui
 
 | Build | engine.dll SHA-256 | PE timestamp | Image size | Status |
 | --- | --- | --- | --- | --- |
-| TF2C x64, latest tested | not recorded | `0x6b170455` | `0x802000` | signature locations found; runtime checks and in-game behaviour pending |
-| TF2 x64, Dec 15 2026 update | `bbe98b3b31e1777eaca7b1a32c32dfa2198f6d80e701f2962524498501f504e9` | `0x6b219323` | `0x802000` | supplied DLL; byte and vtable checks completed, no in-game run yet |
+| TF2C x64, latest tested | not recorded | `0x6b170455` | `0x802000` | in-game tested by user on Dec 20 2026; DLL hash not recorded |
+| TF2 x64, Dec 15 2026 update | `bbe98b3b31e1777eaca7b1a32c32dfa2198f6d80e701f2962524498501f504e9` | `0x6b219323` | `0x802000` | in-game tested by user on Dec 20 2026; runtime DLL identity not recorded with test |
 | TF2 x64, Nov 2026 update | `385eac2b2795735ee8c0b45e11f5ca69bca3ec71840c180de525db5d72bb6fd8` | `0x6b0495b3` | `0x822000` | derived from the DLL, no in-game run yet |
 | TF2 x86, Nov 2026 update | `fa53e6992f7eea0930fdd0c8a0b6d1171143e9480bb21d7dec6fd1f845f52d50` | `0x6b0495b6` | `0x6d2000` | derived from the DLL, no in-game run yet |
 | TF2 x64, Jun 2026 build | `4802a74ce0abb1175851d00e37fc88609085a96238aa52ac0eb224ae4a08ec80` | `0x6ac41507` | `0x822000` | carried over unchanged from the scene-cache branch, not re-verified |
 
-The November x64 build was compared with the June x64 one: every byte window matches the old build apart from RIP-relative displacements, so each site is the same instruction as before. The x86 sites were found independently by matching the same code shape (same virtual slots, same call sequence). All addresses below are RVAs. The December x64 entry was derived independently from the supplied DLL: all ten timing/mixer windows and three audio-clock windows match at their recorded RVAs, and the active demo/audio vtable links resolve to the checked getter and setter functions.
+The November x64 build was compared with the June x64 one: every byte window matches the old build apart from RIP-relative displacements, so each site is the same instruction as before. The x86 sites were found independently by matching the same code shape (same virtual slots, same call sequence). All addresses below are RVAs. The December x64 TF2 entry was derived independently from the supplied DLL: all ten timing/mixer windows and three audio-clock windows match at their recorded RVAs, and the active demo/audio vtable links resolve to the checked getter and setter functions. On Dec 20 2026 the user reported successful in-game operation in both TF2 and TF2C. The runtime PE identities were not captured with that report, so retain the profile-specific test caveat shown in the table.
 
 | | x64 Dec 15 2026 | x64 Nov 2026 | x86 Nov 2026 |
 | --- | --- | --- | --- |
@@ -51,8 +51,8 @@ The November x64 build was compared with the June x64 one: every byte window mat
 
 1. Get the new `engine.dll` and note its PE timestamp (`TimeDateStamp`) and `SizeOfImage` (the in-game status message prints both).
 2. Re-locate the sites. Code shifts but stays the same shape, so searching for the existing byte windows with RIP-relative or absolute operands wildcarded finds each one uniquely.
-3. Add a `Build` to `shared/CinematicTimeBuilds.h` and the `All`/`Find` lists. On x86 give every absolute operand inside a window as a `Reloc`.
-4. Run `tests/fork_features/native/cinematic_timebuilds.cpp` with `TF2_ENGINE_X64` / `TF2_ENGINE_X86` pointing at the DLLs. It maps each DLL at two load addresses, applies base relocations, runs the same verification the game runs, applies and reverts the patch, mutates every byte of every window and checks that each table address agrees with the code. Without those variables only the table checks run, so CI does not need Valve's binaries.
+3. Add a `Build` to `shared/CinematicTimeBuilds.h` and both the exact-identity `Find` list and the `All` image-size fallback list. Keep every profile in `All`, including profiles that share an architecture and image size: `FindByImageSize` will then return no candidate for an ambiguous match instead of guessing. TF2C and the Dec 15 2026 TF2 x64 profile intentionally share image size, so both must remain in `All`. On x86 give every absolute operand inside a window as a `Reloc`.
+4. Run `tests/fork_features/native/cinematic_timebuilds.cpp` with `TF2_ENGINE_X64`, `TF2_ENGINE_X86` and (when available) `TF2C_ENGINE_X64` pointing at the corresponding DLLs. It maps each DLL at two load addresses, applies base relocations, runs the same verification the game runs, applies and reverts the patch, mutates every fixed byte in the verified windows, and checks representative masked TF2C operands against their runtime relationships. Without those variables only the table checks run, so CI does not need Valve's binaries.
 
 ## Validation
 

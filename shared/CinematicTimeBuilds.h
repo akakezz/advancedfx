@@ -252,7 +252,7 @@ inline const Build *Find(bool is64, std::uint32_t timestamp, std::uint32_t image
     return nullptr;
 }
 inline const Build *const *All(std::size_t &count) {
-    static const Build *const all[] = { &detail::kX64_2026_12, &detail::kX64_2026_11, &detail::kX86_2026_11, &detail::kX64_2026_06 };
+    static const Build *const all[] = { &detail::kX64_TF2C_latest, &detail::kX64_2026_12, &detail::kX64_2026_11, &detail::kX86_2026_11, &detail::kX64_2026_06 };
     count = sizeof(all) / sizeof(all[0]); return all;
 }
 

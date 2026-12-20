@@ -1,6 +1,7 @@
 // Verifies shared/CinematicTimeBuilds.h against real engine.dll files.
 //
-//   TF2_ENGINE_X64=<path to 64-bit engine.dll> TF2_ENGINE_X86=<path to 32-bit engine.dll> ./test
+//   TF2_ENGINE_X64=<64-bit TF2 engine.dll> TF2_ENGINE_X86=<32-bit TF2 engine.dll> \
+//   TF2C_ENGINE_X64=<64-bit TF2C engine.dll> ./test
 //
 // Each DLL is mapped into emulated memory (sections at their RVAs, base relocations
 // applied for a chosen load address), then the same verification code the game runs
@@ -115,6 +116,14 @@ static void TableSanity() {
         CHECK(b.windowCount >= 10 && b.audioWindowCount >= 3);
         CHECK(b.fixedStock != 0 && b.mixStock != 0);
     }
+    // TF2C has an exact identity entry but shares its image size with the
+    // December TF2 x64 profile. Keep both profiles in the fallback list so an
+    // unknown timestamp remains ambiguous rather than guessing which game it is.
+    const Build &tf2c = detail::kX64_TF2C_latest;
+    CHECK(Find(tf2c.is64, tf2c.timestamp, tf2c.imageSize) == &tf2c);
+    CHECK(Find(tf2c.is64, tf2c.timestamp + 1, tf2c.imageSize) == nullptr);
+    CHECK(Find(!tf2c.is64, tf2c.timestamp, tf2c.imageSize) == nullptr);
+    CHECK(FindByImageSize(tf2c.is64, tf2c.imageSize) == nullptr);
 }
 
 // Table values that are not read back from a byte window must still agree with the code
@@ -273,8 +282,9 @@ static void TestImage(const char *label, const char *path, bool want64) {
 
 int main() {
     TableSanity();
-    if (const char *p = std::getenv("TF2_ENGINE_X64")) TestImage("x64", p, true); else std::printf("x64: TF2_ENGINE_X64 not set, skipped\n");
-    if (const char *p = std::getenv("TF2_ENGINE_X86")) TestImage("x86", p, false); else std::printf("x86: TF2_ENGINE_X86 not set, skipped\n");
+    if (const char *p = std::getenv("TF2_ENGINE_X64")) TestImage("TF2 x64", p, true); else std::printf("TF2 x64: TF2_ENGINE_X64 not set, skipped\n");
+    if (const char *p = std::getenv("TF2_ENGINE_X86")) TestImage("TF2 x86", p, false); else std::printf("TF2 x86: TF2_ENGINE_X86 not set, skipped\n");
+    if (const char *p = std::getenv("TF2C_ENGINE_X64")) TestImage("TF2C x64", p, true); else std::printf("TF2C x64: TF2C_ENGINE_X64 not set, skipped\n");
     if (g_failures) { std::printf("%d failure(s)\n", g_failures); return 1; }
     std::printf("cinematic_timebuilds_test PASS\n"); return 0;
 }
