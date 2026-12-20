@@ -148,9 +148,9 @@ def main():
     menuStart = overlay.index('if (ImGui::BeginMenu("Project"))')
     menuEnd = overlay.index('ImGui::EndMenu();', menuStart)
     menuCode = overlay[menuStart:menuEnd]
-    openAction = menuCode[menuCode.index('ImGui::MenuItem("Open cinematic project...")'):
-                          menuCode.index('ImGui::MenuItem("Save cinematic project...")')]
-    saveAction = menuCode[menuCode.index('ImGui::MenuItem("Save cinematic project...")'):
+    openAction = menuCode[menuCode.index('ImGui::MenuItem("Open camera project...")'):
+                          menuCode.index('ImGui::MenuItem("Save camera project...")')]
+    saveAction = menuCode[menuCode.index('ImGui::MenuItem("Save camera project...")'):
                           menuCode.index('ImGui::Separator();')]
     check("g_ShowProjectWindow" not in openAction and "g_ShowProjectWindow" not in saveAction,
           "Opening or saving a project from the menu does not open the Project tools window")
