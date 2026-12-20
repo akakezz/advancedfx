@@ -57,7 +57,7 @@ Browse your demos, search for gameplay events, manage bookmarks, and save intere
 
 **Playback Tools**
 
-Access player spectating, Scene Cache, player repair, and the fork's cinematic timescale feature.
+Access player spectating, Scene Cache, player repair, and Global Demo Playback Speed.
 
 **Capture**
 
