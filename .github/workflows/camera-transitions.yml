@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feature/cinematic-campath
+      - repro/overlay-source-export
     paths:
       - 'AfxHookSource/MirvCam.cpp'
       - 'AfxHookSource/MirvCalcs.cpp'
@@ -140,6 +141,22 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Export exact source for local overlay test reproduction
+        run: |
+          mkdir -p "$RUNNER_TEMP/overlay-repro/tests/fork_features/scripts"
+          mkdir -p "$RUNNER_TEMP/overlay-repro/AfxHookSource"
+          mkdir -p "$RUNNER_TEMP/overlay-repro/shared/overlay/third_party/imgui_neo_sequencer"
+          cp tests/fork_features/scripts/overlay_source_extract.py "$RUNNER_TEMP/overlay-repro/tests/fork_features/scripts/"
+          cp tests/fork_features/scripts/overlay_source_extract_checks.py "$RUNNER_TEMP/overlay-repro/tests/fork_features/scripts/"
+          cp AfxHookSource/CameraOverlay.cpp AfxHookSource/CameraOverlayCommandMarkerTrack.cpp AfxHookSource/CinematicProject.inl AfxHookSource/MirvCam.cpp "$RUNNER_TEMP/overlay-repro/AfxHookSource/"
+          cp shared/overlay/third_party/imgui_neo_sequencer/*.cpp "$RUNNER_TEMP/overlay-repro/shared/overlay/third_party/imgui_neo_sequencer/"
+          echo "$GITHUB_SHA" > "$RUNNER_TEMP/overlay-repro/SOURCE_REVISION"
+          tar -czf "$RUNNER_TEMP/overlay-source-extract.tar.gz" -C "$RUNNER_TEMP/overlay-repro" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: overlay-source-extract-repro
+          path: ${{ runner.temp }}/overlay-source-extract.tar.gz
+          retention-days: 3
       - name: Check musical timeline timebase and snapping
         run: python3 tests/fork_features/scripts/musical_timeline.py
       - name: Check independent clip gestures and fade styling
