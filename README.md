@@ -2,6 +2,8 @@
 
 An unofficial, TF2-focused build of Half-Life Advanced Effects (HLAE).
 
+> **New to HLAE TF2 Tools?** Start with the [Getting Started guide](GETTING_STARTED.md). It walks you through opening HLAE Studio, customizing the workspace, and finding and saving your first gameplay moment.
+
 ## Status
 
 Actively maintained. This project focuses on improving Team Fortress 2 demo review, camera editing, playback and video production. Some features remain experimental, and compatibility can vary between game versions.
@@ -34,9 +36,10 @@ For official HLAE releases, visit [AdvancedFX releases](https://github.com/advan
 
 ## Documentation
 
-Start with the [feature and command guide](DOCUMENTATION.md). It links to the user guides for HLAE Studio, camera editing, the Demo Library, facial animation, playback and recording.
-
-For building and development, see [BUILDING.md](BUILDING.md), [FORK_DEVELOPMENT.md](FORK_DEVELOPMENT.md) and the [regression test guide](tests/fork_features/README.md).
+- [Getting Started](GETTING_STARTED.md) — the recommended first read for new users.
+- [Feature documentation](DOCUMENTATION.md) — guides, feature references and command examples.
+- [Building](BUILDING.md) — dependencies, source setup, build configurations and release packaging.
+- [Fork development](FORK_DEVELOPMENT.md) — architecture, compatibility boundaries and tests.
 
 For general HLAE documentation, see the [official wiki](https://github.com/advancedfx/advancedfx/wiki).
 

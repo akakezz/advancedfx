@@ -1,0 +1,125 @@
+# Getting Started with HLAE TF2 Tools
+
+Welcome to **HLAE TF2 Tools!**
+
+This is a TF2-focused version of HLAE that adds tools for reviewing demos, finding interesting gameplay moments, creating cinematic camera shots, and recording footage.
+
+You don't need to understand everything to get started. This guide will introduce the interface and help you find your first interesting moment in a demo.
+
+## 1. Before you begin
+
+You'll need:
+
+- Windows 10 or newer.
+- A working Steam installation of Team Fortress 2.
+- HLAE TF2 Tools installed.
+- At least one TF2 demo (`.dem`) to explore.
+
+You can find the latest version on the [Releases page](https://github.com/akakezz/advancedfx/releases).
+
+**A quick safety note:** Use HLAE for demo viewing and content creation. Do not join VAC-protected servers while using it.
+
+## 2. Open HLAE Studio
+
+Start HLAE and launch Team Fortress 2.
+
+Once you're in the game, press **F8** to open HLAE Studio.
+
+You can also toggle the overlay using the `mirv_overlay` console command.
+
+HLAE Studio brings the fork's additional tools together in one workspace, so you don't have to navigate through dozens of console commands to use them.
+
+## 3. Make yourself comfortable
+
+When first opened, the overlay may occupy the entire game screen. Don't worry! You're not stuck with the default arrangement.
+
+You can customize the workspace to suit your preferences:
+
+- **Resize windows** to give yourself more room for the game.
+- **Move and dock windows** to arrange tools wherever you find them most convenient.
+- **Customize the appearance** through HLAE Settings → Appearance, including the accent color, contrast, and spacing.
+
+Your window arrangement and appearance preferences are saved, so you don't have to set everything up again next time.
+
+> **Screenshot placeholder:** Show the default Studio layout alongside an example of a customized layout with resized and docked windows.
+
+## 4. Get familiar with the workspace
+
+There are four main areas in HLAE Studio:
+
+**Editor**
+
+Create and edit camera paths, manage cameras and effects, and arrange shots using the Sequencer.
+
+**Demo Library**
+
+Browse your demos, search for gameplay events, manage bookmarks, and save interesting moments into collections.
+
+**Playback Tools**
+
+Access player spectating, Scene Cache, player repair, and the fork's cinematic timescale feature.
+
+**Capture**
+
+Configure video recording, output files, recording profiles, audio, and capture settings.
+
+You don't need to learn all of these right away. Let's start with the Demo Library.
+
+> **Screenshot placeholder:** Show HLAE Studio with the four main workspaces clearly visible. Label each workspace.
+
+## 5. Find your first gameplay moment
+
+The Demo Library makes it easier to find interesting moments without manually watching every demo from beginning to end.
+
+**First, add your demos:**
+
+1. Open the **Demo Library** workspace.
+2. Go to **Library**.
+3. Add the folder containing your TF2 demos.
+4. Enable indexing for the demos you want to search.
+5. Start indexing the pending demos.
+
+The first indexing pass may take some time, depending on how many demos you have. Once indexed, their information is cached, so unchanged demos don't need to be processed again.
+
+**Now search for something interesting:**
+
+1. Open **Event search**.
+2. Select a demo or search across your library.
+3. Search for a player, weapon, or type of gameplay event.
+4. Use the available categories and filters to narrow down your results.
+5. Select an event to inspect it and jump to its location in the demo.
+
+That's it! You can now find gameplay moments without scrubbing through entire matches manually.
+
+> **Screenshot placeholder:** Show the Demo Library's Event search view, ideally with search results and a selected event visible.
+
+## 6. Save moments worth keeping
+
+Found something you don't want to lose?
+
+Use **Add to collection** on a selected search result or bookmark. You can add it to an existing collection or create a new one.
+
+Collections are a convenient way to keep track of moments you might want to use in a video later. They save references to your demos and moments rather than duplicating or modifying the original recordings.
+
+## 7. Where to go next
+
+Now that you've had a look around, here are some things you might want to try:
+
+| I want to... | Start here |
+| --- | --- |
+| Create cinematic shots | [Camera Editing and Sequencing](doc/CINEMATIC_CAMERA.md) |
+| Find more gameplay moments | [Demo Library Search](doc/DEMO_LIBRARY_SEARCH.md) |
+| Organize favourite moments | [Collections](doc/DEMO_COLLECTIONS.md) |
+| Animate player expressions | [TF2 Facial Animation](doc/TF2_FACIAL_ANIMATION.md) |
+| Create slow-motion or fast-motion footage | [Global Demo Playback Speed](doc/CINEMATIC_TIMESCALE.md) |
+| Record and export footage | [Recording and Capture](doc/CINEMATIC_CAMERA.md#recording-files-and-settings) |
+
+Each feature has its own guide with practical instructions and additional options. You can find more information in the [Documentation index](DOCUMENTATION.md).
+
+## You're ready!
+
+That's all you need to know to get started.
+
+HLAE TF2 Tools has plenty of advanced features to explore, but you don't need to learn them all at once. Start with the tools that interest you and gradually discover the rest.
+
+**Have fun creating!**

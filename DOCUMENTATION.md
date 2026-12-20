@@ -1,22 +1,46 @@
 # Documentation
 
-This page is the starting point for the features added or expanded by this fork. For general HLAE commands and workflows, see the [official HLAE wiki](https://github.com/advancedfx/advancedfx/wiki).
+New to HLAE TF2 Tools? Start with the **[Getting Started guide](GETTING_STARTED.md)**. It introduces HLAE Studio and walks through finding and saving a gameplay moment.
 
-## User guides
+This page collects the feature guides, detailed references, command examples and developer documentation for the fork. For general HLAE commands and workflows, see the [official HLAE wiki](https://github.com/advancedfx/advancedfx/wiki).
+
+## Feature guides and references
+
+The guides below cover the tools added or expanded by this fork. Some are practical walkthroughs; others provide deeper technical detail.
+
+### HLAE Studio and camera work
 
 | Guide | Contents |
 | --- | --- |
-| [HLAE Studio workspaces](doc/OVERLAY_WORKSPACES.md) | The Studio layout, Editor, Demo Library, Playback Tools and Capture workspaces |
+| [HLAE Studio workspaces](doc/OVERLAY_WORKSPACES.md) | Studio layout, Editor, Demo Library, Playback Tools, Capture, docking and appearance |
 | [Camera editing and Sequencing](doc/CINEMATIC_CAMERA.md) | Camera paths, rigs, keyframes, curve editing, clips, Scene Cache, projects and recording workflows |
-| [Demo Library search](doc/DEMO_LIBRARY_SEARCH.md) | Event categories, filters, gameplay moments, indexing and search |
+
+### Demo Library
+
+| Guide | Contents |
+| --- | --- |
+| [Demo Library search](doc/DEMO_LIBRARY_SEARCH.md) | Event categories, filters, gameplay moments, indexing and search behavior |
 | [Native demo bookmarks](doc/DEMO_BOOKMARKS.md) | TF2 bookmark files, editing, synchronization and Sequencer markers |
 | [Collections and curated moments](doc/DEMO_COLLECTIONS.md) | Persistent demo and moment references, ratings, notes and relinking |
+
+### TF2 features
+
+| Guide | Contents |
+| --- | --- |
 | [TF2 facial animation](doc/TF2_FACIAL_ANIMATION.md) | Facial flex animation and eye direction with demo-tick keyframes |
 | [Global demo playback speed](doc/CINEMATIC_TIMESCALE.md) | Playback speed and pitch-aware audio for supported TF2 and TF2C builds |
+
+### Recording and capture
+
+| Guide | Contents |
+| --- | --- |
 | [Native recording resolution](doc/TF2_RECORDING_RESOLUTION.md) | Native window resolution and fitted recording preview |
 | [Separate-pass compositing](doc/TF2_PASS_COMPOSITING.md) | Recording passes, current isolate behavior and compositing limits |
+| [Experimental GPU screen capture](doc/GPU_SCREEN_CAPTURE.md) | Optional GPU capture backend, supported profiles and troubleshooting |
 
 ## Quick command reference
+
+These examples are for users who are already comfortable with the HLAE console. Replace example player/entity indexes and demo ticks with values from your own demo.
 
 ### POV demo spectating
 
@@ -42,7 +66,7 @@ mirv_cam attachMode entity
 mirv_cam attach clear
 ```
 
-Replace `5` with an entity index and `bip_head` with a bone name, partial name or index. The attachment can follow the target while retaining the camera framing. Player/entity index discovery is covered under Experimental diagnostics below.
+Replace `5` with an entity index and `bip_head` with a bone name, partial name or index. The attachment can follow the target while retaining the camera framing.
 
 ### Free-camera controls
 
@@ -89,6 +113,16 @@ The `mirv_listplayers`, `mirv_listentities` and `mirv_listbones` commands are ex
 
 The optional GPU capture backend is experimental and disabled by default. It has specific D3D9Ex/D3D11 requirements and currently supports only a subset of recording profiles and passes. Read the [GPU screen capture guide](doc/GPU_SCREEN_CAPTURE.md) before enabling it.
 
+## Technical references and research
+
+These documents are intended for deeper investigation, implementation context and compatibility research. They are not required for normal use.
+
+- [Camera interaction audit](doc/CAMERA_INTERACTION_AUDIT.md)
+- [Demo Library audit](doc/DEMO_LIBRARY_AUDIT_v9.2.md)
+- [Demo Library milestone notes](doc/DEMO_LIBRARY_MILESTONE_5_1.md)
+- [Sampler performance notes](doc/SAMPLER_PERFORMANCE.md)
+- [TF2 POV visibility research](doc/TF2_POV_VISIBILITY_RESEARCH.md)
+
 ## Developer documentation
 
 | Guide | Contents |
@@ -97,4 +131,3 @@ The optional GPU capture backend is experimental and disabled by default. It has
 | [Fork development architecture](FORK_DEVELOPMENT.md) | Production ownership, compatibility boundaries and test architecture |
 | [Fork feature regression tests](tests/fork_features/README.md) | Test layout, commands and coverage |
 
-Performance measurements and implementation audits are kept in the `doc/` directory as technical references; they are not required for normal use.
