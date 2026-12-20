@@ -2,7 +2,7 @@ name: Build Release
 
 on:
   push:
-    branches: [main, feature/code-cleanup]
+    branches: [main, feature/cinematic-campath]
     paths:
       # Full Windows builds are expensive; run them when build configuration
       # or this workflow changes, not on every source-only or documentation commit.
@@ -100,7 +100,7 @@ on:
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
-    branches: [main, feature/cinematic-campath]
+    branches: [main]
 
 jobs:
   build:
@@ -131,7 +131,7 @@ jobs:
       - name: Configure focused Demo Library and camera helper tests
         run: cmake -S tests/fork_features -B build-demo-storage-tests -A x64
 
-      - name: Build all portable cinematic C++ tests
+      - name: Build all portable fork C++ tests
         run: cmake --build build-demo-storage-tests --config Release --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests demo_entity_state_parser_tests sampler_tests camera_motion_tests campath_visualization_tests
 
       - name: Run all portable cinematic C++ tests

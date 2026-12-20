@@ -1,34 +1,32 @@
-# Half-Life Advanced Effects - advancedfx
+# HLAE TF2 Tools
+
+An unofficial, TF2-focused build of Half-Life Advanced Effects (HLAE).
 
 ## Status
 
-This is an actively developed, unofficial HLAE fork with substantial TF2-focused functionality. The repository has automated regression coverage for native C++ components, parser-backed demo fixtures and headless overlay interactions, and has been smoke-tested in TF2/TF2C. Those checks do not guarantee compatibility with every game build, GPU driver or recording configuration. Some features remain experimental, and commands or UI behavior may change.
+Actively maintained. This project focuses on improving Team Fortress 2 demo review, camera editing, playback and video production. Some features remain experimental, and compatibility can vary between game versions.
 
 ## About
 
-Half-Life Advanced Effects (HLAE) is a tool to enrich content creation mainly for the Counter-Strike series.
+Half-Life Advanced Effects (HLAE) is a content-creation tool for supported Source-engine games.
 
-This repository contains an unofficial modification of [HLAE](https://github.com/advancedfx/advancedfx), with additional features for Team Fortress 2 (TF2). It is not maintained by the official HLAE team.
+HLAE TF2 Tools builds on the original [HLAE project](https://github.com/advancedfx/advancedfx) with additional tools and workflows, primarily for Team Fortress 2. It is maintained independently and is not an official release of the AdvancedFX team.
 
 ## Changes
 
-* **Entity tools:** `mirv_listentities`, `mirv_listplayers` and `mirv_listbones` for inspecting entities and bones.
-* **Entity indices:** `mirv_drawentities` displays entity indices in-game, with category filters, custom colors and label stacking.
-* **Camera workspace:** TF2 entity and bone support for `mirv_aim`, `mirv_calcs` and `mirv_cam attach`, with follow/orbit, per-camera aiming, collision controls, camera transitions and campath editing.
-* **Campath preview:** `mirv_campath preview` navigates camera paths, jumps between keyframes and can seek the demo. A path with even one keyframe can be previewed. Home / End jump to the first / last keyframe.
-* **Scene Cache:** Records bounded scene history for cached camera evaluation and scrubbing without seeking the live demo.
-* **Demo Library:** TF2 event indexing and search, event browsing, native bookmark management, and persistent collections with curated demo/moment references.
-* **Recording:** TF2 separate recording passes, recording diagnostics, fitted native-resolution preview and an opt-in experimental GPU capture backend.
-* **POV spectating:** Native player spectating in TF2/TF2C POV demos through `mirv_pov`, without creating a persistent HLAE camera rig.
-* **Free camera:** Optional movement independent of demo timescale, changed Escape handling and `mirv_input camera uiCursor 1` for interacting with the Demo UI without leaving freecam.
-
-Use the corresponding console commands without arguments for help (for example, `mirv_campath preview` or `mirv_drawentities`).
+- **HLAE Studio:** A redesigned, dockable workspace that brings camera editing, demo browsing, playback tools and recording controls together.
+- **Camera editing:** Create and refine camera paths with editable keyframes and curves, multiple camera rigs, attachments, aiming, collision controls, transitions, modifiers and reusable effects.
+- **Sequencer and projects:** Arrange camera clips and command markers on a timeline, manage playback ranges, save and restore complete camera projects, and bake sequences or individual camera shots.
+- **Demo Library:** Index multiple demo folders, search gameplay events, browse events in the active demo, manage native TF2 bookmarks, and organize demos and memorable moments into persistent collections.
+- **TF2 features:** Spectate recorded players in supported TF2/TF2C POV demos, and animate facial flexes and eye movement with demo-tick keyframes.
+- **Playback tools:** Control global demo playback speed, review captured scene history with Scene Cache without seeking the live demo, and move the free camera independently of demo speed.
+- **Recording and capture:** Use recording profiles, separate render passes, native-resolution recording with a fitted preview, improved output organization and diagnostics, plus an optional experimental GPU capture backend.
 
 ## Download
 
-The latest releases of this modified HLAE build can be found on the [Releases page](https://github.com/akakezz/advancedfx/releases).
+Published builds are listed on the [Releases page](https://github.com/akakezz/advancedfx/releases). Check each release's notes for the features and game versions it includes.
 
-For official HLAE releases, see [advancedfx releases](https://github.com/advancedfx/advancedfx/releases).
+For official HLAE releases, visit [AdvancedFX releases](https://github.com/advancedfx/advancedfx/releases).
 
 **VAC warning:** HLAE modifies game behavior. Use it for demo viewing and video creation only; do not join VAC-protected servers while using it.
 
@@ -36,37 +34,34 @@ For official HLAE releases, see [advancedfx releases](https://github.com/advance
 
 ## Documentation
 
-For additional commands and a map of the feature guides, see [DOCUMENTATION.md](DOCUMENTATION.md).
+Start with the [feature and command guide](DOCUMENTATION.md). It links to the user guides for HLAE Studio, camera editing, the Demo Library, facial animation, playback and recording.
 
-Developer references: [building](BUILDING.md), [fork architecture](FORK_DEVELOPMENT.md), and [fork feature regression tests](tests/fork_features/README.md).
+For building and development, see [BUILDING.md](BUILDING.md), [FORK_DEVELOPMENT.md](FORK_DEVELOPMENT.md) and the [regression test guide](tests/fork_features/README.md).
 
 For general HLAE documentation, see the [official wiki](https://github.com/advancedfx/advancedfx/wiki).
 
 ## System requirements
 
-* Microsoft Windows 10 or newer
-* Microsoft .NET Framework 4.6.2 or newer
-* Genuine Steam version
-* A lot of patience
+- Microsoft Windows 10 or newer.
+- Microsoft .NET Framework 4.6.2 or newer.
+- A genuine Steam installation of a supported game.
+
+TF2 is the primary focus. Support for TF2C and other games is feature- and game-version-specific.
 
 ## Support
 
-This is an unofficial build. Issues related to its modifications should be reported to this repository, not to the official HLAE project.
-
-For general HLAE documentation, see the [official wiki](https://github.com/advancedfx/advancedfx/wiki).
+This is an unofficial build. Report issues related to this fork in this repository. For issues with unmodified HLAE, visit the [official HLAE repository](https://github.com/advancedfx/advancedfx).
 
 ## Credits
 
-HLAE is developed by the [AdvancedFX team](https://github.com/advancedfx/advancedfx). See [CREDITS.md](CREDITS.md) for the original credits.
+HLAE is developed by the [AdvancedFX team](https://github.com/advancedfx/advancedfx). See [CREDITS.md](CREDITS.md) for the original credits and additional acknowledgements.
 
-Additional TF2 modifications were developed with assistance from
-[ChatGPT](https://chatgpt.com/) (OpenAI), including code generation,
-debugging and documentation.
+Additional TF2 modifications were developed with assistance from [ChatGPT](https://chatgpt.com/) (OpenAI), including code generation, debugging and documentation.
 
 ## License
 
 The MIT license applies to the corresponding parts of this repository. Submodules may have different licenses. See [LICENSE](LICENSE).
 
-## How to build
+## Building
 
-[BUILDING.md](BUILDING.md)
+See [BUILDING.md](BUILDING.md).

@@ -1,8 +1,6 @@
-# HLAE cinematic camera overlay — Paper port
+# Camera Editing and Sequencing in HLAE Studio
 
-This feature is based on Paper's overlay and the original HLAE base commit
-`3906a61e` (upstream HLAE 2.192.10, `8abc2719`). It uses ordinary `mirv_campath` keys and the classic path renderer.
-There is no separate cinematic system or per-segment travel-blending layer.
+This guide covers HLAE Studio's camera editor, Sequencer, Scene Cache and camera-project workflow. The tools extend HLAE's existing `mirv_campath` system with camera rigs, clips, effects, markers and saved projects.
 
 For the formal Demo Library category, search-facet, Gameplay Moment and storage
 rules, see [DEMO_LIBRARY_SEARCH.md](DEMO_LIBRARY_SEARCH.md). Native TF2 bookmark
@@ -11,9 +9,7 @@ documented in [DEMO_BOOKMARKS.md](DEMO_BOOKMARKS.md).
 
 ## Build and open
 
-Update `feature/cinematic-campath`, initialize the existing Git submodules as
-usual, and follow [BUILDING.md](../BUILDING.md). CMake downloads the pinned ImGui
-release automatically; no patch or manual copy from Paper's repository is needed.
+Use the repository's `main` branch, initialize the existing Git submodules, and follow [BUILDING.md](../BUILDING.md). CMake downloads the pinned ImGui release automatically.
 
 In TF2, close the console and press **F8**, or run:
 
@@ -25,7 +21,7 @@ mirv_overlay 0
 
 F8 toggles the whole workspace. The main **HLAE Studio** window is organized into
 **Editor**, **Demos**, **Playback Tools** and **Capture**. The **Project** menu
-provides cinematic-project Open/Save, campath path and collection file actions,
+provides camera-project Open/Save, campath path and collection file actions,
 classic XML export, and sequence/camera bake access; **Project tools** contains the
 detailed file workflow and editable bake ranges. Project and Settings are separate
 utility windows; Sequencer, Campath Graph, Inspector, Mirv Camera and Gizmo remain
@@ -1816,7 +1812,7 @@ still reference it.
 
 Capture preferences persist in AfxHookSource_imgui.ini, including the capture
 FPS text, start/stop hotkey, behavior checkboxes, resolution preset and custom
-dimensions, preview-fit choice, HUD/GPU/screen controls, TF2 cinematic time and
+dimensions, preview-fit choice, HUD/GPU/screen controls, global demo playback speed and
 separate-pass settings, audio options, output naming template, and the expanded/
 collapsed state of its sections. Profile definitions and the
 selected profile remain in RecordingProfiles.txt. The editor does not change
@@ -2639,7 +2635,7 @@ Entity labels support `mirv_drawentities filter ragdolls 0|1` and
 
 ## Procedural cameras and preview
 
-Cameras have stable numeric IDs and can be stored in cinematic projects. Naming them is optional;
+Cameras have stable numeric IDs and can be stored in camera projects. Naming them is optional;
 unnamed cameras receive a `Camera <ID>` name. IDs do not renumber after deletion.
 Camera commands live directly under `mirv_cam`; there is no separate `rig` command group.
 
@@ -2705,7 +2701,7 @@ observed pose in gray. The camera being viewed is omitted from its own image.
 Guides evaluate live or cached subjects through the same target provider as
 camera preview, and are hidden automatically during HLAE recording. Guide
 visibility and frustum preferences persist in the overlay INI; camera definitions
-are stored through explicit cinematic project saves. The console uses the same saved settings:
+are stored through explicit camera project saves. The console uses the same saved settings:
 
 ```text
 mirv_cam draw enabled 1
@@ -2993,7 +2989,7 @@ has no available camera/target, the valid incoming source takes over rather
 than resurrecting an unrelated historical pose. Cached preview therefore
 requires coverage of the transition boundary for a frozen release.
 
-Saved cinematic projects now use **HLAE_CINEMATIC 9** and preserve all transition
+Saved camera projects now use **HLAE_CINEMATIC 9** and preserve all transition
 timing, rotation/FOV curves, freeze state and Bezier handles. Versions 1-8
 remain loadable and retain their original live-outgoing/zero-offset semantics.
 Retiming and source changes apply together through Save; rejected edits
@@ -3006,7 +3002,7 @@ clip or clearing the sequence stops sequence preview.
 view. `mirv_cam sequence clear` clears the clips with undo support. Manual preview or transition commands temporarily override the sequence view;
 exiting preview restores enabled sequence playback. Sequence clips are bound to
 their demo/session; clear them before authoring for a different demo. Cameras and
-clips can be saved in cinematic projects; ordinary campath files still contain paths only.
+clips can be saved in camera projects; ordinary campath files still contain paths only.
 
 Camera clips use start markers and faint continuation spans. Translucent blue
 transition spans sit directly over the camera source clips, marking the
@@ -3032,10 +3028,10 @@ key. Rejected camera selections retain sequence resume state. Cached clip editin
 and timeline placement use historical cursor time even when entity coverage is
 missing. Leaving preview immediately after enabling it retains the current view.
 
-### Cinematic projects and classic camera export
+### camera projects and classic camera export
 
 Open the separate **Project tools** window from the Studio toolbar or **Window**
-menu to use **Save cinematic project...** and **Open cinematic project...**.
+menu to use **Save camera project...** and **Open camera project...**.
 Projects use the versioned `.hlae` format and
 contain the full path collection, independent cameras, built-in aiming settings,
 attachment framing/identity, sequence clips and command markers. Scene Cache
@@ -3080,7 +3076,7 @@ attachments, aim settings or commands. Sequences keep both sources evaluating
 during blends. Instant cuts use keys one microsecond apart: classic campaths
 approximate a cut with a very short transition, rather than encoding an exact
 step. Export may require denser sampling for rapid motion. Ordinary path Save
-and Save all remain path-only; use Save cinematic project to retain the full shot.
+and Save all remain path-only; use Save camera project to retain the full shot.
 
 ### Sequence playback and dense baked paths
 
@@ -3243,10 +3239,10 @@ applies the full current world view to all selected cameras. Rename is available
 including after leaving camera editing or switching away from the legacy live
 attachment controller. No new attachment is required between captures.
 
-The **Project** tab contains cinematic-project save/open, campath XML/collection
+The **Project** tab contains camera-project save/open, campath XML/collection
 files, classic export/baking, and standalone command-track file import/export.
 Camera clips and Cameras contain editing controls rather than duplicate save
-panels. Cinematic projects already include command markers.
+panels. camera projects already include command markers.
 
 ### Shared behavior audit
 
@@ -3302,7 +3298,7 @@ camera clip. Old camera-owned links remain functional under **Legacy camera
 modifier stack** when opening existing projects; new instances are authored on
 clips. Free-camera editing continues to display the base pose.
 
-Cinematic project format 5 saves clip instances and envelopes. Versions 1–4 still
+camera project format 5 saves clip instances and envelopes. Versions 1–4 still
 load, retaining their existing camera-linked effects. Classic baking remains a
 separate deferred task.
 ### Sequencer visibility and navigation
@@ -3425,7 +3421,7 @@ mirv_cam edit 0 follow bonePositionLimit 4
 mirv_cam edit 0 follow boneRotationLimit 10
 ```
 
-Cinematic project format 6 saves these settings and the root-relative bone
+camera project format 6 saves these settings and the root-relative bone
 reference. Older formats still load; their previous framing option remains off
 until enabled or a motion preset is applied. Cached follow replays the same
 controller and reference through its existing checkpoints, without live collision

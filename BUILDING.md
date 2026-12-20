@@ -1,4 +1,4 @@
-# Building advancedfx
+# Building HLAE TF2 Tools
 
 For an overview over the source code see [CONTENTS.md](CONTENTS.md).
 
@@ -41,7 +41,7 @@ with its submodules. The examples below assume the checkout is in
 cd /c/SOURCE-DIR
 git clone --recurse-submodules https://github.com/akakezz/advancedfx.git
 cd advancedfx
-git switch feature/cinematic-campath
+git switch main
 ```
 
 The fork is based on HLAE and is maintained independently; the upstream
@@ -51,9 +51,9 @@ build this fork.
 
 ### Build source code
 
-A full HLAE release consists of both, Win32 and x64 architecture parts, as such it is required to build both parts.
+A full release package contains both Win32 and x64 architecture components, so both parts must be built.
 
-The `cmake/MultiBuild.cmake` script takes care of puzzling these parts to gether to a working release.
+The `cmake/MultiBuild.cmake` script combines these parts into a working release.
 
 
 Open Visual Studio 2022 Developer Command Prompt and run the following commands from the repository root, for example `C:\SOURCE-DIR\advancedfx`.

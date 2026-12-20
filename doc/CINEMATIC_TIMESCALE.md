@@ -1,10 +1,10 @@
-# Global demo timescale (TF2 and TF2C)
+# Global demo playback speed (TF2 and TF2C)
 
 The feature controls actual demo playback, not Scene Cache. Cached speed/reverse/linkCamera remain preview-only tools. Native demo playback and recording can use the same time scale; negative actual demo playback is not supported.
 
 ## Usage
 
-Load a supported TF2 or TF2C demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo time > Enable global demo timescale and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global demo speed. Queue mode is untouched.
+Load a supported TF2 or TF2C demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo playback speed > Enable global demo playback speed and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global demo speed. Queue mode is untouched.
 
 TF2 and TF2C use the same runtime implementation with separate engine-build profiles. TF2C support currently covers only the latest tested x64 build (PE timestamp `0x6b170455`, image size `0x802000`); older TF2C builds and TF2C x86 are not included. Its signature scan found the fixed-frame timing block at a `+0x30` shift while the mixer and audio-clock code retained the TF2 RVAs. Build-dependent relative operands are masked, then checked against the expected globals and object layout at runtime. The ordinary demo player and audio-system vtables are also verified before anything is patched. Unknown or ambiguous builds are rejected rather than guessed.
 

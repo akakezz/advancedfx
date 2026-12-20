@@ -1,8 +1,6 @@
-# HLAE Studio overlay workspaces
+# HLAE Studio workspaces
 
-This page describes the current overlay navigation on `feature/cinematic-campath`.
-It is a guide to the implemented layout, not a claim that the broader workspace
-redesign is finished.
+This page describes the current HLAE Studio layout and navigation.
 
 ## Studio window
 
@@ -48,10 +46,10 @@ selected tab; other selected tabs and the user's dock arrangement are preserved.
 remain transparent and pass input through while idle, but become valid docking
 targets during a window drag and its release frame.
 
-The **Project** menu exposes cinematic-project Open/Save, campath path and
+The **Project** menu exposes camera-project Open/Save, campath path and
 collection file actions, classic XML export, sequence/camera baking, and
 **Clear project contents**. Open/Save use the file dialogs without automatically
-opening the separate **Project tools** window. A successful cinematic-project
+opening the separate **Project tools** window. A successful camera-project
 load shows a dismissible **Project imported successfully** notice with counts
 for cameras, campaths, effects, camera clips, sequence adjustments and command
 markers, plus an explicit **Open Project Tools** action. The Studio toolbar shows

@@ -3,8 +3,8 @@ name: Camera transition regressions
 on:
   push:
     branches:
+      - main
       - feature/cinematic-campath
-      - feature/code-cleanup
     paths:
       - 'AfxHookSource/MirvCam.cpp'
       - 'AfxHookSource/MirvCalcs.cpp'

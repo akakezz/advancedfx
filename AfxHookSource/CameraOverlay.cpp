@@ -7026,14 +7026,14 @@ static void DrawCinematicFiles()
 	{
 		action = g_CinematicFileAction;
 		g_CinematicFileAction = 0;
-		dialog.SetTitle(action == 1							  ? "Save cinematic project"
-						: action == 2						  ? "Open cinematic project"
+		dialog.SetTitle(action == 1							  ? "Save camera project"
+						: action == 2						  ? "Open camera project"
 						: g_CinematicBakeSource == "sequence" ? "Bake camera sequence"
 															  : "Bake selected camera");
 		dialog.SetTypeFilters({action == 3 ? ".xml" : ".hlae"});
 		dialog.SetInputName(
 			action == 3 ? (g_CinematicBakeSource == "sequence" ? "baked-sequence.xml" : "baked-camera.xml")
-						: "cinematic.hlae");
+						: "camera-project.hlae");
 		if (action == 3)
 		{
 			double demo = 0;
@@ -7071,9 +7071,9 @@ static void DrawCinematicFiles()
 		bool ok = action == 1	? MirvCam_SaveProject(file.c_str())
 				  : action == 2 ? MirvCam_LoadProject(file.c_str())
 								: MirvCam_Bake(file.c_str(), source.c_str(), begin, end, step);
-		g_DocumentStatus = ok ? (action == 2 ? "Cinematic project loaded; playback and commands are disabled."
-											 : "Cinematic file saved.")
-							  : "Cinematic operation failed; check the file, range, source and cached "
+		g_DocumentStatus = ok ? (action == 2 ? "Camera project loaded; playback and commands are disabled."
+											 : "Camera project saved.")
+							  : "Camera project operation failed; check the file, range, source and cached "
 								"coverage. Custom aim calculations cannot be saved.";
 		if (action == 3)
 			g_DocumentStatus = MirvCam_BakeStatus();
@@ -7095,10 +7095,10 @@ static void DrawCinematicFiles()
 }
 static void DrawCinematicFileButtons()
 {
-	if (ImGui::Button("Save cinematic project..."))
+	if (ImGui::Button("Save camera project..."))
 		g_CinematicFileAction = 1;
 	ImGui::SameLine();
-	if (ImGui::Button("Open cinematic project..."))
+	if (ImGui::Button("Open camera project..."))
 		g_CinematicFileAction = 2;
 	if (!g_CinematicFileStatus.empty())
 		ImGui::TextWrapped("%s", g_CinematicFileStatus.c_str());
@@ -10530,7 +10530,7 @@ static void DrawProjectWindow()
 	{
 
 			DrawCinematicFileButtons();
-			ImGui::TextWrapped("Cinematic projects include paths, cameras, clips and command markers. "
+			ImGui::TextWrapped("Camera projects include paths, cameras, clips and command markers. "
 							   "Loading leaves playback and command execution disabled.");
 			if (g_FocusCampathFiles)
 			{
@@ -11410,9 +11410,9 @@ void Draw()
 	{
 		if (ImGui::BeginMenu("Project"))
 		{
-			if (ImGui::MenuItem("Open cinematic project..."))
+			if (ImGui::MenuItem("Open camera project..."))
 				g_CinematicFileAction = 2;
-			if (ImGui::MenuItem("Save cinematic project..."))
+			if (ImGui::MenuItem("Save camera project..."))
 				g_CinematicFileAction = 1;
 			ImGui::Separator();
 			if (ImGui::BeginMenu("Campath files"))
@@ -12390,10 +12390,10 @@ ImGui::Separator();
 				SaveOverlayPreferences();
 			}
             if(g_SourceSdkVer==SourceSdkVer_TF2 || g_SourceSdkVer==SourceSdkVer_TF2Classified){
-                ImGui::SeparatorText("Global demo time");
+                ImGui::SeparatorText("Global demo playback speed");
                 bool cinematicTime=MirvTime_Tf2CinematicEnabled();
                 ImGui::BeginDisabled(Recording::IsActive());
-                if (ImGui::Checkbox("Enable global demo timescale and pitch",&cinematicTime))
+                if (ImGui::Checkbox("Enable global demo playback speed and pitch",&cinematicTime))
 				{
 					g_OverlayPaths.recordCinematicTime = cinematicTime;
 					g_OverlayPaths.recordCinematicTimeKnown = true;
@@ -12402,7 +12402,7 @@ ImGui::Separator();
 					SaveOverlayPreferences();
 				}
                 ImGui::EndDisabled();
-                DrawOverlayHint("Global demo timing, not a recording speed setting. Toggle before recording; use mirv_timescale <speed> to change actual demo speed and pitch, including during a take. Capture FPS and Scene Cache time are independent.");
+                DrawOverlayHint("This changes actual demo playback speed and pitch, not capture FPS. Enable it before recording; use mirv_timescale <speed> to change playback speed during a take. Capture FPS and Scene Cache time are independent.");
                 TextSecondary("%s",MirvTime_Tf2CinematicStatus());
             }
 			const auto keyLabel = g_RecordCapturingHotkey

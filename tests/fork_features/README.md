@@ -1,6 +1,6 @@
 # Fork feature regression tests
 
-This directory contains regression tests for implemented features maintained in this fork, including the cinematic camera, Sequencer, Scene Cache, recording pipeline, and TF2 Demo Library. The directory name describes the scope of the fork's test suite; it does not classify these features as experimental. The production ownership boundaries and rationale for the overlay test seams are documented in [Fork development architecture](../../FORK_DEVELOPMENT.md).
+This directory contains regression tests for implemented features maintained in this fork, including camera editing, Sequencer, Scene Cache, recording pipeline, and TF2 Demo Library. The directory name describes the scope of the fork's test suite; it does not classify these features as experimental. The production ownership boundaries and rationale for the overlay test seams are documented in [Fork development architecture](../../FORK_DEVELOPMENT.md).
 
 ## Layout
 
@@ -202,7 +202,7 @@ ctest --test-dir build/fork-feature-tests -R campath_label_layout_regressions --
 
 The headless overlay harness also links `CampathLabelLayout.cpp` as a separate production source file, so its world-label interaction checks exercise the same implementation used by the renderer.
 
-## Cinematic project persistence and baking tests
+## Camera project persistence and baking tests
 
 \`camera_project_transitions\` runs \`scripts/camera_project.py\`, which includes the exact production \`AfxHookSource/CinematicProject.inl\` in an isolated Source/overlay fixture. It tests version-11 round-trip, legacy version-10 and version-9 loading, persisted camera/path/clip/modifier/tick-marker/timebase data, malformed and truncated-file rejection without partial live-state replacement, refusal to overwrite an existing project when a custom aim source cannot be serialized, and individual-camera/campath/whole-sequence baking. It also checks preview/evaluation state restoration and mixed camera/path transitions. The test deliberately supplies fake engine services at the edges; project serialization, validation, commit and bake implementation are the production inl.
 

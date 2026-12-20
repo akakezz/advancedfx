@@ -7406,7 +7406,7 @@ CON_COMMAND(mirv_loadlibrary, "Load a DLL.")
 
 // Actual demo clock, not cached scene navigation. Enable before a take;
  // numeric speed changes remain available during a take.
-CON_COMMAND(mirv_timescale, "Global demo timescale and pitch")
+CON_COMMAND(mirv_timescale, "Global demo playback speed and pitch")
 {
     const char *op=args->ArgC()==2?args->ArgV(1):"status";
     if(args->ArgC()==2&&!_stricmp(op,"scan")){
@@ -7415,7 +7415,7 @@ CON_COMMAND(mirv_timescale, "Global demo timescale and pitch")
     }
     if(args->ArgC()==2&&(!_stricmp(op,"enable")||!_stricmp(op,"off"))){
         const bool enable=!_stricmp(op,"enable");
-        if(!MirvTime_SetTf2CinematicEnabled(enable))Tier0_Warning("Global demo timescale transition declined.\n");
+        if(!MirvTime_SetTf2CinematicEnabled(enable))Tier0_Warning("Global demo playback speed transition declined.\n");
         else if(!enable&&g_VEngineClient&&g_VEngineClient->IsPlayingDemo())g_VEngineClient->ClientCmd_Unrestricted("demo_timescale 1");
     }else if(args->ArgC()==2&&_stricmp(op,"status")){
         char *end=nullptr;errno=0;const double speed=std::strtod(op,&end);
@@ -7424,14 +7424,14 @@ CON_COMMAND(mirv_timescale, "Global demo timescale and pitch")
         }
         if(!g_VEngineClient||!g_VEngineClient->IsPlayingDemo()||g_VEngineClient->IsSkippingDemo()||
            (!MirvTime_Tf2CinematicEnabled()&&!MirvTime_SetTf2CinematicEnabled(true))){
-            Tier0_Warning("Global demo timescale unavailable: %s\n",MirvTime_Tf2CinematicStatus());return;
+            Tier0_Warning("Global demo playback speed unavailable: %s\n",MirvTime_Tf2CinematicStatus());return;
         }
         char command[80];std::snprintf(command,sizeof(command),"demo_timescale %.7g",speed);
         g_VEngineClient->ClientCmd_Unrestricted(command);
     }
     auto *demo=g_VEngineClient&&g_VEngineClient->IsPlayingDemo()?g_VEngineClient->GetDemoInfoEx():nullptr;
     Tier0_Msg("mirv_timescale <0 or 0.05..8>|enable|off|status|scan. %s\n",MirvTime_Tf2CinematicStatus());
-    if(demo)Tier0_Msg("Actual demo scale: %.6g; capture FPS remains independent.\n",demo->GetDemoPlaybackTimeScale());
+    if(demo)Tier0_Msg("Actual demo playback speed: %.6g; capture FPS remains independent.\n",demo->GetDemoPlaybackTimeScale());
 }
 #ifndef _WIN64
 CON_COMMAND(mirv_time, "time control")
@@ -7948,21 +7948,21 @@ CON_COMMAND(mirv_pov, "Native player spectating in TF2 POV demos.")
            "mirv_pov mode first|third - Native in-eye or target-aligned chase view.\n%s\n", MirvPovSpectate_Status());
 }
 
-CON_COMMAND(mirv_overlay, "Cinematic workspace (supported games only).")
+CON_COMMAND(mirv_overlay, "HLAE Studio overlay (supported games only).")
 {
 	if (args->ArgC() == 2 && (!_stricmp(args->ArgV(1), "0") || !_stricmp(args->ArgV(1), "1")))
 	{
 		if (!AfxHookSource::Gui::SetOverlayOpen(atoi(args->ArgV(1)) != 0))
-			Tier0_Warning("Cinematic overlay unavailable (unsupported game or GUI not initialized).\n");
+			Tier0_Warning("HLAE Studio overlay unavailable (unsupported game or GUI not initialized).\n");
 		return;
 	}
 	if (args->ArgC() == 1)
 	{
 		if (!AfxHookSource::Gui::SetOverlayOpen(!AfxHookSource::CameraOverlay::IsOpen()))
-			Tier0_Warning("Cinematic overlay unavailable (unsupported game or GUI not initialized).\n");
+			Tier0_Warning("HLAE Studio overlay unavailable (unsupported game or GUI not initialized).\n");
 		return;
 	}
-	Tier0_Msg("mirv_overlay [0|1] - Toggle or set the cinematic workspace.\n");
+	Tier0_Msg("mirv_overlay [0|1] - Toggle or set the HLAE Studio overlay.\n");
 }
 
 #include "RecordingResolution.inl"

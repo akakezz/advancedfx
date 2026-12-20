@@ -3013,13 +3013,13 @@ bool MirvCam_CameraCommand(advancedfx::ICommandArgs *args)
 	{
 		if (args->ArgC() != 3)
 		{
-			Tier0_Msg("mirv_cam %s <file> - %s a cinematic project.\n", action.c_str(),
+			Tier0_Msg("mirv_cam %s <file> - %s a camera project.\n", action.c_str(),
 					  action == "save" ? "Save" : "Load");
 			return true;
 		}
 		auto file = std::filesystem::u8path(args->ArgV(2)).wstring();
 		bool ok = action == "save" ? MirvCam_SaveProject(file.c_str()) : MirvCam_LoadProject(file.c_str());
-		Tier0_Msg("Cinematic project %s. Loading leaves command execution disabled.\n",
+		Tier0_Msg("Camera project %s. Loading leaves command execution disabled.\n",
 				  ok ? "complete" : "failed; current project/file retained");
 		return true;
 	}

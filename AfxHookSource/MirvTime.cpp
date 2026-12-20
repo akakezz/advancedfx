@@ -44,7 +44,7 @@ Address g_CinematicEngine=0;
 const TimeBuild *g_CinematicBuild=nullptr;
 std::atomic<DWORD> g_CinematicFrameThread{0};
 std::atomic<bool> g_CinematicEnabled{false};
-std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in global demo timescale)."};
+std::atomic<const char*> g_CinematicStatus{"Disabled (opt-in global demo playback speed)."};
 char g_CinematicStatusText[256]="";
 struct TimeReader{
     bool operator()(Address a,void *out,std::size_t n)const{
@@ -201,16 +201,16 @@ void MirvTime_ScanTf2Cinematic() {
     Address base = 0;
     std::uint32_t stamp = 0, imageSize = 0;
     if (!EngineIdentity(base, stamp, imageSize)) {
-        Tier0_Warning("Global demo timescale scan: engine.dll identity unavailable (TF2/TF2C only).\n");
+        Tier0_Warning("Global demo playback speed scan: engine.dll identity unavailable (TF2/TF2C only).\n");
         return;
     }
 #ifndef _WIN64
-    Tier0_Warning("Global demo timescale scan currently has x64 reference signatures only.\n");
+    Tier0_Warning("Global demo playback speed scan currently has x64 reference signatures only.\n");
     return;
 #else
     std::vector<ScanSection> sections;
     if (!ReadExecutableSections(base, sections)) {
-        Tier0_Warning("Global demo timescale scan: could not read executable engine.dll sections.\n");
+        Tier0_Warning("Global demo playback speed scan: could not read executable engine.dll sections.\n");
         return;
     }
     namespace B = advancedfx::CinematicTimeBuilds;
@@ -238,7 +238,7 @@ void MirvTime_ScanTf2Cinematic() {
     for (std::size_t i = 0; i < 3; ++i)
         audio[i] = ScanExecutablePattern(sections, reference.audioWindows[i], true, i);
 
-    Tier0_Msg("Global demo timescale signature scan (read-only): engine.dll timestamp 0x%08x, image size 0x%x.\n",
+    Tier0_Msg("Global demo playback speed signature scan (read-only): engine.dll timestamp 0x%08x, image size 0x%x.\n",
         static_cast<unsigned>(stamp), static_cast<unsigned>(imageSize));
     Tier0_Msg("Scanned %u executable section(s); reference patterns are from TF2 x64 Dec 2026.\n",
         static_cast<unsigned>(sections.size()));
@@ -433,7 +433,7 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     if(!g_CinematicFrameThread.load()||GetCurrentThreadId()!=g_CinematicFrameThread.load()||g_AfxStreams.IsRecording())
         return fail("Stop recording and invoke on the engine frame thread.");
     Address base=0;std::uint32_t stamp=0,size=0;
-    if(!EngineIdentity(base,stamp,size))return fail("Unavailable: this experiment requires TF2 or TF2C and its engine.dll.");
+    if(!EngineIdentity(base,stamp,size))return fail("Unavailable: requires TF2 or TF2C and its engine.dll.");
     const TimeBuild *build=B::Find(sizeof(void*)==8,stamp,size);
     // The PE timestamp may differ between games built from the same engine
     // layout. A matching image size is only a candidate selector: every code
@@ -476,8 +476,8 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
     g_CinematicEnabled=enabled;
     g_CinematicStatus=!(a&&b&&c&&e)?"Native branches changed; instruction-cache/protection restoration warning.":
         enabled?(imageSizeCandidate
-            ? "Enabled (unknown PE timestamp; candidate layout passed byte and runtime checks): native fixed-frame demo timescale, per-channel pitch, fixed-rate movie audio clock (experimental)."
-            : "Enabled: native fixed-frame demo timescale, per-channel pitch, fixed-rate movie audio clock (experimental)."):
+            ? "Enabled (engine timestamp not recognized; candidate layout passed byte and runtime checks): global demo playback speed, per-channel pitch and fixed-rate recording audio (experimental)."
+            : "Enabled: global demo playback speed, per-channel pitch and fixed-rate recording audio (experimental)."):
         "Disabled: stock branches restored; audio-clock detour inert.";
     return true;
 }
