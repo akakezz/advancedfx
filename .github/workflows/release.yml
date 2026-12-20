@@ -1,0 +1,82 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag to publish (for example, v2.192.10-0.1.0-alpha.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: windows-2022
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out source and submodules
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up Scoop
+        uses: MinoruSekine/setup-scoop@v4
+
+      - name: Install gettext
+        run: scoop install gettext
+        shell: pwsh
+
+      - name: Build and package the full Windows release
+        run: cmake -DAFX_MULTIBUILD_CONFIGURE=ON -DAFX_MULTIBUILD_INSTALLER=OFF -P cmake/MultiBuild.cmake
+        shell: pwsh
+
+      - name: Prepare release ZIP and checksum
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
+        run: |
+          $sourcePackage = "build/package-release/bin/hlae.zip"
+          if (-not (Test-Path $sourcePackage)) {
+            throw "CMake did not produce the expected release package: $sourcePackage"
+          }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $releaseZip = "hlae-$env:RELEASE_TAG.zip"
+          $destination = Join-Path "dist" $releaseZip
+          Copy-Item $sourcePackage $destination
+
+          $hash = (Get-FileHash $destination -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $releaseZip" | Set-Content -Encoding ascii "$destination.sha256"
+
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: HLAE TF2 Tools ${{ inputs.tag_name || github.ref_name }}
+          body: |
+            Windows release build of HLAE TF2 Tools.
+
+            The attached ZIP is the full Win32 and x64 package produced by `cmake/MultiBuild.cmake` in Release package mode. Extract the ZIP before running HLAE.
+
+            A SHA-256 checksum is included alongside the package. See the repository README and documentation for feature details, setup information, and compatibility notes.
+
+            This is an unofficial HLAE modification. Do not use it on VAC-protected servers.
+          prerelease: ${{ contains(inputs.tag_name || github.ref_name, '-') }}
+          files: |
+            dist/hlae-${{ inputs.tag_name || github.ref_name }}.zip
+            dist/hlae-${{ inputs.tag_name || github.ref_name }}.zip.sha256
+          fail_on_unmatched_files: true
+          overwrite_files: true

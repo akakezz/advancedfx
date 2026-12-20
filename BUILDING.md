@@ -19,23 +19,23 @@ For an overview over the source code see [CONTENTS.md](CONTENTS.md).
   - Select Individual Components - .NET Framework 4.6.2 targeting pack
 
 - Obtain Python 3 from https://www.python.org/downloads/windows/ .  
-	We used python-3.13.7-amd64.exe, but any 3.8 or newer 3 should do.  
-	You will need to do the custom installation  
-	with pip and py launcher.
-	
--	Obtain GNU gettext Windows binaries from https://www.gnu.org/software/gettext/ .  
-	We used gettext0.26-iconv1.17-shared-64.exe .
+  We used python-3.13.7-amd64.exe, but any 3.8 or newer 3 should do.  
+  You will need to do the custom installation  
+  with pip and py launcher.
+
+- Obtain GNU gettext Windows binaries from https://www.gnu.org/software/gettext/ .  
+  We used gettext0.26-iconv1.17-shared-64.exe .
 
 - Obtain and install Rust and Cargo:  
-	https://doc.rust-lang.org/cargo/getting-started/installation.html  
-	Then execute the following line in command prompt of the user you will compile HLAE with:  
-	`rustup target add --toolchain stable-x86_64-pc-windows-msvc i686-pc-windows-msvc`
+  https://doc.rust-lang.org/cargo/getting-started/installation.html  
+  Then execute the following line in command prompt of the user you will compile HLAE with:  
+  `rustup target add --toolchain stable-x86_64-pc-windows-msvc i686-pc-windows-msvc`
 
 ### Install source code
 
 For the TF2-focused fork documented in this repository, clone this repository
 with its submodules. The examples below assume the checkout is in
-`C:\SOURCE-DIR\advancedfx`:
+`C:\\SOURCE-DIR\\advancedfx`:
 
 ```bash
 cd /c/SOURCE-DIR
@@ -55,8 +55,7 @@ A full release package contains both Win32 and x64 architecture components, so b
 
 The `cmake/MultiBuild.cmake` script combines these parts into a working release.
 
-
-Open Visual Studio 2022 Developer Command Prompt and run the following commands from the repository root, for example `C:\SOURCE-DIR\advancedfx`.
+Open Visual Studio 2022 Developer Command Prompt and run the following commands from the repository root, for example `C:\\SOURCE-DIR\\advancedfx`.
 
 For a regular release package, including `hlae.zip`, `hlae_pdb.zip`, and the WiX installer:
 
@@ -125,7 +124,7 @@ Useful options of `cmake/MultiBuild.cmake`:
 
 | Option | Purpose |
 | --- | --- |
-| `-DAFX_MULTIBUILD_STAGING=ON` | Enable staging folder mode, no ZIP files and no installer is created.
+| `-DAFX_MULTIBUILD_STAGING=ON` | Enable staging folder mode, no ZIP files and no installer is created. |
 | `-DAFX_MULTIBUILD_CONFIG=Debug` / `Release` | Select build configuration. |
 | `-DAFX_MULTIBUILD_CONFIGURE=ON` | Force reconfigure of existing preset build directories. |
 | `-DAFX_MULTIBUILD_STAGING_X64=source1` / `source2` | Only valid in staging mode: Build only one x64 hook family plus the shared x64 runtime. |
@@ -149,6 +148,35 @@ Things you should do before releasing a new version:
 - If you updated Rust dependencies run to see if misc/THIRDPARTY.yml needs updating:
   `cargo install cargo-bundle-licenses && cargo bundle-licenses --prefer MIT --format yaml --output misc/CI.yml --previous misc/THIRDPARTY.yml --check-previous && echo DONE: Okay.`
 - Update credits file with `py -3 make_credits.py`
+
+## Publishing a GitHub release
+
+The [Publish Release workflow](.github/workflows/release.yml) builds releases on
+Windows using the same full-package script described above. It runs when a
+`v*` tag is pushed, or it can be started manually from the Actions tab with a
+release tag name.
+
+It runs:
+
+```batch
+cmake -DAFX_MULTIBUILD_CONFIGURE=ON -DAFX_MULTIBUILD_INSTALLER=OFF -P cmake/MultiBuild.cmake
+```
+
+This is **package mode**, not staging mode: it builds both Win32 and x64,
+creates the normal `build/package-release/bin/hlae.zip` distribution package,
+and also produces the PDB archive in the build output. WiX installer creation
+is disabled for the automated release, so the build does not need the separate
+WiX toolchain. The workflow attaches the version-named HLAE ZIP and its SHA-256
+checksum to the GitHub Release; the PDB archive stays in the build output.
+
+For example, after updating the version information above, publish a tag with:
+
+```bash
+git tag -a v2.192.10-0.1.0-alpha.2 -m "HLAE TF2 Tools alpha 0.1.0"
+git push origin v2.192.10-0.1.0-alpha.2
+```
+
+A tag containing a hyphen is published as a prerelease.
 
 ## Note on Rust builds and new dependencies
 
