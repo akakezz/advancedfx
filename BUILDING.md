@@ -163,7 +163,7 @@ cmake -DAFX_MULTIBUILD_CONFIGURE=ON -DAFX_MULTIBUILD_INSTALLER=OFF -P cmake/Mult
 ```
 
 This is **package mode**, not staging mode: it builds both Win32 and x64,
-creates the normal `build/package-release/bin/hlae.zip` distribution package,
+creates the normal `build/package-release/hlae.zip` distribution package,
 and also produces the PDB archive in the build output. WiX installer creation
 is disabled for the automated release, so the build does not need the separate
 WiX toolchain. The workflow attaches the version-named HLAE ZIP and its SHA-256
@@ -172,11 +172,11 @@ checksum to the GitHub Release; the PDB archive stays in the build output.
 For example, after updating the version information above, publish a tag with:
 
 ```bash
-git tag -a v2.192.10-0.1.0-alpha.2 -m "HLAE TF2 Tools alpha 0.1.0"
-git push origin v2.192.10-0.1.0-alpha.2
+git tag -a v2.192.10-0.1.0 -m "HLAE TF2 Tools 0.1.0"
+git push origin v2.192.10-0.1.0
 ```
 
-A tag containing a hyphen is published as a prerelease.
+Tags containing an `-alpha.`, `-beta.`, or `-rc.` suffix are published as prereleases. The version separator in `v2.192.10-0.1.0` does not make this stable release a prerelease.
 
 ## Note on Rust builds and new dependencies
 

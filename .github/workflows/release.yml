@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag to publish (for example, v2.192.10-0.1.0-alpha.2)"
+        description: "Release tag to publish (for example, v2.192.10-0.1.0)"
         required: true
         type: string
 
@@ -47,7 +47,7 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.tag_name || github.ref_name }}
         run: |
-          $sourcePackage = "build/package-release/bin/hlae.zip"
+          $sourcePackage = "build/package-release/hlae.zip"
           if (-not (Test-Path $sourcePackage)) {
             throw "CMake did not produce the expected release package: $sourcePackage"
           }
@@ -74,7 +74,7 @@ jobs:
             A SHA-256 checksum is included alongside the package. See the repository README and documentation for feature details, setup information, and compatibility notes.
 
             This is an unofficial HLAE modification. Do not use it on VAC-protected servers.
-          prerelease: ${{ contains(inputs.tag_name || github.ref_name, '-') }}
+          prerelease: ${{ contains(inputs.tag_name || github.ref_name, '-alpha.') || contains(inputs.tag_name || github.ref_name, '-beta.') || contains(inputs.tag_name || github.ref_name, '-rc.') }}
           files: |
             dist/hlae-${{ inputs.tag_name || github.ref_name }}.zip
             dist/hlae-${{ inputs.tag_name || github.ref_name }}.zip.sha256
