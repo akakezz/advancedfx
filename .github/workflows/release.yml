@@ -20,9 +20,10 @@ jobs:
     timeout-minutes: 120
 
     steps:
-      - name: Check out source and submodules
+      - name: Check out the release tag and submodules
         uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.tag_name || github.ref }}
           fetch-depth: 0
           submodules: recursive
 

@@ -154,7 +154,8 @@ Things you should do before releasing a new version:
 The [Publish Release workflow](.github/workflows/release.yml) builds releases on
 Windows using the same full-package script described above. It runs when a
 `v*` tag is pushed, or it can be started manually from the Actions tab with a
-release tag name.
+release tag name. For a manual run, it explicitly checks out that tag rather
+than building whichever branch was selected to start the workflow.
 
 It runs:
 
