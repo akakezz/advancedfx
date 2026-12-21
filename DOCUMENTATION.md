@@ -120,6 +120,10 @@ The `mirv_listplayers`, `mirv_listentities` and `mirv_listbones` commands are ex
 
 `mirv_drawentities` can draw entity indices in the game view, but should also be treated as a diagnostic aid rather than a polished content feature.
 
+### Player Repair (experimental)
+
+[Experimental: Player Repair](doc/PLAYER_REPAIR_GUIDE.md) explains how to collect a player's original movement, mark and inspect problematic samples, compare reconstructed playback, and save or load repair data. This feature only reconstructs position and eye angles and should not be treated as a general demo repair tool.
+
 ### GPU screen capture
 
 The optional GPU capture backend is experimental and disabled by default. It has specific D3D9Ex/D3D11 requirements and currently supports only a subset of recording profiles and passes. Read the [GPU screen capture guide](doc/GPU_SCREEN_CAPTURE.md) before enabling it.
