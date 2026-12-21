@@ -123,7 +123,7 @@ Now that you've had a look around, here are some things you might want to try:
 | Organize favourite moments | [Collections](doc/DEMO_COLLECTIONS_GUIDE.md) |
 | Animate player expressions | [TF2 Facial Animation](doc/TF2_FACIAL_ANIMATION.md) |
 | Create slow-motion or fast-motion footage | [Global Demo Playback Speed](doc/CINEMATIC_TIMESCALE.md) |
-| Record and export footage | [Recording and Capture](doc/CINEMATIC_CAMERA.md#recording-files-and-settings) |
+| Record and export footage | [Recording Your First Video](doc/RECORDING_GUIDE.md) |
 
 Each feature has its own guide with practical instructions and additional options. You can find more information in the [Documentation index](DOCUMENTATION.md).
 

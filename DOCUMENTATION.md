@@ -43,6 +43,7 @@ The guides below cover the tools added or expanded by this fork. Some are practi
 
 | Guide | Contents |
 | --- | --- |
+| [Recording your first video](doc/RECORDING_GUIDE.md) | Practical recording workflow, FFmpeg prerequisite, temporal sampling, custom resolution and separate passes |
 | [Native recording resolution](doc/TF2_RECORDING_RESOLUTION.md) | Native window resolution and fitted recording preview |
 | [Separate-pass compositing](doc/TF2_PASS_COMPOSITING.md) | Recording passes, current isolate behavior and compositing limits |
 | [Experimental GPU screen capture](doc/GPU_SCREEN_CAPTURE.md) | Optional GPU capture backend, supported profiles and troubleshooting |
