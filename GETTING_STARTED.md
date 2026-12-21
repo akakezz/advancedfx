@@ -13,7 +13,7 @@ You'll need:
 - Windows 10 or newer.
 - A working Steam installation of Team Fortress 2.
 - HLAE TF2 Tools installed.
-- At least one TF2 demo (`.dem`) to explore.
+- At least one TF2 demo (\`.dem\`) to explore.
 
 You can find the latest version on the [Releases page](https://github.com/akakezz/advancedfx/releases).
 
@@ -25,7 +25,7 @@ Start HLAE and launch Team Fortress 2.
 
 Once you're in the game, press **F8** to open HLAE Studio.
 
-You can also toggle the overlay using the `mirv_overlay` console command.
+You can also toggle the overlay using the \`mirv_overlay\` console command.
 
 HLAE Studio brings the fork's additional tools together in one workspace, so you don't have to navigate through dozens of console commands to use them.
 
@@ -117,7 +117,7 @@ Now that you've had a look around, here are some things you might want to try:
 
 | I want to... | Start here |
 | --- | --- |
-| Create cinematic shots | [Camera Editing and Sequencing](doc/CINEMATIC_CAMERA.md) |
+| Create cinematic shots | [Creating Your First Camera Path](doc/CAMERA_PATH_GUIDE.md) |
 | Find more gameplay moments | [Demo Library guide](doc/DEMO_LIBRARY_GUIDE.md) |
 | Save native TF2 bookmarks | [Demo Bookmarks](doc/DEMO_BOOKMARKS_GUIDE.md) |
 | Organize favourite moments | [Collections](doc/DEMO_COLLECTIONS_GUIDE.md) |
