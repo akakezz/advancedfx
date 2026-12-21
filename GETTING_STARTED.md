@@ -41,7 +41,13 @@ You can customize the workspace to suit your preferences:
 
 Your window arrangement and appearance preferences are saved, so you don't have to set everything up again next time.
 
-> **Screenshot placeholder:** Show the default Studio layout alongside an example of a customized layout with resized and docked windows.
+![The default HLAE Studio layout](doc/images/studio-default-layout.png)
+
+*The default layout, with HLAE Studio, HLAE Inspector, and the Sequencer arranged across the screen.*
+
+![A customized HLAE Studio layout](doc/images/studio-custom-layout.png)
+
+*A customized layout with resized and repositioned windows, leaving more of the game view visible.*
 
 ## 4. Get familiar with the workspace
 
@@ -65,7 +71,9 @@ Configure video recording, output files, recording profiles, audio, and capture 
 
 You don't need to learn all of these right away. Let's start with the Demo Library.
 
-> **Screenshot placeholder:** Show HLAE Studio with the four main workspaces clearly visible. Label each workspace.
+![HLAE Studio showing the Editor, Demo Library, Playback Tools, and Capture workspaces](doc/images/studio-workspaces.png)
+
+*The four main workspaces are available from the navigation bar near the top of HLAE Studio.*
 
 ## 5. Find your first gameplay moment
 
@@ -91,7 +99,9 @@ The first indexing pass may take some time, depending on how many demos you have
 
 That's it! You can now find gameplay moments without scrubbing through entire matches manually.
 
-> **Screenshot placeholder:** Show the Demo Library's Event search view, ideally with search results and a selected event visible.
+![Demo Library Event search showing filters, search results, and selected event details](doc/images/demo-library-search.png)
+
+*Event search lets you browse indexed demos, narrow results with filters, and inspect a selected event.*
 
 ## 6. Save moments worth keeping
 
