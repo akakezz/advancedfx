@@ -21,19 +21,19 @@ Open **Mirv Camera** from the Studio **Window** menu and click **Enable**. You c
 
 You can also enable and disable camera input from the console:
 
-\`\`\`text
+```text
 mirv_input camera
 mirv_input end
-\`\`\`
+```
 
-Most camera-manipulation commands can be bound to keys using Source's usual \`bind\` command. For example:
+Most camera-manipulation commands can be bound to keys using Source's usual `bind` command. For example:
 
-\`\`\`text
+```text
 bind "F6" "mirv_input camera"
 bind "F7" "mirv_input end"
-\`\`\`
+```
 
-This gives you quick access to camera controls without opening the console. Camera movement speeds and sensitivity can also be adjusted with \`mirv_input cfg\`.
+This gives you quick access to camera controls without opening the console. Camera movement speeds and sensitivity can also be adjusted with `mirv_input cfg`.
 
 Once camera input is enabled:
 
@@ -57,10 +57,10 @@ For a real-time look at the movement:
 
 1. Set the demo playback timescale to the speed you want. For example:
 
-   \`\`\`text
+   ```text
    demo_timescale 0.5
    demo_resume
-   \`\`\`
+   ```
 
 2. Activate Preview Mode.
 3. Close the overlay.
