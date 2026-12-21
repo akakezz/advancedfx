@@ -14,6 +14,7 @@ The guides below cover the tools added or expanded by this fork. Some are practi
 | --- | --- |
 | [HLAE Studio workspaces](doc/OVERLAY_WORKSPACES.md) | Studio layout, Editor, Demo Library, Playback Tools, Capture, docking and appearance |
 | [Creating your first camera path](doc/CAMERA_PATH_GUIDE.md) | A practical walkthrough for creating, previewing, editing and saving camera paths |
+| [Scene Cache: Capturing and Previewing a Demo](doc/SCENE_CACHE_GUIDE.md) | Capture scene history, preview cached ticks, inspect models and use the cache with camera tools |
 | [Camera editing and Sequencing](doc/CINEMATIC_CAMERA.md) | Detailed camera reference: paths, rigs, keyframes, curve editing, clips, Scene Cache, projects and recording workflows |
 
 ### Demo Library
@@ -98,7 +99,7 @@ mirv_cache goto 90000
 mirv_cache step -1
 ```
 
-These commands control bounded Scene Cache capture and cached-preview navigation. Cached scrubbing does not seek the actual demo; use the Sequencer's explicit seek action when a live demo seek is intended. See the [Camera Editing and Sequencing guide](doc/CINEMATIC_CAMERA.md).
+These commands control bounded Scene Cache capture and cached-preview navigation. Cached scrubbing does not seek the actual demo; use the Sequencer's explicit seek action when a live demo seek is intended. See the [Scene Cache practical guide](doc/SCENE_CACHE_GUIDE.md) for the workflow and [Camera Editing and Sequencing](doc/CINEMATIC_CAMERA.md) for the detailed reference.
 
 ### Native recording resolution
 

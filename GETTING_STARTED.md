@@ -118,6 +118,7 @@ Now that you've had a look around, here are some things you might want to try:
 | I want to... | Start here |
 | --- | --- |
 | Create cinematic shots | [Creating Your First Camera Path](doc/CAMERA_PATH_GUIDE.md) |
+| Inspect captured scene history | [Scene Cache: Capturing and Previewing a Demo](doc/SCENE_CACHE_GUIDE.md) |
 | Find more gameplay moments | [Demo Library guide](doc/DEMO_LIBRARY_GUIDE.md) |
 | Save native TF2 bookmarks | [Demo Bookmarks](doc/DEMO_BOOKMARKS_GUIDE.md) |
 | Organize favourite moments | [Collections](doc/DEMO_COLLECTIONS_GUIDE.md) |
