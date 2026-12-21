@@ -90,14 +90,14 @@ You can also click **New collection...** to create a collection and add the mome
 
 Collections are useful for gathering material you might want to use in a video later. They reference your original demos rather than copying or modifying them.
 
-For more information, see the [Collections guide](DEMO_COLLECTIONS.md).
+For more information, see the [Collections guide](DEMO_COLLECTIONS_GUIDE.md).
 
 ## A few more things to explore
 
 The Demo Library has more than just event search:
 
-- **Bookmarks** lets you browse and manage native TF2 demo bookmarks.
-- **Collections** lets you organize demos and interesting moments into named groups.
+- **Bookmarks** lets you browse and manage native TF2 demo bookmarks. See the [Demo Bookmarks guide](DEMO_BOOKMARKS_GUIDE.md).
+- **Collections** lets you organize demos and interesting moments into named groups. See the [Collections guide](DEMO_COLLECTIONS_GUIDE.md).
 - **Browse indexed events by category** helps you discover the types of events available in your indexed demos.
 
 For more detailed information about event categories, indexing behavior, and search filters, see the [Demo Library search reference](DEMO_LIBRARY_SEARCH.md).
