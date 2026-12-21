@@ -19,7 +19,8 @@ The guides below cover the tools added or expanded by this fork. Some are practi
 
 | Guide | Contents |
 | --- | --- |
-| [Demo Library search](doc/DEMO_LIBRARY_SEARCH.md) | Event categories, filters, gameplay moments, indexing and search behavior |
+| [Demo Library: Finding Gameplay Moments](doc/DEMO_LIBRARY_GUIDE.md) | Practical walkthrough for adding demos, indexing, searching, filtering, seeking and saving moments |
+| [Demo Library search reference](doc/DEMO_LIBRARY_SEARCH.md) | Event categories, filters, gameplay moments, indexing rules and search behavior |
 | [Native demo bookmarks](doc/DEMO_BOOKMARKS.md) | TF2 bookmark files, editing, synchronization and Sequencer markers |
 | [Collections and curated moments](doc/DEMO_COLLECTIONS.md) | Persistent demo and moment references, ratings, notes and relinking |
 

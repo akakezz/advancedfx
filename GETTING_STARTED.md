@@ -118,7 +118,7 @@ Now that you've had a look around, here are some things you might want to try:
 | I want to... | Start here |
 | --- | --- |
 | Create cinematic shots | [Camera Editing and Sequencing](doc/CINEMATIC_CAMERA.md) |
-| Find more gameplay moments | [Demo Library Search](doc/DEMO_LIBRARY_SEARCH.md) |
+| Find more gameplay moments | [Demo Library guide](doc/DEMO_LIBRARY_GUIDE.md) |
 | Organize favourite moments | [Collections](doc/DEMO_COLLECTIONS.md) |
 | Animate player expressions | [TF2 Facial Animation](doc/TF2_FACIAL_ANIMATION.md) |
 | Create slow-motion or fast-motion footage | [Global Demo Playback Speed](doc/CINEMATIC_TIMESCALE.md) |
