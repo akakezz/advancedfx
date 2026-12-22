@@ -119,6 +119,7 @@ Now that you've had a look around, here are some things you might want to try:
 | --- | --- |
 | Create cinematic shots | [Creating Your First Camera Path](doc/CAMERA_PATH_GUIDE.md) |
 | Build a camera sequence | [Creating Your First Camera Sequence](doc/CAMERA_SEQUENCE_GUIDE.md) |
+| Create and apply camera effects | [Creating and Using Camera Effects](doc/CAMERA_EFFECTS_GUIDE.md) |
 | Inspect captured scene history | [Scene Cache: Capturing and Previewing a Demo](doc/SCENE_CACHE_GUIDE.md) |
 | Find more gameplay moments | [Demo Library guide](doc/DEMO_LIBRARY_GUIDE.md) |
 | Save native TF2 bookmarks | [Demo Bookmarks](doc/DEMO_BOOKMARKS_GUIDE.md) |
