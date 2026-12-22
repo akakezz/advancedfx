@@ -35,13 +35,19 @@ The guides below cover the tools added or expanded by this fork. Some are practi
 | [Native demo bookmark integration](doc/DEMO_BOOKMARKS.md) | TF2 bookmark files, synchronization, editing safety and Sequencer markers |
 | [Collections storage and curation](doc/DEMO_COLLECTIONS.md) | Persistent references, source identity, ratings, notes and relinking |
 
+### Playback tools
+
+| Guide | Contents |
+| --- | --- |
+| [Using Global Demo Playback Speed](doc/GLOBAL_DEMO_PLAYBACK_SPEED_GUIDE.md) | Practical walkthrough for slow-motion and fast-motion playback, capture frame rates, audio and troubleshooting |
+| [Global demo playback speed technical reference](doc/CINEMATIC_TIMESCALE.md) | Engine-build compatibility, signature verification, playback timing, pitch-aware audio and validation |
+
 ### TF2 features
 
 | Guide | Contents |
 | --- | --- |
 | [Creating facial expressions and eye direction](doc/TF2_FACIAL_ANIMATION_GUIDE.md) | Practical walkthrough for stacking flexes, directing gaze and scheduling facial animation |
 | [TF2 facial animation command reference](doc/TF2_FACIAL_ANIMATION.md) | Full command syntax, blend modes, eye tracking options and runtime diagnostics |
-| [Global demo playback speed](doc/CINEMATIC_TIMESCALE.md) | Playback speed and pitch-aware audio for supported TF2 and TF2C builds |
 
 ### Recording and capture
 
