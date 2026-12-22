@@ -125,7 +125,7 @@ Now that you've had a look around, here are some things you might want to try:
 | Save native TF2 bookmarks | [Demo Bookmarks](doc/DEMO_BOOKMARKS_GUIDE.md) |
 | Organize favourite moments | [Collections](doc/DEMO_COLLECTIONS_GUIDE.md) |
 | Create facial expressions and direct character gaze | [Creating Facial Expressions and Eye Direction](doc/TF2_FACIAL_ANIMATION_GUIDE.md) |
-| Create slow-motion or fast-motion footage | [Global Demo Playback Speed](doc/CINEMATIC_TIMESCALE.md) |
+| Create slow-motion or fast-motion footage | [Global Demo Playback Speed](doc/GLOBAL_DEMO_PLAYBACK_SPEED_GUIDE.md) |
 | Record and export footage | [Recording Your First Video](doc/RECORDING_GUIDE.md) |
 
 The links above point to practical guides and focused command references. The [Documentation index](DOCUMENTATION.md) collects these alongside the deeper technical references.
