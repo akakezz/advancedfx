@@ -127,7 +127,9 @@ Now that you've had a look around, here are some things you might want to try:
 | Create slow-motion or fast-motion footage | [Global Demo Playback Speed](doc/CINEMATIC_TIMESCALE.md) |
 | Record and export footage | [Recording Your First Video](doc/RECORDING_GUIDE.md) |
 
-Each feature has its own guide with practical instructions and additional options. You can find more information in the [Documentation index](DOCUMENTATION.md).
+The links above point to practical guides and focused command references. The [Documentation index](DOCUMENTATION.md) collects these alongside the deeper technical references.
+
+Beyond these larger workflows, the fork also includes a few smaller command-driven tools. `mirv_listplayers`, `mirv_listentities`, and `mirv_listbones` expose diagnostic information for identifying players and entities and inspecting model bones. `mirv_drawentities` can overlay entity indices in the game view, which is useful when you need to identify an exact target. Cameras can be attached to an entity or one of its bones, and free-camera input includes options for moving independently of demo playback speed and interacting with visible game UI. These tools are more technical, and entity diagnostics have game/build-dependent availability; see the current [Player, entity and bone diagnostics](DOCUMENTATION.md#player-entity-and-bone-diagnostics), [Camera attachment](DOCUMENTATION.md#camera-attachment), and [Free-camera controls](DOCUMENTATION.md#free-camera-controls) references.
 
 ## You're ready!
 
