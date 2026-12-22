@@ -14,9 +14,9 @@ Load a demo and seek to the part you want to record.
 
 When preparing a recording:
 
-1. Open HLAE Studio's **Recording** controls.
-2. Expand **Global demo playback speed**.
-3. Enable **Enable global demo playback speed and pitch**.
+1. Open HLAE Studio's **Capture** workspace.
+2. Find the **Global demo playback speed** section.
+3. Enable **Enable global demo playback speed and pitch**. This checkbox must be enabled before recording; it is disabled while a recording is active.
 4. Set the desired speed using the `mirv_timescale` console command.
 
 You can also set the speed directly with the console command before starting a take:
@@ -102,7 +102,7 @@ If the demo continues at normal speed or the command reports that the engine bui
 1. Check that the feature is enabled in the Recording controls when recording.
 2. Run `mirv_timescale status` and inspect the reported state and actual demo scale.
 3. Check the supported-build information in the technical reference.
-4. Use `mirv_timescale scan` to perform a read-only signature scan when investigating build compatibility.
+4. Where available, use `mirv_timescale scan` for a read-only signature scan when investigating build compatibility. The technical reference documents its supported configurations.
 
 The scan command does not enable the feature or make an unsupported build compatible. Do not attempt to force the patch on an unrecognized engine build.
 

@@ -10,7 +10,7 @@ The main **HLAE Studio** window has four primary workspaces:
   Sequence adjustments and Command markers.
 - **Demo Library** — multi-demo folder management, indexing, event search and curation. The active demo's event browser lives in **HLAE Inspector → Events**.
 - **Playback Tools** — Observing, demo playback fixes, Scene Cache and Player repair.
-- **Capture** — recording output, capture settings, passes, audio, profiles and diagnostics.
+- **Capture** — recording output, global demo playback speed, capture settings, passes, audio, profiles and diagnostics.
 
 On first launch with docking enabled and a game viewport of at least 1100×680,
 the default arrangement places **HLAE Studio** in the main area and
@@ -291,10 +291,11 @@ The Demo Library, Scene Cache, Player Repair and Capture workflows are also spli
 into focused views.
 
 The default dock layout brings Studio, Sequencer, Campath Graph and the
-persistent **HLAE Inspector** together. Studio and Graph share the central editor
-area as tabs at every supported first-run width; Sequencer sits below them and
-Inspector has its own right-hand column. Smaller game viewports keep the tools
-floating, and an existing user layout is never overwritten by the default layout.
+persistent **HLAE Inspector** together. With docking enabled and a game work area
+of at least 1100×680, Studio and Graph share the central editor area as tabs;
+Sequencer sits below them and Inspector has its own right-hand column. Smaller
+game work areas keep the tools floating, and an existing user layout is never
+overwritten by the default layout.
 
 The shared Inspector follows Path/Keyframe, Camera, Command, Camera clip,
 Adjustment and shared Effect-definition contexts. The Editor > Effects view owns
@@ -305,8 +306,12 @@ chain, and secondary explanations use hover help markers. Responsive in-game
 verification at different sizes and UI scales remains necessary.
 
 Existing editing behavior and saved preferences are intended to remain available
-through the reorganization. The headless interaction suite now exercises compact
-Studio and Inspector sizes and checks important controls against their content
-bounds, as well as checking that stacked rows do not overlap. These checks do not
-replace visual testing in a running game at different resolutions and UI scales;
-that runtime verification is still required.
+through the reorganization. The headless interaction suite exercises a compact
+Studio window (680×580), a narrow Inspector (320×620), and selected 2× UI-scale
+cases. It checks that important controls remain visible and within their content
+bounds, labels fit, scrollable controls can be reached, and stacked rows do not
+overlap. These checks exercise the UI code without a running game; they do not
+validate in-game visual appearance, viewport composition, or the full range of
+game resolutions and UI scales. A manual visual pass in-game at representative
+sizes and scales is still needed before treating responsive behavior as fully
+verified.

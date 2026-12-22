@@ -35,11 +35,11 @@ The guides below cover the tools added or expanded by this fork. Some are practi
 | [Native demo bookmark integration](doc/DEMO_BOOKMARKS.md) | TF2 bookmark files, synchronization, editing safety and Sequencer markers |
 | [Collections storage and curation](doc/DEMO_COLLECTIONS.md) | Persistent references, source identity, ratings, notes and relinking |
 
-### Playback tools
+### Playback and capture
 
 | Guide | Contents |
 | --- | --- |
-| [Using Global Demo Playback Speed](doc/GLOBAL_DEMO_PLAYBACK_SPEED_GUIDE.md) | Practical walkthrough for slow-motion and fast-motion playback, capture frame rates, audio and troubleshooting |
+| [Using Global Demo Playback Speed](doc/GLOBAL_DEMO_PLAYBACK_SPEED_GUIDE.md) | Practical walkthrough for the Global demo playback speed setting in the Capture workspace, slow-motion and fast-motion playback, capture frame rates, audio and troubleshooting |
 | [Global demo playback speed technical reference](doc/CINEMATIC_TIMESCALE.md) | Engine-build compatibility, signature verification, playback timing, pitch-aware audio and validation |
 
 ### TF2 features

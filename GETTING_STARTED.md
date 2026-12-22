@@ -63,11 +63,11 @@ Browse your demos, search for gameplay events, manage bookmarks, and save intere
 
 **Playback Tools**
 
-Access player spectating, Scene Cache, player repair, and Global Demo Playback Speed.
+Access player spectating, demo playback fixes, Scene Cache and Player Repair.
 
 **Capture**
 
-Configure video recording, output files, recording profiles, audio, and capture settings.
+Configure video recording, output files, recording profiles, audio, capture settings and Global Demo Playback Speed.
 
 You don't need to learn all of these right away. Let's start with the Demo Library.
 
