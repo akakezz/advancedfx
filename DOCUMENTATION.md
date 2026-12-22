@@ -15,6 +15,7 @@ The guides below cover the tools added or expanded by this fork. Some are practi
 | [HLAE Studio workspaces](doc/OVERLAY_WORKSPACES.md) | Studio layout, Editor, Demo Library, Playback Tools, Capture, docking and appearance |
 | [Creating your first camera path](doc/CAMERA_PATH_GUIDE.md) | A practical walkthrough for creating, previewing, editing and saving camera paths |
 | [Creating your first camera sequence](doc/CAMERA_SEQUENCE_GUIDE.md) | Combine camera paths and saved cameras into timed clips, add transitions and effects, schedule commands and save the project |
+| [Creating and using camera effects](doc/CAMERA_EFFECTS_GUIDE.md) | Create reusable camera-effect definitions, use presets, apply effects to individual shots or the complete sequence |
 | [Scene Cache: Capturing and Previewing a Demo](doc/SCENE_CACHE_GUIDE.md) | Capture scene history, preview cached ticks, inspect models and use the cache with camera tools |
 | [Camera editing and Sequencing](doc/CINEMATIC_CAMERA.md) | Detailed camera reference: paths, rigs, keyframes, curve editing, clips, Scene Cache, projects and recording workflows |
 
