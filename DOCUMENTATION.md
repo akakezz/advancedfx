@@ -39,7 +39,8 @@ The guides below cover the tools added or expanded by this fork. Some are practi
 
 | Guide | Contents |
 | --- | --- |
-| [TF2 facial animation](doc/TF2_FACIAL_ANIMATION.md) | Facial flex animation and eye direction with demo-tick keyframes |
+| [Creating facial expressions and eye direction](doc/TF2_FACIAL_ANIMATION_GUIDE.md) | Practical walkthrough for stacking flexes, directing gaze and scheduling facial animation |
+| [TF2 facial animation command reference](doc/TF2_FACIAL_ANIMATION.md) | Full command syntax, blend modes, eye tracking options and runtime diagnostics |
 | [Global demo playback speed](doc/CINEMATIC_TIMESCALE.md) | Playback speed and pitch-aware audio for supported TF2 and TF2C builds |
 
 ### Recording and capture
