@@ -76,10 +76,11 @@ targeted testing.
 
 The preview fit validates the actual outer window against the original monitor's work area and checks the client aspect ratio to within integer pixel rounding. A bounded retry handles subsequent engine-driven window resizing; use `mirv_resolution refit` (or Refit preview in the Recording tab) to retry without changing the engine mode. If the exact render/capture mode was not accepted, refit is refused.
 
-When the overlay is visible, the fitted preview attempts to use a preview-sized additional D3D9 swap chain. The native game backbuffer is copied/downsampled to it, resolving MSAA if necessary. ImGui renders onto that preview surface in preview pixel coordinates, then the preview is presented. The original render target, depth, viewport and scissor are restored. The capture pipeline continues using the native game surfaces. Unsupported drivers/flags or a failed copy use the original scaled presentation path. Resources are released on reset, shutdown or when fit mode ends. The UI/status distinguishes preview-resolution compositing from the fallback.
-The 2026-12-12 resolution smoke test does not establish that this additional
-swap-chain path behaves identically on every driver or display configuration;
-verify the active preview path and fallback on the target system.
+In fit mode, the live preview uses an additional preview-sized D3D9 swap chain even when the HLAE overlay is hidden. The native game backbuffer is copied/downsampled to it with linear filtering, resolving MSAA if necessary. When the HLAE overlay or preview HUD is visible, ImGui renders onto that preview surface in preview pixel coordinates before presentation; otherwise the scaled game image is presented without an overlay draw. The original render target, depth, viewport and scissor are restored when the overlay is drawn. The capture pipeline continues using the native game surfaces, so this does not change recorded dimensions. Unsupported drivers, non-default PresentEx flags or a failed copy use the original windowed presentation path. Resources are released on reset, shutdown or when fit mode ends. The status command reports whether preview-sized presentation or the fallback is active.
+The 2026-12-12 resolution smoke test predates the always-on fitted-preview
+presentation change and does not establish that this path behaves identically
+on every driver or display configuration. Verify the active preview path and
+fallback on the target system.
 
 ## Native HUD layout in fitted preview
 
