@@ -1331,6 +1331,12 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
    check(beforeSelectionDrag.Keys.size()==2&&sequencerKeyPoints.count(660)&&sequencerKeyPoints.count(792),"Selected-key drag test has both authored keyframe hit points");
    const ImVec2 selectedKeyPoint=sequencerKeyPoints.at(792);
    ImGui::SetWindowFocus("HLAE Sequencer");
+   io.AddKeyEvent(ImGuiMod_Ctrl,true);frame(selectedKeyPoint);frame(selectedKeyPoint,true);
+   io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(selectedKeyPoint,false);frame();
+   check(timelineSelected==1,"Ctrl-click removes one keyframe from the multi-selection");
+   io.AddKeyEvent(ImGuiMod_Ctrl,true);frame(selectedKeyPoint);frame(selectedKeyPoint,true);
+   io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(selectedKeyPoint,false);frame();
+   check(timelineSelected==(int)path.GetSize(),"Ctrl-click adds an unselected keyframe back to the selection");
    frame(selectedKeyPoint);frame(selectedKeyPoint,true);frame(selectedKeyPoint,true);
    const ImVec2 dragTarget(selectedKeyPoint.x+20,selectedKeyPoint.y);
    frame(dragTarget,true);frame(dragTarget,false);frame();frame();

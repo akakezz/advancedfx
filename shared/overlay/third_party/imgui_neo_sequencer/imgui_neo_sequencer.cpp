@@ -559,29 +559,23 @@ namespace ImGui
             const bool wasSelected = context.Selection.contains(id);
             context.StateOfSelection = SelectionState::Idle;
             context.SelectionMouseStart = ImVec2(0, 0);
-            if (remove)
+            if (remove && wasSelected)
             {
-                if (wasSelected)
-                {
-                    context.Selection.find_erase(id);
-                    for (auto &selection : context.SelectionData)
-                        if (selection.TimelineID == timelineId)
-                            selection.KeyframesToDelete.find_erase(*frame);
-                }
+                context.Selection.find_erase(id);
+                for (auto &selection : context.SelectionData)
+                    if (selection.TimelineID == timelineId)
+                        selection.KeyframesToDelete.find_erase(*frame);
             }
-            else
+            else if (!wasSelected)
             {
-                if (!add && !wasSelected)
+                if (!add && !remove)
                 {
                     context.Selection.clear();
                     context.SelectionData.clear();
                     context.SpanSelection.clear();
                 }
-                if (!wasSelected)
-                {
-                    context.Selection.push_back(id);
-                    addKeyframeToDeleteData(*frame, context, timelineId);
-                }
+                context.Selection.push_back(id);
+                addKeyframeToDeleteData(*frame, context, timelineId);
             }
         }
 
