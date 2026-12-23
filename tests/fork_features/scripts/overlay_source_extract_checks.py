@@ -71,6 +71,17 @@ def main():
     draw = braced_region(overlay, "void Draw()", "overlay draw")
     check(draw.index("ApplyOverlayFontScale();") < draw.index("ApplyOverlayVisualStyle();"),
           "Appearance styling is applied after the base style is reset and scaled")
+
+    gui = (root / "AfxHookSource/Gui.cpp").read_text(encoding="utf-8")
+    fitted_preview = braced_region(gui, "bool TryPresentFittedPreview(", "fitted preview presentation")
+    check("D3DTEXF_LINEAR" in fitted_preview and
+          "const bool drawOverlay = m_Active && g_FontTexture" in fitted_preview and
+          "if (ok && drawOverlay)" in fitted_preview and
+          "m_ImGuiRernderCacheManager.Dx9_Render(preview)" in fitted_preview,
+          "Fitted presentation downsamples the native image and draws the HLAE overlay only when visible")
+    check("(!CameraOverlay::IsOpen() && !CameraOverlay::PreviewHudVisible())" not in fitted_preview and
+          "if (flags)" in fitted_preview,
+          "Fitted preview presentation does not fall back merely because the overlay is hidden")
     settings = braced_region(overlay, "static void DrawSettingsWindow()", "overlay settings window")
     check('ImGui::ColorEdit3("Accent color"' in settings and
           'ImGui::Checkbox("Section backgrounds"' in settings and
