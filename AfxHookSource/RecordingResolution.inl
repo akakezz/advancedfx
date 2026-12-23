@@ -277,18 +277,15 @@ bool Apply(Size size, bool fit)
         Message = "Resolution outside supported dimension or GPU texture limits.";
         return false;
     }
-    if (!Managed)
+    const Size engine = EngineSize();
+    if (!advancedfx::RenderResolution::Ready(engine,engine,Current.Back,Current.Capture) ||
+        !GetWindowRect(Current.Window,&OriginalRect))
     {
-        const Size engine = EngineSize();
-        if (!advancedfx::RenderResolution::Ready(engine,engine,Current.Back,Current.Capture) ||
-            !GetWindowRect(Current.Window,&OriginalRect))
-        {
-            Message = "Cannot establish the original native resolution; wait for a rendered frame.";
-            return false;
-        }
-        Original = engine; OriginalWindow = Current.Window;
-        OriginalMonitor = MonitorFromWindow(Current.Window, MONITOR_DEFAULTTONEAREST);
+        Message = "Cannot establish the original native resolution; wait for a rendered frame.";
+        return false;
     }
+    Original = engine; OriginalWindow = Current.Window;
+    OriginalMonitor = MonitorFromWindow(Current.Window, MONITOR_DEFAULTTONEAREST);
     if (!Register(size)) return false;
     Begin(size,fit,false);
     return true;
