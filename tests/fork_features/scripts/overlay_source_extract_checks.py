@@ -82,6 +82,19 @@ def main():
     check("(!CameraOverlay::IsOpen() && !CameraOverlay::PreviewHudVisible())" not in fitted_preview and
           "if (flags)" in fitted_preview,
           "Fitted preview presentation does not fall back merely because the overlay is hidden")
+
+    resolution_controller = (root / "AfxHookSource/RecordingResolution.inl").read_text(encoding="utf-8")
+    apply_resolution = braced_region(resolution_controller, "bool Apply(Size size, bool fit)", "recording resolution apply")
+    managed_guard = apply_resolution.index("if (Managed)")
+    check("Custom recording resolution is already active" in apply_resolution[managed_guard:] and
+          apply_resolution.index("return false;", managed_guard) < apply_resolution.index("Register(size)"),
+          "The command handler rejects a second apply before registering or queueing another mode change")
+    recording_resolution_panel = braced_region(
+        overlay, 'if (RecordingPanelHeader("Recording resolution", 2, true))',
+        "recording resolution panel")
+    check("!state.Managed" in recording_resolution_panel and
+          "const bool editable = state.Supported" in recording_resolution_panel,
+          "Resolution controls and Apply are disabled while a custom resolution is already managed")
     settings = braced_region(overlay, "static void DrawSettingsWindow()", "overlay settings window")
     check('ImGui::ColorEdit3("Accent color"' in settings and
           'ImGui::Checkbox("Section backgrounds"' in settings and
