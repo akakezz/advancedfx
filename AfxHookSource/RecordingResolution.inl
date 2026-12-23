@@ -501,9 +501,9 @@ void Console(IWrpCommandArgs *args)
     lock.unlock();
     if (queue) QueueMode(requested);
     const auto s = GetState();
-    Tier0_Msg("Recording resolution: backbuffer %dx%d, capture %dx%d, preview %dx%d, GPU limit %dx%d.\n%s\nOverlay presentation: %s.\n",
+    Tier0_Msg("Recording resolution: backbuffer %dx%d, capture %dx%d, preview %dx%d, GPU limit %dx%d.\n%s\nFitted preview presentation: %s.\n",
         s.RenderWidth,s.RenderHeight,s.CaptureWidth,s.CaptureHeight,s.PreviewWidth,s.PreviewHeight,
-        s.MaxWidth,s.MaxHeight,s.Message.c_str(),s.NativePreview ? "preview-resolution composite" : "ordinary/scaled backbuffer");
+        s.MaxWidth,s.MaxHeight,s.Message.c_str(),s.NativePreview ? "preview-sized swap chain" : "ordinary/scaled backbuffer");
     Tier0_Msg("Native HUD client-size overrides: %llu.\n",HudBoundsQueries.load());
 }
 }
