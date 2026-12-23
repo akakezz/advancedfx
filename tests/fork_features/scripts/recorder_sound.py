@@ -116,7 +116,7 @@ void ResolverTests(){
   }
   auto saved=code[48];code[48]=0x90;ResolverCheck(!Tf2FindStartSound((void*)0x1000,is64),"unknown flags layout is rejected");code[48]=saved;
   entry[0]=0x90;ResolverCheck(!Tf2FindStartSound((void*)0x1000,is64),"unknown start entry is rejected");entry[0]=is64?0x40:0x55;
-  soundCode[0x3000]=entry;code[80]=0xe8;int relative=0x3000-(0x1000+85);memcpy(code.data()+81,&relative,4);
+  soundCode[0x3000]=entry;code[80]=0xe8;relative=0x3000-(0x1000+85);memcpy(code.data()+81,&relative,4);
   ResolverCheck(!Tf2FindStartSound((void*)0x1000,is64),"ambiguous sound start discovery is rejected");
  }
  soundCode.clear();
