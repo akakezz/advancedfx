@@ -133,6 +133,8 @@ jobs:
         run: |
           cmake -S tests/fork_features -B /tmp/hlae-recording-capture-tests -DCMAKE_BUILD_TYPE=Release
           ctest --test-dir /tmp/hlae-recording-capture-tests -R 'tf2_native_render|recording_outputs|scene_capture_stage|gpu_capture_device|sampler_backend_equivalence|recording_fastpath' --output-on-failure
+      - name: Check TF2 Scene Cache pose capture and entity classification
+        run: python3 tests/fork_features/scripts/scene_pose.py --build-dir /tmp/hlae-scene-pose-tests
 
   overlay-interaction:
     runs-on: ubuntu-latest
