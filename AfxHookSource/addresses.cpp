@@ -2937,23 +2937,27 @@ void Addresses_InitClientDll(AfxAddr clientDll, SourceSdkVer sourceSdkVer)
 							case SourceSdkVer_TF2Classified:
 								{
 #ifdef _WIN64
-									// Supplied TF2C client.dll (Dec 10 2026): RecordBones now starts at this
-									// verified .text RVA. Keep this build-specific so we do not
-									// need to parse .pdata during client startup.
-									bool currentBuild = false;
+																		// Verified TF2C x64 client builds. RecordBones keeps the same
+									// prologue and function extent across these builds, but its RVA
+									// moved in the Dec 21 2026 client.dll (TF2C 3.2.8).
+									size_t functionStartRva = 0;
 									IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)clientDll;
 									if (dos->e_magic == IMAGE_DOS_SIGNATURE && dos->e_lfanew > 0 && dos->e_lfanew <= 0x1000)
 									{
 										IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)((size_t)clientDll + dos->e_lfanew);
-										currentBuild = nt->Signature == IMAGE_NT_SIGNATURE &&
+										if (nt->Signature == IMAGE_NT_SIGNATURE &&
 											nt->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
-											nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
-											nt->FileHeader.TimeDateStamp == 0x6b1b04c8 &&
-											nt->OptionalHeader.SizeOfImage == 0x1691000;
+											nt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+										{
+											if (nt->FileHeader.TimeDateStamp == 0x6b1b04c8 && nt->OptionalHeader.SizeOfImage == 0x1691000)
+												functionStartRva = 0xabe530; // Dec 10 2026 client.
+											else if (nt->FileHeader.TimeDateStamp == 0x6b28fc7b && nt->OptionalHeader.SizeOfImage == 0x16a4000)
+												functionStartRva = 0xadbf00; // Dec 21 2026 client (3.2.8).
+										}
 									}
-									if (currentBuild)
+									if (functionStartRva)
 									{
-										const size_t functionStart = (size_t)clientDll + 0xabe530;
+										const size_t functionStart = (size_t)clientDll + functionStartRva;
 										MemRange functionBytes = MemRange(functionStart, functionStart + 19).And(textRange);
 										MemRange prologue = FindPatternString(functionBytes, "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 08 01 00 00");
 										if (!prologue.IsEmpty() && prologue.Start == functionStart && refStrAddr >= functionStart + 3 && refStrAddr < functionStart + 0x33e)
