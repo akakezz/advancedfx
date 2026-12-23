@@ -14,7 +14,11 @@ must both report the requested dimensions. The preview is fitted inside the
 work area of the monitor that contained the original game window; window
 borders and aspect ratio are accounted for. Start recording only when ready.
 Restore original resolution restores the initial mode and attempts to restore
-the initial window rectangle. Resolution changes are disabled during capture.
+the initial window rectangle. Apply a custom mode once per managed session;
+the Apply controls stay disabled until the original mode is restored. Use
+Refit preview to fit the active mode again without reapplying it. Restore the
+original resolution before selecting and applying a different custom mode.
+Resolution changes are disabled during capture.
 
 Console equivalents:
 
