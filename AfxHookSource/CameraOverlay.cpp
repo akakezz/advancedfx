@@ -10463,6 +10463,8 @@ static void DrawDemoFixesPanel()
 						RememberDemoFixPreference(DemoFixPreference::NoStaticPropFade, enabled);
 						MirvFix_SetNoStaticPropFade(enabled);
 					}
+					TextSecondary("Prevents static props from fading during demo playback.");
+					DrawOverlayHint("Overrides Source's native static-prop opacity fading for demo views only. Ordinary live gameplay is unaffected.");
 					if (g_NoStaticPropFade && !MirvFix_GetNoStaticPropFade())
 						TextSecondary("Waiting for the static prop renderer.");
 				}
