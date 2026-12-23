@@ -52,12 +52,13 @@ The engine applies mat_setvideomode in windowed mode. HLAE waits for a
 successful Direct3D present and exact engine/backbuffer/capture dimensions
 before enabling recording. Fit mode changes only the physical client
 window, suppressing the synchronous HLAE-owned WM_SIZE notification.
-Present/PresentEx use the full backbuffer and client area, relying on
-Direct3D's windowed presentation scaling. Neither the capture node nor
-the recording encoder receives the preview-sized surface. The existing
-overlay renderer maps the logical preview viewport/scissors to the actual
-backbuffer, so UI geometry remains usable. A second successful present
-must confirm the requested native dimensions after fitting.
+The game continues rendering into its native-size backbuffer. Fitted
+presentation copies/downsamples that image into a separate preview-sized
+swap chain, then presents the smaller surface. This preview path is used
+whether the HLAE overlay is visible or hidden; the overlay is drawn onto
+the preview surface only when requested. Neither the capture node nor the
+recording encoder receives the preview-sized surface. A second successful
+present must confirm the requested native dimensions after fitting.
 
 If the engine shrinks its native mode after fitting, recording stays
 blocked instead of silently accepting the smaller capture. Mode changes
