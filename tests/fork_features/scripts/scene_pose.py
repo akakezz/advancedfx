@@ -332,7 +332,7 @@ int main(){
  rocket.Handle=0xffffffff;Mirv_Tf2_CollectSceneEntities(true,false,false,false,false,false,false,out);assert(out.size()==1);rocket.Handle=41;Mirv_Tf2_CollectSceneEntities(true,false,false,false,false,false,false,out);assert(out.size()==1);rocket.Handle=40;
  rocket.Render.Origin[0]=NAN;Mirv_Tf2_CollectSceneEntities(true,false,false,false,false,false,false,out);assert(out.size()==1);rocket.Render.Origin[0]=0;
  for(auto name:{"CTFRocketLauncher","CTFGrenadeLauncher","CTFFlareGun","CTFCrossbow","CTFCompoundBow","CTFCleaver","CTFRocketPack","CTFWearable"}){rocket.Net.Class.Name=name;Mirv_Tf2_CollectSceneEntities(true,false,false,false,false,false,false,out);assert(out.size()==1);}
- for(auto name:{"CTFProjectile_Rocket","CTFGrenadePipebombProjectile","CTFProjectile_Arrow","CTFProjectile_Flare","CTFProjectile_Cleaver"}){rocket.Net.Class.Name=name;Mirv_Tf2_CollectSceneEntities(true,false,false,false,false,false,false,out);assert(out.size()==2);}
+ for(auto name:{"CTFProjectile_Rocket","CTFGrenadePipebombProjectile","CTFProjectile_Arrow","CTFProjectile_Flare","CTFProjectile_Cleaver","CTFBaseProjectile","tf_projectile_syringe"}){rocket.Net.Class.Name=name;Mirv_Tf2_CollectSceneEntities(true,false,false,false,false,false,false,out);assert(out.size()==2);}
  player.User=0;Mirv_Tf2_CollectSceneEntities(true,false,false,false,false,false,false,out);assert(out.size()==1&&out[0].Index==40);
  player.User=42;CMirvTf2ClientUnknown other,weapon,hat;
  other.Index=2;other.User=43;weapon.Index=50;weapon.Handle=(3<<12)|50;weapon.Player=false;weapon.Owner=&player;weapon.Net.Class.Name="CTFSniperRifle";weapon.ToolClass="tf_weapon_sniperrifle";
@@ -401,7 +401,11 @@ int main(){
  cart.Render.ModelName="models/buildables/dispenser.mdl";Mirv_Tf2_CollectSceneEntities(false,false,false,false,false,true,false,out);assert(out.size()==2&&out[1].Snapshot.Category==7);
  intel.ParentKnown=true;intel.MoveParent=building.Handle;Mirv_Tf2_CollectSceneEntities(false,false,false,false,false,true,true,out);assert(out.size()==4&&out[2].Snapshot.OwnerIdentity==out[0].Snapshot.Identity);
  objects.clear();Mirv_Tf2_CollectSceneEntities(true,true,true,false,false,false,false,out);assert(out.empty());
- std::cout<<"TF2 scene entity lifecycle/classification checks passed\n";
+ // Client-only Syringe Gun effects use a model under models/weapons, but are projectiles.
+  CMirvTf2ClientUnknown syringe;syringe.Index=-1;syringe.Player=false;syringe.HasNetwork=false;syringe.Handle=(19<<12)|2057;syringe.ToolClass="class C_PhysPropClientside";syringe.Render.ModelName="models/weapons/w_models/w_syringe_proj.mdl";
+  objects={&syringe};Mirv_Tf2_CollectSceneEntities(true,false,false,false,false,false,false,out);assert(out.size()==1&&out[0].Snapshot.Category==1);
+  Mirv_Tf2_CollectSceneEntities(false,true,false,false,false,false,false,out);assert(out.empty());
+  std::cout<<"TF2 scene entity lifecycle/classification checks passed\n";
 }
 '''
 source = out/'scene_entities_native.cpp'
