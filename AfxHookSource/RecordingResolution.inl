@@ -267,6 +267,11 @@ bool Apply(Size size, bool fit)
         Message = "Requires TF2 in windowed mode, with recording stopped and no pending change.";
         return false;
     }
+    if (Managed)
+    {
+        Message = "Custom recording resolution is already active. Use refit or restore the original resolution before applying again.";
+        return false;
+    }
     if (!Valid(size) || size.Width > Current.Limit.Width || size.Height > Current.Limit.Height)
     {
         Message = "Resolution outside supported dimension or GPU texture limits.";
