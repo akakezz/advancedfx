@@ -14,7 +14,11 @@ must both report the requested dimensions. The preview is fitted inside the
 work area of the monitor that contained the original game window; window
 borders and aspect ratio are accounted for. Start recording only when ready.
 Restore original resolution restores the initial mode and attempts to restore
-the initial window rectangle. Resolution changes are disabled during capture.
+the initial window rectangle. Apply a custom mode once per managed session;
+the Apply controls stay disabled until the original mode is restored. Use
+Refit preview to fit the active mode again without reapplying it. Restore the
+original resolution before selecting and applying a different custom mode.
+Resolution changes are disabled during capture.
 
 Console equivalents:
 
@@ -52,12 +56,13 @@ The engine applies mat_setvideomode in windowed mode. HLAE waits for a
 successful Direct3D present and exact engine/backbuffer/capture dimensions
 before enabling recording. Fit mode changes only the physical client
 window, suppressing the synchronous HLAE-owned WM_SIZE notification.
-Present/PresentEx use the full backbuffer and client area, relying on
-Direct3D's windowed presentation scaling. Neither the capture node nor
-the recording encoder receives the preview-sized surface. The existing
-overlay renderer maps the logical preview viewport/scissors to the actual
-backbuffer, so UI geometry remains usable. A second successful present
-must confirm the requested native dimensions after fitting.
+The game continues rendering into its native-size backbuffer. Fitted
+presentation copies/downsamples that image into a separate preview-sized
+swap chain, then presents the smaller surface. This preview path is used
+whether the HLAE overlay is visible or hidden; the overlay is drawn onto
+the preview surface only when requested. Neither the capture node nor the
+recording encoder receives the preview-sized surface. A second successful
+present must confirm the requested native dimensions after fitting.
 
 If the engine shrinks its native mode after fitting, recording stays
 blocked instead of silently accepting the smaller capture. Mode changes
@@ -76,10 +81,11 @@ targeted testing.
 
 The preview fit validates the actual outer window against the original monitor's work area and checks the client aspect ratio to within integer pixel rounding. A bounded retry handles subsequent engine-driven window resizing; use `mirv_resolution refit` (or Refit preview in the Recording tab) to retry without changing the engine mode. If the exact render/capture mode was not accepted, refit is refused.
 
-When the overlay is visible, the fitted preview attempts to use a preview-sized additional D3D9 swap chain. The native game backbuffer is copied/downsampled to it, resolving MSAA if necessary. ImGui renders onto that preview surface in preview pixel coordinates, then the preview is presented. The original render target, depth, viewport and scissor are restored. The capture pipeline continues using the native game surfaces. Unsupported drivers/flags or a failed copy use the original scaled presentation path. Resources are released on reset, shutdown or when fit mode ends. The UI/status distinguishes preview-resolution compositing from the fallback.
-The 2026-12-12 resolution smoke test does not establish that this additional
-swap-chain path behaves identically on every driver or display configuration;
-verify the active preview path and fallback on the target system.
+In fit mode, the live preview uses an additional preview-sized D3D9 swap chain even when the HLAE overlay is hidden. The native game backbuffer is copied/downsampled to it with linear filtering, resolving MSAA if necessary. When the HLAE overlay or preview HUD is visible, ImGui renders onto that preview surface in preview pixel coordinates before presentation; otherwise the scaled game image is presented without an overlay draw. The original render target, depth, viewport and scissor are restored when the overlay is drawn. The capture pipeline continues using the native game surfaces, so this does not change recorded dimensions. Unsupported drivers, non-default PresentEx flags or a failed copy use the original windowed presentation path. Resources are released on reset, shutdown or when fit mode ends. The status command reports whether preview-sized presentation or the fallback is active.
+The 2026-12-12 resolution smoke test predates the always-on fitted-preview
+presentation change and does not establish that this path behaves identically
+on every driver or display configuration. Verify the active preview path and
+fallback on the target system.
 
 ## Native HUD layout in fitted preview
 

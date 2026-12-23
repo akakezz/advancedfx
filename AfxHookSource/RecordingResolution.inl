@@ -267,23 +267,25 @@ bool Apply(Size size, bool fit)
         Message = "Requires TF2 in windowed mode, with recording stopped and no pending change.";
         return false;
     }
+    if (Managed)
+    {
+        Message = "Custom recording resolution is already active. Use refit or restore the original resolution before applying again.";
+        return false;
+    }
     if (!Valid(size) || size.Width > Current.Limit.Width || size.Height > Current.Limit.Height)
     {
         Message = "Resolution outside supported dimension or GPU texture limits.";
         return false;
     }
-    if (!Managed)
+    const Size engine = EngineSize();
+    if (!advancedfx::RenderResolution::Ready(engine,engine,Current.Back,Current.Capture) ||
+        !GetWindowRect(Current.Window,&OriginalRect))
     {
-        const Size engine = EngineSize();
-        if (!advancedfx::RenderResolution::Ready(engine,engine,Current.Back,Current.Capture) ||
-            !GetWindowRect(Current.Window,&OriginalRect))
-        {
-            Message = "Cannot establish the original native resolution; wait for a rendered frame.";
-            return false;
-        }
-        Original = engine; OriginalWindow = Current.Window;
-        OriginalMonitor = MonitorFromWindow(Current.Window, MONITOR_DEFAULTTONEAREST);
+        Message = "Cannot establish the original native resolution; wait for a rendered frame.";
+        return false;
     }
+    Original = engine; OriginalWindow = Current.Window;
+    OriginalMonitor = MonitorFromWindow(Current.Window, MONITOR_DEFAULTTONEAREST);
     if (!Register(size)) return false;
     Begin(size,fit,false);
     return true;
@@ -501,9 +503,9 @@ void Console(IWrpCommandArgs *args)
     lock.unlock();
     if (queue) QueueMode(requested);
     const auto s = GetState();
-    Tier0_Msg("Recording resolution: backbuffer %dx%d, capture %dx%d, preview %dx%d, GPU limit %dx%d.\n%s\nOverlay presentation: %s.\n",
+    Tier0_Msg("Recording resolution: backbuffer %dx%d, capture %dx%d, preview %dx%d, GPU limit %dx%d.\n%s\nFitted preview presentation: %s.\n",
         s.RenderWidth,s.RenderHeight,s.CaptureWidth,s.CaptureHeight,s.PreviewWidth,s.PreviewHeight,
-        s.MaxWidth,s.MaxHeight,s.Message.c_str(),s.NativePreview ? "preview-resolution composite" : "ordinary/scaled backbuffer");
+        s.MaxWidth,s.MaxHeight,s.Message.c_str(),s.NativePreview ? "preview-sized swap chain" : "ordinary/scaled backbuffer");
     Tier0_Msg("Native HUD client-size overrides: %llu.\n",HudBoundsQueries.load());
 }
 }

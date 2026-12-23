@@ -7978,6 +7978,8 @@ static int Mirv_Tf2_ModelCategory(CMirvTf2ClientRenderable *renderable, bool pro
   path[i] = name[i] == '\\' ? '/' : char(tolower(static_cast<unsigned char>(name[i])));
  path[i] = 0;
  if (strstr(path, "/gibs/")) return MIRV_TF2_ENTITY_GIB;
+ // Client-only projectile effects can use weapon-folder models (for example, Syringe Gun syringes).
+ if (strstr(path, "_proj.mdl") || strstr(path, "/projectiles/")) return MIRV_TF2_ENTITY_PROJECTILE;
  if (strstr(path, "/weapons/")) return MIRV_TF2_ENTITY_WEAPON;
  if (strstr(path, "/player/items/") || strstr(path, "/bots/items/")) return MIRV_TF2_ENTITY_COSMETIC;
  if (strstr(path, "/buildables/")) return MIRV_TF2_ENTITY_BUILDING;
@@ -11834,8 +11836,8 @@ void Mirv_Tf2_CollectSceneEntities(bool projectiles, bool weapons, bool cosmetic
 	for (auto object = iface->FirstEntity(); object && scanned++ < 4096; object = iface->NextEntity(object))
 	{
 		const int index = iface->GetEntIndex(object);
-		if (index == 0 || ((index < 0 || index >= 2048) && !ragdolls && !gibs && !weapons && !cosmetics &&
-		                   !buildings && !props))
+		if (index == 0 || ((index < 0 || index >= 2048) && !projectiles && !ragdolls && !gibs && !weapons &&
+		                   !cosmetics && !buildings && !props))
 			continue;
 		auto unknown = reinterpret_cast<CMirvTf2ClientUnknown *>(object);
 		auto networkable = unknown->GetClientNetworkable();
@@ -11896,13 +11898,15 @@ void Mirv_Tf2_CollectSceneEntities(bool projectiles, bool weapons, bool cosmetic
 			bool looseModel = false;
 			if (category < 0)
 				continue;
-			if ((gibs || weapons || cosmetics || buildings || props) && category == MIRV_TF2_ENTITY_OTHER)
+			if ((projectiles || gibs || weapons || cosmetics || buildings || props) &&
+			    category == MIRV_TF2_ENTITY_OTHER)
 			{
 				category = Mirv_Tf2_ModelCategory(renderable, props);
 				looseModel = !networked &&
 				             (category == MIRV_TF2_ENTITY_WEAPON || category == MIRV_TF2_ENTITY_COSMETIC);
 			}
-			if (!networked && category != MIRV_TF2_ENTITY_RAGDOLL && category != MIRV_TF2_ENTITY_GIB &&
+			if (!networked && category != MIRV_TF2_ENTITY_PROJECTILE &&
+			    category != MIRV_TF2_ENTITY_RAGDOLL && category != MIRV_TF2_ENTITY_GIB &&
 			    category != MIRV_TF2_ENTITY_WEAPON && category != MIRV_TF2_ENTITY_COSMETIC &&
 			    category != MIRV_TF2_ENTITY_BUILDING && category != MIRV_TF2_ENTITY_PROP)
 				continue; // Unrecognized client-only props stay outside this pass.

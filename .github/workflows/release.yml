@@ -68,11 +68,16 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: HLAE TF2 Tools ${{ inputs.tag_name || github.ref_name }}
           body: |
-            Windows release build of HLAE TF2 Tools.
+            ## HLAE TF2 Tools 0.1.1
 
-            The attached ZIP is the full Win32 and x64 package produced by `cmake/MultiBuild.cmake` in Release package mode. Extract the ZIP before running HLAE.
+            This update focuses on reliability and compatibility.
 
-            A SHA-256 checksum is included alongside the package. See the repository README and documentation for feature details, setup information, and compatibility notes.
+            - **Camera editing:** Fixed a problem that could prevent moving several keyframes together.
+            - **TF2C compatibility:** Improved support for older TF2C versions, including fixes affecting Scene Cache and POV recording.
+            - **Recording previews:** Fixed distorted high-resolution previews and an issue that could apply settings more than once.
+            - **Interface and scene review:** Made diagnostics and help clearer, and corrected how Syringe Gun projectiles are identified.
+
+            The ZIP includes Win32 and x64 builds. Extract it before running HLAE. FFmpeg is required for video recording.
 
             This is an unofficial HLAE modification. Do not use it on VAC-protected servers.
           prerelease: ${{ contains(inputs.tag_name || github.ref_name, '-alpha.') || contains(inputs.tag_name || github.ref_name, '-beta.') || contains(inputs.tag_name || github.ref_name, '-rc.') }}

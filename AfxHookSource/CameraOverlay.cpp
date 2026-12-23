@@ -10463,6 +10463,8 @@ static void DrawDemoFixesPanel()
 						RememberDemoFixPreference(DemoFixPreference::NoStaticPropFade, enabled);
 						MirvFix_SetNoStaticPropFade(enabled);
 					}
+					TextSecondary("Prevents static props from fading during demo playback.");
+					DrawOverlayHint("Overrides Source's native static-prop opacity fading for demo views only. Ordinary live gameplay is unaffected.");
 					if (g_NoStaticPropFade && !MirvFix_GetNoStaticPropFade())
 						TextSecondary("Waiting for the static prop renderer.");
 				}
@@ -12453,7 +12455,7 @@ ImGui::Separator();
 				const char *names[] = {"Custom", "Full HD (1920 x 1080)", "QHD (2560 x 1440)",
 					"4K UHD (3840 x 2160)", "4K DCI (4096 x 2160)", "5K (5120 x 2880)", "8K (7680 x 4320)"};
 				const int sizes[][2] = {{0,0},{1920,1080},{2560,1440},{3840,2160},{4096,2160},{5120,2880},{7680,4320}};
-				const bool editable = state.Supported && state.Windowed && !Recording::IsActive() && !state.Pending;
+				const bool editable = state.Supported && state.Windowed && !Recording::IsActive() && !state.Pending && !state.Managed;
 				ImGui::BeginDisabled(!editable);
 				if (ImGui::Combo("Resolution preset", &preset, names, IM_ARRAYSIZE(names)))
 				{
@@ -12497,6 +12499,8 @@ ImGui::Separator();
 				ImGui::BeginDisabled(!state.Managed || !state.Windowed || Recording::IsActive());
 				if (ImGui::Button("Refit preview")) Afx_ExecClientCmd("mirv_resolution refit");
 				ImGui::EndDisabled();
+				if (state.Managed)
+					TextSecondary("Custom mode active. Use Refit preview to refit it; restore the original resolution before applying another mode.");
 				if (state.Fit) TextSecondary("Overlay: %s", state.NativePreview ? "native preview pixels" : "scaled backbuffer (fallback)");
 				if (!state.Supported || !state.Windowed)
 					TextSecondary("TF2 windowed mode required.");

@@ -1325,7 +1325,25 @@ int previousStart=viewStart;frame(seqMouse,false,0,true);frame(ImVec2(seqMouse.x
  path.SelectNone();path.SelectAdd(size_t(0),size_t(0));path.SetTangentMode(CamPath::CH_X,true,true,CamPath::TM_FREE);path.SetTangent(CamPath::CH_X,true,true,7,7);frame();auto edited=path.CaptureState();HistoryUndo(false);check(!(path.CaptureState()==edited),"Curve edit enters shared history");HistoryUndo(true);check(path.CaptureState()==edited,"Curve metadata redoes");
 
 
- path.SelectAll();frame();frame();check(timelineSelected==(int)path.GetSize(),"Native / graph select-all is reflected by the sequencer");path.SelectNone();frame();frame();check(timelineSelected==0,"Clearing native selection clears timeline highlights");
+ path.SelectAll();frame();frame();check(timelineSelected==(int)path.GetSize(),"Native / graph select-all is reflected by the sequencer");
+  {
+   const auto beforeSelectionDrag=path.CaptureState();
+   check(beforeSelectionDrag.Keys.size()==2&&sequencerKeyPoints.count(660)&&sequencerKeyPoints.count(792),"Selected-key drag test has both authored keyframe hit points");
+   const ImVec2 selectedKeyPoint=sequencerKeyPoints.at(792);
+   ImGui::SetWindowFocus("HLAE Sequencer");
+   frame(selectedKeyPoint);frame(selectedKeyPoint,true);frame(selectedKeyPoint,true);
+   const ImVec2 dragTarget(selectedKeyPoint.x+20,selectedKeyPoint.y);
+   frame(dragTarget,true);frame(dragTarget,false);frame();frame();
+   const auto afterSelectionDrag=path.CaptureState();
+   auto beforeKey=beforeSelectionDrag.Keys.begin(),afterKey=afterSelectionDrag.Keys.begin();
+   const double firstDelta=afterKey->first-beforeKey->first;
+   ++beforeKey;++afterKey;
+   const double secondDelta=afterKey->first-beforeKey->first;
+   check(firstDelta>1e-6&&std::abs(firstDelta-secondDelta)<1e-6,"Dragging one already-selected keyframe moves the complete group without changing relative timing");
+   check(timelineSelected==(int)path.GetSize(),"Dragging one selected keyframe preserves the full multi-selection");
+   path.RestoreState(beforeSelectionDrag);FinishEdit();frame();frame();
+  }
+path.SelectNone();frame();frame();check(timelineSelected==0,"Clearing native selection clears timeline highlights");
  // Unsupported handles must not pretend to edit Linear/Classic evaluation.
  auto graphBaseline=path.CaptureState();path.PositionInterpMethod_set(CamPath::DI_LINEAR);path.FovInterpMethod_set(CamPath::DI_LINEAR);path.RotationInterpMethod_set(CamPath::QI_SLINEAR);frame();check(!widgets.count("##h1b_0_ch0")&&!widgets.count("##h1b_0_ch3"),"Linear channels expose no inactive custom handles");path.RestoreState(graphBaseline);FinishEdit();frame();
  // Escape restores the whole drag and does not reapply it on release.

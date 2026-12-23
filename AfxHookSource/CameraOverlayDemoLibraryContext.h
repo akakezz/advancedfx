@@ -45,7 +45,7 @@ struct DemoLibraryOverlaySettings
 	int SequencerEventPlayerClass = 0, SequencerEventPlayerTeam = 0;
 	int NewMomentEndTick = -1;
 	bool SourceFoldersOpen = true;
-	bool NetworkDiagnosticsOpen = true;
+	bool NetworkDiagnosticsOpen = false;
 	bool IndexingOptionsOpen = true;
 	bool AdvancedFiltersOpen = true;
 	bool EventBrowseOpen = false;

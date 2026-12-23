@@ -25,6 +25,18 @@ def expect_error(callback, text):
 def main():
     root = Path(__file__).resolve().parents[3]
     overlay = (root / "AfxHookSource/CameraOverlay.cpp").read_text(encoding="utf-8")
+    library_overlay = (root / "AfxHookSource/CameraOverlayDemoLibrary.cpp").read_text(encoding="utf-8")
+    library_context = (root / "AfxHookSource/CameraOverlayDemoLibraryContext.h").read_text(encoding="utf-8")
+    check("bool NetworkDiagnosticsOpen = false;" in library_context and
+          'const bool networkDiagnosticsOpen = DrawDemoLibraryAccentHeader(' in library_overlay and
+          'DrawDemoLibraryHint("Summarizes network-state reconstruction' in library_overlay,
+          "Network reconstruction diagnostics start collapsed and expose contextual hover help")
+    static_prop_start = overlay.index('ImGui::Checkbox("Disable static prop fading"')
+    static_prop_end = overlay.index("if (g_NoStaticPropFade", static_prop_start)
+    static_prop_section = overlay[static_prop_start:static_prop_end]
+    check('TextSecondary("Prevents static props from fading during demo playback.")' in static_prop_section and
+          'DrawOverlayHint("Overrides Source\'s native static-prop opacity fading' in static_prop_section,
+          "The static prop fading fix explains its demo-only behavior and provides hover help")
     check('editor->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr("HLAE Studio"))' in overlay,
           "Fresh dock layouts seed the HLAE Studio tab ID, not its distinct window ID")
     check("g_StudioDockTabMigrationPending" in overlay and "node->SelectedTabId == graph->TabId" in overlay,
@@ -71,6 +83,31 @@ def main():
     draw = braced_region(overlay, "void Draw()", "overlay draw")
     check(draw.index("ApplyOverlayFontScale();") < draw.index("ApplyOverlayVisualStyle();"),
           "Appearance styling is applied after the base style is reset and scaled")
+
+    gui = (root / "AfxHookSource/Gui.cpp").read_text(encoding="utf-8")
+    fitted_preview = braced_region(gui, "bool TryPresentFittedPreview(", "fitted preview presentation")
+    check("D3DTEXF_LINEAR" in fitted_preview and
+          "const bool drawOverlay = m_Active && g_FontTexture" in fitted_preview and
+          "if (ok && drawOverlay)" in fitted_preview and
+          "m_ImGuiRernderCacheManager.Dx9_Render(preview)" in fitted_preview,
+          "Fitted presentation downsamples the native image and draws the HLAE overlay only when visible")
+    check("(!CameraOverlay::IsOpen() && !CameraOverlay::PreviewHudVisible())" not in fitted_preview and
+          "if (flags)" in fitted_preview,
+          "Fitted preview presentation does not fall back merely because the overlay is hidden")
+
+    resolution_controller = (root / "AfxHookSource/RecordingResolution.inl").read_text(encoding="utf-8")
+    apply_resolution = braced_region(resolution_controller, "bool Apply(Size size, bool fit)", "recording resolution apply")
+    managed_guard = apply_resolution.index("if (Managed)")
+    check("Custom recording resolution is already active" in apply_resolution[managed_guard:] and
+          apply_resolution.index("return false;", managed_guard) < apply_resolution.index("Register(size)"),
+          "The command handler rejects a second apply before registering or queueing another mode change")
+    recording_resolution_panel = braced_region(
+        overlay, 'if (RecordingPanelHeader("Recording resolution", 2, true))',
+        "recording resolution panel")
+    check("!state.Managed" in recording_resolution_panel and
+          "const bool editable = state.Supported" in recording_resolution_panel and
+          "restore the original resolution before applying another mode" in recording_resolution_panel,
+          "Resolution controls and Apply are disabled while a custom resolution is managed, with guidance to refit or restore")
     settings = braced_region(overlay, "static void DrawSettingsWindow()", "overlay settings window")
     check('ImGui::ColorEdit3("Accent color"' in settings and
           'ImGui::Checkbox("Section backgrounds"' in settings and

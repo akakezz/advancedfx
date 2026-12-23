@@ -1160,9 +1160,10 @@ void On_Direct3DDevice9_EndScene()
 {
 	// Draw at Present instead: Source can submit menu scenes after the world EndScene.
 }
-// Use a preview-sized swap chain only when an HLAE overlay is visible.
-// The game still renders/captures into its original implicit backbuffer.
-// Copy and resolve outside BeginScene; render the UI after downsampling.
+// Use a preview-sized swap chain for fitted TF2 resolutions, even when
+// the HLAE overlay is hidden. The game still renders/captures into its
+// original implicit backbuffer. Copy and resolve outside BeginScene; draw
+// the UI onto the preview surface only while an overlay is visible.
 // Any unsupported driver/format/flag combination uses the original path.
 bool TryPresentFittedPreview(HWND overrideWindow, DWORD flags, HRESULT &result)
 {
@@ -1173,9 +1174,10 @@ bool TryPresentFittedPreview(HWND overrideWindow, DWORD flags, HRESULT &result)
 		ReleaseFittedPreview();
 		return false;
 	}
-	if (flags || !m_Active || !g_FontTexture ||
-		(!CameraOverlay::IsOpen() && !CameraOverlay::PreviewHudVisible()))
+	if (flags)
 		return false;
+	const bool drawOverlay = m_Active && g_FontTexture &&
+		(CameraOverlay::IsOpen() || CameraOverlay::PreviewHudVisible());
 	RECT client{};
 	if (IsIconic(g_hWnd) || !GetClientRect(g_hWnd,&client) || client.right<=0 || client.bottom<=0)
 		return false;
@@ -1230,7 +1232,8 @@ bool TryPresentFittedPreview(HWND overrideWindow, DWORD flags, HRESULT &result)
 		auto from=desc.MultiSampleType==D3DMULTISAMPLE_NONE ? source : g_FittedResolve;
 		ok=SUCCEEDED(device->StretchRect(from,nullptr,preview,nullptr,D3DTEXF_LINEAR));
 	}
-	if (ok)
+	bool restore=false;
+	if (ok && drawOverlay)
 	{
 		// Do not interfere with an unexpected offscreen/MRT scene.
 		ok=SUCCEEDED(device->GetRenderTarget(0,&target)) && target &&
@@ -1242,13 +1245,12 @@ bool TryPresentFittedPreview(HWND overrideWindow, DWORD flags, HRESULT &result)
 			{ extra->Release(); ok=false; }
 		}
 	}
-	bool restore=false;
-	if (ok)
+	if (ok && drawOverlay)
 	{
 		const HRESULT hr=device->GetDepthStencilSurface(&depth);
 		ok=SUCCEEDED(hr) || hr==D3DERR_NOTFOUND;
 	}
-	if (ok)
+	if (ok && drawOverlay)
 	{
 		restore=true;
 		ok=SUCCEEDED(device->SetDepthStencilSurface(nullptr)) &&

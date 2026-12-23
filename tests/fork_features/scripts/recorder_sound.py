@@ -8,7 +8,8 @@ import tempfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--build-dir', type=Path)
-parser.add_argument('--engine-dir', type=Path, help='Also validate the resolver against installed TF2 Windows engine binaries')
+parser.add_argument('--engine-dir', type=Path, help='Also validate against installed TF2 Windows engine binaries')
+parser.add_argument('--engine-dll', type=Path, action='append', default=[], help='Validate against this engine.dll (may be repeated)')
 args = parser.parse_args()
 root = Path(__file__).resolve().parents[3]
 native = (root / 'AfxHookSource/MirvCommands.cpp').read_text()
@@ -93,8 +94,26 @@ void ResolverTests(){
   std::copy(prefix.begin(),prefix.end(),code.begin()+16);
   std::vector<unsigned char> flag=is64?std::vector<unsigned char>{0x89,0x44,0x24,0x5c}:std::vector<unsigned char>{0x89,0x45,0xdc};std::copy(flag.begin(),flag.end(),code.begin()+48);
   code[64]=0xe8;int relative=0x2000-(0x1000+69);memcpy(code.data()+65,&relative,4);
-  auto&entry=soundCode[0x2000];entry=is64?std::vector<unsigned char>{0x40,0x57,0x48,0x81,0xec,0x60,2,0,0,0x48,0x83,0x79,0x10,0,0x48,0x8b,0xf9,0x75,0xb,0x33,0xc0}:std::vector<unsigned char>{0x55,0x8b,0xec,0x81,0xec,0xc4,1,0,0,0x56,0x8b,0x75,8,0x83,0x7e,0x10,0,0x75,7,0x33,0xc0};
-  ResolverCheck(Tf2FindStartSound((void*)0x1000,is64)==(void*)0x2000,"native start resolves through validated relative call on both ABIs");
+  auto&entry=soundCode[0x2000];
+  if(is64){
+   // TF2C 3.1.0: RBX-preserving function with a short stack adjustment.
+   entry={0x40,0x53,0x48,0x83,0xec,0x70,0x48,0x83,0x79,0x10,0x00,0x48,0x8b,0xd9,0x75,0x08,0x33,0xc0,0x48,0x83,0xc4,0x70,0x5b,0xc3};
+   entry.resize(32,0xcc);
+  }else{
+   entry={0x55,0x8b,0xec,0x81,0xec,0xc4,1,0,0,0x56,0x8b,0x75,8,0x83,0x7e,0x10,0,0x75,7,0x33,0xc0};
+   entry.resize(32,0xcc);
+  }
+  ResolverCheck(Tf2FindStartSound((void*)0x1000,is64)==(void*)0x2000,
+                is64?"TF2C 3.1.0 native sound start resolves":"x86 native sound start resolves");
+  if(is64){
+   // TF2C 3.2.8: RDI-preserving function with a 32-bit stack adjustment.
+   entry={0x40,0x57,0x48,0x81,0xec,0x60,0x02,0x00,0x00,0x48,0x83,0x79,0x10,0x00,0x48,0x8b,0xf9,0x75,0x0b,0x33,0xc0,0x48,0x81,0xc4,0x60,0x02,0x00,0x00,0x5f,0xc3};
+   entry.resize(32,0xcc);
+   ResolverCheck(Tf2FindStartSound((void*)0x1000,is64)==(void*)0x2000,"TF2C 3.2.8 native sound start resolves");
+   entry[27]^=1;
+   ResolverCheck(!Tf2FindStartSound((void*)0x1000,is64),"mismatched stack cleanup is rejected");
+   entry[27]^=1;
+  }
   auto saved=code[48];code[48]=0x90;ResolverCheck(!Tf2FindStartSound((void*)0x1000,is64),"unknown flags layout is rejected");code[48]=saved;
   entry[0]=0x90;ResolverCheck(!Tf2FindStartSound((void*)0x1000,is64),"unknown start entry is rejected");entry[0]=is64?0x40:0x55;
   soundCode[0x3000]=entry;code[80]=0xe8;relative=0x3000-(0x1000+85);memcpy(code.data()+81,&relative,4);
@@ -195,44 +214,63 @@ with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
     out.mkdir(parents=True, exist_ok=True)
     source = out / 'recorder_sound.cpp'
     engine_cases = []
+    engine_inputs = []
     if args.engine_dir:
-        for arch, relative_file in [(64, 'bin/x64/engine.dll'), (32, 'bin/engine.dll')]:
-            raw = (args.engine_dir / relative_file).read_bytes()
-            pe = struct.unpack_from('<I', raw, 60)[0]
-            count = struct.unpack_from('<H', raw, pe + 6)[0]
-            opt = struct.unpack_from('<H', raw, pe + 20)[0]
-            base = struct.unpack_from('<Q' if arch == 64 else '<I', raw, pe + (48 if arch == 64 else 52))[0]
-            image = bytearray(struct.unpack_from('<I', raw, pe + 80)[0])
-            for i in range(count):
-                header = pe + 24 + opt + i * 40
-                virtual_size, rva, size, offset = struct.unpack_from('<IIII', raw, header + 8)
-                image[rva:rva + size] = raw[offset:offset + size]
-            name = base + image.index(b'IEngineSoundClient003\0')
-            factories = []
-            if arch == 64:
-                for i in range(len(image) - 14):
-                    if image[i:i+3] == bytes([0x4c, 0x8d, 0x05]) and image[i+7:i+10] == bytes([0x48, 0x8d, 0x15]):
-                        if base+i+7+struct.unpack_from('<i',image,i+3)[0] == name:
-                            factories.append(base+i+14+struct.unpack_from('<i',image,i+10)[0])
-            else:
-                pattern = bytes([0x68]) + struct.pack('<I', name) + bytes([0x68])
-                at = image.find(pattern)
-                if at >= 0:
-                    factories.append(struct.unpack_from('<I',image,at+6)[0])
-            assert len(factories) == 1, 'Unambiguous versioned sound-interface registration'
-            at = factories[0]-base
-            if arch == 64:
-                assert image[at:at+3] == bytes([0x48,0x8d,0x05]) and image[at+7] == 0xc3
-                obj = factories[0]+7+struct.unpack_from('<i',image,at+3)[0]
-            else:
-                assert image[at] == 0xb8 and image[at+5] == 0xc3
-                obj = struct.unpack_from('<I',image,at+1)[0]
-            fmt = '<Q' if arch == 64 else '<I'
-            vtable = struct.unpack_from(fmt,image,obj-base)[0]
-            ambient = struct.unpack_from(fmt,image,vtable-base+11*(arch//8))[0]
-            image_file = out/f'engine{arch}.image'
-            image_file.write_bytes(image)
-            engine_cases.append(f'RunEngineCase({json.dumps(str(image_file))}, {base}ull, {ambient}ull, {str(arch==64).lower()});')
+        engine_inputs.extend([
+            (64, args.engine_dir / 'bin/x64/engine.dll'),
+            (32, args.engine_dir / 'bin/engine.dll'),
+        ])
+    for engine_file in args.engine_dll:
+        raw = engine_file.read_bytes()
+        pe = struct.unpack_from('<I', raw, 60)[0]
+        machine = struct.unpack_from('<H', raw, pe + 4)[0]
+        if machine == 0x8664:
+            arch = 64
+        elif machine == 0x14c:
+            arch = 32
+        else:
+            raise ValueError(f'Unsupported engine PE machine 0x{machine:04x}: {engine_file}')
+        engine_inputs.append((arch, engine_file))
+
+    for index, (arch, engine_file) in enumerate(engine_inputs):
+        raw = engine_file.read_bytes()
+        pe = struct.unpack_from('<I', raw, 60)[0]
+        machine = struct.unpack_from('<H', raw, pe + 4)[0]
+        assert machine == (0x8664 if arch == 64 else 0x14c), f'Engine architecture mismatch: {engine_file}'
+        count = struct.unpack_from('<H', raw, pe + 6)[0]
+        opt = struct.unpack_from('<H', raw, pe + 20)[0]
+        base = struct.unpack_from('<Q' if arch == 64 else '<I', raw, pe + (48 if arch == 64 else 52))[0]
+        image = bytearray(struct.unpack_from('<I', raw, pe + 80)[0])
+        for i in range(count):
+            header = pe + 24 + opt + i * 40
+            virtual_size, rva, size, offset = struct.unpack_from('<IIII', raw, header + 8)
+            image[rva:rva + size] = raw[offset:offset + size]
+        name = base + image.index(b'IEngineSoundClient003\\0')
+        factories = []
+        if arch == 64:
+            for i in range(len(image) - 14):
+                if image[i:i+3] == bytes([0x4c, 0x8d, 0x05]) and image[i+7:i+10] == bytes([0x48, 0x8d, 0x15]):
+                    if base+i+7+struct.unpack_from('<i',image,i+3)[0] == name:
+                        factories.append(base+i+14+struct.unpack_from('<i',image,i+10)[0])
+        else:
+            pattern = bytes([0x68]) + struct.pack('<I', name) + bytes([0x68])
+            at = image.find(pattern)
+            if at >= 0:
+                factories.append(struct.unpack_from('<I',image,at+6)[0])
+        assert len(factories) == 1, f'Unambiguous versioned sound-interface registration: {engine_file}'
+        at = factories[0]-base
+        if arch == 64:
+            assert image[at:at+3] == bytes([0x48,0x8d,0x05]) and image[at+7] == 0xc3
+            obj = factories[0]+7+struct.unpack_from('<i',image,at+3)[0]
+        else:
+            assert image[at] == 0xb8 and image[at+5] == 0xc3
+            obj = struct.unpack_from('<I',image,at+1)[0]
+        fmt = '<Q' if arch == 64 else '<I'
+        vtable = struct.unpack_from(fmt,image,obj-base)[0]
+        ambient = struct.unpack_from(fmt,image,vtable-base+11*(arch//8))[0]
+        image_file = out/f'engine{arch}_{index}.image'
+        image_file.write_bytes(image)
+        engine_cases.append(f'RunEngineCase({json.dumps(str(image_file))}, {base}ull, {ambient}ull, {str(arch==64).lower()});')
     preference_header = (root / 'AfxHookSource/CameraOverlay.h').read_text()
     preference_enum = preference_header[preference_header.index('enum class DemoFixPreference'):].split(';', 1)[0] + ';'
     preamble = preamble.replace('DEMO_FIX_PREFERENCE_ENUM', 'namespace AfxHookSource{namespace CameraOverlay{' + preference_enum + '}}')
