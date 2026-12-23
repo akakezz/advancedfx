@@ -12497,6 +12497,8 @@ ImGui::Separator();
 				ImGui::BeginDisabled(!state.Managed || !state.Windowed || Recording::IsActive());
 				if (ImGui::Button("Refit preview")) Afx_ExecClientCmd("mirv_resolution refit");
 				ImGui::EndDisabled();
+				if (state.Managed)
+					TextSecondary("Custom mode active. Use Refit preview to refit it; restore the original resolution before applying another mode.");
 				if (state.Fit) TextSecondary("Overlay: %s", state.NativePreview ? "native preview pixels" : "scaled backbuffer (fallback)");
 				if (!state.Supported || !state.Windowed)
 					TextSecondary("TF2 windowed mode required.");
