@@ -3346,8 +3346,12 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         }
     }
     const auto networkDiagnostics = library.NetworkDiagnostics();
-    if (DrawDemoLibraryAccentHeader(context, "Network reconstruction diagnostics", demoLibraryAccent,
-            context.OverlayPaths.demoLibrary.NetworkDiagnosticsOpen))
+    const bool networkDiagnosticsOpen = DrawDemoLibraryAccentHeader(
+        context, "Network reconstruction diagnostics", demoLibraryAccent,
+        context.OverlayPaths.demoLibrary.NetworkDiagnosticsOpen);
+    ImGui::SameLine();
+    DrawDemoLibraryHint("Summarizes network-state reconstruction across indexed demos: parsing availability, derived observations, and optional property-coverage diagnostics.");
+    if (networkDiagnosticsOpen)
     {
         if (networkDiagnostics.IndexedDemos == 0)
             TextSecondary("No indexed demos are available for network-state diagnostics.");
