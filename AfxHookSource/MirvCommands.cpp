@@ -4697,15 +4697,34 @@ void *Tf2FindStartSound(const void *ambient, bool is64)
 		int displacement;
 		std::memcpy(&displacement, code + i + 1, sizeof(displacement));
 		auto target = reinterpret_cast<const unsigned char *>(ambient) + i + 5 + displacement;
-		unsigned char entry[21];
+		unsigned char entry[32];
 		if (!Tf2SoundCodeRead(target, entry, sizeof(entry)))
 			continue;
-		const bool match = is64 ? !std::memcmp(entry, "\x40\x57\x48\x81\xec", 5) &&
-		                              !std::memcmp(entry + 9, "\x48\x83\x79\x10\x00\x48\x8b\xf9\x75", 9) &&
-		                              !std::memcmp(entry + 19, "\x33\xc0", 2)
-		                        : !std::memcmp(entry, "\x55\x8b\xec\x81\xec", 5) &&
-		                              !std::memcmp(entry + 9, "\x56\x8b\x75\x08\x83\x7e\x10\x00\x75", 9) &&
-		                              !std::memcmp(entry + 19, "\x33\xc0", 2);
+		bool match = false;
+		if (is64 && entry[0] == 0x40 && entry[1] == 0x53)
+		{
+			// TF2C 3.1.0 uses a compact stack allocation and preserves RBX.
+			// Validate the complete early null-check path, including matching
+			// stack allocation/deallocation, before accepting this call target.
+			match = !std::memcmp(entry + 2, "\x48\x83\xec", 3) &&
+			        !std::memcmp(entry + 6, "\x48\x83\x79\x10\x00\x48\x8b\xd9\x75", 9) &&
+			        !std::memcmp(entry + 16, "\x33\xc0\x48\x83\xc4", 6) &&
+			        entry[5] == entry[21] && entry[22] == 0x5b && entry[23] == 0xc3;
+		}
+		else if (is64 && entry[0] == 0x40 && entry[1] == 0x57)
+		{
+			// TF2C 3.2.8 uses a larger stack allocation and preserves RDI.
+			match = !std::memcmp(entry + 2, "\x48\x81\xec", 3) &&
+			        !std::memcmp(entry + 9, "\x48\x83\x79\x10\x00\x48\x8b\xf9\x75", 9) &&
+			        !std::memcmp(entry + 19, "\x33\xc0\x48\x81\xc4", 6) &&
+			        !std::memcmp(entry + 5, entry + 24, 4) && entry[28] == 0x5f && entry[29] == 0xc3;
+		}
+		else if (!is64)
+		{
+			match = !std::memcmp(entry, "\x55\x8b\xec\x81\xec", 5) &&
+			        !std::memcmp(entry + 9, "\x56\x8b\x75\x08\x83\x7e\x10\x00\x75", 9) &&
+			        !std::memcmp(entry + 19, "\x33\xc0", 2);
+		}
 		if (match)
 		{
 			if (result && result != target)
