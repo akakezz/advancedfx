@@ -93,8 +93,9 @@ def main():
         overlay, 'if (RecordingPanelHeader("Recording resolution", 2, true))',
         "recording resolution panel")
     check("!state.Managed" in recording_resolution_panel and
-          "const bool editable = state.Supported" in recording_resolution_panel,
-          "Resolution controls and Apply are disabled while a custom resolution is already managed")
+          "const bool editable = state.Supported" in recording_resolution_panel and
+          "restore the original resolution before applying another mode" in recording_resolution_panel,
+          "Resolution controls and Apply are disabled while a custom resolution is managed, with guidance to refit or restore")
     settings = braced_region(overlay, "static void DrawSettingsWindow()", "overlay settings window")
     check('ImGui::ColorEdit3("Accent color"' in settings and
           'ImGui::Checkbox("Section backgrounds"' in settings and
