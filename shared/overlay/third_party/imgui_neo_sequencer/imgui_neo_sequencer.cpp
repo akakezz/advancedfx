@@ -548,8 +548,9 @@ namespace ImGui
 
         bool hovered = ItemHoverable(bb, id, ImGuiItemFlags_None);
 
-        // Direct click selection follows familiar editor modifiers: plain click
-        // replaces, Shift is expanded to a range by the owning editor, and Ctrl toggles.
+        // Plain-clicking an unselected keyframe replaces the selection. Clicking
+        // an already-selected keyframe preserves the group so dragging any member
+        // moves every selected keyframe together. Shift adds; Ctrl toggles.
         if (context.SelectionEnabled && hovered && IsMouseClicked(ImGuiMouseButton_Left))
         {
             const ImGuiID timelineId = context.TimelineStack.back();
@@ -558,25 +559,27 @@ namespace ImGui
             const bool wasSelected = context.Selection.contains(id);
             context.StateOfSelection = SelectionState::Idle;
             context.SelectionMouseStart = ImVec2(0, 0);
-            if (remove && wasSelected)
+            if (remove)
             {
-                context.Selection.find_erase(id);
-                for (auto &selection : context.SelectionData)
-                    if (selection.TimelineID == timelineId)
-                        selection.KeyframesToDelete.find_erase(*frame);
+                if (wasSelected)
+                {
+                    context.Selection.find_erase(id);
+                    for (auto &selection : context.SelectionData)
+                        if (selection.TimelineID == timelineId)
+                            selection.KeyframesToDelete.find_erase(*frame);
+                }
             }
             else
             {
-                if (!add && !remove)
+                if (!add && !wasSelected)
                 {
                     context.Selection.clear();
                     context.SelectionData.clear();
                     context.SpanSelection.clear();
                 }
-                if (!wasSelected || (!add && !remove))
+                if (!wasSelected)
                 {
-                    if (!context.Selection.contains(id))
-                        context.Selection.push_back(id);
+                    context.Selection.push_back(id);
                     addKeyframeToDeleteData(*frame, context, timelineId);
                 }
             }

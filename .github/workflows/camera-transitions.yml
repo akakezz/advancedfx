@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - main
-      - feature/cinematic-campath
+      - 'release/**'
     paths:
       - 'AfxHookSource/MirvCam.cpp'
       - 'AfxHookSource/MirvCalcs.cpp'
