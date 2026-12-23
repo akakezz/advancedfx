@@ -12453,7 +12453,7 @@ ImGui::Separator();
 				const char *names[] = {"Custom", "Full HD (1920 x 1080)", "QHD (2560 x 1440)",
 					"4K UHD (3840 x 2160)", "4K DCI (4096 x 2160)", "5K (5120 x 2880)", "8K (7680 x 4320)"};
 				const int sizes[][2] = {{0,0},{1920,1080},{2560,1440},{3840,2160},{4096,2160},{5120,2880},{7680,4320}};
-				const bool editable = state.Supported && state.Windowed && !Recording::IsActive() && !state.Pending;
+				const bool editable = state.Supported && state.Windowed && !Recording::IsActive() && !state.Pending && !state.Managed;
 				ImGui::BeginDisabled(!editable);
 				if (ImGui::Combo("Resolution preset", &preset, names, IM_ARRAYSIZE(names)))
 				{
