@@ -25,6 +25,18 @@ def expect_error(callback, text):
 def main():
     root = Path(__file__).resolve().parents[3]
     overlay = (root / "AfxHookSource/CameraOverlay.cpp").read_text(encoding="utf-8")
+    library_overlay = (root / "AfxHookSource/CameraOverlayDemoLibrary.cpp").read_text(encoding="utf-8")
+    library_context = (root / "AfxHookSource/CameraOverlayDemoLibraryContext.h").read_text(encoding="utf-8")
+    check("bool NetworkDiagnosticsOpen = false;" in library_context and
+          'const bool networkDiagnosticsOpen = DrawDemoLibraryAccentHeader(' in library_overlay and
+          'DrawDemoLibraryHint("Summarizes network-state reconstruction' in library_overlay,
+          "Network reconstruction diagnostics start collapsed and expose contextual hover help")
+    static_prop_start = overlay.index('ImGui::Checkbox("Disable static prop fading"')
+    static_prop_end = overlay.index("if (g_NoStaticPropFade", static_prop_start)
+    static_prop_section = overlay[static_prop_start:static_prop_end]
+    check('TextSecondary("Prevents static props from fading during demo playback.")' in static_prop_section and
+          'DrawOverlayHint("Overrides Source\'s native static-prop opacity fading' in static_prop_section,
+          "The static prop fading fix explains its demo-only behavior and provides hover help")
     check('editor->SelectedTabId = ImHashStr("#TAB", 0, ImHashStr("HLAE Studio"))' in overlay,
           "Fresh dock layouts seed the HLAE Studio tab ID, not its distinct window ID")
     check("g_StudioDockTabMigrationPending" in overlay and "node->SelectedTabId == graph->TabId" in overlay,
