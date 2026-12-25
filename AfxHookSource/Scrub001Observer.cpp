@@ -1012,22 +1012,8 @@ namespace
 		return buffer->m_Get == position;
 	}
 
-	struct DemoFileProbeLayout
-	{
-		char fileName[kMaxOsPath];
-		demoheader_t header;
-		CUtlBuffer *buffer;
-		bool allowHeaderWrite;
-		bool isStreamBuffer;
-	};
-
-	struct DemoPlayerPrefixProbeLayout
-	{
-		void *vtable;
-		DemoFileProbeLayout file;
-		int startTick;
-		int previousTick;
-	};
+	using DemoFileProbeLayout = DemoFile;
+	using DemoPlayerPrefixProbeLayout = DemoPlayerPrefix;
 
 	class IDemoPlayerProbe
 	{
@@ -1069,6 +1055,15 @@ namespace
 		int bufferLength = -1;
 		int playbackTick = -1;
 		int previousTick = -1;
+		int skipToTick = -1;
+		int endTick = 0;
+		unsigned int skipPacketsPlayed = 0;
+		float autoResumeTime = 0.0f;
+		float playbackRateModifier = 1.0f;
+		bool interpolateView = false;
+		bool resetInterpolation = false;
+		Scrub001EngineAbi::DemoCmdInfo lastCmdInfo{};
+		std::vector<DemoCommandQueue> destinationCommands;
 		std::string fileName;
 	};
 
@@ -1159,16 +1154,46 @@ namespace
 			checkpoint.bufferLength = bufferLength;
 			checkpoint.playbackTick = player->GetPlaybackTick();
 			checkpoint.fileName.clear();
-			if (!ReadSmallCString(file->fileName, checkpoint.fileName, MAX_OSPATH))
+			if (!ReadSmallCString(file->fileName, checkpoint.fileName, kMaxOsPath))
 			{
 				error = "could not read the active demo filename";
 				return false;
 			}
+			auto *state = reinterpret_cast<DemoPlayerPrefixProbeLayout *>(m_PlayerAddress);
 			if (!SafeRead(m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, previousTick), checkpoint.previousTick))
 			{
 				error = "could not read the demo player's previous interpolation tick";
 				return false;
 			}
+
+			const auto &queue = state->destCmdInfo;
+			if (queue.m_Size < 0 || queue.m_Size > 4096 ||
+				queue.m_nAllocationCount < queue.m_Size || queue.m_nAllocationCount > 8192 ||
+				(queue.m_Size > 0 && (!queue.m_pElements || queue.m_pElements != queue.m_pMemory)))
+			{
+				error = "demo view-command interpolation queue has an invalid vector layout";
+				return false;
+			}
+			if (queue.m_Size > 0)
+			{
+				const std::size_t bytes = static_cast<std::size_t>(queue.m_Size) * sizeof(DemoCommandQueue);
+				if (!IsReadableMemory(queue.m_pElements, bytes))
+				{
+					error = "demo view-command interpolation queue data is unreadable";
+					return false;
+				}
+				checkpoint.destinationCommands.resize(static_cast<std::size_t>(queue.m_Size));
+				std::memcpy(checkpoint.destinationCommands.data(), queue.m_pElements, bytes);
+			}
+
+			checkpoint.skipToTick = state->skipToTick;
+			checkpoint.endTick = state->endTick;
+			checkpoint.skipPacketsPlayed = state->skipPacketsPlayed;
+			checkpoint.autoResumeTime = state->autoResumeTime;
+			checkpoint.playbackRateModifier = state->playbackRateModifier;
+			checkpoint.interpolateView = state->interpolateView;
+			checkpoint.resetInterpolation = state->resetInterpolation;
+			std::memcpy(&checkpoint.lastCmdInfo, &state->lastCmdInfo, sizeof(checkpoint.lastCmdInfo));
 			return true;
 		}
 
@@ -1206,11 +1231,29 @@ namespace
 			}
 			const std::uintptr_t startTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, startTick);
 			const std::uintptr_t previousTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, previousTick);
-			if (!IsWritableMemory(reinterpret_cast<const void *>(startTickAddress), sizeof(int)) ||
+			auto *state = reinterpret_cast<DemoPlayerPrefixProbeLayout *>(m_PlayerAddress);
+			const auto &queue = state->destCmdInfo;
+			const std::size_t savedCount = checkpoint.destinationCommands.size();
+			if (!IsReadableMemory(state, sizeof(DemoPlayerPrefixProbeLayout)) ||
+				!IsWritableMemory(reinterpret_cast<const void *>(startTickAddress), sizeof(int)) ||
 				!IsWritableMemory(reinterpret_cast<const void *>(previousTickAddress), sizeof(int)) ||
-				!IsWritableMemory(file->buffer, sizeof(void *) + 2 * sizeof(int)))
+				!IsWritableMemory(file->buffer, sizeof(CUtlBuffer)) ||
+				queue.m_Size < 0 || queue.m_Size > 4096 ||
+				queue.m_nAllocationCount < queue.m_Size || queue.m_nAllocationCount > 8192 ||
+				queue.m_nAllocationCount < static_cast<int>(savedCount) ||
+				(savedCount > 0 && (!queue.m_pElements || queue.m_pElements != queue.m_pMemory ||
+					!IsWritableMemory(queue.m_pElements, savedCount * sizeof(DemoCommandQueue)))) ||
+				!IsWritableMemory(&state->destCmdInfo.m_Size, sizeof(state->destCmdInfo.m_Size)) ||
+				!IsWritableMemory(&state->lastCmdInfo, sizeof(state->lastCmdInfo)) ||
+				!IsWritableMemory(&state->interpolateView, sizeof(state->interpolateView)) ||
+				!IsWritableMemory(&state->resetInterpolation, sizeof(state->resetInterpolation)) ||
+				!IsWritableMemory(&state->skipToTick, sizeof(state->skipToTick)) ||
+				!IsWritableMemory(&state->endTick, sizeof(state->endTick)) ||
+				!IsWritableMemory(&state->skipPacketsPlayed, sizeof(state->skipPacketsPlayed)) ||
+				!IsWritableMemory(&state->autoResumeTime, sizeof(state->autoResumeTime)) ||
+				!IsWritableMemory(&state->playbackRateModifier, sizeof(state->playbackRateModifier)))
 			{
-				error = "demo player/cursor fields are not writable";
+				error = "demo player/cursor or interpolation-queue state is not writable/compatible";
 				return false;
 			}
 			return true;
@@ -1230,10 +1273,23 @@ namespace
 			}
 			const std::uintptr_t startTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, startTick);
 			const std::uintptr_t previousTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, previousTick);
+			auto *state = reinterpret_cast<DemoPlayerPrefixProbeLayout *>(m_PlayerAddress);
 			std::memcpy(reinterpret_cast<void *>(startTickAddress), &newStartTick, sizeof(newStartTick));
 			std::memcpy(reinterpret_cast<void *>(previousTickAddress), &checkpoint.previousTick, sizeof(checkpoint.previousTick));
-			player->ResetDemoInterpolation();
-			player->PausePlayback(-1.0f);
+
+			const int queueCount = static_cast<int>(checkpoint.destinationCommands.size());
+			if (queueCount > 0)
+				std::memcpy(state->destCmdInfo.m_pElements, checkpoint.destinationCommands.data(),
+					static_cast<std::size_t>(queueCount) * sizeof(DemoCommandQueue));
+			std::memcpy(&state->destCmdInfo.m_Size, &queueCount, sizeof(queueCount));
+			std::memcpy(&state->lastCmdInfo, &checkpoint.lastCmdInfo, sizeof(checkpoint.lastCmdInfo));
+			std::memcpy(&state->interpolateView, &checkpoint.interpolateView, sizeof(checkpoint.interpolateView));
+			std::memcpy(&state->resetInterpolation, &checkpoint.resetInterpolation, sizeof(checkpoint.resetInterpolation));
+			std::memcpy(&state->skipToTick, &checkpoint.skipToTick, sizeof(checkpoint.skipToTick));
+			std::memcpy(&state->endTick, &checkpoint.endTick, sizeof(checkpoint.endTick));
+			std::memcpy(&state->skipPacketsPlayed, &checkpoint.skipPacketsPlayed, sizeof(checkpoint.skipPacketsPlayed));
+			std::memcpy(&state->autoResumeTime, &checkpoint.autoResumeTime, sizeof(checkpoint.autoResumeTime));
+			std::memcpy(&state->playbackRateModifier, &checkpoint.playbackRateModifier, sizeof(checkpoint.playbackRateModifier));
 			return true;
 		}
 
