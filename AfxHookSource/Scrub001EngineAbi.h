@@ -123,6 +123,65 @@ namespace Scrub001EngineAbi
 		int TellMaxPut() const { return m_nMaxPut; }
 	};
 
+	struct DemoCmdInfo
+	{
+		int flags;
+		float viewOrigin[3];
+		float viewAngles[3];
+		float localViewAngles[3];
+		float viewOrigin2[3];
+		float viewAngles2[3];
+		float localViewAngles2[3];
+	};
+
+	struct DemoCommandQueue
+	{
+		int tick;
+		DemoCmdInfo info;
+		int filepos;
+	};
+
+	template <typename T>
+	struct CUtlVector
+	{
+		T *m_pMemory;
+		int m_nAllocationCount;
+		int m_nGrowSize;
+		int m_Size;
+		T *m_pElements;
+	};
+
+	struct NetAddress
+	{
+		int type;
+		unsigned char ip[4];
+		unsigned short port;
+	};
+
+	struct BfRead
+	{
+		const unsigned char *m_pData;
+		int m_nDataBytes;
+		int m_nDataBits;
+		int m_iCurBit;
+		bool m_bOverflow;
+		bool m_bAssertOnOverflow;
+		const char *m_pDebugName;
+	};
+
+	struct NetPacket
+	{
+		NetAddress from;
+		int source;
+		double received;
+		unsigned char *data;
+		BfRead message;
+		int size;
+		int wiresize;
+		bool stream;
+		NetPacket *pNext;
+	};
+
 	struct demoheader_t
 	{
 		char demofilestamp[8];
@@ -138,7 +197,45 @@ namespace Scrub001EngineAbi
 		int signonlength;
 	};
 
+	struct DemoFile
+	{
+		char fileName[kMaxOsPath];
+		demoheader_t header;
+		CUtlBuffer *buffer;
+		bool allowHeaderWrite;
+		bool isStreamBuffer;
+	};
+
+	struct DemoPlayerPrefix
+	{
+		void *vtable;
+		DemoFile file;
+		int startTick;
+		int previousTick;
+		NetPacket demoPacket;
+		bool playingBack;
+		bool playbackPaused;
+		float autoResumeTime;
+		float playbackRateModifier;
+		int skipToTick;
+		int endTick;
+		bool loading;
+		unsigned int skipPacketsPlayed;
+		CUtlVector<DemoCommandQueue> destCmdInfo;
+		DemoCmdInfo lastCmdInfo;
+		bool interpolateView;
+		bool resetInterpolation;
+	};
+
 	static_assert(sizeof(demoheader_t) == 1072, "unexpected Source demoheader_t ABI");
+	static_assert(sizeof(DemoCmdInfo) == 76, "unexpected Source democmdinfo_t ABI");
+	static_assert(sizeof(DemoCommandQueue) == 84, "unexpected Source DemoCommandQueue ABI");
+	static_assert(sizeof(NetAddress) == 12, "unexpected Source netadr_t ABI");
+	static_assert(sizeof(BfRead) == (sizeof(void *) == 8 ? 32 : 24), "unexpected Source bf_read ABI");
+	static_assert(sizeof(NetPacket) == (sizeof(void *) == 8 ? 88 : 72), "unexpected Source netpacket_t ABI");
+	static_assert(sizeof(CUtlVector<DemoCommandQueue>) == (sizeof(void *) == 8 ? 32 : 20), "unexpected Source CUtlVector ABI");
+	static_assert(offsetof(DemoPlayerPrefix, file) == sizeof(void *), "unexpected CDemoPlayer prefix ABI");
+	static_assert(offsetof(DemoPlayerPrefix, startTick) == sizeof(void *) + sizeof(DemoFile), "unexpected CDemoPlayer prefix ABI");
 	static_assert(offsetof(CUtlBuffer, m_Get) == sizeof(void *) + 8, "unexpected Source CUtlBuffer prefix ABI");
 	static_assert(offsetof(CUtlBuffer, m_nMaxPut) == sizeof(void *) + 24, "unexpected Source CUtlBuffer prefix ABI");
 	static_assert(offsetof(RecvTable, m_pProps) == 0, "unexpected Source RecvTable ABI");
@@ -150,6 +247,9 @@ using Scrub001EngineAbi::ArrayLengthRecvProxyFn;
 using Scrub001EngineAbi::CRecvProxyData;
 using Scrub001EngineAbi::CUtlBuffer;
 using Scrub001EngineAbi::DataTableRecvVarProxyFn;
+using Scrub001EngineAbi::DemoCommandQueue;
+using Scrub001EngineAbi::DemoPlayerPrefix;
+using Scrub001EngineAbi::DemoFile;
 using Scrub001EngineAbi::DPT_Array;
 using Scrub001EngineAbi::DPT_DataTable;
 using Scrub001EngineAbi::DPT_Float;
