@@ -227,6 +227,58 @@ namespace Scrub001EngineAbi
 		bool resetInterpolation;
 	};
 
+	struct ClockDriftState
+	{
+		float clockOffsets[16];
+		int currentClockOffset;
+		int serverTick;
+		int clientTick;
+	};
+
+	struct PackedEntityProbeLayout
+	{
+		void *serverClass;
+		void *clientClass;
+		int entityIndex;
+		int referenceCount;
+		CUtlVector<std::uint8_t> recipients;
+		void *data;
+		int bits;
+		void *changeFrameList;
+		std::uint32_t snapshotFlags;
+	};
+
+	// Source CBaseClientState's first three polymorphic bases are
+	// INetChannelHandler, IConnectionlessPacketHandler, IServerMessageHandler.
+	// This mirror extends through the two entity-baseline pointer tables.
+	struct CBaseClientStatePrefix
+	{
+		void *baseVtables[3];
+		int socket;
+		void *netChannel;
+		unsigned int challengeNumber;
+		double connectTime;
+		int retryNumber;
+		char retryAddress[kMaxOsPath];
+		char *retrySourceTag;
+		int retryChallenge;
+		int signonState;
+		double nextCommandTime;
+		int serverCount;
+		std::uint64_t gameServerSteamId;
+		int currentSequence;
+		ClockDriftState clockDrift;
+		int deltaTick;
+		bool paused;
+		float pausedExpireTime;
+		int viewEntity;
+		int playerSlot;
+		char levelFileName[128];
+		char levelBaseName[128];
+		int maxClients;
+		PackedEntityProbeLayout *entityBaselines[2][2048];
+	};
+
 	struct INetworkStringTableProbe;
 	using StringTableChangedFn = void (*)(void *object, INetworkStringTableProbe *table,
 		int stringNumber, const char *newString, const void *newData);
@@ -264,6 +316,15 @@ namespace Scrub001EngineAbi
 			int userDataFixedSize = 0, int userDataNetworkBits = 0, bool isFileNames = false) = 0;
 		virtual void SetAllowClientSideAddString(INetworkStringTableProbe *table, bool allow) = 0;
 	};
+
+	static_assert(sizeof(ClockDriftState) == 76, "unexpected Source CClockDriftMgr ABI");
+	static_assert(sizeof(PackedEntityProbeLayout) == (sizeof(void *) == 8 ? 88 : 52), "unexpected Source PackedEntity ABI");
+	static_assert(offsetof(CBaseClientStatePrefix, socket) == 3 * sizeof(void *), "unexpected CBaseClientState base ABI");
+	static_assert(offsetof(CBaseClientStatePrefix, netChannel) == (sizeof(void *) == 8 ? 32 : 16), "unexpected CBaseClientState netchannel ABI");
+	static_assert(offsetof(CBaseClientStatePrefix, currentSequence) == (sizeof(void *) == 8 ? 360 : 336), "unexpected CBaseClientState sequence ABI");
+	static_assert(offsetof(CBaseClientStatePrefix, clockDrift) == (sizeof(void *) == 8 ? 364 : 340), "unexpected CBaseClientState clock ABI");
+	static_assert(offsetof(CBaseClientStatePrefix, deltaTick) == (sizeof(void *) == 8 ? 440 : 416), "unexpected CBaseClientState delta ABI");
+	static_assert(offsetof(CBaseClientStatePrefix, entityBaselines) == (sizeof(void *) == 8 ? 472 : 448), "unexpected CBaseClientState baselines ABI");
 
 	static_assert(sizeof(demoheader_t) == 1072, "unexpected Source demoheader_t ABI");
 	static_assert(sizeof(DemoCmdInfo) == 76, "unexpected Source democmdinfo_t ABI");
