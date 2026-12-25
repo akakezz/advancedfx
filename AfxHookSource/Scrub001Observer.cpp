@@ -269,6 +269,7 @@ namespace
 			int deltas = 0;
 			int leaves = 0;
 			int deletes = 0;
+			int deltaReferenceConflicts = 0;
 			int deletionConflicts = 0;
 
 			for (const FrameEntityUpdate &update : updates)
@@ -282,6 +283,8 @@ namespace
 					++enters;
 					break;
 				case FrameEntityUpdate::Kind::Delta:
+					if (!hasReference || !referenceBits.test(index))
+						++deltaReferenceConflicts;
 					transmit.set(index);
 					touched.set(index);
 					++deltas;
@@ -339,6 +342,7 @@ namespace
 			++m_ProcessedFrames;
 			m_MaxRetainedFrames = (std::max)(m_MaxRetainedFrames, m_Frames.size());
 			m_DeleteTrailerConflicts += static_cast<std::uint64_t>(deletionConflicts);
+			m_DeltaReferenceConflicts += static_cast<std::uint64_t>(deltaReferenceConflicts);
 
 			std::ostringstream row;
 			row << "{\"type\":\"client_frame\""
@@ -361,6 +365,7 @@ namespace
 				<< ",\"leave_updates\":" << leaves
 				<< ",\"delete_updates\":" << deletes
 				<< ",\"delete_trailer_entries\":" << deleteTrailerCount
+				<< ",\"delta_reference_conflicts\":" << deltaReferenceConflicts
 				<< ",\"deletion_conflicts\":" << deletionConflicts
 				<< ",\"preserved_entities\":" << preserved
 				<< ",\"transmit_entity_count\":" << transmit.count()
@@ -385,6 +390,7 @@ namespace
 			row << "{\"processed_frames\":" << m_ProcessedFrames
 				<< ",\"missing_references\":" << m_MissingReferences
 				<< ",\"self_references\":" << m_SelfReferences
+				<< ",\"delta_reference_conflicts\":" << m_DeltaReferenceConflicts
 				<< ",\"delete_trailer_conflicts\":" << m_DeleteTrailerConflicts
 				<< ",\"max_retained_frames\":" << m_MaxRetainedFrames
 				<< ",\"retained_frames_at_end\":" << m_Frames.size() << "}";
@@ -397,6 +403,7 @@ namespace
 		std::uint64_t m_MissingReferences = 0;
 		std::uint64_t m_SelfReferences = 0;
 		std::uint64_t m_DeleteTrailerConflicts = 0;
+		std::uint64_t m_DeltaReferenceConflicts = 0;
 		std::size_t m_MaxRetainedFrames = 0;
 	};
 
