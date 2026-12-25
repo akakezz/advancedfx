@@ -3,9 +3,7 @@
 
 #include <tfdemo/parser.hpp>
 #include <tfdemo/prop.hpp>
-#include <tf2/sdk_src/public/dt_recv.h>
-#include <tf2/sdk_src/public/demofile/demoformat.h>
-#include <tf2/sdk_src/public/tier1/utlbuffer.h>
+#include "Scrub001EngineAbi.h"
 
 #include <algorithm>
 #include <array>
@@ -1002,24 +1000,21 @@ namespace
 	};
 
 
-	class CUtlBufferCheckpointAccess : public CUtlBuffer
+	static bool SetBufferReadPosition(CUtlBuffer *buffer, int position)
 	{
-	public:
-		static bool SetReadPosition(CUtlBuffer *buffer, int position)
-		{
-			if (!buffer) return false;
-			auto *access = reinterpret_cast<CUtlBufferCheckpointAccess *>(buffer);
-			if (position < access->m_nOffset || position >= access->m_nMaxPut)
-				return false;
-			access->m_Get = position;
-			access->m_Error &= ~GET_OVERFLOW;
-			return access->m_Get == position;
-		}
-	};
+		if (!buffer || !buffer->m_Memory.m_pMemory || buffer->m_Memory.m_nAllocationCount <= 0)
+			return false;
+		if (position < buffer->m_nOffset || position >= buffer->m_nMaxPut ||
+			position >= buffer->m_nOffset + buffer->m_Memory.m_nAllocationCount)
+			return false;
+		buffer->m_Get = position;
+		buffer->m_Error &= static_cast<std::uint8_t>(~kGetOverflow);
+		return buffer->m_Get == position;
+	}
 
 	struct DemoFileProbeLayout
 	{
-		char fileName[MAX_OSPATH];
+		char fileName[kMaxOsPath];
 		demoheader_t header;
 		CUtlBuffer *buffer;
 		bool allowHeaderWrite;
@@ -1228,7 +1223,7 @@ namespace
 			DemoFileProbeLayout *file = player->GetDemoFile();
 			const int hostTick = player->GetPlaybackTick() + player->GetPlaybackStartTick();
 			const int newStartTick = hostTick - checkpoint.playbackTick;
-			if (!CUtlBufferCheckpointAccess::SetReadPosition(file->buffer, checkpoint.readPosition))
+			if (!SetBufferReadPosition(file->buffer, checkpoint.readPosition))
 			{
 				error = "failed to reposition the demo file reader";
 				return false;
