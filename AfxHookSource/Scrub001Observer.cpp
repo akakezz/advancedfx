@@ -1132,7 +1132,7 @@ namespace
 
 			DemoFileProbeLayout *file = player->GetDemoFile();
 			if (!file || !IsReadableMemory(file, sizeof(DemoFileProbeLayout)) || !file->buffer ||
-				!IsReadableMemory(file->buffer, sizeof(void *)) || file->isStreamBuffer)
+				!IsReadableMemory(file->buffer, sizeof(CUtlBuffer)) || file->isStreamBuffer)
 			{
 				error = "active demo file/buffer is not a supported seekable file buffer";
 				return false;
@@ -1140,7 +1140,7 @@ namespace
 
 			const int readPosition = file->buffer->TellGet();
 			const int bufferLength = file->buffer->TellMaxPut();
-			if (readPosition < 0 || bufferLength < 0 || readPosition > bufferLength)
+			if (readPosition < 0 || bufferLength <= 0 || readPosition >= bufferLength)
 			{
 				error = "demo buffer read cursor is outside its valid range";
 				return false;
@@ -1215,13 +1215,13 @@ namespace
 			DemoFileProbeLayout *file = player->GetDemoFile();
 			if (!file || reinterpret_cast<std::uintptr_t>(file) != checkpoint.fileAddress ||
 				!file->buffer || reinterpret_cast<std::uintptr_t>(file->buffer) != checkpoint.bufferAddress ||
-				file->isStreamBuffer)
+				!IsReadableMemory(file->buffer, sizeof(CUtlBuffer)) || file->isStreamBuffer)
 			{
 				error = "demo file or buffer changed since checkpoint capture";
 				return false;
 			}
 			std::string currentName;
-			if (!ReadSmallCString(file->fileName, currentName, MAX_OSPATH) ||
+			if (!ReadSmallCString(file->fileName, currentName, kMaxOsPath) ||
 				currentName != checkpoint.fileName ||
 				file->buffer->TellMaxPut() != checkpoint.bufferLength ||
 				checkpoint.readPosition < 0 || checkpoint.readPosition >= checkpoint.bufferLength)
@@ -1232,10 +1232,14 @@ namespace
 			const std::uintptr_t startTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, startTick);
 			const std::uintptr_t previousTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, previousTick);
 			auto *state = reinterpret_cast<DemoPlayerPrefixProbeLayout *>(m_PlayerAddress);
+			if (!IsReadableMemory(state, sizeof(DemoPlayerPrefixProbeLayout)))
+			{
+				error = "demo player layout is not readable through interpolation state";
+				return false;
+			}
 			const auto &queue = state->destCmdInfo;
 			const std::size_t savedCount = checkpoint.destinationCommands.size();
-			if (!IsReadableMemory(state, sizeof(DemoPlayerPrefixProbeLayout)) ||
-				!IsWritableMemory(reinterpret_cast<const void *>(startTickAddress), sizeof(int)) ||
+			if (!IsWritableMemory(reinterpret_cast<const void *>(startTickAddress), sizeof(int)) ||
 				!IsWritableMemory(reinterpret_cast<const void *>(previousTickAddress), sizeof(int)) ||
 				!IsWritableMemory(file->buffer, sizeof(CUtlBuffer)) ||
 				queue.m_Size < 0 || queue.m_Size > 4096 ||
@@ -1310,6 +1314,145 @@ namespace
 		}
 		return hash;
 	}
+
+	struct StringTableFingerprint
+	{
+		std::uint64_t hash = 14695981039346656037ull;
+		int tableCount = 0;
+		std::size_t entryCount = 0;
+		std::size_t userDataBytes = 0;
+	};
+
+	class StringTableProbe
+	{
+	public:
+		bool Initialize(std::string &error)
+		{
+			if (m_Container) return true;
+			HMODULE engine = GetModuleHandleA("engine.dll");
+			if (!engine) { error = "engine.dll is not loaded for client string-table probe"; return false; }
+			using CreateInterfaceFn = void *(__cdecl *)(const char *, int *);
+			CreateInterfaceFn createInterface = reinterpret_cast<CreateInterfaceFn>(
+				GetProcAddress(engine, "CreateInterface"));
+			if (!createInterface) { error = "engine.dll does not export CreateInterface"; return false; }
+			int returnCode = 0;
+			void *instance = createInterface("VEngineClientStringTable001", &returnCode);
+			if (!instance || returnCode != 0 || !IsReadableMemory(instance, sizeof(void *)))
+			{
+				error = "VEngineClientStringTable001 is unavailable";
+				return false;
+			}
+			m_Container = static_cast<INetworkStringTableContainerProbe *>(instance);
+			m_EngineModule = engine;
+			return true;
+		}
+
+		bool Ready() const { return m_Container != nullptr; }
+
+		bool Capture(StringTableFingerprint &result, std::string &error) const
+		{
+			if (!m_Container || !IsReadableMemory(m_Container, sizeof(void *)))
+			{
+				error = "client string-table container is no longer readable";
+				return false;
+			}
+
+			const int tableCount = m_Container->GetNumTables();
+			if (tableCount < 0 || tableCount > 32)
+			{
+				error = "client string-table container reports an invalid table count";
+				return false;
+			}
+			result = StringTableFingerprint{};
+			result.tableCount = tableCount;
+			result.hash = HashCheckpointBytes(result.hash, &tableCount, sizeof(tableCount));
+
+			constexpr std::size_t kMaxTotalUserDataBytes = 64ull * 1024ull * 1024ull;
+			constexpr int kMaxEntriesPerTable = 1 << 20;
+			constexpr int kMaxStringLength = 4096;
+			constexpr int kMaxUserDataLength = 1 << 20;
+			std::set<int> seenIds;
+
+			for (int slot = 0; slot < tableCount; ++slot)
+			{
+				INetworkStringTableProbe *table = m_Container->GetTable(slot);
+				if (!table || !IsReadableMemory(table, sizeof(void *)))
+				{
+					error = "client string-table slot is null or unreadable";
+					return false;
+				}
+				const int tableId = table->GetTableId();
+				const int numStrings = table->GetNumStrings();
+				const int maxStrings = table->GetMaxStrings();
+				const int entryBits = table->GetEntryBits();
+				if (tableId < 0 || tableId >= 32 || !seenIds.insert(tableId).second ||
+					numStrings < 0 || numStrings > kMaxEntriesPerTable ||
+					maxStrings < numStrings || maxStrings > kMaxEntriesPerTable ||
+					entryBits < 0 || entryBits > 32)
+				{
+					error = "client string-table metadata is outside supported bounds";
+					return false;
+				}
+
+				std::string tableName;
+				if (!ReadSmallCString(table->GetTableName(), tableName, 256))
+				{
+					error = "could not safely read a client string-table name";
+					return false;
+				}
+
+				result.hash = HashCheckpointBytes(result.hash, &tableId, sizeof(tableId));
+				result.hash = HashCheckpointBytes(result.hash, &numStrings, sizeof(numStrings));
+				result.hash = HashCheckpointBytes(result.hash, &maxStrings, sizeof(maxStrings));
+				result.hash = HashCheckpointBytes(result.hash, &entryBits, sizeof(entryBits));
+				const std::uint32_t nameLength = static_cast<std::uint32_t>(tableName.size());
+				result.hash = HashCheckpointBytes(result.hash, &nameLength, sizeof(nameLength));
+				result.hash = HashCheckpointBytes(result.hash, tableName.data(), tableName.size());
+
+				for (int entry = 0; entry < numStrings; ++entry)
+				{
+					std::string value;
+					if (!ReadSmallCString(table->GetString(entry), value, kMaxStringLength))
+					{
+						error = "could not safely read a client string-table entry";
+						return false;
+					}
+					const std::uint32_t valueLength = static_cast<std::uint32_t>(value.size());
+					result.hash = HashCheckpointBytes(result.hash, &valueLength, sizeof(valueLength));
+					result.hash = HashCheckpointBytes(result.hash, value.data(), value.size());
+
+					int userDataLength = 0;
+					const void *userData = table->GetStringUserData(entry, &userDataLength);
+					if (userDataLength < 0 || userDataLength > kMaxUserDataLength)
+					{
+						error = "client string-table entry has an unsupported user-data length";
+						return false;
+					}
+					if (userDataLength > 0 &&
+						(!userData || !IsReadableMemory(userData, static_cast<std::size_t>(userDataLength))))
+					{
+						error = "client string-table entry user-data is unreadable";
+						return false;
+					}
+					if (result.userDataBytes > kMaxTotalUserDataBytes - static_cast<std::size_t>(userDataLength))
+					{
+						error = "client string-table user-data exceeds the total checkpoint fingerprint limit";
+						return false;
+					}
+					result.userDataBytes += static_cast<std::size_t>(userDataLength);
+					result.hash = HashCheckpointBytes(result.hash, &userDataLength, sizeof(userDataLength));
+					if (userDataLength)
+						result.hash = HashCheckpointBytes(result.hash, userData, static_cast<std::size_t>(userDataLength));
+					++result.entryCount;
+				}
+			}
+			return true;
+		}
+
+	private:
+		HMODULE m_EngineModule = nullptr;
+		INetworkStringTableContainerProbe *m_Container = nullptr;
+	};
 
 	bool CaptureRecvLeaf(const RecvProp *prop, std::uint8_t *tableBase,
 		const std::vector<const RecvProp *> &tablePath, int offset, int elementIndex,
@@ -1477,6 +1620,10 @@ namespace
 		std::vector<CheckpointEntity> entities;
 		DemoCursorCheckpoint demoCursor;
 		std::uint64_t entitySetFingerprint = 0;
+		std::uint64_t stringTableFingerprint = 0;
+		int stringTableCount = 0;
+		std::size_t stringTableEntryCount = 0;
+		std::size_t stringTableUserDataBytes = 0;
 		std::size_t totalProperties = 0;
 		int unsupportedProperties = 0;
 	};
@@ -2076,6 +2223,11 @@ namespace
 			}
 			if (!m_EntityInventory.Ready()) m_EntityInventory.Initialize();
 			if (!m_EntityInventory.Ready()) { report = "VClientEntityList003 is unavailable"; return false; }
+			if (!m_StringTableProbe.Ready())
+			{
+				std::string error;
+				if (!m_StringTableProbe.Initialize(error)) { report = "string-table probe: " + error; return false; }
+			}
 			if (!m_DemoCursorProbe.Ready())
 			{
 				std::string error;
@@ -2100,6 +2252,16 @@ namespace
 			}
 			next.demoTick = liveFrame.demoTick;
 			next.serverTick = liveFrame.serverTick;
+			StringTableFingerprint stringTables;
+			if (!m_StringTableProbe.Capture(stringTables, error))
+			{
+				report = "string-table capture: " + error;
+				return false;
+			}
+			next.stringTableFingerprint = stringTables.hash;
+			next.stringTableCount = stringTables.tableCount;
+			next.stringTableEntryCount = stringTables.entryCount;
+			next.stringTableUserDataBytes = stringTables.userDataBytes;
 			if (!m_DemoCursorProbe.Capture(next.demoCursor, error))
 			{
 				report = "demo cursor capture: " + error;
@@ -2135,6 +2297,8 @@ namespace
 				<< ", " << m_Checkpoint.entities.size() << " entities"
 				<< ", " << m_Checkpoint.totalProperties << " network properties"
 				<< ", " << m_Checkpoint.frames.size() << " retained client frames"
+				<< ", string tables " << m_Checkpoint.stringTableCount
+				<< "/" << m_Checkpoint.stringTableEntryCount << " entries"
 				<< ", demo file offset " << m_Checkpoint.demoCursor.readPosition;
 			report = message.str();
 			return true;
@@ -2148,7 +2312,7 @@ namespace
 				report = "restore requires the same loaded demo to be paused";
 				return false;
 			}
-			if (!m_FrameProbe.Ready() || !m_EntityInventory.Ready() || !m_DemoCursorProbe.Ready())
+			if (!m_FrameProbe.Ready() || !m_EntityInventory.Ready() || !m_DemoCursorProbe.Ready() || !m_StringTableProbe.Ready())
 			{
 				report = "one or more checkpoint probes are no longer initialized";
 				return false;
@@ -2161,6 +2325,20 @@ namespace
 			}
 
 			std::string error;
+			StringTableFingerprint currentStringTables;
+			if (!m_StringTableProbe.Capture(currentStringTables, error))
+			{
+				report = "restore preflight: string-table fingerprint failed: " + error;
+				return false;
+			}
+			if (currentStringTables.hash != m_Checkpoint.stringTableFingerprint ||
+				currentStringTables.tableCount != m_Checkpoint.stringTableCount ||
+				currentStringTables.entryCount != m_Checkpoint.stringTableEntryCount ||
+				currentStringTables.userDataBytes != m_Checkpoint.stringTableUserDataBytes)
+			{
+				report = "restore refused: client string-table contents changed since checkpoint capture";
+				return false;
+			}
 			LiveFrameMetadata currentFrame;
 			if (!m_FrameProbe.Capture(currentFrame, error))
 			{
@@ -2654,6 +2832,7 @@ namespace
 
 		Scrub001Checkpoint m_Checkpoint;
 		DemoPlaybackCursorProbe m_DemoCursorProbe;
+		StringTableProbe m_StringTableProbe;
 
 		~Scrub001Observer() { Stop(); }
 
