@@ -211,13 +211,12 @@ namespace
 			if (serverTick <= 0)
 			{
 				std::ostringstream row;
-				row << "{\\"type\\":\\"client_frame\\",\\"demo_tick\\":" << demoTick
-					<< ",\\"server_tick\\":" << serverTick
-					<< ",\\"applied\\":false,\\"reason\\":\\"nonpositive_server_tick\\",\\"retained_frames\\":" << retainedBefore << "}";
+				row << "{\"type\":\"client_frame\",\"demo_tick\":" << demoTick
+					<< ",\"server_tick\":" << serverTick
+					<< ",\"applied\":false,\"reason\":\"nonpositive_server_tick\",\"retained_frames\":" << retainedBefore << "}";
 				writeRecord(row.str());
 				return;
 			}
-
 			const Frame *reference = nullptr;
 			if (message.delta_from)
 			{
