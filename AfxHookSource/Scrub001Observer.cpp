@@ -197,7 +197,10 @@ namespace
 			for (int i = tfdemo::kMaxEdicts - 1; i >= 0; --i)
 				if (bits.test(static_cast<std::size_t>(i)))
 					return i;
-			return -1;
+			// CClientFrame initializes last_entity to zero. In normal playback
+			// frames with entities, the highest set bit is written by the
+			// update/preserve path; keep the engine's zero fallback otherwise.
+			return 0;
 		}
 
 	public:
