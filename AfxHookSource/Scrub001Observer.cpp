@@ -881,6 +881,8 @@ namespace
 	class ClientEntityInventoryProbe
 	{
 	public:
+		bool Ready() const { return m_EntityList != nullptr; }
+
 		void Initialize()
 		{
 			HMODULE client = GetModuleHandleA("client.dll");
@@ -1498,11 +1500,36 @@ namespace
 			const std::string parserPath = outputBase + ".parser.jsonl";
 			const std::string enginePath = outputBase + ".engine.jsonl";
 			const std::string framePath = outputBase + ".frames.jsonl";
+			const std::string livePath = outputBase + ".live.jsonl";
 			std::unique_ptr<JsonlWriter> engineWriter(new JsonlWriter(enginePath, kEngineTraceLimit));
+			std::unique_ptr<JsonlWriter> liveWriter(new JsonlWriter(livePath, kLiveTraceLimit));
 			if (!engineWriter->IsOpen())
 			{
 				Tier0_Warning("mirv_scrub_001: could not create engine trace: %s\n", enginePath.c_str());
 				return false;
+			}
+			if (!liveWriter->IsOpen())
+			{
+				Tier0_Warning("mirv_scrub_001: could not create live trace: %s\n", livePath.c_str());
+				engineWriter->Close();
+				return false;
+			}
+
+			std::string frameProbeError;
+			if (!m_FrameProbe.Ready() && !m_FrameProbe.Initialize(frameProbeError))
+				Tier0_Warning("mirv_scrub_001: live frame probe unavailable: %s\n", frameProbeError.c_str());
+			m_EntityInventory.Initialize();
+			{
+				std::lock_guard<std::mutex> lock(m_Shared.expectedMutex);
+				m_Shared.expectedFrames.clear();
+			}
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				m_LiveSamples.clear();
+				m_LastLiveKey = 0;
+				m_HasLastLiveKey = false;
+				m_LastProbeError.clear();
+				m_LiveWriter = std::move(liveWriter);
 			}
 
 			m_Shared.cancel.store(false);
@@ -1535,6 +1562,7 @@ namespace
 				m_ParserPath = parserPath;
 				m_EnginePath = enginePath;
 				m_FramePath = framePath;
+				m_LivePath = livePath;
 				m_ParserResult = "running";
 			}
 
@@ -1547,14 +1575,26 @@ namespace
 				<< ",\"total_ticks\":" << m_Shared.totalTicks.load()
 				<< ",\"parser_trace_limit_bytes\":" << kParserTraceLimit
 				<< ",\"frame_trace_limit_bytes\":" << kFrameTraceLimit
+				<< ",\"live_trace_limit_bytes\":" << kLiveTraceLimit
 				<< ",\"engine_trace_limit_bytes\":" << kEngineTraceLimit
 				<< ",\"max_demo_input_bytes\":" << kMaxDemoBytes
 				<< ",\"parser_mode\":\"independent_full_demo_file_parse\"}";
+			std::ostringstream liveStartRow;
+			liveStartRow << "{\"type\":\"live_probe_start\""
+				<< ",\"frame_manager_probe_ready\":" << (m_FrameProbe.Ready() ? "true" : "false")
+				<< ",\"entity_list_probe_ready\":" << (m_EntityInventory.Ready() ? "true" : "false")
+				<< ",\"sample_stage\":\"FRAME_NET_UPDATE_END\""
+				<< ",\"entity_inventory_interval\":128"
+				<< ",\"networked_property_bytes_hashed\":false}";
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				if (m_LiveWriter) m_LiveWriter->Write(liveStartRow.str());
+			}
 			{
 				std::lock_guard<std::mutex> lock(m_EngineMutex);
-				if (!m_EngineWriter)
+				if (!m_EngineWriter || !m_LiveWriter)
 				{
-					Tier0_Warning("mirv_scrub_001: engine trace writer was not available.\n");
+					Tier0_Warning("mirv_scrub_001: a trace writer was not available.\n");
 					return false;
 				}
 				m_EngineWriter->Write(startRow.str());
@@ -1579,12 +1619,16 @@ namespace
 						m_EngineWriter.reset();
 					}
 				}
+				{
+					std::lock_guard<std::mutex> lock(m_LiveMutex);
+					if (m_LiveWriter) { m_LiveWriter->Write("{\"type\":\"start_error\"}"); m_LiveWriter->Close(); m_LiveWriter.reset(); }
+				}
 				Tier0_Warning("mirv_scrub_001: could not start parser worker: %s\n", error.what());
 				return false;
 			}
 
-			Tier0_Msg("mirv_scrub_001: read-only observer started.\n  Parser: %s\n  Frames: %s\n  Engine: %s\n",
-				parserPath.c_str(), framePath.c_str(), enginePath.c_str());
+			Tier0_Msg("mirv_scrub_001: observer started.\n  Parser: %s\n  Frames: %s\n  Engine: %s\n  Live comparison: %s\n",
+				parserPath.c_str(), framePath.c_str(), enginePath.c_str(), livePath.c_str());
 			return true;
 		}
 
