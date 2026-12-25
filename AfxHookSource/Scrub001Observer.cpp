@@ -1454,6 +1454,173 @@ namespace
 		INetworkStringTableContainerProbe *m_Container = nullptr;
 	};
 
+	struct ClientNetworkStateCheckpoint
+	{
+		std::uintptr_t clientStateAddress = 0;
+		std::uintptr_t netChannelAddress = 0;
+		int currentSequence = 0;
+		Scrub001EngineAbi::ClockDriftState clockDrift{};
+		int deltaTick = -1;
+		bool paused = false;
+		float pausedExpireTime = 0.0f;
+		int viewEntity = 0;
+		std::uint64_t baselineFingerprint = 14695981039346656037ull;
+		int baselineCount = 0;
+		std::size_t baselineBytes = 0;
+	};
+
+	class ClientNetworkStateProbe
+	{
+	public:
+		static bool Capture(std::uintptr_t address, ClientNetworkStateCheckpoint &result, std::string &error)
+		{
+			using namespace Scrub001EngineAbi;
+			auto *state = reinterpret_cast<CBaseClientStatePrefix *>(address);
+			if (!address || !IsReadableMemory(state, sizeof(CBaseClientStatePrefix)))
+			{
+				error = "client base-state prefix is not readable at the validated client address";
+				return false;
+			}
+
+			for (int i = 0; i < 3; ++i)
+			{
+				if (!state->baseVtables[i] || !IsReadableMemory(state->baseVtables[i], sizeof(void *)))
+				{
+					error = "client base-state contains an invalid interface vtable";
+					return false;
+				}
+			}
+
+			if (!state->netChannel || !IsReadableMemory(state->netChannel, sizeof(void *)))
+			{
+				error = "client network channel is null or unreadable";
+				return false;
+			}
+			void *channelVtable = nullptr;
+			if (!SafeRead(reinterpret_cast<std::uintptr_t>(state->netChannel), channelVtable) ||
+				!channelVtable || !IsReadableMemory(channelVtable, sizeof(void *)))
+			{
+				error = "client network-channel vtable is invalid";
+				return false;
+			}
+
+			result = ClientNetworkStateCheckpoint{};
+			result.clientStateAddress = address;
+			result.netChannelAddress = reinterpret_cast<std::uintptr_t>(state->netChannel);
+			result.currentSequence = state->currentSequence;
+			std::memcpy(&result.clockDrift, &state->clockDrift, sizeof(result.clockDrift));
+			result.deltaTick = state->deltaTick;
+			result.paused = state->paused;
+			result.pausedExpireTime = state->pausedExpireTime;
+			result.viewEntity = state->viewEntity;
+
+			if (!IsReadableMemory(state->entityBaselines, sizeof(state->entityBaselines)))
+			{
+				error = "client entity-baseline pointer tables are unreadable";
+				return false;
+			}
+
+			for (int baseline = 0; baseline < 2; ++baseline)
+			{
+				for (int index = 0; index < 2048; ++index)
+				{
+					PackedEntityProbeLayout *packed = state->entityBaselines[baseline][index];
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint, &baseline, sizeof(baseline));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint, &index, sizeof(index));
+					const bool present = packed != nullptr;
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint, &present, sizeof(present));
+					if (!packed) continue;
+
+					if (!IsReadableMemory(packed, sizeof(PackedEntityProbeLayout)))
+					{
+						error = "a client PackedEntity baseline is unreadable";
+						return false;
+					}
+					const auto &recipients = packed->recipients;
+					if (packed->entityIndex != index || packed->bits < 0 ||
+						recipients.m_Size != 0 || recipients.m_nAllocationCount < 0 ||
+						recipients.m_nAllocationCount > 65536 ||
+						recipients.m_Size > recipients.m_nAllocationCount ||
+						packed->changeFrameList != nullptr)
+					{
+						error = "a client baseline uses compressed data, recipients, changelist state, or an invalid layout";
+						return false;
+					}
+
+					const std::uint32_t bits = static_cast<std::uint32_t>(packed->bits);
+					const std::size_t byteCount = static_cast<std::size_t>((bits + 7u) >> 3);
+					if (byteCount > 1024u * 1024u ||
+						(byteCount > 0 && (!packed->data || !IsReadableMemory(packed->data, byteCount))))
+					{
+						error = "a client baseline payload is unreadable or exceeds the checkpoint limit";
+						return false;
+					}
+
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&packed->serverClass, sizeof(packed->serverClass));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&packed->clientClass, sizeof(packed->clientClass));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&packed->entityIndex, sizeof(packed->entityIndex));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&packed->referenceCount, sizeof(packed->referenceCount));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&packed->bits, sizeof(packed->bits));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						packed->data, byteCount);
+					++result.baselineCount;
+					result.baselineBytes += byteCount;
+				}
+			}
+			return true;
+		}
+
+		static bool ValidateRestore(std::uintptr_t address, const ClientNetworkStateCheckpoint &saved,
+			std::string &error)
+		{
+			ClientNetworkStateCheckpoint current;
+			if (!Capture(address, current, error)) return false;
+			if (current.clientStateAddress != saved.clientStateAddress ||
+				current.netChannelAddress != saved.netChannelAddress)
+			{
+				error = "client state or network-channel identity changed since checkpoint capture";
+				return false;
+			}
+			if (current.baselineFingerprint != saved.baselineFingerprint ||
+				current.baselineCount != saved.baselineCount || current.baselineBytes != saved.baselineBytes)
+			{
+				error = "client entity baselines changed since checkpoint capture";
+				return false;
+			}
+
+			using namespace Scrub001EngineAbi;
+			auto *state = reinterpret_cast<CBaseClientStatePrefix *>(address);
+			if (!IsWritableMemory(&state->currentSequence, sizeof(state->currentSequence)) ||
+				!IsWritableMemory(&state->clockDrift, sizeof(state->clockDrift)) ||
+				!IsWritableMemory(&state->deltaTick, sizeof(state->deltaTick)) ||
+				!IsWritableMemory(&state->paused, sizeof(state->paused)) ||
+				!IsWritableMemory(&state->pausedExpireTime, sizeof(state->pausedExpireTime)) ||
+				!IsWritableMemory(&state->viewEntity, sizeof(state->viewEntity)))
+			{
+				error = "client delta/clock state fields are not writable";
+				return false;
+			}
+			return true;
+		}
+
+		static void RestoreScalars(std::uintptr_t address, const ClientNetworkStateCheckpoint &saved)
+		{
+			using namespace Scrub001EngineAbi;
+			auto *state = reinterpret_cast<CBaseClientStatePrefix *>(address);
+			std::memcpy(&state->currentSequence, &saved.currentSequence, sizeof(saved.currentSequence));
+			std::memcpy(&state->clockDrift, &saved.clockDrift, sizeof(saved.clockDrift));
+			std::memcpy(&state->deltaTick, &saved.deltaTick, sizeof(saved.deltaTick));
+			std::memcpy(&state->paused, &saved.paused, sizeof(saved.paused));
+			std::memcpy(&state->pausedExpireTime, &saved.pausedExpireTime, sizeof(saved.pausedExpireTime));
+			std::memcpy(&state->viewEntity, &saved.viewEntity, sizeof(saved.viewEntity));
+		}
+	};
+
 	bool CaptureRecvLeaf(const RecvProp *prop, std::uint8_t *tableBase,
 		const std::vector<const RecvProp *> &tablePath, int offset, int elementIndex,
 		CheckpointEntity &entity, std::string &error)
@@ -1619,6 +1786,7 @@ namespace
 		std::vector<CheckpointFrame> frames;
 		std::vector<CheckpointEntity> entities;
 		DemoCursorCheckpoint demoCursor;
+		ClientNetworkStateCheckpoint clientNetworkState;
 		std::uint64_t entitySetFingerprint = 0;
 		std::uint64_t stringTableFingerprint = 0;
 		int stringTableCount = 0;
@@ -2262,6 +2430,11 @@ namespace
 			next.stringTableCount = stringTables.tableCount;
 			next.stringTableEntryCount = stringTables.entryCount;
 			next.stringTableUserDataBytes = stringTables.userDataBytes;
+			if (!ClientNetworkStateProbe::Capture(next.clientStateAddress, next.clientNetworkState, error))
+			{
+				report = "client network-state capture: " + error;
+				return false;
+			}
 			if (!m_DemoCursorProbe.Capture(next.demoCursor, error))
 			{
 				report = "demo cursor capture: " + error;
@@ -2337,6 +2510,12 @@ namespace
 				currentStringTables.userDataBytes != m_Checkpoint.stringTableUserDataBytes)
 			{
 				report = "restore refused: client string-table contents changed since checkpoint capture";
+				return false;
+			}
+			if (!ClientNetworkStateProbe::ValidateRestore(m_Checkpoint.clientStateAddress,
+				m_Checkpoint.clientNetworkState, error))
+			{
+				report = "restore preflight: client network state: " + error;
 				return false;
 			}
 			LiveFrameMetadata currentFrame;
@@ -2535,6 +2714,8 @@ namespace
 				report = "entity data was restored, but client frame history restore failed: " + error;
 				return false;
 			}
+			ClientNetworkStateProbe::RestoreScalars(m_Checkpoint.clientStateAddress,
+				m_Checkpoint.clientNetworkState);
 			std::ostringstream message;
 			message << "checkpoint restored: demo tick " << m_Checkpoint.demoTick
 				<< ", server tick " << m_Checkpoint.serverTick
@@ -2556,6 +2737,7 @@ namespace
 				<< ", entities " << m_Checkpoint.entities.size()
 				<< ", network properties " << m_Checkpoint.totalProperties
 				<< ", frames " << m_Checkpoint.frames.size()
+				<< ", baselines " << m_Checkpoint.clientNetworkState.baselineCount
 				<< ", file offset " << m_Checkpoint.demoCursor.readPosition;
 			return message.str();
 		}
