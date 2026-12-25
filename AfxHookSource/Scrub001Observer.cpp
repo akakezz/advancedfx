@@ -1464,6 +1464,10 @@ namespace
 		bool paused = false;
 		float pausedExpireTime = 0.0f;
 		int viewEntity = 0;
+		int serverCount = 0;
+		int signonState = 0;
+		int maxClients = 0;
+		int playerSlot = 0;
 		std::uint64_t baselineFingerprint = 14695981039346656037ull;
 		int baselineCount = 0;
 		std::size_t baselineBytes = 0;
@@ -1517,6 +1521,10 @@ namespace
 			result.paused = state->paused;
 			result.pausedExpireTime = state->pausedExpireTime;
 			result.viewEntity = state->viewEntity;
+			result.serverCount = state->serverCount;
+			result.signonState = state->signonState;
+			result.maxClients = state->maxClients;
+			result.playerSlot = state->playerSlot;
 
 			if (!IsReadableMemory(state->entityBaselines, sizeof(state->entityBaselines)))
 			{
@@ -1635,6 +1643,12 @@ namespace
 				current.netChannelAddress != saved.netChannelAddress)
 			{
 				error = "client state or network-channel identity changed since checkpoint capture";
+				return false;
+			}
+			if (current.serverCount != saved.serverCount || current.signonState != saved.signonState ||
+				current.maxClients != saved.maxClients || current.playerSlot != saved.playerSlot)
+			{
+				error = "client signon/server identity changed since checkpoint capture";
 				return false;
 			}
 			if (current.baselineFingerprint != saved.baselineFingerprint ||
