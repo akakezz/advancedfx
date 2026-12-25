@@ -3,8 +3,12 @@
 
 #include <tfdemo/parser.hpp>
 #include <tfdemo/prop.hpp>
+#include <dt_recv.h>
+#include <demofile/demoformat.h>
+#include <tier1/utlbuffer.h>
 
 #include <algorithm>
+#include <array>
 #include <bitset>
 #include <atomic>
 #include <cmath>
@@ -560,6 +564,28 @@ namespace
 		return true;
 	}
 
+
+	bool IsWritableMemory(const void *address, std::size_t size)
+	{
+		if (!IsReadableMemory(address, size)) return false;
+		const std::uintptr_t begin = reinterpret_cast<std::uintptr_t>(address);
+		const std::uintptr_t end = begin + size;
+		std::uintptr_t current = begin;
+		while (current < end)
+		{
+			MEMORY_BASIC_INFORMATION info{};
+			if (!VirtualQuery(reinterpret_cast<const void *>(current), &info, sizeof(info))) return false;
+			const DWORD protection = info.Protect & 0xff;
+			if (protection != PAGE_READWRITE && protection != PAGE_WRITECOPY &&
+				protection != PAGE_EXECUTE_READWRITE && protection != PAGE_EXECUTE_WRITECOPY)
+				return false;
+			const std::uintptr_t regionEnd = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
+			if (regionEnd <= current) return false;
+			current = (std::min)(end, regionEnd);
+		}
+		return true;
+	}
+
 	template<class T>
 	bool SafeRead(std::uintptr_t address, T &value)
 	{
@@ -694,11 +720,14 @@ namespace
 			if (candidates.empty()) { error = "could not locate a validated CClientState instance in engine writable data"; return false; }
 			if (candidates.size() > 1) { error = "multiple CClientState instances passed frame-manager validation; refusing ambiguous selection"; return false; }
 			m_ClientState = candidates.front();
+			m_ManagerAddress = m_ClientState + m_ManagerOffset;
 			m_Ready = true;
 			return true;
 		}
 
 		bool Ready() const { return m_Ready; }
+		std::uintptr_t ManagerAddress() const { return m_ManagerAddress; }
+		std::uintptr_t ClientStateAddress() const { return m_ClientState; }
 
 		bool Capture(LiveFrameMetadata &result, std::string &error) const
 		{
@@ -806,6 +835,7 @@ namespace
 		std::uintptr_t m_ClientStateVtable = 0;
 		std::uintptr_t m_ManagerVtable = 0;
 		std::uintptr_t m_ClientState = 0;
+		std::uintptr_t m_ManagerAddress = 0;
 		std::size_t m_ManagerOffset = 0;
 		bool m_Ready = false;
 	};
@@ -873,6 +903,7 @@ namespace
 	{
 	public:
 		bool Ready() const { return m_EntityList != nullptr; }
+		IClientEntityListProbe *EntityList() const { return m_EntityList; }
 
 		void Initialize()
 		{
@@ -931,6 +962,452 @@ namespace
 
 	private:
 		IClientEntityListProbe *m_EntityList = nullptr;
+	};
+
+
+	struct IHandleEntityProbe
+	{
+		virtual ~IHandleEntityProbe() {}
+		virtual void SetRefEHandle(const std::uintptr_t &handle) = 0;
+		virtual const std::uintptr_t &GetRefEHandle() const = 0;
+	};
+
+	struct CheckpointFrame
+	{
+		int tick = 0;
+		int lastEntity = 0;
+		std::array<std::uint8_t, 256> transmitBits{};
+	};
+
+	struct CheckpointProperty
+	{
+		std::vector<const RecvProp *> tablePath;
+		const RecvProp *prop = nullptr;
+		int leafOffset = 0;
+		int elementIndex = 0;
+		int type = -1;
+		std::vector<std::uint8_t> value;
+	};
+
+	struct CheckpointEntity
+	{
+		int entityIndex = -1;
+		int classId = -1;
+		std::uintptr_t handle = 0;
+		const ClientClassProbe *clientClass = nullptr;
+		RecvTable *recvTable = nullptr;
+		std::vector<CheckpointProperty> properties;
+		std::uint64_t fingerprint = 14695981039346656037ull;
+		int unsupportedProperties = 0;
+	};
+
+	struct DemoFileProbeLayout
+	{
+		char fileName[MAX_OSPATH];
+		demoheader_t header;
+		CUtlBuffer *buffer;
+		bool allowHeaderWrite;
+		bool isStreamBuffer;
+	};
+
+	struct DemoPlayerPrefixProbeLayout
+	{
+		void *vtable;
+		DemoFileProbeLayout file;
+		int startTick;
+		int previousTick;
+	};
+
+	class IDemoPlayerProbe
+	{
+	public:
+		virtual ~IDemoPlayerProbe() {}
+		virtual DemoFileProbeLayout *GetDemoFile() = 0;
+		virtual int GetPlaybackStartTick() = 0;
+		virtual int GetPlaybackTick() = 0;
+		virtual int GetTotalTicks() = 0;
+		virtual bool StartPlayback(const char *filename, bool asTimeDemo) = 0;
+		virtual bool IsPlayingBack() = 0;
+		virtual bool IsPlaybackPaused() = 0;
+		virtual bool IsPlayingTimeDemo() = 0;
+		virtual bool IsSkipping() = 0;
+		virtual bool CanSkipBackwards() = 0;
+		virtual void SetPlaybackTimeScale(float timescale) = 0;
+		virtual float GetPlaybackTimeScale() = 0;
+		virtual void PausePlayback(float seconds) = 0;
+		virtual void SkipToTick(int tick, bool relative, bool pause) = 0;
+		virtual void SetEndTick(int tick) = 0;
+		virtual void ResumePlayback() = 0;
+		virtual void StopPlayback() = 0;
+		virtual void InterpolateViewpoint() = 0;
+		virtual void *ReadPacket() = 0;
+		virtual void ResetDemoInterpolation() = 0;
+		virtual int GetProtocolVersion() = 0;
+		virtual bool ShouldLoopDemos() = 0;
+		virtual void OnLastDemoInLoopPlayed() = 0;
+		virtual bool IsLoading() = 0;
+	};
+
+	struct DemoCursorCheckpoint
+	{
+		bool valid = false;
+		std::uintptr_t playerAddress = 0;
+		std::uintptr_t fileAddress = 0;
+		std::uintptr_t bufferAddress = 0;
+		int readPosition = -1;
+		int bufferLength = -1;
+		int playbackTick = -1;
+		int previousTick = -1;
+		std::string fileName;
+	};
+
+	class DemoPlaybackCursorProbe
+	{
+	public:
+		bool Initialize(std::string &error)
+		{
+			if (m_Ready) return true;
+			m_Engine = GetModuleHandleA("engine.dll");
+			if (!m_Engine) { error = "engine.dll is not loaded for demo cursor probe"; return false; }
+			m_PlayerVtable = Afx::BinUtils::FindClassVtable(m_Engine, ".?AVCDemoPlayer@@", 0, 0);
+			if (!m_PlayerVtable) { error = "CDemoPlayer RTTI/vtable was not found"; return false; }
+
+			std::vector<std::uintptr_t> candidates;
+			Afx::BinUtils::ImageSectionsReader sections(m_Engine);
+			while (!sections.Eof())
+			{
+				PIMAGE_SECTION_HEADER section = sections.Get();
+				if (section && (section->Characteristics & IMAGE_SCN_MEM_WRITE))
+				{
+					const Afx::BinUtils::MemRange range = sections.GetMemRange();
+					std::uintptr_t address = (range.Start + sizeof(void *) - 1) &
+						~static_cast<std::uintptr_t>(sizeof(void *) - 1);
+					while (address <= range.End && range.End - address >= sizeof(void *))
+					{
+						std::uintptr_t vtable = 0;
+						if (SafeRead(address, vtable) && vtable == m_PlayerVtable &&
+							IsReadableMemory(reinterpret_cast<const void *>(address), sizeof(DemoPlayerPrefixProbeLayout)))
+						{
+							auto *player = reinterpret_cast<IDemoPlayerProbe *>(address);
+							if (player->IsPlayingBack() && !player->IsLoading())
+							{
+								DemoFileProbeLayout *file = player->GetDemoFile();
+								if (file && IsReadableMemory(file, sizeof(DemoFileProbeLayout)) &&
+									file->buffer && IsReadableMemory(file->buffer, sizeof(void *)))
+									candidates.push_back(address);
+							}
+						}
+						address += sizeof(void *);
+					}
+				}
+				sections.Next();
+			}
+
+			if (candidates.empty()) { error = "could not locate an active CDemoPlayer with a readable demo buffer"; return false; }
+			if (candidates.size() != 1) { error = "multiple active CDemoPlayer candidates found; refusing ambiguous selection"; return false; }
+			m_PlayerAddress = candidates.front();
+			m_Ready = true;
+			return true;
+		}
+
+		bool Ready() const { return m_Ready; }
+
+		bool Capture(DemoCursorCheckpoint &checkpoint, std::string &error) const
+		{
+			if (!m_Ready) { error = "demo cursor probe is not initialized"; return false; }
+			auto *player = reinterpret_cast<IDemoPlayerProbe *>(m_PlayerAddress);
+			if (!IsReadableMemory(reinterpret_cast<const void *>(m_PlayerAddress), sizeof(DemoPlayerPrefixProbeLayout)) ||
+				!player->IsPlayingBack() || player->IsLoading() || !player->IsPlaybackPaused() ||
+				player->IsSkipping() || player->IsPlayingTimeDemo())
+			{
+				error = "demo cursor checkpoint requires ordinary paused playback (not loading, skipping, or timedemo)";
+				return false;
+			}
+
+			DemoFileProbeLayout *file = player->GetDemoFile();
+			if (!file || !IsReadableMemory(file, sizeof(DemoFileProbeLayout)) || !file->buffer ||
+				!IsReadableMemory(file->buffer, sizeof(void *)) || file->isStreamBuffer)
+			{
+				error = "active demo file/buffer is not a supported seekable file buffer";
+				return false;
+			}
+
+			const int readPosition = file->buffer->TellGet();
+			const int bufferLength = file->buffer->TellMaxPut();
+			if (readPosition < 0 || bufferLength < 0 || readPosition > bufferLength)
+			{
+				error = "demo buffer read cursor is outside its valid range";
+				return false;
+			}
+
+			checkpoint.valid = true;
+			checkpoint.playerAddress = m_PlayerAddress;
+			checkpoint.fileAddress = reinterpret_cast<std::uintptr_t>(file);
+			checkpoint.bufferAddress = reinterpret_cast<std::uintptr_t>(file->buffer);
+			checkpoint.readPosition = readPosition;
+			checkpoint.bufferLength = bufferLength;
+			checkpoint.playbackTick = player->GetPlaybackTick();
+			checkpoint.fileName.clear();
+			if (!ReadSmallCString(file->fileName, checkpoint.fileName, MAX_OSPATH))
+			{
+				error = "could not read the active demo filename";
+				return false;
+			}
+			if (!SafeRead(m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, previousTick), checkpoint.previousTick))
+			{
+				error = "could not read the demo player's previous interpolation tick";
+				return false;
+			}
+			return true;
+		}
+
+		bool Restore(const DemoCursorCheckpoint &checkpoint, std::string &error) const
+		{
+			if (!checkpoint.valid || !m_Ready || checkpoint.playerAddress != m_PlayerAddress)
+			{
+				error = "checkpoint demo-player identity is no longer valid";
+				return false;
+			}
+
+			auto *player = reinterpret_cast<IDemoPlayerProbe *>(m_PlayerAddress);
+			if (!player->IsPlayingBack() || player->IsLoading() || !player->IsPlaybackPaused() ||
+				player->IsSkipping() || player->IsPlayingTimeDemo())
+			{
+				error = "demo must still be paused in ordinary playback before restoring a checkpoint";
+				return false;
+			}
+
+			DemoFileProbeLayout *file = player->GetDemoFile();
+			if (!file || reinterpret_cast<std::uintptr_t>(file) != checkpoint.fileAddress ||
+				!file->buffer || reinterpret_cast<std::uintptr_t>(file->buffer) != checkpoint.bufferAddress ||
+				file->isStreamBuffer)
+			{
+				error = "demo file or buffer changed since checkpoint capture";
+				return false;
+			}
+
+			std::string currentName;
+			if (!ReadSmallCString(file->fileName, currentName, MAX_OSPATH) ||
+				currentName != checkpoint.fileName ||
+				file->buffer->TellMaxPut() != checkpoint.bufferLength ||
+				checkpoint.readPosition < 0 || checkpoint.readPosition > checkpoint.bufferLength)
+			{
+				error = "demo file identity/length no longer matches the checkpoint";
+				return false;
+			}
+
+			const std::uintptr_t startTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, startTick);
+			const std::uintptr_t previousTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, previousTick);
+			if (!IsWritableMemory(reinterpret_cast<const void *>(startTickAddress), sizeof(int)) ||
+				!IsWritableMemory(reinterpret_cast<const void *>(previousTickAddress), sizeof(int)))
+			{
+				error = "demo playback clock fields are not writable";
+				return false;
+			}
+
+			const int hostTick = player->GetPlaybackTick() + player->GetPlaybackStartTick();
+			const int newStartTick = hostTick - checkpoint.playbackTick;
+
+			file->buffer->SeekGet(CUtlBuffer::SEEK_HEAD, checkpoint.readPosition);
+			if (file->buffer->TellGet() != checkpoint.readPosition)
+			{
+				error = "failed to reposition the demo file reader";
+				return false;
+			}
+
+			std::memcpy(reinterpret_cast<void *>(startTickAddress), &newStartTick, sizeof(newStartTick));
+			std::memcpy(reinterpret_cast<void *>(previousTickAddress), &checkpoint.previousTick, sizeof(checkpoint.previousTick));
+			player->ResetDemoInterpolation();
+			player->PausePlayback(-1.0f);
+			return true;
+		}
+
+	private:
+		HMODULE m_Engine = nullptr;
+		std::uintptr_t m_PlayerVtable = 0;
+		std::uintptr_t m_PlayerAddress = 0;
+		bool m_Ready = false;
+	};
+
+	std::uint64_t HashCheckpointBytes(std::uint64_t hash, const void *data, std::size_t size)
+	{
+		const auto *bytes = static_cast<const std::uint8_t *>(data);
+		for (std::size_t i = 0; i < size; ++i)
+		{
+			hash ^= bytes[i];
+			hash *= 1099511628211ull;
+		}
+		return hash;
+	}
+
+	bool CaptureRecvLeaf(const RecvProp *prop, std::uint8_t *tableBase,
+		const std::vector<const RecvProp *> &tablePath, int offset, int elementIndex,
+		CheckpointEntity &entity, std::string &error)
+	{
+		CheckpointProperty property;
+		property.tablePath = tablePath;
+		property.prop = prop;
+		property.leafOffset = offset;
+		property.elementIndex = elementIndex;
+		property.type = static_cast<int>(prop->GetType());
+
+		std::size_t size = 0;
+		switch (property.type)
+		{
+		case DPT_Int: size = sizeof(std::int32_t); break;
+		case DPT_Float: size = sizeof(float); break;
+		case DPT_Vector: size = sizeof(float) * 3; break;
+		case DPT_VectorXY: size = sizeof(float) * 2; break;
+		case DPT_String:
+			if (prop->m_StringBufferSize <= 0 || prop->m_StringBufferSize > 4096)
+			{
+				++entity.unsupportedProperties;
+				return true;
+			}
+			size = static_cast<std::size_t>(prop->m_StringBufferSize);
+			break;
+		default:
+			++entity.unsupportedProperties;
+			return true;
+		}
+
+		if (offset < 0 || offset > (1 << 20) || !IsReadableMemory(tableBase + offset, size))
+		{
+			error = "a receive-table property points outside readable entity memory";
+			return false;
+		}
+		property.value.resize(size);
+		std::memcpy(property.value.data(), tableBase + offset, size);
+		entity.fingerprint = HashCheckpointBytes(entity.fingerprint, property.value.data(), property.value.size());
+		entity.properties.push_back(std::move(property));
+		return true;
+	}
+
+	bool WalkRecvTable(RecvTable *table, std::uint8_t *tableBase, int objectId,
+		std::vector<const RecvProp *> &tablePath, std::set<const RecvTable *> &activeTables,
+		CheckpointEntity &entity, std::string &error, int depth = 0)
+	{
+		if (!table || depth > 24 || !IsReadableMemory(table, sizeof(RecvTable)))
+		{
+			error = "invalid/over-deep receive-table hierarchy";
+			return false;
+		}
+		if (!activeTables.insert(table).second)
+		{
+			error = "receive-table hierarchy contains a cycle";
+			return false;
+		}
+
+		const int count = table->GetNumProps();
+		if (count < 0 || count > 8192)
+		{
+			activeTables.erase(table);
+			error = "receive table reports an unreasonable property count";
+			return false;
+		}
+
+		for (int i = 0; i < count; ++i)
+		{
+			RecvProp *prop = table->GetProp(i);
+			if (!prop || !IsReadableMemory(prop, sizeof(RecvProp)))
+			{
+				activeTables.erase(table);
+				error = "receive-table property descriptor is unreadable";
+				return false;
+			}
+			const int offset = prop->GetOffset();
+			const int type = static_cast<int>(prop->GetType());
+			if (offset < 0 || offset > (1 << 20))
+			{
+				++entity.unsupportedProperties;
+				continue;
+			}
+
+			if (type == DPT_DataTable)
+			{
+				RecvTable *child = prop->GetDataTable();
+				DataTableRecvVarProxyFn proxy = prop->GetDataTableProxyFn();
+				if (!child || !proxy)
+				{
+					++entity.unsupportedProperties;
+					continue;
+				}
+				void *childBase = nullptr;
+				proxy(prop, &childBase, tableBase + offset, objectId);
+				if (!childBase) continue;
+				if (!IsReadableMemory(childBase, sizeof(void *)))
+				{
+					activeTables.erase(table);
+					error = "data-table receive proxy returned an unreadable child base";
+					return false;
+				}
+				tablePath.push_back(prop);
+				const bool ok = WalkRecvTable(child, static_cast<std::uint8_t *>(childBase), objectId,
+					tablePath, activeTables, entity, error, depth + 1);
+				tablePath.pop_back();
+				if (!ok)
+				{
+					activeTables.erase(table);
+					return false;
+				}
+			}
+			else if (type == DPT_Array)
+			{
+				RecvProp *elementProp = prop->GetArrayProp();
+				const int elements = prop->GetNumElements();
+				const int stride = prop->GetElementStride();
+				if (!elementProp || elements < 0 || elements > 4096 || stride <= 0 || stride > 4096)
+				{
+					++entity.unsupportedProperties;
+					continue;
+				}
+				for (int element = 0; element < elements; ++element)
+				{
+					if (!CaptureRecvLeaf(elementProp, tableBase, tablePath, offset + element * stride,
+						element, entity, error))
+					{
+						activeTables.erase(table);
+						return false;
+					}
+				}
+			}
+			else if (!CaptureRecvLeaf(prop, tableBase, tablePath, offset, 0, entity, error))
+			{
+				activeTables.erase(table);
+				return false;
+			}
+		}
+
+		activeTables.erase(table);
+		return true;
+	}
+
+	std::uint64_t EntitySetFingerprint(const std::vector<CheckpointEntity> &entities)
+	{
+		std::uint64_t hash = 14695981039346656037ull;
+		for (const CheckpointEntity &entity : entities)
+		{
+			hash = HashCheckpointBytes(hash, &entity.entityIndex, sizeof(entity.entityIndex));
+			hash = HashCheckpointBytes(hash, &entity.classId, sizeof(entity.classId));
+			hash = HashCheckpointBytes(hash, &entity.handle, sizeof(entity.handle));
+			hash = HashCheckpointBytes(hash, &entity.fingerprint, sizeof(entity.fingerprint));
+		}
+		return hash;
+	}
+
+	struct Scrub001Checkpoint
+	{
+		bool valid = false;
+		int demoTick = -1;
+		int serverTick = -1;
+		std::uintptr_t clientStateAddress = 0;
+		std::uintptr_t managerAddress = 0;
+		std::vector<CheckpointFrame> frames;
+		std::vector<CheckpointEntity> entities;
+		DemoCursorCheckpoint demoCursor;
+		std::uint64_t entitySetFingerprint = 0;
+		std::size_t totalProperties = 0;
+		int unsupportedProperties = 0;
 	};
 
 	std::string HashHex(std::uint64_t value)
@@ -1513,6 +1990,566 @@ namespace
 			return row.str();
 		}
 
+
+		bool CaptureCheckpoint(std::string &report)
+		{
+			if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() || !g_VEngineClient->IsPaused())
+			{
+				report = "capture requires a loaded demo that is paused";
+				return false;
+			}
+			if (!m_FrameProbe.Ready())
+			{
+				std::string error;
+				if (!m_FrameProbe.Initialize(error)) { report = "frame-manager probe: " + error; return false; }
+			}
+			if (!m_EntityInventory.Ready()) m_EntityInventory.Initialize();
+			if (!m_EntityInventory.Ready()) { report = "VClientEntityList003 is unavailable"; return false; }
+			if (!m_DemoCursorProbe.Ready())
+			{
+				std::string error;
+				if (!m_DemoCursorProbe.Initialize(error)) { report = "demo cursor probe: " + error; return false; }
+			}
+
+			Scrub001Checkpoint next;
+			next.clientStateAddress = m_FrameProbe.ClientStateAddress();
+			next.managerAddress = m_FrameProbe.ManagerAddress();
+			if (!next.clientStateAddress || !next.managerAddress)
+			{
+				report = "validated client state/frame manager address is unavailable";
+				return false;
+			}
+
+			LiveFrameMetadata liveFrame;
+			std::string error;
+			if (!m_FrameProbe.Capture(liveFrame, error))
+			{
+				report = "live frame capture: " + error;
+				return false;
+			}
+			next.demoTick = liveFrame.demoTick;
+			next.serverTick = liveFrame.serverTick;
+			if (!m_DemoCursorProbe.Capture(next.demoCursor, error))
+			{
+				report = "demo cursor capture: " + error;
+				return false;
+			}
+			if (!CaptureFrameManagerState(next.managerAddress, next.frames, error))
+			{
+				report = "frame history capture: " + error;
+				return false;
+			}
+			if (!CaptureEntityState(m_EntityInventory.EntityList(), next.entities, next.totalProperties,
+				next.unsupportedProperties, error))
+			{
+				report = "entity state capture: " + error;
+				return false;
+			}
+			if (next.unsupportedProperties)
+			{
+				std::ostringstream message;
+				message << "checkpoint not stored: " << next.unsupportedProperties
+					<< " receive-table properties use unsupported types/layouts; refusing a partial checkpoint";
+				report = message.str();
+				return false;
+			}
+
+			next.entitySetFingerprint = EntitySetFingerprint(next.entities);
+			next.valid = true;
+			m_Checkpoint = std::move(next);
+
+			std::ostringstream message;
+			message << "checkpoint captured: demo tick " << m_Checkpoint.demoTick
+				<< ", server tick " << m_Checkpoint.serverTick
+				<< ", " << m_Checkpoint.entities.size() << " entities"
+				<< ", " << m_Checkpoint.totalProperties << " network properties"
+				<< ", " << m_Checkpoint.frames.size() << " retained client frames"
+				<< ", demo file offset " << m_Checkpoint.demoCursor.readPosition;
+			report = message.str();
+			return true;
+		}
+
+		bool RestoreCheckpoint(std::string &report)
+		{
+			if (!m_Checkpoint.valid) { report = "no checkpoint is stored"; return false; }
+			if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() || !g_VEngineClient->IsPaused())
+			{
+				report = "restore requires the same loaded demo to be paused";
+				return false;
+			}
+			if (!m_FrameProbe.Ready() || !m_EntityInventory.Ready() || !m_DemoCursorProbe.Ready())
+			{
+				report = "one or more checkpoint probes are no longer initialized";
+				return false;
+			}
+			if (m_FrameProbe.ClientStateAddress() != m_Checkpoint.clientStateAddress ||
+				m_FrameProbe.ManagerAddress() != m_Checkpoint.managerAddress)
+			{
+				report = "client-state/frame-manager identity changed since checkpoint capture";
+				return false;
+			}
+
+			std::string error;
+			LiveFrameMetadata currentFrame;
+			if (!m_FrameProbe.Capture(currentFrame, error))
+			{
+				report = "restore preflight: live frame validation failed: " + error;
+				return false;
+			}
+			std::vector<std::uintptr_t> liveFrameNodes;
+			if (!ValidateCurrentFrameNodes(m_Checkpoint.managerAddress, m_Checkpoint.frames.size(), liveFrameNodes, error))
+			{
+				report = "restore preflight: " + error;
+				return false;
+			}
+
+			std::vector<CheckpointEntity> liveEntities;
+			std::size_t livePropertyCount = 0;
+			int liveUnsupported = 0;
+			if (!CaptureEntityState(m_EntityInventory.EntityList(), liveEntities, livePropertyCount, liveUnsupported, error))
+			{
+				report = "restore preflight: current entity inventory failed: " + error;
+				return false;
+			}
+			if (liveUnsupported)
+			{
+				report = "restore preflight: current receive tables contain unsupported properties";
+				return false;
+			}
+			if (liveEntities.size() != m_Checkpoint.entities.size())
+			{
+				report = "restore refused: networkable entity count changed since checkpoint capture";
+				return false;
+			}
+
+			std::unordered_map<int, CheckpointEntity *> currentByIndex;
+			for (CheckpointEntity &entity : liveEntities) currentByIndex.emplace(entity.entityIndex, &entity);
+
+			IClientEntityListProbe *list = m_EntityInventory.EntityList();
+			std::vector<ResolvedEntityRestore> resolvedEntities;
+			resolvedEntities.reserve(m_Checkpoint.entities.size());
+			for (const CheckpointEntity &saved : m_Checkpoint.entities)
+			{
+				auto it = currentByIndex.find(saved.entityIndex);
+				if (it == currentByIndex.end() || it->second->classId != saved.classId ||
+					it->second->handle != saved.handle || it->second->recvTable != saved.recvTable)
+				{
+					report = "restore refused: entity index/class/serial identity changed for entity " +
+						std::to_string(saved.entityIndex);
+					return false;
+				}
+
+				IClientNetworkableProbe *networkable = list->GetClientNetworkable(saved.entityIndex);
+				if (!networkable || networkable->GetClientClass() != saved.clientClass)
+				{
+					report = "restore refused: client class identity changed for entity " + std::to_string(saved.entityIndex);
+					return false;
+				}
+				void *dataBase = networkable->GetDataTableBasePtr();
+				if (!dataBase || !IsReadableMemory(dataBase, sizeof(void *)))
+				{
+					report = "restore refused: entity data-table base unavailable for entity " +
+						std::to_string(saved.entityIndex);
+					return false;
+				}
+
+				ResolvedEntityRestore resolved;
+				resolved.entityIndex = saved.entityIndex;
+				resolved.networkable = networkable;
+				resolved.dataBase = static_cast<std::uint8_t *>(dataBase);
+				resolved.properties.reserve(saved.properties.size());
+
+				for (const CheckpointProperty &property : saved.properties)
+				{
+					std::uint8_t *tableBase = resolved.dataBase;
+					for (const RecvProp *tableProp : property.tablePath)
+					{
+						DataTableRecvVarProxyFn proxy = tableProp ? tableProp->GetDataTableProxyFn() : nullptr;
+						const int offset = tableProp ? tableProp->GetOffset() : -1;
+						if (!proxy || offset < 0 || offset > (1 << 20) ||
+							!IsReadableMemory(tableBase + offset, sizeof(void *)))
+						{
+							report = "restore refused: receive-table path is no longer valid for entity " +
+								std::to_string(saved.entityIndex);
+							return false;
+						}
+						void *childBase = nullptr;
+						proxy(tableProp, &childBase, tableBase + offset, saved.entityIndex);
+						if (!childBase || !IsWritableMemory(childBase, sizeof(void *)))
+						{
+							report = "restore refused: data-table proxy did not resolve a writable child base";
+							return false;
+						}
+						tableBase = static_cast<std::uint8_t *>(childBase);
+					}
+
+					if (!property.prop || property.leafOffset < 0 || property.value.empty() ||
+						!IsWritableMemory(tableBase + property.leafOffset, property.value.size()))
+					{
+						report = "restore refused: a receive-table destination is no longer writable";
+						return false;
+					}
+					if (property.type == DPT_Int && !property.prop->GetProxyFn())
+					{
+						report = "restore refused: integer property has no width-aware receive proxy";
+						return false;
+					}
+					ResolvedPropertyRestore target;
+					target.tableBase = tableBase;
+					target.output = tableBase + property.leafOffset;
+					target.property = &property;
+					resolved.properties.push_back(target);
+				}
+				resolvedEntities.push_back(std::move(resolved));
+			}
+
+			// The entity set, every destination, the retained-frame count and demo buffer
+			// identity have now been checked before the first state write.
+			for (ResolvedEntityRestore &entity : resolvedEntities)
+				entity.networkable->PreDataUpdate(1); // DATA_UPDATE_DATATABLE_CHANGED
+
+			for (ResolvedEntityRestore &entity : resolvedEntities)
+			{
+				for (const ResolvedPropertyRestore &target : entity.properties)
+				{
+					const CheckpointProperty &saved = *target.property;
+					RecvVarProxyFn proxy = saved.prop->GetProxyFn();
+					if (!proxy)
+					{
+						std::memcpy(target.output, saved.value.data(), saved.value.size());
+						continue;
+					}
+
+					CRecvProxyData proxyData{};
+					proxyData.m_pRecvProp = saved.prop;
+					proxyData.m_iElement = saved.elementIndex;
+					proxyData.m_ObjectID = entity.entityIndex;
+					proxyData.m_Value.m_Type = static_cast<SendPropType>(saved.type);
+
+					switch (saved.type)
+					{
+					case DPT_Int:
+						std::memcpy(&proxyData.m_Value.m_Int, saved.value.data(), sizeof(proxyData.m_Value.m_Int));
+						break;
+					case DPT_Float:
+						std::memcpy(&proxyData.m_Value.m_Float, saved.value.data(), sizeof(proxyData.m_Value.m_Float));
+						break;
+					case DPT_Vector:
+					case DPT_VectorXY:
+						std::memcpy(proxyData.m_Value.m_Vector, saved.value.data(), saved.value.size());
+						break;
+					case DPT_String:
+					{
+						std::string textValue(reinterpret_cast<const char *>(saved.value.data()), saved.value.size());
+						const std::size_t terminator = textValue.find('\0');
+						if (terminator != std::string::npos) textValue.resize(terminator);
+						proxyData.m_Value.m_pString = textValue.c_str();
+						std::memset(target.output, 0, saved.value.size());
+						proxy(&proxyData, target.tableBase, target.output);
+						continue;
+					}
+					default:
+						report = "restore aborted: unsupported receive-property type encountered";
+						return false;
+					}
+					proxy(&proxyData, target.tableBase, target.output);
+				}
+			}
+
+			for (ResolvedEntityRestore &entity : resolvedEntities)
+			{
+				entity.networkable->PostDataUpdate(1);
+				entity.networkable->OnDataChanged(1);
+			}
+
+			if (!RestoreFrameManagerState(m_Checkpoint.managerAddress, m_Checkpoint.frames, liveFrameNodes, error))
+			{
+				report = "entity data was restored, but client frame history restore failed: " + error;
+				return false;
+			}
+			if (!m_DemoCursorProbe.Restore(m_Checkpoint.demoCursor, error))
+			{
+				report = "entity data/frame history were restored, but demo cursor restore failed: " + error;
+				return false;
+			}
+
+			std::ostringstream message;
+			message << "checkpoint restored: demo tick " << m_Checkpoint.demoTick
+				<< ", server tick " << m_Checkpoint.serverTick
+				<< ", " << resolvedEntities.size() << " entities"
+				<< ", " << livePropertyCount << " receive properties preflighted"
+				<< ", " << m_Checkpoint.frames.size() << " client frames"
+				<< ", demo file offset " << m_Checkpoint.demoCursor.readPosition
+				<< ". Playback remains paused.";
+			report = message.str();
+			return true;
+		}
+
+		std::string CheckpointStatus() const
+		{
+			if (!m_Checkpoint.valid) return "no checkpoint stored";
+			std::ostringstream message;
+			message << "checkpoint: demo tick " << m_Checkpoint.demoTick
+				<< ", server tick " << m_Checkpoint.serverTick
+				<< ", entities " << m_Checkpoint.entities.size()
+				<< ", network properties " << m_Checkpoint.totalProperties
+				<< ", frames " << m_Checkpoint.frames.size()
+				<< ", file offset " << m_Checkpoint.demoCursor.readPosition;
+			return message.str();
+		}
+
+		void ClearCheckpoint() { m_Checkpoint = Scrub001Checkpoint{}; }
+
+		struct ResolvedPropertyRestore
+		{
+			std::uint8_t *tableBase = nullptr;
+			std::uint8_t *output = nullptr;
+			const CheckpointProperty *property = nullptr;
+		};
+
+		struct ResolvedEntityRestore
+		{
+			int entityIndex = -1;
+			IClientNetworkableProbe *networkable = nullptr;
+			std::uint8_t *dataBase = nullptr;
+			std::vector<ResolvedPropertyRestore> properties;
+		};
+
+		static bool CaptureEntityState(IClientEntityListProbe *list, std::vector<CheckpointEntity> &entities,
+			std::size_t &propertyCount, int &unsupported, std::string &error)
+		{
+			entities.clear();
+			propertyCount = 0;
+			unsupported = 0;
+			if (!list) { error = "entity-list interface is null"; return false; }
+			const int highest = list->GetHighestEntityIndex();
+			if (highest < 0 || highest >= 2048) { error = "entity-list highest index is outside TF2 limits"; return false; }
+
+			for (int index = 0; index <= highest; ++index)
+			{
+				IClientNetworkableProbe *networkable = list->GetClientNetworkable(index);
+				if (!networkable) continue;
+				ClientClassProbe *clientClass = networkable->GetClientClass();
+				if (!clientClass || !IsReadableMemory(clientClass, sizeof(ClientClassProbe)))
+				{
+					error = "client class descriptor is unavailable for entity " + std::to_string(index);
+					return false;
+				}
+				void *unknown = networkable->GetIClientUnknown();
+				if (!unknown || !IsReadableMemory(unknown, sizeof(void *)))
+				{
+					error = "entity handle interface is unavailable for entity " + std::to_string(index);
+					return false;
+				}
+				const std::uintptr_t handle = reinterpret_cast<IHandleEntityProbe *>(unknown)->GetRefEHandle();
+				if (!handle || handle == (std::numeric_limits<std::uintptr_t>::max)())
+				{
+					error = "entity " + std::to_string(index) + " has an invalid reference handle";
+					return false;
+				}
+
+				void *base = networkable->GetDataTableBasePtr();
+				RecvTable *recvTable = static_cast<RecvTable *>(clientClass->recvTable);
+				if (!base || !recvTable || !IsReadableMemory(base, sizeof(void *)) ||
+					!IsReadableMemory(recvTable, sizeof(RecvTable)))
+				{
+					error = "entity " + std::to_string(index) + " has no readable receive-table base";
+					return false;
+				}
+
+				CheckpointEntity entity;
+				entity.entityIndex = index;
+				entity.classId = clientClass->classId;
+				entity.handle = handle;
+				entity.clientClass = clientClass;
+				entity.recvTable = recvTable;
+				std::vector<const RecvProp *> tablePath;
+				std::set<const RecvTable *> activeTables;
+				if (!WalkRecvTable(recvTable, static_cast<std::uint8_t *>(base), index,
+					tablePath, activeTables, entity, error))
+					return false;
+				propertyCount += entity.properties.size();
+				unsupported += entity.unsupportedProperties;
+				entities.push_back(std::move(entity));
+			}
+			if (entities.empty()) { error = "no networkable client entities were found"; return false; }
+			return true;
+		}
+
+		static bool CaptureFrameManagerState(std::uintptr_t manager, std::vector<CheckpointFrame> &frames,
+			std::string &error)
+		{
+			frames.clear();
+			const std::size_t pointerSize = sizeof(void *);
+			std::uintptr_t head = 0, tail = 0;
+			int count = -1;
+			if (!SafeRead(manager + pointerSize, head) || !SafeRead(manager + 2 * pointerSize, tail) ||
+				!SafeRead(manager + 3 * pointerSize, count) || count <= 0 || count > 128 || !head || !tail)
+			{
+				error = "frame manager is empty or its header is invalid";
+				return false;
+			}
+			const std::size_t bitsOffset = pointerSize + 8;
+			const std::size_t fromBaselineOffset = bitsOffset + 256;
+			const std::size_t transmitAlwaysOffset = fromBaselineOffset + pointerSize;
+			const std::size_t nextOffset = transmitAlwaysOffset + pointerSize;
+			const std::size_t snapshotOffset = nextOffset + pointerSize;
+			std::uintptr_t current = head, last = 0, frameVtable = 0;
+			for (int i = 0; i < count; ++i)
+			{
+				if (!IsReadableMemory(reinterpret_cast<const void *>(current), snapshotOffset + pointerSize))
+				{
+					error = "a retained client-frame object is unreadable";
+					return false;
+				}
+				std::uintptr_t vtable = 0, fromBaseline = 0, transmitAlways = 0, next = 0, snapshot = 0;
+				CheckpointFrame frame;
+				if (!SafeRead(current, vtable) || !SafeRead(current + pointerSize, frame.lastEntity) ||
+					!SafeRead(current + pointerSize + 4, frame.tick) ||
+					!SafeRead(current + fromBaselineOffset, fromBaseline) ||
+					!SafeRead(current + transmitAlwaysOffset, transmitAlways) ||
+					!SafeRead(current + nextOffset, next) || !SafeRead(current + snapshotOffset, snapshot))
+				{
+					error = "a retained client-frame field is unreadable";
+					return false;
+				}
+				if (i == 0) frameVtable = vtable;
+				if (!vtable || vtable != frameVtable || frame.tick <= 0 ||
+					frame.lastEntity < 0 || frame.lastEntity >= 2048 || fromBaseline || transmitAlways || snapshot)
+				{
+					error = "retained frame has unexpected vtable or pointer-owned state; refusing shallow restore";
+					return false;
+				}
+				if (!IsReadableMemory(reinterpret_cast<const void *>(current + bitsOffset), frame.transmitBits.size()))
+				{
+					error = "retained frame transmit bitmap is unreadable";
+					return false;
+				}
+				std::memcpy(frame.transmitBits.data(), reinterpret_cast<const void *>(current + bitsOffset), frame.transmitBits.size());
+				frames.push_back(frame);
+				last = current;
+				current = next;
+				if (i + 1 < count && !current)
+				{
+					error = "retained frame list ended before manager count";
+					return false;
+				}
+			}
+			if (last != tail || current)
+			{
+				error = "retained frame list length/tail disagrees with manager header";
+				return false;
+			}
+			return true;
+		}
+
+		static bool ValidateCurrentFrameNodes(std::uintptr_t manager, std::size_t expectedCount,
+			std::vector<std::uintptr_t> &nodes, std::string &error)
+		{
+			nodes.clear();
+			const std::size_t pointerSize = sizeof(void *);
+			std::uintptr_t head = 0, tail = 0;
+			int count = -1;
+			if (!SafeRead(manager + pointerSize, head) || !SafeRead(manager + 2 * pointerSize, tail) ||
+				!SafeRead(manager + 3 * pointerSize, count) || count <= 0 || count > 128 ||
+				static_cast<std::size_t>(count) != expectedCount || !head || !tail)
+			{
+				error = "current retained-frame count differs from checkpoint";
+				return false;
+			}
+			const std::size_t bitsOffset = pointerSize + 8;
+			const std::size_t fromBaselineOffset = bitsOffset + 256;
+			const std::size_t transmitAlwaysOffset = fromBaselineOffset + pointerSize;
+			const std::size_t nextOffset = transmitAlwaysOffset + pointerSize;
+			const std::size_t snapshotOffset = nextOffset + pointerSize;
+			std::uintptr_t current = head, last = 0, frameVtable = 0;
+			for (int i = 0; i < count; ++i)
+			{
+				if (!IsReadableMemory(reinterpret_cast<const void *>(current), snapshotOffset + pointerSize))
+				{
+					error = "current retained-frame node is unreadable";
+					return false;
+				}
+				std::uintptr_t vtable = 0, fromBaseline = 0, transmitAlways = 0, next = 0, snapshot = 0;
+				if (!SafeRead(current, vtable) || !SafeRead(current + fromBaselineOffset, fromBaseline) ||
+					!SafeRead(current + transmitAlwaysOffset, transmitAlways) ||
+					!SafeRead(current + nextOffset, next) || !SafeRead(current + snapshotOffset, snapshot))
+				{
+					error = "current retained-frame fields are unreadable";
+					return false;
+				}
+				if (i == 0) frameVtable = vtable;
+				if (!vtable || vtable != frameVtable || fromBaseline || transmitAlways || snapshot)
+				{
+					error = "current frame contains pointer-owned state; refusing in-place frame reuse";
+					return false;
+				}
+				nodes.push_back(current);
+				last = current;
+				current = next;
+				if (i + 1 < count && !current)
+				{
+					error = "current retained-frame list ended before manager count";
+					return false;
+				}
+			}
+			if (last != tail || current)
+			{
+				error = "current retained-frame list length/tail disagrees with manager header";
+				return false;
+			}
+			return true;
+		}
+
+		static bool RestoreFrameManagerState(std::uintptr_t manager, const std::vector<CheckpointFrame> &saved,
+			const std::vector<std::uintptr_t> &nodes, std::string &error)
+		{
+			if (saved.empty() || saved.size() != nodes.size())
+			{
+				error = "checkpoint/current frame node counts differ";
+				return false;
+			}
+			const std::size_t pointerSize = sizeof(void *);
+			const std::size_t bitsOffset = pointerSize + 8;
+			const std::size_t nextOffset = 256 + 8 + 3 * pointerSize;
+			for (std::size_t i = 0; i < saved.size(); ++i)
+			{
+				const std::uintptr_t node = nodes[i];
+				const std::uintptr_t next = i + 1 < nodes.size() ? nodes[i + 1] : 0;
+				if (!IsWritableMemory(reinterpret_cast<const void *>(node + pointerSize), 8) ||
+					!IsWritableMemory(reinterpret_cast<const void *>(node + bitsOffset), 256) ||
+					!IsWritableMemory(reinterpret_cast<const void *>(node + nextOffset), pointerSize))
+				{
+					error = "one or more CClientFrame fields are not writable";
+					return false;
+				}
+				std::memcpy(reinterpret_cast<void *>(node + pointerSize), &saved[i].lastEntity, sizeof(int));
+				std::memcpy(reinterpret_cast<void *>(node + pointerSize + 4), &saved[i].tick, sizeof(int));
+				std::memcpy(reinterpret_cast<void *>(node + bitsOffset), saved[i].transmitBits.data(), saved[i].transmitBits.size());
+				std::memcpy(reinterpret_cast<void *>(node + nextOffset), &next, sizeof(next));
+			}
+			const std::size_t headOffset = pointerSize;
+			const std::size_t tailOffset = 2 * pointerSize;
+			const std::size_t countOffset = 3 * pointerSize;
+			if (!IsWritableMemory(reinterpret_cast<const void *>(manager + headOffset), pointerSize) ||
+				!IsWritableMemory(reinterpret_cast<const void *>(manager + tailOffset), pointerSize) ||
+				!IsWritableMemory(reinterpret_cast<const void *>(manager + countOffset), sizeof(int)))
+			{
+				error = "client frame-manager header is not writable";
+				return false;
+			}
+			const std::uintptr_t head = nodes.front();
+			const std::uintptr_t tail = nodes.back();
+			const int count = static_cast<int>(nodes.size());
+			std::memcpy(reinterpret_cast<void *>(manager + headOffset), &head, sizeof(head));
+			std::memcpy(reinterpret_cast<void *>(manager + tailOffset), &tail, sizeof(tail));
+			std::memcpy(reinterpret_cast<void *>(manager + countOffset), &count, sizeof(count));
+			return true;
+		}
+
+		Scrub001Checkpoint m_Checkpoint;
+		DemoPlaybackCursorProbe m_DemoCursorProbe;
+
 		~Scrub001Observer() { Stop(); }
 
 		bool Start(const std::string &demoPath, const std::string &requestedOutputBase)
@@ -1954,6 +2991,7 @@ CON_COMMAND(mirv_scrub_001, "SCRUB-001 offline parser and read-only live client-
 			"mirv_scrub_001 start <demo.dem> [output-prefix]\n"
 			"mirv_scrub_001 status\n"
 			"mirv_scrub_001 stop\n"
+			"mirv_scrub_001 checkpoint capture|restore|status|clear\n"
 			"The demo must already be playing; the supplied path must identify that same demo.\n"
 			"The parser reads the complete demo independently. Live CClientFrame sampling runs at FRAME_NET_UPDATE_END.\n");
 		return;
@@ -1976,6 +3014,36 @@ CON_COMMAND(mirv_scrub_001, "SCRUB-001 offline parser and read-only live client-
 	else if (!_stricmp(action, "stop"))
 	{
 		g_Scrub001Observer.Stop();
+	}
+
+	else if (!_stricmp(action, "checkpoint"))
+	{
+		if (args->ArgC() < 3)
+		{
+			Tier0_Msg("mirv_scrub_001 checkpoint capture|restore|status|clear\n");
+			return;
+		}
+		const char *checkpointAction = args->ArgV(2);
+		std::string report;
+		bool ok = true;
+		if (!_stricmp(checkpointAction, "capture"))
+			ok = g_Scrub001Observer.CaptureCheckpoint(report);
+		else if (!_stricmp(checkpointAction, "restore"))
+			ok = g_Scrub001Observer.RestoreCheckpoint(report);
+		else if (!_stricmp(checkpointAction, "status"))
+			report = g_Scrub001Observer.CheckpointStatus();
+		else if (!_stricmp(checkpointAction, "clear"))
+		{
+			g_Scrub001Observer.ClearCheckpoint();
+			report = "checkpoint cleared";
+		}
+		else
+		{
+			Tier0_Warning("mirv_scrub_001 checkpoint: unknown action '%s'\n", checkpointAction);
+			return;
+		}
+		if (ok) Tier0_Msg("mirv_scrub_001 checkpoint: %s\n", report.c_str());
+		else Tier0_Warning("mirv_scrub_001 checkpoint: %s\n", report.c_str());
 	}
 	else
 	{
