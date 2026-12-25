@@ -251,6 +251,14 @@ namespace Scrub001EngineAbi
 	// Source CBaseClientState's first three polymorphic bases are
 	// INetChannelHandler, IConnectionlessPacketHandler, IServerMessageHandler.
 	// This mirror extends through the two entity-baseline pointer tables.
+	struct ServerClassInfoProbeLayout
+	{
+		void *clientClass;
+		char *className;
+		char *dataTableName;
+		int instanceBaselineIndex;
+	};
+
 	struct CBaseClientStatePrefix
 	{
 		void *baseVtables[3];
@@ -277,6 +285,9 @@ namespace Scrub001EngineAbi
 		char levelBaseName[128];
 		int maxClients;
 		PackedEntityProbeLayout *entityBaselines[2][2048];
+		ServerClassInfoProbeLayout *serverClasses;
+		int numServerClasses;
+		int serverClassBits;
 	};
 
 	struct INetworkStringTableProbe;
@@ -318,6 +329,8 @@ namespace Scrub001EngineAbi
 	};
 
 	static_assert(sizeof(ClockDriftState) == 76, "unexpected Source CClockDriftMgr ABI");
+	static_assert(sizeof(ServerClassInfoProbeLayout) == (sizeof(void *) == 8 ? 32 : 16), "unexpected Source C_ServerClassInfo ABI");
+	static_assert(offsetof(CBaseClientStatePrefix, serverClasses) == (sizeof(void *) == 8 ? 33488 : 17080), "unexpected CBaseClientState server-class ABI");
 	static_assert(sizeof(PackedEntityProbeLayout) == (sizeof(void *) == 8 ? 88 : 52), "unexpected Source PackedEntity ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, socket) == 3 * sizeof(void *), "unexpected CBaseClientState base ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, netChannel) == (sizeof(void *) == 8 ? 32 : 16), "unexpected CBaseClientState netchannel ABI");
