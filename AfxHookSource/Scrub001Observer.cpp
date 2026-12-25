@@ -1369,7 +1369,27 @@ namespace
 		void OnClientFrameStage()
 		{
 			if (!m_Active.load(std::memory_order_relaxed)) return;
-			if (!m_FrameProbe.Ready()) return;
+			if (!m_FrameProbe.Ready())
+			{
+				const std::uint64_t now = GetTickCount64();
+				if (now - m_LastResolveAttempt >= 2000)
+				{
+					m_LastResolveAttempt = now;
+					std::string resolveError;
+					const bool resolved = m_FrameProbe.Initialize(resolveError);
+					std::lock_guard<std::mutex> lock(m_LiveMutex);
+					if (m_LiveWriter)
+					{
+						if (resolved) m_LiveWriter->Write("{\"type\":\"live_probe_ready\"}");
+						else if (resolveError != m_LastProbeError)
+						{
+							m_LiveWriter->Write("{\"type\":\"live_probe_error\",\"message\":" + JsonQuote(resolveError) + "}");
+							m_LastProbeError = resolveError;
+						}
+					}
+				}
+				if (!m_FrameProbe.Ready()) return;
+			}
 			auto *demoInfo = g_VEngineClient ? g_VEngineClient->GetDemoInfoEx() : nullptr;
 			if (!demoInfo) return;
 
@@ -1497,8 +1517,9 @@ namespace
 			}
 
 			std::string frameProbeError;
+			m_LastResolveAttempt = GetTickCount64();
 			if (!m_FrameProbe.Ready() && !m_FrameProbe.Initialize(frameProbeError))
-				Tier0_Warning("mirv_scrub_001: live frame probe unavailable: %s\n", frameProbeError.c_str());
+				Tier0_Warning("mirv_scrub_001: live frame probe unavailable (will retry while playback runs): %s\n", frameProbeError.c_str());
 			m_EntityInventory.Initialize();
 			{
 				std::lock_guard<std::mutex> lock(m_Shared.expectedMutex);
@@ -1836,6 +1857,7 @@ namespace
 		std::uint64_t m_LastLiveKey = 0;
 		bool m_HasLastLiveKey = false;
 		std::string m_LastProbeError;
+		std::uint64_t m_LastResolveAttempt = 0;
 		std::atomic<bool> m_Active{ false };
 		std::atomic<bool> m_ParserDone{ true };
 		std::atomic<std::uint64_t> m_EngineRows{ 0 };
