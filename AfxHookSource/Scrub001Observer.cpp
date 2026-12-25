@@ -5,9 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
-#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
@@ -35,7 +33,6 @@ namespace
 {
 	constexpr std::uint64_t kParserTraceLimit = 64ull * 1024ull * 1024ull;
 	constexpr std::uint64_t kEngineTraceLimit = 16ull * 1024ull * 1024ull;
-	constexpr int kPlaybackLeadTicks = 1;
 
 	std::string JsonQuote(std::string_view value)
 	{
@@ -149,7 +146,6 @@ namespace
 	struct ObserverShared
 	{
 		std::atomic<bool> cancel{ false };
-		std::atomic<bool> livePlaying{ false };
 		std::atomic<int> liveTick{ -1 };
 		std::atomic<int> totalTicks{ -1 };
 		std::atomic<bool> livePaused{ false };
@@ -159,8 +155,6 @@ namespace
 		std::atomic<std::uint64_t> messages{ 0 };
 		std::atomic<std::uint64_t> entityChanges{ 0 };
 		std::atomic<std::uint64_t> parserBytes{ 0 };
-		std::mutex waitMutex;
-		std::condition_variable waitCondition;
 	};
 
 	const char *EntityChangeName(tfdemo::EntityChange::Kind kind)
@@ -240,10 +234,6 @@ namespace
 
 		void on_packet(const tfdemo::ParserState &state, const tfdemo::Packet &packet) override
 		{
-			WaitForPlayback(packet.tick);
-			m_Shared.parserTick.store(packet.tick, std::memory_order_relaxed);
-			m_Shared.packets.fetch_add(1, std::memory_order_relaxed);
-
 			std::ostringstream row;
 			row << "{\"type\":\"demo_packet\""
 				<< ",\"demo_tick\":" << packet.tick
@@ -256,6 +246,8 @@ namespace
 
 			row << "}";
 			Record(row.str());
+			m_Shared.parserTick.store(packet.tick, std::memory_order_relaxed);
+			m_Shared.packets.fetch_add(1, std::memory_order_relaxed);
 		}
 
 		void on_message(const tfdemo::ParserState &state, const tfdemo::Message &message,
@@ -476,27 +468,11 @@ namespace
 	private:
 		void Record(const std::string &row)
 		{
+			if (m_Shared.cancel.load(std::memory_order_relaxed))
+				throw TraceStop("cancelled");
 			if (!m_Writer.Write(row))
 				throw TraceStop("parser_trace_limit_or_write_error");
 			m_Shared.parserBytes.store(m_Writer.Bytes(), std::memory_order_relaxed);
-		}
-
-		void WaitForPlayback(int packetTick)
-		{
-			for (;;)
-			{
-				if (m_Shared.cancel.load(std::memory_order_relaxed))
-					throw TraceStop("cancelled");
-
-				if (m_Shared.liveTick.load(std::memory_order_relaxed) >= packetTick - kPlaybackLeadTicks)
-					return;
-
-				if (!m_Shared.livePlaying.load(std::memory_order_relaxed))
-					throw TraceStop("playback_ended_before_parser_caught_up");
-
-				std::unique_lock<std::mutex> lock(m_Shared.waitMutex);
-				m_Shared.waitCondition.wait_for(lock, std::chrono::milliseconds(100));
-			}
 		}
 
 		void WriteStringTableEntry(int demoTick, const tfdemo::StringTable &table, int index, const char *change)
@@ -577,7 +553,6 @@ namespace
 			}
 
 			m_Shared.cancel.store(false);
-			m_Shared.livePlaying.store(true);
 			m_Shared.livePaused.store(g_VEngineClient->IsPaused());
 			m_Shared.liveSkipping.store(g_VEngineClient->IsSkippingDemo());
 			m_Shared.liveTick.store(demoInfo->GetDemoPlaybackTick());
@@ -619,7 +594,7 @@ namespace
 				<< ",\"parser_trace_limit_bytes\":" << kParserTraceLimit
 				<< ",\"engine_trace_limit_bytes\":" << kEngineTraceLimit
 				<< ",\"max_demo_input_bytes\":" << kMaxDemoBytes
-				<< ",\"parser_mode\":\"independent_demo_file_parser_paced_to_engine_tick\"}";
+				<< ",\"parser_mode\":\"independent_full_demo_file_parse\"}";
 			{
 				std::lock_guard<std::mutex> lock(m_EngineMutex);
 				if (!m_EngineWriter)
@@ -663,12 +638,10 @@ namespace
 			if (!m_Active.load(std::memory_order_relaxed))
 				return;
 
-			m_Shared.livePlaying.store(playing, std::memory_order_relaxed);
 			m_Shared.liveTick.store(tick, std::memory_order_relaxed);
 			m_Shared.totalTicks.store(totalTicks, std::memory_order_relaxed);
 			m_Shared.livePaused.store(paused, std::memory_order_relaxed);
 			m_Shared.liveSkipping.store(skipping, std::memory_order_relaxed);
-			m_Shared.waitCondition.notify_all();
 
 			std::lock_guard<std::mutex> lock(m_EngineMutex);
 			if (!m_EngineWriter || m_EngineTraceTruncated)
@@ -741,7 +714,6 @@ namespace
 		{
 			const bool hadSession = m_Active.exchange(false);
 			m_Shared.cancel.store(true);
-			m_Shared.waitCondition.notify_all();
 
 			if (m_Worker.joinable())
 				m_Worker.join();
@@ -880,7 +852,7 @@ CON_COMMAND(mirv_scrub_001, "Read-only SCRUB-001 parser/engine observer (start/s
 			"mirv_scrub_001 status\n"
 			"mirv_scrub_001 stop\n"
 			"The demo must already be playing; the supplied path must identify that same demo.\n"
-			"The parser is paced to the engine tick; it is not a live packet hook.\n");
+			"The parser reads the complete demo independently; it is not a live packet hook.\n");
 		return;
 	}
 
