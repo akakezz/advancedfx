@@ -81,7 +81,7 @@ namespace Scrub001EngineAbi
 		bool m_bInMainList;
 
 		int GetNumProps() const { return m_nProps; }
-		RecvProp *GetProp(int index) const
+		RecvProp *GetPropByIndex(int index) const
 		{
 			return index >= 0 && index < m_nProps ? &m_pProps[index] : nullptr;
 		}
@@ -374,5 +374,7 @@ using Scrub001EngineAbi::RecvProp;
 using Scrub001EngineAbi::RecvTable;
 using Scrub001EngineAbi::RecvVarProxyFn;
 using Scrub001EngineAbi::SendPropType;
+using Scrub001EngineAbi::INetworkStringTableProbe;
+using Scrub001EngineAbi::INetworkStringTableContainerProbe;
 using Scrub001EngineAbi::kGetOverflow;
 using Scrub001EngineAbi::kMaxOsPath;
