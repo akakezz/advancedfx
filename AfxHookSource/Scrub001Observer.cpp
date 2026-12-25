@@ -29,6 +29,11 @@
 
 #include "WrpConsole.h"
 #include "WrpVEngineClient.h"
+#include "addresses.h"
+#include <unordered_map>
+#include <map>
+#include <set>
+#include <shared/binutils.h>
 
 extern WrpVEngineClient * g_VEngineClient;
 
@@ -84,6 +89,23 @@ namespace
 	// from the exact PacketEntities reference frame and its explicit updates.
 	// This models frame-presence metadata only; it does not restore live
 	// entities, baselines, or engine playback state.
+	struct ExpectedFrameMetadata
+	{
+		bool applied = false;
+		int demoTick = -1;
+		int serverTick = -1;
+		int lastEntity = 0;
+		int transmitCount = 0;
+		std::uint64_t transmitHash = 0;
+		std::vector<int> retainedTicks;
+	};
+
+	std::uint64_t FrameKey(int demoTick, int serverTick)
+	{
+		return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(demoTick)) << 32)
+			| static_cast<std::uint32_t>(serverTick);
+	}
+
 	struct FrameEntityUpdate
 	{
 		enum class Kind { Enter, Delta, Leave, Delete, DeleteTrailer };
@@ -205,7 +227,7 @@ namespace
 
 	public:
 		void Process(const tfdemo::ParserState &state, const tfdemo::PacketEntitiesMessage &message,
-			const std::function<void(const std::string &)> &writeRecord)
+			const std::function<void(const std::string &)> &writeRecord, ExpectedFrameMetadata *expected)
 		{
 			const tfdemo::ServerTick serverTick = state.server_tick();
 			const tfdemo::DemoTick demoTick = state.demo_tick();
@@ -379,12 +401,31 @@ namespace
 				hash << std::hex << std::setw(16) << std::setfill('0') << HashBits(transmit);
 				row << hash.str();
 			}
+			const std::uint64_t transmitHash = HashBits(transmit);
 			row << "\""
 				<< ",\"retained_frames_before\":" << retainedBefore
 				<< ",\"retained_frames_after\":" << m_Frames.size()
 				<< ",\"max_retained_frames\":" << m_MaxRetainedFrames
-				<< "}";
+				<< ",\"retained_ticks\":[";
+			for (std::size_t i = 0; i < m_Frames.size(); ++i)
+			{
+				if (i) row << ",";
+				row << m_Frames[i].serverTick;
+			}
+			row << "]}";
 			writeRecord(row.str());
+
+			if (expected)
+			{
+				expected->applied = true;
+				expected->demoTick = static_cast<int>(demoTick);
+				expected->serverTick = static_cast<int>(serverTick);
+				expected->lastEntity = frame.lastEntity;
+				expected->transmitCount = static_cast<int>(transmit.count());
+				expected->transmitHash = transmitHash;
+				expected->retainedTicks.reserve(m_Frames.size());
+				for (const Frame &item : m_Frames) expected->retainedTicks.push_back(static_cast<int>(item.serverTick));
+			}
 		}
 
 		std::string SummaryJson() const
@@ -480,6 +521,8 @@ namespace
 
 	struct ObserverShared
 	{
+		std::mutex expectedMutex;
+		std::unordered_map<std::uint64_t, ExpectedFrameMetadata> expectedFrames;
 		std::atomic<bool> cancel{ false };
 		std::atomic<int> liveTick{ -1 };
 		std::atomic<int> totalTicks{ -1 };
@@ -491,6 +534,451 @@ namespace
 		std::atomic<std::uint64_t> entityChanges{ 0 };
 		std::atomic<std::uint64_t> parserBytes{ 0 };
 	};
+
+
+	bool IsReadableMemory(const void *address, std::size_t size)
+	{
+		if (!address || !size) return false;
+		const std::uintptr_t begin = reinterpret_cast<std::uintptr_t>(address);
+		if (begin > (std::numeric_limits<std::uintptr_t>::max)() - size) return false;
+		const std::uintptr_t end = begin + size;
+		std::uintptr_t current = begin;
+		while (current < end)
+		{
+			MEMORY_BASIC_INFORMATION info{};
+			if (!VirtualQuery(reinterpret_cast<const void *>(current), &info, sizeof(info))) return false;
+			if (info.State != MEM_COMMIT || (info.Protect & PAGE_GUARD)) return false;
+			const DWORD protection = info.Protect & 0xff;
+			if (protection == PAGE_NOACCESS || protection == PAGE_EXECUTE) return false;
+			const std::uintptr_t regionEnd = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
+			if (regionEnd <= current) return false;
+			current = (std::min)(end, regionEnd);
+		}
+		return true;
+	}
+
+	template<class T>
+	bool SafeRead(std::uintptr_t address, T &value)
+	{
+		if (!IsReadableMemory(reinterpret_cast<const void *>(address), sizeof(T))) return false;
+		std::memcpy(&value, reinterpret_cast<const void *>(address), sizeof(T));
+		return true;
+	}
+
+	bool ReadSmallCString(const char *value, std::string &result, std::size_t maxLength = 128)
+	{
+		result.clear();
+		if (!value) return false;
+		for (std::size_t i = 0; i < maxLength; ++i)
+		{
+			char ch = 0;
+			if (!SafeRead(reinterpret_cast<std::uintptr_t>(value) + i, ch)) return false;
+			if (!ch) return true;
+			result.push_back(ch);
+		}
+		return false;
+	}
+
+	std::uintptr_t ResolveRttiReference(HMODULE module, std::uint32_t reference)
+	{
+#ifdef _WIN64
+		return reinterpret_cast<std::uintptr_t>(module) + reference;
+#else
+		(void)module;
+		return static_cast<std::uintptr_t>(reference);
+#endif
+	}
+
+	struct LiveFrameMetadata
+	{
+		int demoTick = -1;
+		int serverTick = -1;
+		int lastEntity = 0;
+		int transmitCount = 0;
+		std::uint64_t transmitHash = 0;
+		int managerCount = 0;
+		std::vector<int> retainedTicks;
+	};
+
+	class ClientFrameManagerProbe
+	{
+	public:
+		bool Initialize(std::string &error)
+		{
+			m_Engine = GetModuleHandleA("engine.dll");
+			if (!m_Engine) { error = "engine.dll is not loaded"; return false; }
+
+			m_ClientStateVtable = Afx::BinUtils::FindClassVtable(m_Engine, ".?AVCClientState@@", 0, 0);
+			if (!m_ClientStateVtable) { error = "CClientState RTTI/vtable was not found"; return false; }
+
+			std::uintptr_t completeObjectLocator = 0;
+			if (!SafeRead(m_ClientStateVtable - sizeof(std::uintptr_t), completeObjectLocator) || !completeObjectLocator)
+				{ error = "CClientState complete-object locator is unreadable"; return false; }
+
+			std::uint32_t signature = 0, hierarchyReference = 0;
+			if (!SafeRead(completeObjectLocator, signature) || !SafeRead(completeObjectLocator + 16, hierarchyReference))
+				{ error = "CClientState RTTI header is unreadable"; return false; }
+#ifdef _WIN64
+			if (signature != 1) { error = "unexpected x64 RTTI complete-object-locator signature"; return false; }
+#else
+			if (signature != 0) { error = "unexpected x86 RTTI complete-object-locator signature"; return false; }
+#endif
+			const std::uintptr_t hierarchy = ResolveRttiReference(m_Engine, hierarchyReference);
+			std::uint32_t baseCount = 0, baseArrayReference = 0;
+			if (!SafeRead(hierarchy + 8, baseCount) || !SafeRead(hierarchy + 12, baseArrayReference) ||
+				!baseCount || baseCount > 128)
+				{ error = "CClientState base-class hierarchy is invalid"; return false; }
+			const std::uintptr_t baseArray = ResolveRttiReference(m_Engine, baseArrayReference);
+
+			bool foundManager = false;
+			for (std::uint32_t i = 0; i < baseCount; ++i)
+			{
+				std::uint32_t descriptorReference = 0;
+				if (!SafeRead(baseArray + i * sizeof(std::uint32_t), descriptorReference))
+					{ error = "CClientState base-class array is unreadable"; return false; }
+				const std::uintptr_t descriptor = ResolveRttiReference(m_Engine, descriptorReference);
+				std::uint32_t typeReference = 0;
+				int memberDisplacement = 0, vbtableDisplacement = 0;
+				if (!SafeRead(descriptor, typeReference) ||
+					!SafeRead(descriptor + 8, memberDisplacement) ||
+					!SafeRead(descriptor + 12, vbtableDisplacement))
+					{ error = "CClientState base-class descriptor is unreadable"; return false; }
+				const std::uintptr_t typeDescriptor = ResolveRttiReference(m_Engine, typeReference);
+				std::string typeName;
+				if (!ReadSmallCString(reinterpret_cast<const char *>(typeDescriptor + 2 * sizeof(void *)), typeName))
+					continue;
+				if (typeName == ".?AVCClientFrameManager@@" && vbtableDisplacement == -1 && memberDisplacement >= 0)
+				{
+					m_ManagerOffset = static_cast<std::size_t>(memberDisplacement);
+					foundManager = true;
+					break;
+				}
+			}
+			if (!foundManager) { error = "CClientFrameManager base offset was not found in CClientState RTTI"; return false; }
+			m_ManagerVtable = Afx::BinUtils::FindClassVtable(m_Engine, ".?AVCClientState@@", 0, static_cast<DWORD>(m_ManagerOffset));
+			if (!m_ManagerVtable) { error = "CClientFrameManager secondary vtable was not found"; return false; }
+
+			std::vector<std::uintptr_t> candidates;
+			Afx::BinUtils::ImageSectionsReader sections(m_Engine);
+			while (!sections.Eof())
+			{
+				PIMAGE_SECTION_HEADER section = sections.Get();
+				if (section && (section->Characteristics & IMAGE_SCN_MEM_WRITE))
+				{
+					const Afx::BinUtils::MemRange range = sections.GetMemRange();
+					Afx::BinUtils::MemRange remaining = range;
+					while (remaining.Start < remaining.End)
+					{
+						const Afx::BinUtils::MemRange hit = Afx::BinUtils::FindBytes(
+							remaining, reinterpret_cast<const char *>(&m_ClientStateVtable), sizeof(m_ClientStateVtable));
+						if (hit.IsEmpty()) break;
+						const std::uintptr_t candidate = hit.Start;
+						std::uintptr_t managerVtable = 0;
+						if (SafeRead(candidate, managerVtable) && managerVtable == m_ClientStateVtable &&
+							ValidateManager(candidate + m_ManagerOffset))
+							candidates.push_back(candidate);
+						remaining.Start = hit.Start + 1;
+					}
+				}
+				sections.Next();
+			}
+			if (candidates.empty()) { error = "could not locate a validated CClientState instance in engine writable data"; return false; }
+			if (candidates.size() > 1) { error = "multiple CClientState instances passed frame-manager validation; refusing ambiguous selection"; return false; }
+			m_ClientState = candidates.front();
+			m_Ready = true;
+			return true;
+		}
+
+		bool Ready() const { return m_Ready; }
+
+		bool Capture(LiveFrameMetadata &result, std::string &error) const
+		{
+			if (!m_Ready) { error = "CClientState probe is not initialized"; return false; }
+			if (!ReadManagerSnapshot(m_ClientState + m_ManagerOffset, result, error)) return false;
+			return true;
+		}
+
+	private:
+		bool ValidateManager(std::uintptr_t manager) const
+		{
+			std::uintptr_t vtable = 0, head = 0, tail = 0;
+			int count = -1;
+			const std::size_t pointerSize = sizeof(void *);
+			if (!SafeRead(manager, vtable) || vtable != m_ManagerVtable ||
+				!SafeRead(manager + pointerSize, head) ||
+				!SafeRead(manager + 2 * pointerSize, tail) ||
+				!SafeRead(manager + 3 * pointerSize, count) || count < 0 || count > 512)
+				return false;
+			if (count == 0) return !head && !tail;
+			if (!head || !tail) return false;
+			const std::size_t nextOffset = 256 + 8 + 3 * pointerSize;
+			std::uintptr_t current = head, last = 0;
+			for (int i = 0; i < count; ++i)
+			{
+				if (!IsReadableMemory(reinterpret_cast<const void *>(current), nextOffset + pointerSize)) return false;
+				int tick = 0;
+				std::uintptr_t next = 0;
+				if (!SafeRead(current + pointerSize + 4, tick) || tick <= 0 ||
+					!SafeRead(current + nextOffset, next)) return false;
+				last = current;
+				current = next;
+				if (i + 1 < count && !current) return false;
+			}
+			return last == tail && current == 0;
+		}
+
+		bool ReadManagerSnapshot(std::uintptr_t manager, LiveFrameMetadata &result, std::string &error) const
+		{
+			std::uintptr_t vtable = 0, head = 0, tail = 0;
+			int count = -1;
+			const std::size_t pointerSize = sizeof(void *);
+			if (!SafeRead(manager, vtable) || vtable != m_ManagerVtable ||
+				!SafeRead(manager + pointerSize, head) ||
+				!SafeRead(manager + 2 * pointerSize, tail) ||
+				!SafeRead(manager + 3 * pointerSize, count) || count < 0 || count > 512)
+				{ error = "live CClientFrameManager header failed validation"; return false; }
+			if (!count)
+			{
+				if (head || tail) { error = "empty live frame manager has non-null list pointers"; return false; }
+				result.managerCount = 0;
+				result.retainedTicks.clear();
+				return false;
+			}
+			if (!head || !tail) { error = "non-empty live frame manager has null list pointers"; return false; }
+
+			const std::size_t frameBitsOffset = pointerSize + 8;
+			const std::size_t nextOffset = 256 + 8 + 3 * pointerSize;
+			std::uintptr_t current = head, last = 0;
+			result.retainedTicks.clear();
+			result.managerCount = count;
+			for (int i = 0; i < count; ++i)
+			{
+				if (!IsReadableMemory(reinterpret_cast<const void *>(current), nextOffset + pointerSize))
+					{ error = "live CClientFrame object is unreadable"; return false; }
+				int lastEntity = 0, tick = 0;
+				std::uintptr_t next = 0;
+				std::uint8_t bits[256];
+				if (!SafeRead(current + pointerSize, lastEntity) ||
+					!SafeRead(current + pointerSize + 4, tick) ||
+					!SafeRead(current + nextOffset, next) ||
+					!IsReadableMemory(reinterpret_cast<const void *>(current + frameBitsOffset), sizeof(bits)))
+					{ error = "live CClientFrame fields are unreadable"; return false; }
+				if (tick <= 0 || lastEntity < 0 || lastEntity >= 2048)
+					{ error = "live CClientFrame tick or last_entity is outside expected bounds"; return false; }
+				std::memcpy(bits, reinterpret_cast<const void *>(current + frameBitsOffset), sizeof(bits));
+				if (i == count - 1)
+				{
+					result.serverTick = tick;
+					result.lastEntity = lastEntity;
+					std::uint64_t hash = 14695981039346656037ull;
+					int bitCount = 0;
+					for (std::uint8_t byte : bits)
+					{
+						hash ^= byte;
+						hash *= 1099511628211ull;
+						unsigned value = byte;
+						while (value) { value &= value - 1; ++bitCount; }
+					}
+					result.transmitHash = hash;
+					result.transmitCount = bitCount;
+			}
+				result.retainedTicks.push_back(tick);
+				last = current;
+				current = next;
+				if (i + 1 < count && !current) { error = "live CClientFrame list ended before manager count"; return false; }
+			}
+			if (last != tail || current != 0) { error = "live CClientFrame list length/tail disagrees with manager header"; return false; }
+			return true;
+		}
+
+		HMODULE m_Engine = nullptr;
+		std::uintptr_t m_ClientStateVtable = 0;
+		std::uintptr_t m_ManagerVtable = 0;
+		std::uintptr_t m_ClientState = 0;
+		std::size_t m_ManagerOffset = 0;
+		bool m_Ready = false;
+	};
+
+	struct CBaseHandleProbe { std::uint32_t value = 0; };
+
+	class IHandleEntityProbe
+	{
+	public:
+		virtual ~IHandleEntityProbe() {}
+		virtual void SetRefEHandle(const CBaseHandleProbe &handle) = 0;
+		virtual const CBaseHandleProbe &GetRefEHandle() const = 0;
+	};
+
+	class IClientUnknownProbe : public IHandleEntityProbe
+	{
+	public:
+		virtual void *GetCollideable() = 0;
+		virtual void *GetClientNetworkable() = 0;
+		virtual void *GetClientRenderable() = 0;
+		virtual void *GetIClientEntity() = 0;
+		virtual void *GetBaseEntity() = 0;
+		virtual void *GetClientThinkable() = 0;
+	};
+
+	struct ClientClassProbe
+	{
+		void *createFn;
+		void *createEventFn;
+		const char *networkName;
+		void *recvTable;
+		void *next;
+		int classId;
+	};
+
+	class IClientNetworkableProbe
+	{
+	public:
+		virtual IClientUnknownProbe *GetIClientUnknown() = 0;
+		virtual void Release() = 0;
+		virtual ClientClassProbe *GetClientClass() = 0;
+		virtual void NotifyShouldTransmit(int state) = 0;
+		virtual void OnPreDataChanged(int updateType) = 0;
+		virtual void OnDataChanged(int updateType) = 0;
+		virtual void PreDataUpdate(int updateType) = 0;
+		virtual void PostDataUpdate(int updateType) = 0;
+		virtual bool IsDormant() = 0;
+		virtual int entindex() const = 0;
+		virtual void ReceiveMessage(int classId, void *message) = 0;
+		virtual void *GetDataTableBasePtr() = 0;
+		virtual void SetDestroyedOnRecreateEntities() = 0;
+	};
+
+	class IClientEntityListProbe
+	{
+	public:
+		virtual IClientNetworkableProbe *GetClientNetworkable(int entnum) = 0;
+		virtual IClientNetworkableProbe *GetClientNetworkableFromHandle(CBaseHandleProbe handle) = 0;
+		virtual IClientUnknownProbe *GetClientUnknownFromHandle(CBaseHandleProbe handle) = 0;
+		virtual void *GetClientEntity(int entnum) = 0;
+		virtual void *GetClientEntityFromHandle(CBaseHandleProbe handle) = 0;
+		virtual int NumberOfEntities(bool includeNonNetworkable) = 0;
+		virtual int GetHighestEntityIndex() = 0;
+		virtual void SetMaxEntities(int maxents) = 0;
+		virtual int GetMaxEntities() = 0;
+	};
+
+	struct EntityInventorySnapshot
+	{
+		bool available = false;
+		int networkableEntities = 0;
+		int observedNetworkables = 0;
+		int dormantEntities = 0;
+		int highestEntityIndex = -1;
+		int entitiesWithDataTableBase = 0;
+		std::uint64_t identityFingerprint = 14695981039346656037ull;
+		std::map<std::string, int> classCounts;
+	};
+
+	class ClientEntityInventoryProbe
+	{
+	public:
+		void Initialize()
+		{
+			HMODULE client = GetModuleHandleA("client.dll");
+			if (!client) return;
+			using CreateInterfaceFn = void *(__cdecl *)(const char *, int *);
+			CreateInterfaceFn createInterface = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(client, "CreateInterface"));
+			if (!createInterface) return;
+			m_EntityList = reinterpret_cast<IClientEntityListProbe *>(createInterface("VClientEntityList003", nullptr));
+		}
+
+		EntityInventorySnapshot Capture() const
+		{
+			EntityInventorySnapshot result;
+			if (!m_EntityList || !IsReadableMemory(m_EntityList, sizeof(void *))) return result;
+			result.available = true;
+			result.networkableEntities = m_EntityList->NumberOfEntities(false);
+			result.highestEntityIndex = m_EntityList->GetHighestEntityIndex();
+			if (result.highestEntityIndex < 0 || result.highestEntityIndex >= 2048)
+				{ result.highestEntityIndex = -1; return result; }
+			for (int index = 0; index <= result.highestEntityIndex; ++index)
+			{
+				IClientNetworkableProbe *entity = m_EntityList->GetClientNetworkable(index);
+				if (!entity) continue;
+				if (!IsReadableMemory(entity, sizeof(void *))) continue;
+				++result.observedNetworkables;
+				const bool dormant = entity->IsDormant();
+				if (dormant) ++result.dormantEntities;
+				ClientClassProbe *clientClass = entity->GetClientClass();
+				int classId = -1;
+				std::string className = "unknown";
+				if (clientClass && IsReadableMemory(clientClass, sizeof(ClientClassProbe)))
+				{
+					SafeRead(reinterpret_cast<std::uintptr_t>(clientClass) + offsetof(ClientClassProbe, classId), classId);
+					const char *name = nullptr;
+					if (SafeRead(reinterpret_cast<std::uintptr_t>(clientClass) + offsetof(ClientClassProbe, networkName), name))
+						ReadSmallCString(name, className, 96);
+				}
+				++result.classCounts[className];
+				IClientUnknownProbe *unknown = entity->GetIClientUnknown();
+				std::uint32_t handle = 0;
+				if (unknown && IsReadableMemory(unknown, sizeof(void *)))
+					handle = unknown->GetRefEHandle().value;
+				if (entity->GetDataTableBasePtr()) ++result.entitiesWithDataTableBase;
+				const std::uint32_t values[] = { static_cast<std::uint32_t>(index), static_cast<std::uint32_t>(classId), handle, dormant ? 1u : 0u };
+				for (std::uint32_t value : values)
+				{
+					for (int b = 0; b < 4; ++b)
+					{
+						result.identityFingerprint ^= static_cast<std::uint8_t>(value >> (b * 8));
+						result.identityFingerprint *= 1099511628211ull;
+					}
+				}
+			}
+			return result;
+		}
+
+	private:
+		IClientEntityListProbe *m_EntityList = nullptr;
+	};
+
+	std::string HashHex(std::uint64_t value)
+	{
+		std::ostringstream stream;
+		stream << std::hex << std::setw(16) << std::setfill('0') << value;
+		return stream.str();
+	}
+
+	std::string LiveFrameJson(const LiveFrameMetadata &frame, const EntityInventorySnapshot &entities)
+	{
+		std::ostringstream row;
+		row << "{\\"type\\":\\"live_client_frame\\""
+			<< ",\\"demo_tick\\":" << frame.demoTick
+			<< ",\\"server_tick\\":" << frame.serverTick
+			<< ",\\"last_entity\\":" << frame.lastEntity
+			<< ",\\"transmit_entity_count\\":" << frame.transmitCount
+			<< ",\\"transmit_hash\\":" << JsonQuote(HashHex(frame.transmitHash))
+			<< ",\\"manager_frame_count\\":" << frame.managerCount
+			<< ",\\"retained_ticks\\":[";
+		for (std::size_t i = 0; i < frame.retainedTicks.size(); ++i)
+		{
+			if (i) row << ",";
+			row << frame.retainedTicks[i];
+		}
+		row << "],\\"entity_inventory\\":{";
+		row << "\\"available\\":" << (entities.available ? "true" : "false")
+			<< ",\\"networkable_entities\\":" << entities.networkableEntities
+			<< ",\\"observed_networkables\\":" << entities.observedNetworkables
+			<< ",\\"dormant_entities\\":" << entities.dormantEntities
+			<< ",\\"highest_entity_index\\":" << entities.highestEntityIndex
+			<< ",\\"entities_with_data_table_base\\":" << entities.entitiesWithDataTableBase
+			<< ",\\"identity_fingerprint\\":" << JsonQuote(HashHex(entities.identityFingerprint))
+			<< ",\\"class_counts\\":{";
+		bool first = true;
+		for (const auto &entry : entities.classCounts)
+		{
+			if (!first) row << ",";
+			first = false;
+			row << JsonQuote(entry.first) << ":" << entry.second;
+		}
+		row << "},\\"networked_property_bytes_hashed\\":false}}";
+		return row.str();
+	}
 
 	const char *EntityChangeName(tfdemo::EntityChange::Kind kind)
 	{
@@ -611,8 +1099,14 @@ namespace
 
 			if (packetEntities)
 			{
+				ExpectedFrameMetadata expected;
 				m_FrameHistory.Process(state, *packetEntities,
-					[this](const std::string &frameRow) { RecordFrame(frameRow); });
+					[this](const std::string &frameRow) { RecordFrame(frameRow); }, &expected);
+				if (expected.applied)
+				{
+					std::lock_guard<std::mutex> lock(m_Shared.expectedMutex);
+					m_Shared.expectedFrames[FrameKey(expected.demoTick, expected.serverTick)] = std::move(expected);
+				}
 			}
 		}
 
