@@ -1,0 +1,1984 @@
+#include "stdafx.h"
+#include "Scrub001Observer.h"
+
+#include <tfdemo/parser.hpp>
+#include <tfdemo/prop.hpp>
+
+#include <algorithm>
+#include <bitset>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <cstddef>
+#include <functional>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <type_traits>
+#include <variant>
+#include <vector>
+
+#include <windows.h>
+
+#include "WrpConsole.h"
+#include "WrpVEngineClient.h"
+#include "addresses.h"
+#include <unordered_map>
+#include <map>
+#include <set>
+#include <shared/binutils.h>
+
+extern WrpVEngineClient * g_VEngineClient;
+
+namespace
+{
+	constexpr std::uint64_t kParserTraceLimit = 64ull * 1024ull * 1024ull;
+	constexpr std::uint64_t kEngineTraceLimit = 16ull * 1024ull * 1024ull;
+	constexpr std::uint64_t kFrameTraceLimit = 8ull * 1024ull * 1024ull;
+	constexpr std::uint64_t kLiveTraceLimit = 32ull * 1024ull * 1024ull;
+
+	std::string JsonQuote(std::string_view value)
+	{
+		std::string result;
+		result.reserve(value.size() + 2);
+		result.push_back('"');
+
+		for (unsigned char ch : value)
+		{
+			switch (ch)
+			{
+			case '"': result += "\\\""; break;
+			case '\\': result += "\\\\"; break;
+			case '\b': result += "\\b"; break;
+			case '\f': result += "\\f"; break;
+			case '\n': result += "\\n"; break;
+			case '\r': result += "\\r"; break;
+			case '\t': result += "\\t"; break;
+			default:
+				if (ch < 0x20)
+				{
+					char escaped[7];
+					std::snprintf(escaped, sizeof(escaped), "\\u%04x", static_cast<unsigned>(ch));
+					result += escaped;
+				}
+				else result.push_back(static_cast<char>(ch));
+				break;
+			}
+		}
+
+		result.push_back('"');
+		return result;
+	}
+
+	std::string JsonFloat(float value)
+	{
+		if (!std::isfinite(value)) return "null";
+		std::ostringstream stream;
+		stream << std::setprecision(9) << value;
+		return stream.str();
+	}
+
+
+	// Reconstruct the normal client's CClientFrame transmit_entity metadata
+	// from the exact PacketEntities reference frame and its explicit updates.
+	// This models frame-presence metadata only; it does not restore live
+	// entities, baselines, or engine playback state.
+	struct ExpectedFrameMetadata
+	{
+		bool applied = false;
+		int demoTick = -1;
+		int serverTick = -1;
+		int lastEntity = 0;
+		int transmitCount = 0;
+		std::uint64_t transmitHash = 0;
+		std::vector<int> retainedTicks;
+	};
+
+	std::uint64_t FrameKey(int demoTick, int serverTick)
+	{
+		return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(demoTick)) << 32)
+			| static_cast<std::uint32_t>(serverTick);
+	}
+
+	struct FrameEntityUpdate
+	{
+		enum class Kind { Enter, Delta, Leave, Delete, DeleteTrailer };
+		int index = -1;
+		Kind kind = Kind::Delta;
+	};
+
+	std::vector<FrameEntityUpdate> DecodeFrameEntityUpdates(
+		const tfdemo::ParserState &state,
+		const tfdemo::PacketEntitiesMessage &message,
+		int &deleteTrailerCount)
+	{
+		if (message.updated_entries < 0 || message.updated_entries > tfdemo::kMaxEdicts)
+			throw std::runtime_error("frame history: invalid PacketEntities updated-entry count");
+
+		tfdemo::BitStream data = message.data;
+		std::vector<FrameEntityUpdate> updates;
+		updates.reserve(static_cast<std::size_t>(message.updated_entries) + 16);
+		int previousIndex = -1;
+
+		for (int i = 0; i < message.updated_entries; ++i)
+		{
+			const std::int64_t nextIndex =
+				static_cast<std::int64_t>(previousIndex) + 1 + data.read_ubit_var();
+			if (nextIndex < 0 || nextIndex >= tfdemo::kMaxEdicts)
+				throw std::runtime_error("frame history: entity index is outside TF2 MAX_EDICTS");
+
+			const int index = static_cast<int>(nextIndex);
+			previousIndex = index;
+
+			FrameEntityUpdate update;
+			update.index = index;
+
+			const bool first = data.read_bool();
+			if (!first)
+			{
+				if (data.read_bool())
+				{
+					update.kind = FrameEntityUpdate::Kind::Enter;
+					const int classId = static_cast<int>(data.read_bits(state.send_tables().class_bits()));
+					(void)data.read_bits(tfdemo::kEntitySerialBits);
+					const auto &serverClass = state.send_tables().server_class(classId);
+					tfdemo::decode_props(data, serverClass);
+				}
+				else
+				{
+					update.kind = FrameEntityUpdate::Kind::Delta;
+					const tfdemo::Entity *entity = state.entity(index);
+					if (!entity || !entity->server_class)
+						throw std::runtime_error("frame history: delta entry has no parser-side entity class");
+					tfdemo::decode_props(data, *entity->server_class);
+				}
+			}
+			else
+			{
+				update.kind = data.read_bool()
+					? FrameEntityUpdate::Kind::Delete
+					: FrameEntityUpdate::Kind::Leave;
+			}
+
+			updates.push_back(update);
+		}
+
+		deleteTrailerCount = 0;
+		if (message.delta_from)
+		{
+			while (data.read_bool())
+			{
+				const int index = static_cast<int>(data.read_bits(tfdemo::kEntityIndexBits));
+				if (index < 0 || index >= tfdemo::kMaxEdicts)
+					throw std::runtime_error("frame history: delete-trailer index is outside TF2 MAX_EDICTS");
+				updates.push_back({ index, FrameEntityUpdate::Kind::DeleteTrailer });
+				++deleteTrailerCount;
+			}
+		}
+
+		return updates;
+	}
+
+	class ClientFrameHistory
+	{
+	private:
+		using EntityBits = std::bitset<tfdemo::kMaxEdicts>;
+
+		struct Frame
+		{
+			tfdemo::ServerTick serverTick = 0;
+			tfdemo::DemoTick demoTick = 0;
+			EntityBits transmitEntities;
+			int lastEntity = -1;
+		};
+
+		static std::uint64_t HashBits(const EntityBits &bits)
+		{
+			// Stable FNV-1a hash of the bit vector, packed low entity index first.
+			std::uint64_t hash = 14695981039346656037ull;
+			for (int base = 0; base < tfdemo::kMaxEdicts; base += 8)
+			{
+				unsigned char packed = 0;
+				for (int bit = 0; bit < 8 && base + bit < tfdemo::kMaxEdicts; ++bit)
+					if (bits.test(static_cast<std::size_t>(base + bit)))
+						packed |= static_cast<unsigned char>(1u << bit);
+				hash ^= packed;
+				hash *= 1099511628211ull;
+			}
+			return hash;
+		}
+
+		static int LastEntity(const EntityBits &bits)
+		{
+			for (int i = tfdemo::kMaxEdicts - 1; i >= 0; --i)
+				if (bits.test(static_cast<std::size_t>(i)))
+					return i;
+			// CClientFrame initializes last_entity to zero. In normal playback
+			// frames with entities, the highest set bit is written by the
+			// update/preserve path; keep the engine's zero fallback otherwise.
+			return 0;
+		}
+
+	public:
+		void Process(const tfdemo::ParserState &state, const tfdemo::PacketEntitiesMessage &message,
+			const std::function<void(const std::string &)> &writeRecord, ExpectedFrameMetadata *expected)
+		{
+			const tfdemo::ServerTick serverTick = state.server_tick();
+			const tfdemo::DemoTick demoTick = state.demo_tick();
+			const std::size_t retainedBefore = m_Frames.size();
+
+			if (serverTick <= 0)
+			{
+				std::ostringstream row;
+				row << "{\"type\":\"client_frame\",\"demo_tick\":" << demoTick
+					<< ",\"server_tick\":" << serverTick
+					<< ",\"applied\":false,\"reason\":\"nonpositive_server_tick\",\"retained_frames\":" << retainedBefore << "}";
+				writeRecord(row.str());
+				return;
+			}
+			const Frame *reference = nullptr;
+			if (message.delta_from)
+			{
+				if (*message.delta_from == serverTick)
+				{
+					++m_SelfReferences;
+					std::ostringstream row;
+					row << "{\"type\":\"client_frame\",\"demo_tick\":" << demoTick
+						<< ",\"server_tick\":" << serverTick
+						<< ",\"delta_from\":" << *message.delta_from
+						<< ",\"applied\":false,\"reason\":\"self_reference\",\"retained_frames\":" << retainedBefore << "}";
+					writeRecord(row.str());
+					return;
+				}
+
+				// CClientFrameManager::GetClientFrame searches oldest to newest
+				// and returns the first exact tick match.
+				for (const Frame &frame : m_Frames)
+				{
+					if (frame.serverTick == *message.delta_from)
+					{
+						reference = &frame;
+						break;
+					}
+				}
+				if (!reference)
+				{
+					++m_MissingReferences;
+					std::ostringstream row;
+					row << "{\"type\":\"client_frame\",\"demo_tick\":" << demoTick
+						<< ",\"server_tick\":" << serverTick
+						<< ",\"delta_from\":" << *message.delta_from
+						<< ",\"applied\":false,\"reason\":\"missing_reference\",\"retained_frames\":" << retainedBefore << "}";
+					writeRecord(row.str());
+					return;
+				}
+			}
+
+			const bool hasReference = reference != nullptr;
+			const int referenceDemoTick = hasReference ? reference->demoTick : -1;
+			const EntityBits referenceBits = hasReference ? reference->transmitEntities : EntityBits{};
+			int deleteTrailerCount = 0;
+			const std::vector<FrameEntityUpdate> updates =
+				DecodeFrameEntityUpdates(state, message, deleteTrailerCount);
+
+			EntityBits transmit = referenceBits;
+			EntityBits touched;
+
+			int enters = 0;
+			int deltas = 0;
+			int leaves = 0;
+			int deletes = 0;
+			int deltaReferenceConflicts = 0;
+			int deletionConflicts = 0;
+
+			for (const FrameEntityUpdate &update : updates)
+			{
+				const std::size_t index = static_cast<std::size_t>(update.index);
+				switch (update.kind)
+				{
+				case FrameEntityUpdate::Kind::Enter:
+					transmit.set(index);
+					touched.set(index);
+					++enters;
+					break;
+				case FrameEntityUpdate::Kind::Delta:
+					if (!hasReference || !referenceBits.test(index))
+						++deltaReferenceConflicts;
+					transmit.set(index);
+					touched.set(index);
+					++deltas;
+					break;
+				case FrameEntityUpdate::Kind::Leave:
+					transmit.reset(index);
+					touched.set(index);
+					++leaves;
+					break;
+				case FrameEntityUpdate::Kind::Delete:
+					transmit.reset(index);
+					touched.set(index);
+					++deletes;
+					break;
+				case FrameEntityUpdate::Kind::DeleteTrailer:
+					// ReadDeletions asserts these entities are absent from
+					// the new frame's transmit_entity bit vector.
+					if (transmit.test(index))
+						++deletionConflicts;
+					break;
+				}
+			}
+
+			std::size_t preserved = 0;
+			if (hasReference)
+			{
+				for (int i = 0; i < tfdemo::kMaxEdicts; ++i)
+				{
+					const std::size_t index = static_cast<std::size_t>(i);
+					if (referenceBits.test(index) && !touched.test(index))
+						++preserved;
+				}
+			}
+
+			// CL_ProcessPacketEntities calls DeleteClientFrames(delta_from)
+			// after processing: remove strictly older frames, retain the
+			// reference and newer frames. A full update clears the history.
+			if (message.delta_from)
+			{
+				const tfdemo::ServerTick deltaFrom = *message.delta_from;
+				m_Frames.erase(std::remove_if(m_Frames.begin(), m_Frames.end(),
+					[deltaFrom](const Frame &frame) { return frame.serverTick < deltaFrom; }), m_Frames.end());
+			}
+			else
+			{
+				m_Frames.clear();
+			}
+
+			Frame frame;
+			frame.serverTick = serverTick;
+			frame.demoTick = demoTick;
+			frame.transmitEntities = transmit;
+			frame.lastEntity = LastEntity(transmit);
+			m_Frames.push_back(frame);
+			++m_ProcessedFrames;
+			m_MaxRetainedFrames = (std::max)(m_MaxRetainedFrames, m_Frames.size());
+			m_DeleteTrailerConflicts += static_cast<std::uint64_t>(deletionConflicts);
+			m_DeltaReferenceConflicts += static_cast<std::uint64_t>(deltaReferenceConflicts);
+
+			std::ostringstream row;
+			row << "{\"type\":\"client_frame\""
+				<< ",\"demo_tick\":" << demoTick
+				<< ",\"server_tick\":" << serverTick
+				<< ",\"delta_from\":";
+			if (message.delta_from) row << *message.delta_from;
+			else row << "null";
+			row << ",\"applied\":true"
+				<< ",\"reference_demo_tick\":";
+			if (hasReference) row << referenceDemoTick;
+			else row << "null";
+			row << ",\"reference_age\":";
+			if (message.delta_from) row << (static_cast<std::int64_t>(serverTick) - *message.delta_from);
+			else row << "null";
+			row << ",\"updated_entries\":" << message.updated_entries
+				<< ",\"entity_operations\":" << (enters + deltas + leaves + deletes)
+				<< ",\"enter_updates\":" << enters
+				<< ",\"delta_updates\":" << deltas
+				<< ",\"leave_updates\":" << leaves
+				<< ",\"delete_updates\":" << deletes
+				<< ",\"delete_trailer_entries\":" << deleteTrailerCount
+				<< ",\"delta_reference_conflicts\":" << deltaReferenceConflicts
+				<< ",\"deletion_conflicts\":" << deletionConflicts
+				<< ",\"preserved_entities\":" << preserved
+				<< ",\"transmit_entity_count\":" << transmit.count()
+				<< ",\"last_entity\":" << frame.lastEntity
+				<< ",\"transmit_hash\":\"";
+			{
+				std::ostringstream hash;
+				hash << std::hex << std::setw(16) << std::setfill('0') << HashBits(transmit);
+				row << hash.str();
+			}
+			const std::uint64_t transmitHash = HashBits(transmit);
+			row << "\""
+				<< ",\"retained_frames_before\":" << retainedBefore
+				<< ",\"retained_frames_after\":" << m_Frames.size()
+				<< ",\"max_retained_frames\":" << m_MaxRetainedFrames
+				<< ",\"retained_ticks\":[";
+			for (std::size_t i = 0; i < m_Frames.size(); ++i)
+			{
+				if (i) row << ",";
+				row << m_Frames[i].serverTick;
+			}
+			row << "]}";
+			writeRecord(row.str());
+
+			if (expected)
+			{
+				expected->applied = true;
+				expected->demoTick = static_cast<int>(demoTick);
+				expected->serverTick = static_cast<int>(serverTick);
+				expected->lastEntity = frame.lastEntity;
+				expected->transmitCount = static_cast<int>(transmit.count());
+				expected->transmitHash = transmitHash;
+				expected->retainedTicks.reserve(m_Frames.size());
+				for (const Frame &item : m_Frames) expected->retainedTicks.push_back(static_cast<int>(item.serverTick));
+			}
+		}
+
+		std::string SummaryJson() const
+		{
+			std::ostringstream row;
+			row << "{\"processed_frames\":" << m_ProcessedFrames
+				<< ",\"missing_references\":" << m_MissingReferences
+				<< ",\"self_references\":" << m_SelfReferences
+				<< ",\"delta_reference_conflicts\":" << m_DeltaReferenceConflicts
+				<< ",\"delete_trailer_conflicts\":" << m_DeleteTrailerConflicts
+				<< ",\"max_retained_frames\":" << m_MaxRetainedFrames
+				<< ",\"retained_frames_at_end\":" << m_Frames.size() << "}";
+			return row.str();
+		}
+
+	private:
+		std::vector<Frame> m_Frames;
+		std::uint64_t m_ProcessedFrames = 0;
+		std::uint64_t m_MissingReferences = 0;
+		std::uint64_t m_SelfReferences = 0;
+		std::uint64_t m_DeleteTrailerConflicts = 0;
+		std::uint64_t m_DeltaReferenceConflicts = 0;
+		std::size_t m_MaxRetainedFrames = 0;
+	};
+
+	class JsonlWriter
+	{
+	public:
+		JsonlWriter(const std::string &path, std::uint64_t limit) : m_Limit(limit)
+		{
+			m_File.open(path, std::ios::binary | std::ios::out | std::ios::trunc);
+		}
+
+		bool IsOpen() const { return m_File.is_open() && m_File.good(); }
+		std::uint64_t Bytes() const { return m_Bytes; }
+
+		bool Write(const std::string &line)
+		{
+			if (m_Truncated || !m_File.good()) return false;
+
+			const std::string data = line + "\n";
+			if (m_Bytes + data.size() > m_Limit)
+			{
+				const std::string marker = "{\"type\":\"trace_limit_reached\"}\n";
+				if (m_Bytes + marker.size() <= m_Limit)
+				{
+					m_File.write(marker.data(), static_cast<std::streamsize>(marker.size()));
+					m_Bytes += marker.size();
+				}
+				m_Truncated = true;
+				return false;
+			}
+
+			m_File.write(data.data(), static_cast<std::streamsize>(data.size()));
+			if (!m_File.good())
+			{
+				m_Truncated = true;
+				return false;
+			}
+
+			m_Bytes += data.size();
+			if (++m_LinesSinceFlush >= 32) Flush();
+			return true;
+		}
+
+		void Flush()
+		{
+			if (m_File.is_open()) m_File.flush();
+			m_LinesSinceFlush = 0;
+		}
+
+		void Close()
+		{
+			if (m_File.is_open())
+			{
+				Flush();
+				m_File.close();
+			}
+		}
+
+	private:
+		std::ofstream m_File;
+		std::uint64_t m_Limit = 0;
+		std::uint64_t m_Bytes = 0;
+		unsigned m_LinesSinceFlush = 0;
+		bool m_Truncated = false;
+	};
+
+	struct TraceStop : std::runtime_error
+	{
+		explicit TraceStop(const std::string &reason) : std::runtime_error(reason) {}
+	};
+
+	struct ObserverShared
+	{
+		std::mutex expectedMutex;
+		std::unordered_map<std::uint64_t, ExpectedFrameMetadata> expectedFrames;
+		std::atomic<bool> cancel{ false };
+		std::atomic<int> liveTick{ -1 };
+		std::atomic<int> totalTicks{ -1 };
+		std::atomic<bool> livePaused{ false };
+		std::atomic<bool> liveSkipping{ false };
+		std::atomic<int> parserTick{ -1 };
+		std::atomic<std::uint64_t> packets{ 0 };
+		std::atomic<std::uint64_t> messages{ 0 };
+		std::atomic<std::uint64_t> entityChanges{ 0 };
+		std::atomic<std::uint64_t> parserBytes{ 0 };
+	};
+
+
+	bool IsReadableMemory(const void *address, std::size_t size)
+	{
+		if (!address || !size) return false;
+		const std::uintptr_t begin = reinterpret_cast<std::uintptr_t>(address);
+		if (begin > (std::numeric_limits<std::uintptr_t>::max)() - size) return false;
+		const std::uintptr_t end = begin + size;
+		std::uintptr_t current = begin;
+		while (current < end)
+		{
+			MEMORY_BASIC_INFORMATION info{};
+			if (!VirtualQuery(reinterpret_cast<const void *>(current), &info, sizeof(info))) return false;
+			if (info.State != MEM_COMMIT || (info.Protect & PAGE_GUARD)) return false;
+			const DWORD protection = info.Protect & 0xff;
+			if (protection == PAGE_NOACCESS || protection == PAGE_EXECUTE) return false;
+			const std::uintptr_t regionEnd = reinterpret_cast<std::uintptr_t>(info.BaseAddress) + info.RegionSize;
+			if (regionEnd <= current) return false;
+			current = (std::min)(end, regionEnd);
+		}
+		return true;
+	}
+
+	template<class T>
+	bool SafeRead(std::uintptr_t address, T &value)
+	{
+		if (!IsReadableMemory(reinterpret_cast<const void *>(address), sizeof(T))) return false;
+		std::memcpy(&value, reinterpret_cast<const void *>(address), sizeof(T));
+		return true;
+	}
+
+	bool ReadSmallCString(const char *value, std::string &result, std::size_t maxLength = 128)
+	{
+		result.clear();
+		if (!value) return false;
+		for (std::size_t i = 0; i < maxLength; ++i)
+		{
+			char ch = 0;
+			if (!SafeRead(reinterpret_cast<std::uintptr_t>(value) + i, ch)) return false;
+			if (!ch) return true;
+			result.push_back(ch);
+		}
+		return false;
+	}
+
+	std::uintptr_t ResolveRttiReference(HMODULE module, std::uint32_t reference)
+	{
+#ifdef _WIN64
+		return reinterpret_cast<std::uintptr_t>(module) + reference;
+#else
+		(void)module;
+		return static_cast<std::uintptr_t>(reference);
+#endif
+	}
+
+	struct LiveFrameMetadata
+	{
+		int demoTick = -1;
+		int serverTick = -1;
+		int lastEntity = 0;
+		int transmitCount = 0;
+		std::uint64_t transmitHash = 0;
+		int managerCount = 0;
+		std::uintptr_t lastFrameAddress = 0;
+		std::vector<int> retainedTicks;
+	};
+
+	class ClientFrameManagerProbe
+	{
+	public:
+		bool Initialize(std::string &error)
+		{
+			m_Engine = GetModuleHandleA("engine.dll");
+			if (!m_Engine) { error = "engine.dll is not loaded"; return false; }
+
+			m_ClientStateVtable = Afx::BinUtils::FindClassVtable(m_Engine, ".?AVCClientState@@", 0, 0);
+			if (!m_ClientStateVtable) { error = "CClientState RTTI/vtable was not found"; return false; }
+
+			std::uintptr_t completeObjectLocator = 0;
+			if (!SafeRead(m_ClientStateVtable - sizeof(std::uintptr_t), completeObjectLocator) || !completeObjectLocator)
+				{ error = "CClientState complete-object locator is unreadable"; return false; }
+
+			std::uint32_t signature = 0, hierarchyReference = 0;
+			// pClassDescriptor is the fifth DWORD in both COL layouts (+16).
+			// The reference is an image-relative RVA on x64 and an absolute
+			// pointer on x86; ResolveRttiReference handles that distinction.
+			constexpr std::uintptr_t hierarchyReferenceOffset = 16;
+			if (!SafeRead(completeObjectLocator, signature) ||
+				!SafeRead(completeObjectLocator + hierarchyReferenceOffset, hierarchyReference))
+				{ error = "CClientState RTTI header is unreadable"; return false; }
+#ifdef _WIN64
+			if (signature != 1) { error = "unexpected x64 RTTI complete-object-locator signature"; return false; }
+#else
+			if (signature != 0) { error = "unexpected x86 RTTI complete-object-locator signature"; return false; }
+#endif
+			const std::uintptr_t hierarchy = ResolveRttiReference(m_Engine, hierarchyReference);
+			std::uint32_t baseCount = 0, baseArrayReference = 0;
+			if (!SafeRead(hierarchy + 8, baseCount) || !SafeRead(hierarchy + 12, baseArrayReference) ||
+				!baseCount || baseCount > 128)
+				{ error = "CClientState base-class hierarchy is invalid"; return false; }
+			const std::uintptr_t baseArray = ResolveRttiReference(m_Engine, baseArrayReference);
+
+			bool foundManager = false;
+			for (std::uint32_t i = 0; i < baseCount; ++i)
+			{
+				std::uint32_t descriptorReference = 0;
+				if (!SafeRead(baseArray + i * sizeof(std::uint32_t), descriptorReference))
+					{ error = "CClientState base-class array is unreadable"; return false; }
+				const std::uintptr_t descriptor = ResolveRttiReference(m_Engine, descriptorReference);
+				std::uint32_t typeReference = 0;
+				int memberDisplacement = 0, vbtableDisplacement = 0;
+				if (!SafeRead(descriptor, typeReference) ||
+					!SafeRead(descriptor + 8, memberDisplacement) ||
+					!SafeRead(descriptor + 12, vbtableDisplacement))
+					{ error = "CClientState base-class descriptor is unreadable"; return false; }
+				const std::uintptr_t typeDescriptor = ResolveRttiReference(m_Engine, typeReference);
+				std::string typeName;
+				if (!ReadSmallCString(reinterpret_cast<const char *>(typeDescriptor + 2 * sizeof(void *)), typeName))
+					continue;
+				if (typeName == ".?AVCClientFrameManager@@" && vbtableDisplacement == -1 && memberDisplacement >= 0)
+				{
+					m_ManagerOffset = static_cast<std::size_t>(memberDisplacement);
+					foundManager = true;
+					break;
+				}
+			}
+			if (!foundManager) { error = "CClientFrameManager base offset was not found in CClientState RTTI"; return false; }
+			m_ManagerVtable = Afx::BinUtils::FindClassVtable(m_Engine, ".?AVCClientState@@", 0, static_cast<DWORD>(m_ManagerOffset));
+			if (!m_ManagerVtable) { error = "CClientFrameManager secondary vtable was not found"; return false; }
+
+			std::vector<std::uintptr_t> candidates;
+			Afx::BinUtils::ImageSectionsReader sections(m_Engine);
+			while (!sections.Eof())
+			{
+				PIMAGE_SECTION_HEADER section = sections.Get();
+				if (section && (section->Characteristics & IMAGE_SCN_MEM_WRITE))
+				{
+					const Afx::BinUtils::MemRange range = sections.GetMemRange();
+					Afx::BinUtils::MemRange remaining = range;
+					while (remaining.Start < remaining.End)
+					{
+						const Afx::BinUtils::MemRange hit = Afx::BinUtils::FindBytes(
+							remaining, reinterpret_cast<const char *>(&m_ClientStateVtable), sizeof(m_ClientStateVtable));
+						if (hit.IsEmpty()) break;
+						const std::uintptr_t candidate = hit.Start;
+						std::uintptr_t managerVtable = 0;
+						if (SafeRead(candidate, managerVtable) && managerVtable == m_ClientStateVtable &&
+							ValidateManager(candidate + m_ManagerOffset))
+							candidates.push_back(candidate);
+						remaining.Start = hit.Start + 1;
+					}
+				}
+				sections.Next();
+			}
+			if (candidates.empty()) { error = "could not locate a validated CClientState instance in engine writable data"; return false; }
+			if (candidates.size() > 1) { error = "multiple CClientState instances passed frame-manager validation; refusing ambiguous selection"; return false; }
+			m_ClientState = candidates.front();
+			m_Ready = true;
+			return true;
+		}
+
+		bool Ready() const { return m_Ready; }
+
+		bool Capture(LiveFrameMetadata &result, std::string &error) const
+		{
+			if (!m_Ready) { error = "CClientState probe is not initialized"; return false; }
+			if (!ReadManagerSnapshot(m_ClientState + m_ManagerOffset, result, error)) return false;
+			return true;
+		}
+
+	private:
+		bool ValidateManager(std::uintptr_t manager) const
+		{
+			std::uintptr_t vtable = 0, head = 0, tail = 0;
+			int count = -1;
+			const std::size_t pointerSize = sizeof(void *);
+			if (!SafeRead(manager, vtable) || vtable != m_ManagerVtable ||
+				!SafeRead(manager + pointerSize, head) ||
+				!SafeRead(manager + 2 * pointerSize, tail) ||
+				!SafeRead(manager + 3 * pointerSize, count) || count < 0 || count > 512)
+				return false;
+			if (count == 0) return !head && !tail;
+			if (!head || !tail) return false;
+			const std::size_t nextOffset = 256 + 8 + 3 * pointerSize;
+			std::uintptr_t current = head, last = 0;
+			for (int i = 0; i < count; ++i)
+			{
+				if (!IsReadableMemory(reinterpret_cast<const void *>(current), nextOffset + pointerSize)) return false;
+				int tick = 0;
+				std::uintptr_t next = 0;
+				if (!SafeRead(current + pointerSize + 4, tick) || tick <= 0 ||
+					!SafeRead(current + nextOffset, next)) return false;
+				last = current;
+				current = next;
+				if (i + 1 < count && !current) return false;
+			}
+			return last == tail && current == 0;
+		}
+
+		bool ReadManagerSnapshot(std::uintptr_t manager, LiveFrameMetadata &result, std::string &error) const
+		{
+			std::uintptr_t vtable = 0, head = 0, tail = 0;
+			int count = -1;
+			const std::size_t pointerSize = sizeof(void *);
+			if (!SafeRead(manager, vtable) || vtable != m_ManagerVtable ||
+				!SafeRead(manager + pointerSize, head) ||
+				!SafeRead(manager + 2 * pointerSize, tail) ||
+				!SafeRead(manager + 3 * pointerSize, count) || count < 0 || count > 512)
+				{ error = "live CClientFrameManager header failed validation"; return false; }
+			if (!count)
+			{
+				if (head || tail) { error = "empty live frame manager has non-null list pointers"; return false; }
+				result.managerCount = 0;
+				result.retainedTicks.clear();
+				error = "client frame manager is empty at FRAME_NET_UPDATE_END";
+				return false;
+			}
+			if (!head || !tail) { error = "non-empty live frame manager has null list pointers"; return false; }
+
+			const std::size_t frameBitsOffset = pointerSize + 8;
+			const std::size_t nextOffset = 256 + 8 + 3 * pointerSize;
+			std::uintptr_t current = head, last = 0;
+			result.retainedTicks.clear();
+			result.managerCount = count;
+			for (int i = 0; i < count; ++i)
+			{
+				if (!IsReadableMemory(reinterpret_cast<const void *>(current), nextOffset + pointerSize))
+					{ error = "live CClientFrame object is unreadable"; return false; }
+				int lastEntity = 0, tick = 0;
+				std::uintptr_t next = 0;
+				std::uint8_t bits[256];
+				if (!SafeRead(current + pointerSize, lastEntity) ||
+					!SafeRead(current + pointerSize + 4, tick) ||
+					!SafeRead(current + nextOffset, next) ||
+					!IsReadableMemory(reinterpret_cast<const void *>(current + frameBitsOffset), sizeof(bits)))
+					{ error = "live CClientFrame fields are unreadable"; return false; }
+				if (tick <= 0 || lastEntity < 0 || lastEntity >= 2048)
+					{ error = "live CClientFrame tick or last_entity is outside expected bounds"; return false; }
+				std::memcpy(bits, reinterpret_cast<const void *>(current + frameBitsOffset), sizeof(bits));
+				if (i == count - 1)
+				{
+					result.serverTick = tick;
+					result.lastFrameAddress = current;
+					result.lastEntity = lastEntity;
+					std::uint64_t hash = 14695981039346656037ull;
+					int bitCount = 0;
+					for (std::uint8_t byte : bits)
+					{
+						hash ^= byte;
+						hash *= 1099511628211ull;
+						unsigned value = byte;
+						while (value) { value &= value - 1; ++bitCount; }
+					}
+					result.transmitHash = hash;
+					result.transmitCount = bitCount;
+			}
+				result.retainedTicks.push_back(tick);
+				last = current;
+				current = next;
+				if (i + 1 < count && !current) { error = "live CClientFrame list ended before manager count"; return false; }
+			}
+			if (last != tail || current != 0) { error = "live CClientFrame list length/tail disagrees with manager header"; return false; }
+			return true;
+		}
+
+		HMODULE m_Engine = nullptr;
+		std::uintptr_t m_ClientStateVtable = 0;
+		std::uintptr_t m_ManagerVtable = 0;
+		std::uintptr_t m_ClientState = 0;
+		std::size_t m_ManagerOffset = 0;
+		bool m_Ready = false;
+	};
+
+	struct CBaseHandleProbe { std::uint32_t value = 0; };
+
+	struct ClientClassProbe
+	{
+		void *createFn;
+		void *createEventFn;
+		const char *networkName;
+		void *recvTable;
+		void *next;
+		int classId;
+	};
+
+	class IClientNetworkableProbe
+	{
+	public:
+		virtual void *GetIClientUnknown() = 0;
+		virtual void Release() = 0;
+		virtual ClientClassProbe *GetClientClass() = 0;
+		virtual void NotifyShouldTransmit(int state) = 0;
+		virtual void OnPreDataChanged(int updateType) = 0;
+		virtual void OnDataChanged(int updateType) = 0;
+		virtual void PreDataUpdate(int updateType) = 0;
+		virtual void PostDataUpdate(int updateType) = 0;
+		virtual bool IsDormant() = 0;
+		virtual int entindex() const = 0;
+		virtual void ReceiveMessage(int classId, void *message) = 0;
+		virtual void *GetDataTableBasePtr() = 0;
+		virtual void SetDestroyedOnRecreateEntities() = 0;
+	};
+
+	class IClientEntityListProbe
+	{
+	public:
+		virtual IClientNetworkableProbe *GetClientNetworkable(int entnum) = 0;
+		virtual IClientNetworkableProbe *GetClientNetworkableFromHandle(CBaseHandleProbe handle) = 0;
+		virtual void *GetClientUnknownFromHandle(CBaseHandleProbe handle) = 0;
+		virtual void *GetClientEntity(int entnum) = 0;
+		virtual void *GetClientEntityFromHandle(CBaseHandleProbe handle) = 0;
+		virtual int NumberOfEntities(bool includeNonNetworkable) = 0;
+		virtual int GetHighestEntityIndex() = 0;
+		virtual void SetMaxEntities(int maxents) = 0;
+		virtual int GetMaxEntities() = 0;
+	};
+
+	struct EntityInventorySnapshot
+	{
+		bool sampled = false;
+		bool available = false;
+		int networkableEntities = 0;
+		int observedNetworkables = 0;
+		int dormantEntities = 0;
+		int highestEntityIndex = -1;
+		int entitiesWithDataTableBase = 0;
+		bool serialNumbersCaptured = false;
+		std::uint64_t identityFingerprint = 14695981039346656037ull;
+		std::map<int, int> classIdCounts;
+		std::map<std::string, int> classCounts;
+	};
+
+	class ClientEntityInventoryProbe
+	{
+	public:
+		bool Ready() const { return m_EntityList != nullptr; }
+
+		void Initialize()
+		{
+			HMODULE client = GetModuleHandleA("client.dll");
+			if (!client) return;
+			using CreateInterfaceFn = void *(__cdecl *)(const char *, int *);
+			CreateInterfaceFn createInterface = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(client, "CreateInterface"));
+			if (!createInterface) return;
+			m_EntityList = reinterpret_cast<IClientEntityListProbe *>(createInterface("VClientEntityList003", nullptr));
+		}
+
+		EntityInventorySnapshot Capture() const
+		{
+			EntityInventorySnapshot result;
+			result.sampled = true;
+			if (!m_EntityList || !IsReadableMemory(m_EntityList, sizeof(void *))) return result;
+			result.available = true;
+			result.networkableEntities = m_EntityList->NumberOfEntities(false);
+			result.highestEntityIndex = m_EntityList->GetHighestEntityIndex();
+			if (result.highestEntityIndex < 0 || result.highestEntityIndex >= 2048)
+				{ result.highestEntityIndex = -1; return result; }
+			for (int index = 0; index <= result.highestEntityIndex; ++index)
+			{
+				IClientNetworkableProbe *entity = m_EntityList->GetClientNetworkable(index);
+				if (!entity) continue;
+				if (!IsReadableMemory(entity, sizeof(void *))) continue;
+				++result.observedNetworkables;
+				const bool dormant = entity->IsDormant();
+				if (dormant) ++result.dormantEntities;
+				ClientClassProbe *clientClass = entity->GetClientClass();
+				int classId = -1;
+				std::string className = "unknown";
+				if (clientClass && IsReadableMemory(clientClass, sizeof(ClientClassProbe)))
+				{
+					SafeRead(reinterpret_cast<std::uintptr_t>(clientClass) + offsetof(ClientClassProbe, classId), classId);
+					const char *name = nullptr;
+					if (SafeRead(reinterpret_cast<std::uintptr_t>(clientClass) + offsetof(ClientClassProbe, networkName), name))
+						ReadSmallCString(name, className, 96);
+				}
+				++result.classIdCounts[classId];
+				++result.classCounts[className];
+				const int actualIndex = entity->entindex();
+				if (entity->GetDataTableBasePtr()) ++result.entitiesWithDataTableBase;
+				const std::uint32_t values[] = { static_cast<std::uint32_t>(actualIndex), static_cast<std::uint32_t>(classId), dormant ? 1u : 0u };
+				for (std::uint32_t value : values)
+				{
+					for (int b = 0; b < 4; ++b)
+					{
+						result.identityFingerprint ^= static_cast<std::uint8_t>(value >> (b * 8));
+						result.identityFingerprint *= 1099511628211ull;
+					}
+				}
+			}
+			return result;
+		}
+
+	private:
+		IClientEntityListProbe *m_EntityList = nullptr;
+	};
+
+	std::string HashHex(std::uint64_t value)
+	{
+		std::ostringstream stream;
+		stream << std::hex << std::setw(16) << std::setfill('0') << value;
+		return stream.str();
+	}
+
+	std::string LiveFrameJson(const LiveFrameMetadata &frame, const EntityInventorySnapshot &entities)
+	{
+		std::ostringstream row;
+		row << "{\"type\":\"live_client_frame\""
+			<< ",\"demo_tick\":" << frame.demoTick
+			<< ",\"server_tick\":" << frame.serverTick
+			<< ",\"last_entity\":" << frame.lastEntity
+			<< ",\"transmit_entity_count\":" << frame.transmitCount
+			<< ",\"transmit_hash\":" << JsonQuote(HashHex(frame.transmitHash))
+			<< ",\"manager_frame_count\":" << frame.managerCount
+			<< ",\"retained_ticks\":[";
+		for (std::size_t i = 0; i < frame.retainedTicks.size(); ++i)
+		{
+			if (i) row << ",";
+			row << frame.retainedTicks[i];
+		}
+		row << "],\"entity_inventory\":{";
+		row << "\"sampled\":" << (entities.sampled ? "true" : "false")
+			<< ",\"available\":" << (entities.available ? "true" : "false")
+			<< ",\"networkable_entities\":" << entities.networkableEntities
+			<< ",\"observed_networkables\":" << entities.observedNetworkables
+			<< ",\"dormant_entities\":" << entities.dormantEntities
+			<< ",\"highest_entity_index\":" << entities.highestEntityIndex
+			<< ",\"entities_with_data_table_base\":" << entities.entitiesWithDataTableBase
+			<< ",\"serial_numbers_captured\":" << (entities.serialNumbersCaptured ? "true" : "false")
+			<< ",\"identity_fingerprint\":" << JsonQuote(HashHex(entities.identityFingerprint))
+			<< ",\"class_id_counts\":{";
+		bool first = true;
+		for (const auto &entry : entities.classIdCounts)
+		{
+			if (!first) row << ",";
+			first = false;
+			row << JsonQuote(std::to_string(entry.first)) << ":" << entry.second;
+		}
+		row << "},\"class_counts\":{";
+		first = true;
+		for (const auto &entry : entities.classCounts)
+		{
+			if (!first) row << ",";
+			first = false;
+			row << JsonQuote(entry.first) << ":" << entry.second;
+		}
+		row << "},\"networked_property_bytes_hashed\":false}}";
+		return row.str();
+	}
+
+	const char *EntityChangeName(tfdemo::EntityChange::Kind kind)
+	{
+		switch (kind)
+		{
+		case tfdemo::EntityChange::Kind::Created: return "created";
+		case tfdemo::EntityChange::Kind::Entered: return "entered";
+		case tfdemo::EntityChange::Kind::Updated: return "updated";
+		case tfdemo::EntityChange::Kind::Left: return "left";
+		case tfdemo::EntityChange::Kind::Deleted: return "deleted";
+		default: return "unknown";
+		}
+	}
+
+	std::string EventValueJson(const tfdemo::GameEventValue &value)
+	{
+		return std::visit([](const auto &item) -> std::string
+		{
+			using T = std::decay_t<decltype(item)>;
+			if constexpr (std::is_same_v<T, std::string>) return JsonQuote(item);
+			else if constexpr (std::is_same_v<T, float>) return JsonFloat(item);
+			else if constexpr (std::is_same_v<T, bool>) return item ? "true" : "false";
+			else return std::to_string(item);
+		}, value);
+	}
+
+
+	constexpr std::uint64_t kMaxDemoBytes = 512ull * 1024ull * 1024ull;
+
+	tfdemo::DemoFile OpenDemoBounded(const std::string &path)
+	{
+		std::ifstream file(path, std::ios::binary | std::ios::ate);
+		if (!file)
+			throw std::runtime_error("cannot open demo file: " + path);
+
+		const std::streamoff size = file.tellg();
+		if (size < 0)
+			throw std::runtime_error("cannot determine demo file size: " + path);
+		if (static_cast<std::uint64_t>(size) > kMaxDemoBytes)
+			throw std::runtime_error("demo exceeds the 512 MiB observer input limit");
+		if (static_cast<std::uint64_t>(size) > (std::numeric_limits<std::size_t>::max)() ||
+			size > (std::numeric_limits<std::streamsize>::max)())
+			throw std::runtime_error("demo is too large for this platform");
+
+		std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+		file.seekg(0);
+		if (!bytes.empty() && !file.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+			throw std::runtime_error("cannot read demo file: " + path);
+
+		return tfdemo::DemoFile(tfdemo::Bytes::take(std::move(bytes)));
+	}
+
+	class ParserTraceHandler final : public tfdemo::DemoHandler
+	{
+	public:
+		ParserTraceHandler(JsonlWriter &writer, JsonlWriter &frameWriter, ObserverShared &shared)
+			: m_Writer(writer), m_FrameWriter(frameWriter), m_Shared(shared) {}
+
+		void on_header(const tfdemo::ParserState &state) override
+		{
+			const auto &h = state.header();
+			std::ostringstream row;
+			row << "{\"type\":\"demo_header\""
+				<< ",\"demo_protocol\":" << h.demo_protocol
+				<< ",\"network_protocol\":" << h.network_protocol
+				<< ",\"server_name\":" << JsonQuote(h.server_name)
+				<< ",\"client_name\":" << JsonQuote(h.client_name)
+				<< ",\"map_name\":" << JsonQuote(h.map_name)
+				<< ",\"game_directory\":" << JsonQuote(h.game_directory)
+				<< ",\"playback_time\":" << JsonFloat(h.playback_time)
+				<< ",\"playback_ticks\":" << h.playback_ticks
+				<< ",\"playback_frames\":" << h.playback_frames
+				<< ",\"signon_length\":" << h.signon_length << "}";
+			Record(row.str());
+		}
+
+		void on_packet(const tfdemo::ParserState &state, const tfdemo::Packet &packet) override
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"demo_packet\""
+				<< ",\"demo_tick\":" << packet.tick
+				<< ",\"server_tick\":" << state.server_tick()
+				<< ",\"packet_type\":" << JsonQuote(tfdemo::to_string(packet.type))
+				<< ",\"entities_before\":" << state.entities().size();
+
+			if (const auto *frame = std::get_if<tfdemo::MessagePacket>(&packet.body))
+				row << ",\"sequence_in\":" << frame->sequence_in << ",\"sequence_out\":" << frame->sequence_out;
+
+			row << "}";
+			Record(row.str());
+			m_Shared.parserTick.store(packet.tick, std::memory_order_relaxed);
+			m_Shared.packets.fetch_add(1, std::memory_order_relaxed);
+		}
+
+		void on_message(const tfdemo::ParserState &state, const tfdemo::Message &message,
+			const tfdemo::MessageSpan &span) override
+		{
+			m_Shared.messages.fetch_add(1, std::memory_order_relaxed);
+			std::ostringstream row;
+			row << "{\"type\":\"net_message\""
+				<< ",\"demo_tick\":" << state.demo_tick()
+				<< ",\"server_tick\":" << state.server_tick()
+				<< ",\"message_type\":" << JsonQuote(tfdemo::to_string(tfdemo::message_type(message)))
+				<< ",\"begin_bit\":" << span.begin << ",\"end_bit\":" << span.end;
+
+			const auto *packetEntities = std::get_if<tfdemo::PacketEntitiesMessage>(&message);
+			if (packetEntities)
+			{
+				row << ",\"delta_from\":";
+				if (packetEntities->delta_from) row << *packetEntities->delta_from;
+				else row << "null";
+				row << ",\"baseline\":" << packetEntities->baseline
+					<< ",\"updated_entries\":" << packetEntities->updated_entries
+					<< ",\"update_baseline\":" << (packetEntities->update_baseline ? "true" : "false");
+			}
+			row << "}";
+			Record(row.str());
+
+			if (packetEntities)
+			{
+				ExpectedFrameMetadata expected;
+				m_FrameHistory.Process(state, *packetEntities,
+					[this](const std::string &frameRow) { RecordFrame(frameRow); }, &expected);
+				if (expected.applied)
+				{
+					std::lock_guard<std::mutex> lock(m_Shared.expectedMutex);
+					m_Shared.expectedFrames[FrameKey(expected.demoTick, expected.serverTick)] = std::move(expected);
+				}
+			}
+		}
+
+		void on_tick(const tfdemo::ParserState &state) override
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"net_tick\",\"demo_tick\":" << state.demo_tick()
+				<< ",\"server_tick\":" << state.server_tick() << "}";
+			Record(row.str());
+		}
+
+		void on_data_tables(const tfdemo::ParserState &state) override
+		{
+			const auto &registry = state.send_tables();
+			std::ostringstream summary;
+			summary << "{\"type\":\"send_table_summary\",\"class_count\":"
+				<< registry.classes().size() << ",\"table_count\":" << registry.tables().size() << "}";
+			Record(summary.str());
+
+			for (const auto &sc : registry.classes())
+			{
+				std::ostringstream row;
+				row << "{\"type\":\"server_class\",\"class_id\":" << sc.id
+					<< ",\"class_name\":" << JsonQuote(sc.name)
+					<< ",\"table_name\":" << JsonQuote(sc.table_name)
+					<< ",\"property_count\":" << sc.props.size() << "}";
+				Record(row.str());
+			}
+		}
+
+		void on_string_table_created(const tfdemo::ParserState &state,
+			const tfdemo::StringTable &table) override
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"string_table_created\""
+				<< ",\"demo_tick\":" << state.demo_tick()
+				<< ",\"name\":" << JsonQuote(table.name())
+				<< ",\"max_entries\":" << table.spec().max_entries
+				<< ",\"entry_count\":" << table.size()
+				<< ",\"user_data_fixed_size\":" << (table.spec().user_data_fixed_size ? "true" : "false")
+				<< ",\"user_data_size\":" << table.spec().user_data_size
+				<< ",\"user_data_size_bits\":" << table.spec().user_data_size_bits << "}";
+			Record(row.str());
+
+			for (int i = 0; i < table.size(); ++i)
+				WriteStringTableEntry(state.demo_tick(), table, i, "initial");
+		}
+
+		void on_string_table_changed(const tfdemo::ParserState &state,
+			const tfdemo::StringTable &table, const tfdemo::StringTableChange &change) override
+		{
+			WriteStringTableEntry(state.demo_tick(), table, change.index, change.added ? "added" : "updated");
+		}
+
+		void on_game_event_list(const tfdemo::ParserState &state) override
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"game_event_list_loaded\",\"demo_tick\":" << state.demo_tick()
+				<< ",\"event_count\":" << state.game_events().descriptors().size() << "}";
+			Record(row.str());
+		}
+
+		void on_game_event(const tfdemo::ParserState &state, const tfdemo::GameEvent &event) override
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"game_event\",\"demo_tick\":" << state.demo_tick()
+				<< ",\"server_tick\":" << state.server_tick()
+				<< ",\"name\":" << JsonQuote(event.name()) << ",\"values\":{";
+
+			if (event.descriptor)
+			{
+				for (std::size_t i = 0; i < event.descriptor->keys.size() && i < event.values.size(); ++i)
+				{
+					if (i) row << ",";
+					row << JsonQuote(event.descriptor->keys[i].name) << ":" << EventValueJson(event.values[i]);
+				}
+			}
+			row << "}}";
+			Record(row.str());
+		}
+
+		void on_user_message(const tfdemo::ParserState &state, const tfdemo::UserMessage &message) override
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"user_message\",\"demo_tick\":" << state.demo_tick()
+				<< ",\"message_id\":" << message.type << ",\"message_name\":" << JsonQuote(message.name);
+
+			if (const auto chat = tfdemo::chat_line(message))
+			{
+				const char *kind = chat->kind == tfdemo::ChatLine::Kind::Chat ? "chat" :
+					(chat->kind == tfdemo::ChatLine::Kind::Plain ? "plain" : "notice");
+				row << ",\"chat_kind\":" << JsonQuote(kind)
+					<< ",\"sender\":" << JsonQuote(chat->sender)
+					<< ",\"text\":" << JsonQuote(chat->text);
+			}
+			row << "}";
+			Record(row.str());
+		}
+
+		void on_entity(const tfdemo::ParserState &state, const tfdemo::Entity &entity,
+			const tfdemo::EntityChange &change) override
+		{
+			m_Shared.entityChanges.fetch_add(1, std::memory_order_relaxed);
+			std::ostringstream row;
+			row << "{\"type\":\"entity_change\""
+				<< ",\"demo_tick\":" << state.demo_tick()
+				<< ",\"server_tick\":" << state.server_tick()
+				<< ",\"entity_index\":" << entity.index
+				<< ",\"serial\":" << entity.serial
+				<< ",\"change\":" << JsonQuote(EntityChangeName(change.kind))
+				<< ",\"class_name\":" << JsonQuote(entity.server_class ? entity.server_class->name : "")
+				<< ",\"in_pvs\":" << (entity.in_pvs ? "true" : "false")
+				<< ",\"changed_properties\":[";
+
+			bool first = true;
+			if (entity.server_class)
+			{
+				for (int propIndex : change.changed_props)
+				{
+					if (propIndex < 0 || static_cast<std::size_t>(propIndex) >= entity.props.size())
+						continue;
+					const auto &prop = entity.server_class->prop_at(propIndex);
+					if (!first) row << ",";
+					first = false;
+					row << "{\"table\":" << JsonQuote(prop.table_name)
+						<< ",\"name\":" << JsonQuote(prop.name)
+						<< ",\"value\":" << JsonQuote(tfdemo::to_string(entity.props[static_cast<std::size_t>(propIndex)]))
+						<< "}";
+				}
+			}
+			row << "]}";
+			Record(row.str());
+		}
+
+		void on_temp_entity(const tfdemo::ParserState &state, const tfdemo::TempEntity &entity) override
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"temp_entity\",\"demo_tick\":" << state.demo_tick()
+				<< ",\"server_tick\":" << state.server_tick()
+				<< ",\"class_name\":" << JsonQuote(entity.server_class ? entity.server_class->name : "")
+				<< ",\"delay\":" << JsonFloat(entity.delay)
+				<< ",\"reliable\":" << (entity.reliable ? "true" : "false")
+				<< ",\"properties\":[";
+
+			bool first = true;
+			if (entity.server_class)
+			{
+				for (std::size_t i = 0; i < entity.props.size() && i < entity.server_class->props.size(); ++i)
+				{
+					if (!entity.props[i].is_set()) continue;
+					if (!first) row << ",";
+					first = false;
+					const auto &prop = entity.server_class->props[i];
+					row << "{\"table\":" << JsonQuote(prop.table_name)
+						<< ",\"name\":" << JsonQuote(prop.name)
+						<< ",\"value\":" << JsonQuote(tfdemo::to_string(entity.props[i])) << "}";
+				}
+			}
+			row << "]}";
+			Record(row.str());
+		}
+
+		void on_sound(const tfdemo::ParserState &state, const tfdemo::Sound &sound) override
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"sound\",\"demo_tick\":" << state.demo_tick()
+				<< ",\"server_tick\":" << state.server_tick()
+				<< ",\"name\":" << JsonQuote(sound.name)
+				<< ",\"entity_index\":" << sound.entity_index
+				<< ",\"sound_index\":" << sound.sound_index
+				<< ",\"flags\":" << sound.flags
+				<< ",\"channel\":" << sound.channel
+				<< ",\"volume\":" << JsonFloat(sound.volume)
+				<< ",\"pitch\":" << sound.pitch
+				<< ",\"delay\":" << JsonFloat(sound.delay)
+				<< ",\"origin\":[" << JsonFloat(sound.origin.x) << ","
+				<< JsonFloat(sound.origin.y) << "," << JsonFloat(sound.origin.z) << "]}";
+			Record(row.str());
+		}
+
+		void on_end(const tfdemo::ParserState &state) override
+		{
+			const auto &d = state.diagnostics();
+			std::ostringstream row;
+			row << "{\"type\":\"parser_end\",\"demo_tick\":" << state.demo_tick()
+				<< ",\"server_tick\":" << state.server_tick()
+				<< ",\"entity_count\":" << state.entities().size()
+				<< ",\"older_frame_deltas\":" << d.older_frame_deltas
+				<< ",\"unknown_snapshot_tables\":" << d.unknown_snapshot_tables
+				<< ",\"undecodable_user_messages\":" << d.undecodable_user_messages
+				<< ",\"dropped_sound_messages\":" << d.dropped_sound_messages << "}";
+			Record(row.str());
+		}
+
+	private:
+		void Record(const std::string &row)
+		{
+			if (m_Shared.cancel.load(std::memory_order_relaxed))
+				throw TraceStop("cancelled");
+			if (!m_Writer.Write(row))
+				m_ParserTraceTruncated = true;
+			m_Shared.parserBytes.store(m_Writer.Bytes(), std::memory_order_relaxed);
+		}
+
+		void RecordFrame(const std::string &row)
+		{
+			if (m_Shared.cancel.load(std::memory_order_relaxed))
+				throw TraceStop("cancelled");
+			if (!m_FrameWriter.Write(row))
+				throw TraceStop("frame_trace_limit_or_write_error");
+		}
+
+	public:
+		void WriteFrameSummary()
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"client_frame_history_summary\""
+				<< ",\"parser_trace_truncated\":" << (m_ParserTraceTruncated ? "true" : "false")
+				<< ",\"history\":" << m_FrameHistory.SummaryJson() << "}";
+			// Summary is best-effort if the frame trace itself reached its cap.
+			m_FrameWriter.Write(row.str());
+		}
+
+	private:
+
+		void WriteStringTableEntry(int demoTick, const tfdemo::StringTable &table, int index, const char *change)
+		{
+			if (index < 0 || index >= table.size()) return;
+			const auto &entry = table.entry(index);
+
+			std::ostringstream row;
+			row << "{\"type\":\"string_table_entry\",\"demo_tick\":" << demoTick
+				<< ",\"table\":" << JsonQuote(table.name())
+				<< ",\"index\":" << index
+				<< ",\"change\":" << JsonQuote(change)
+				<< ",\"text\":" << JsonQuote(entry.text)
+				<< ",\"user_data_size\":";
+			if (entry.user_data) row << entry.user_data->size();
+			else row << "null";
+
+			row << ",\"user_data_hex_preview\":";
+			if (entry.user_data)
+			{
+				static const char digits[] = "0123456789abcdef";
+				std::string hex;
+				const std::size_t count = (std::min)(entry.user_data->size(), static_cast<std::size_t>(48));
+				hex.reserve(count * 2);
+				for (std::size_t i = 0; i < count; ++i)
+				{
+					const unsigned byte = (*entry.user_data)[i];
+					hex.push_back(digits[(byte >> 4) & 0x0f]);
+					hex.push_back(digits[byte & 0x0f]);
+				}
+				row << JsonQuote(hex);
+			}
+			else row << "null";
+			row << "}";
+			Record(row.str());
+		}
+
+		JsonlWriter &m_Writer;
+		JsonlWriter &m_FrameWriter;
+		ObserverShared &m_Shared;
+		ClientFrameHistory m_FrameHistory;
+		bool m_ParserTraceTruncated = false;
+	};
+
+	class Scrub001Observer
+	{
+	public:
+		void OnClientFrameStage()
+		{
+			if (!m_Active.load(std::memory_order_relaxed)) return;
+			if (!m_EntityInventory.Ready())
+			{
+				const std::uint64_t now = GetTickCount64();
+				if (now - m_LastEntityListResolveAttempt >= 2000)
+				{
+					m_LastEntityListResolveAttempt = now;
+					m_EntityInventory.Initialize();
+					if (m_EntityInventory.Ready())
+					{
+						std::lock_guard<std::mutex> lock(m_LiveMutex);
+						if (m_LiveWriter) m_LiveWriter->Write("{\"type\":\"live_entity_list_ready\"}");
+					}
+				}
+			}
+			if (!m_FrameProbe.Ready())
+			{
+				const std::uint64_t now = GetTickCount64();
+				if (now - m_LastResolveAttempt >= 2000)
+				{
+					m_LastResolveAttempt = now;
+					std::string resolveError;
+					const bool resolved = m_FrameProbe.Initialize(resolveError);
+					std::lock_guard<std::mutex> lock(m_LiveMutex);
+					if (m_LiveWriter)
+					{
+						if (resolved) m_LiveWriter->Write("{\"type\":\"live_probe_ready\"}");
+						else if (resolveError != m_LastProbeError)
+						{
+							m_LiveWriter->Write("{\"type\":\"live_probe_error\",\"message\":" + JsonQuote(resolveError) + "}");
+							m_LastProbeError = resolveError;
+						}
+					}
+				}
+				if (!m_FrameProbe.Ready()) return;
+			}
+			auto *demoInfo = g_VEngineClient ? g_VEngineClient->GetDemoInfoEx() : nullptr;
+			if (!demoInfo) return;
+
+			LiveFrameMetadata frame;
+			std::string error;
+			if (!m_FrameProbe.Capture(frame, error))
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				if (error != m_LastProbeError && m_LiveWriter)
+				{
+					m_LiveWriter->Write("{\"type\":\"live_probe_error\",\"message\":" + JsonQuote(error) + "}");
+					m_LastProbeError = error;
+				}
+				return;
+			}
+
+			frame.demoTick = demoInfo->GetDemoPlaybackTick();
+			if (frame.demoTick < 0 || frame.serverTick <= 0) return;
+			std::lock_guard<std::mutex> lock(m_LiveMutex);
+			// FRAME_NET_UPDATE_END is also reached on frames without a new
+			// PacketEntities message. Only emit a sample when the live frame
+			// manager tail or its metadata has actually changed.
+			if (m_HasLastLiveKey && frame.lastFrameAddress == m_LastFrameAddress &&
+				frame.serverTick == m_LastLiveServerTick && frame.managerCount == m_LastLiveManagerCount &&
+				frame.lastEntity == m_LastLiveLastEntity && frame.transmitHash == m_LastLiveTransmitHash &&
+				frame.retainedTicks == m_LastLiveRetainedTicks)
+				return;
+			// Entity-list inventory is intentionally sampled periodically; the
+			// per-packet CClientFrame comparison remains continuous.
+			EntityInventorySnapshot entities;
+			const bool sampleInventory = m_LiveSamples.empty() || (m_LiveSamples.size() % 128 == 0);
+			if (sampleInventory) entities = m_EntityInventory.Capture();
+			if (m_LiveWriter) m_LiveWriter->Write(LiveFrameJson(frame, entities));
+			m_LiveSamples.push_back(frame);
+			m_HasLastLiveKey = true;
+			m_LastFrameAddress = frame.lastFrameAddress;
+			m_LastLiveServerTick = frame.serverTick;
+			m_LastLiveManagerCount = frame.managerCount;
+			m_LastLiveLastEntity = frame.lastEntity;
+			m_LastLiveTransmitHash = frame.transmitHash;
+			m_LastLiveRetainedTicks = frame.retainedTicks;
+		}
+
+		std::string BuildLiveComparisonSummary()
+		{
+			std::unordered_map<std::uint64_t, ExpectedFrameMetadata> expected;
+			{
+				std::lock_guard<std::mutex> lock(m_Shared.expectedMutex);
+				expected = m_Shared.expectedFrames;
+			}
+			std::vector<LiveFrameMetadata> live;
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				live = m_LiveSamples;
+			}
+
+			std::uint64_t matched = 0, unmatchedLive = 0;
+			std::uint64_t countMismatches = 0, lastEntityMismatches = 0;
+			std::uint64_t hashMismatches = 0, windowMismatches = 0;
+			for (const LiveFrameMetadata &sample : live)
+			{
+				auto it = expected.find(FrameKey(sample.demoTick, sample.serverTick));
+				if (it == expected.end()) { ++unmatchedLive; continue; }
+				++matched;
+				const ExpectedFrameMetadata &reference = it->second;
+				if (sample.transmitCount != reference.transmitCount) ++countMismatches;
+				if (sample.lastEntity != reference.lastEntity) ++lastEntityMismatches;
+				if (sample.transmitHash != reference.transmitHash) ++hashMismatches;
+				if (sample.retainedTicks != reference.retainedTicks) ++windowMismatches;
+			}
+			const std::uint64_t unobservedExpected = expected.size() > matched ? expected.size() - matched : 0;
+			const bool allMatch = !expected.empty() && matched == expected.size() &&
+				unmatchedLive == 0 && countMismatches == 0 && lastEntityMismatches == 0 &&
+				hashMismatches == 0 && windowMismatches == 0;
+
+			std::ostringstream row;
+			row << "{\"type\":\"live_comparison_summary\""
+				<< ",\"parser_finished\":" << (m_ParserDone.load() ? "true" : "false")
+				<< ",\"offline_expected_frames\":" << expected.size()
+				<< ",\"live_samples\":" << live.size()
+				<< ",\"matched\":" << matched
+				<< ",\"unmatched_live_samples\":" << unmatchedLive
+				<< ",\"offline_frames_not_observed_live\":" << unobservedExpected
+				<< ",\"transmit_count_mismatches\":" << countMismatches
+				<< ",\"last_entity_mismatches\":" << lastEntityMismatches
+				<< ",\"transmit_hash_mismatches\":" << hashMismatches
+				<< ",\"retained_window_mismatches\":" << windowMismatches
+				<< ",\"all_frames_match\":" << (allMatch ? "true" : "false")
+				<< ",\"key\":\"demo_tick+server_tick\"}";
+			return row.str();
+		}
+
+		~Scrub001Observer() { Stop(); }
+
+		bool Start(const std::string &demoPath, const std::string &requestedOutputBase)
+		{
+			Stop();
+			if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo())
+			{
+				Tier0_Warning("mirv_scrub_001: start requires a demo to be playing.\n");
+				return false;
+			}
+
+			auto *demoInfo = g_VEngineClient->GetDemoInfoEx();
+			if (!demoInfo)
+			{
+				Tier0_Warning("mirv_scrub_001: demo playback tick information is unavailable.\n");
+				return false;
+			}
+
+			std::string outputBase = requestedOutputBase;
+			if (outputBase.empty())
+			{
+				std::ostringstream name;
+				name << "mirv_scrub_001_" << GetCurrentProcessId() << "_" << GetTickCount64();
+				outputBase = name.str();
+			}
+
+			const std::string parserPath = outputBase + ".parser.jsonl";
+			const std::string enginePath = outputBase + ".engine.jsonl";
+			const std::string framePath = outputBase + ".frames.jsonl";
+			const std::string livePath = outputBase + ".live.jsonl";
+			std::unique_ptr<JsonlWriter> engineWriter(new JsonlWriter(enginePath, kEngineTraceLimit));
+			std::unique_ptr<JsonlWriter> liveWriter(new JsonlWriter(livePath, kLiveTraceLimit));
+			if (!engineWriter->IsOpen())
+			{
+				Tier0_Warning("mirv_scrub_001: could not create engine trace: %s\n", enginePath.c_str());
+				return false;
+			}
+			if (!liveWriter->IsOpen())
+			{
+				Tier0_Warning("mirv_scrub_001: could not create live trace: %s\n", livePath.c_str());
+				engineWriter->Close();
+				return false;
+			}
+
+			std::string frameProbeError;
+			m_LastResolveAttempt = GetTickCount64();
+			if (!m_FrameProbe.Ready() && !m_FrameProbe.Initialize(frameProbeError))
+				Tier0_Warning("mirv_scrub_001: live frame probe unavailable (will retry while playback runs): %s\n", frameProbeError.c_str());
+			m_EntityInventory.Initialize();
+			m_LastEntityListResolveAttempt = GetTickCount64();
+			{
+				std::lock_guard<std::mutex> lock(m_Shared.expectedMutex);
+				m_Shared.expectedFrames.clear();
+			}
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				m_LiveSamples.clear();
+				m_HasLastLiveKey = false;
+				m_LastFrameAddress = 0;
+				m_LastLiveServerTick = -1;
+				m_LastLiveManagerCount = -1;
+				m_LastLiveLastEntity = -1;
+				m_LastLiveTransmitHash = 0;
+				m_LastLiveRetainedTicks.clear();
+				m_LastProbeError.clear();
+				m_LiveWriter = std::move(liveWriter);
+			}
+
+			m_Shared.cancel.store(false);
+			m_Shared.livePaused.store(g_VEngineClient->IsPaused());
+			m_Shared.liveSkipping.store(g_VEngineClient->IsSkippingDemo());
+			m_Shared.liveTick.store(demoInfo->GetDemoPlaybackTick());
+			m_Shared.totalTicks.store(demoInfo->GetDemoPlaybackTotalTicks());
+			m_Shared.parserTick.store(-1);
+			m_Shared.packets.store(0);
+			m_Shared.messages.store(0);
+			m_Shared.entityChanges.store(0);
+			m_Shared.parserBytes.store(0);
+
+			m_StartTime = GetTickCount64();
+			{
+				std::lock_guard<std::mutex> lock(m_EngineMutex);
+				m_LastEngineWriteTime = 0;
+				m_EngineRows.store(0);
+				m_LastEngineTick = -2;
+				m_SeekEpoch = 0;
+				m_LastPaused = false;
+				m_LastSkipping = false;
+				m_LastPlaying = false;
+				m_EngineTraceTruncated = false;
+				m_EngineWriter = std::move(engineWriter);
+			}
+
+			{
+				std::lock_guard<std::mutex> lock(m_StatusMutex);
+				m_ParserPath = parserPath;
+				m_EnginePath = enginePath;
+				m_FramePath = framePath;
+				m_LivePath = livePath;
+				m_ParserResult = "running";
+			}
+
+			std::ostringstream startRow;
+			startRow << "{\"type\":\"session_start\",\"demo_path\":" << JsonQuote(demoPath)
+				<< ",\"game_directory\":" << JsonQuote(g_VEngineClient->GetGameDirectory() ? g_VEngineClient->GetGameDirectory() : "")
+				<< ",\"engine_build\":" << g_VEngineClient->GetEngineBuildNumber()
+				<< ",\"engine_product_version\":" << JsonQuote(g_VEngineClient->GetProductVersionString() ? g_VEngineClient->GetProductVersionString() : "")
+				<< ",\"initial_playback_tick\":" << m_Shared.liveTick.load()
+				<< ",\"total_ticks\":" << m_Shared.totalTicks.load()
+				<< ",\"parser_trace_limit_bytes\":" << kParserTraceLimit
+				<< ",\"frame_trace_limit_bytes\":" << kFrameTraceLimit
+				<< ",\"live_trace_limit_bytes\":" << kLiveTraceLimit
+				<< ",\"engine_trace_limit_bytes\":" << kEngineTraceLimit
+				<< ",\"max_demo_input_bytes\":" << kMaxDemoBytes
+				<< ",\"parser_mode\":\"independent_full_demo_file_parse\"}";
+			std::ostringstream liveStartRow;
+			liveStartRow << "{\"type\":\"live_probe_start\""
+				<< ",\"frame_manager_probe_ready\":" << (m_FrameProbe.Ready() ? "true" : "false")
+				<< ",\"entity_list_probe_ready\":" << (m_EntityInventory.Ready() ? "true" : "false")
+				<< ",\"sample_stage\":\"FRAME_NET_UPDATE_END\""
+				<< ",\"entity_inventory_interval\":128"
+				<< ",\"networked_property_bytes_hashed\":false}";
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				if (m_LiveWriter) m_LiveWriter->Write(liveStartRow.str());
+			}
+			{
+				std::lock_guard<std::mutex> lock(m_EngineMutex);
+				if (!m_EngineWriter || !m_LiveWriter)
+				{
+					Tier0_Warning("mirv_scrub_001: a trace writer was not available.\n");
+					return false;
+				}
+				m_EngineWriter->Write(startRow.str());
+				m_Active.store(true);
+				m_ParserDone.store(false);
+			}
+
+			try
+			{
+				m_Worker = std::thread([this, demoPath, parserPath, framePath]() { RunParser(demoPath, parserPath, framePath); });
+			}
+			catch (const std::exception &error)
+			{
+				m_Active.store(false);
+				m_ParserDone.store(true);
+				{
+					std::lock_guard<std::mutex> lock(m_EngineMutex);
+					if (m_EngineWriter)
+					{
+						m_EngineWriter->Write("{\"type\":\"start_error\",\"message\":" + JsonQuote(error.what()) + "}");
+						m_EngineWriter->Close();
+						m_EngineWriter.reset();
+					}
+				}
+				{
+					std::lock_guard<std::mutex> lock(m_LiveMutex);
+					if (m_LiveWriter) { m_LiveWriter->Write("{\"type\":\"start_error\"}"); m_LiveWriter->Close(); m_LiveWriter.reset(); }
+				}
+				Tier0_Warning("mirv_scrub_001: could not start parser worker: %s\n", error.what());
+				return false;
+			}
+
+			Tier0_Msg("mirv_scrub_001: observer started.\n  Parser: %s\n  Frames: %s\n  Engine: %s\n  Live comparison: %s\n",
+				parserPath.c_str(), framePath.c_str(), enginePath.c_str(), livePath.c_str());
+			return true;
+		}
+
+		void OnEngineFrame(bool playing, int tick, int totalTicks, bool paused, bool skipping)
+		{
+			if (!m_Active.load(std::memory_order_relaxed))
+				return;
+
+			m_Shared.liveTick.store(tick, std::memory_order_relaxed);
+			m_Shared.totalTicks.store(totalTicks, std::memory_order_relaxed);
+			m_Shared.livePaused.store(paused, std::memory_order_relaxed);
+			m_Shared.liveSkipping.store(skipping, std::memory_order_relaxed);
+
+			std::lock_guard<std::mutex> lock(m_EngineMutex);
+			if (!m_EngineWriter || m_EngineTraceTruncated)
+				return;
+
+			const std::uint64_t elapsed = GetTickCount64() - m_StartTime;
+			const bool tickChanged = tick != m_LastEngineTick;
+			const bool stateChanged = paused != m_LastPaused || skipping != m_LastSkipping || playing != m_LastPlaying;
+			if (!tickChanged && !stateChanged && elapsed - m_LastEngineWriteTime < 250)
+				return;
+
+			if (tick >= 0 && m_LastEngineTick >= 0 && tick < m_LastEngineTick)
+				++m_SeekEpoch;
+
+			std::ostringstream row;
+			row << "{\"type\":\"engine_sample\",\"elapsed_ms\":" << elapsed
+				<< ",\"playing\":" << (playing ? "true" : "false")
+				<< ",\"playback_tick\":" << tick
+				<< ",\"total_ticks\":" << totalTicks
+				<< ",\"paused\":" << (paused ? "true" : "false")
+				<< ",\"skipping\":" << (skipping ? "true" : "false")
+				<< ",\"seek_epoch\":" << m_SeekEpoch
+				<< ",\"parser_tick\":" << m_Shared.parserTick.load(std::memory_order_relaxed)
+				<< ",\"parser_packets\":" << m_Shared.packets.load(std::memory_order_relaxed) << "}";
+
+			if (!m_EngineWriter->Write(row.str()))
+				m_EngineTraceTruncated = true;
+			else
+				m_EngineRows.fetch_add(1, std::memory_order_relaxed);
+
+			m_LastEngineTick = tick;
+			m_LastPaused = paused;
+			m_LastSkipping = skipping;
+			m_LastPlaying = playing;
+			m_LastEngineWriteTime = elapsed;
+		}
+
+		void Status()
+		{
+			std::string parserPath, enginePath, framePath, livePath, result;
+			{
+				std::lock_guard<std::mutex> lock(m_StatusMutex);
+				parserPath = m_ParserPath;
+				enginePath = m_EnginePath;
+				framePath = m_FramePath;
+				livePath = m_LivePath;
+				result = m_ParserResult;
+			}
+			std::size_t liveSamples = 0;
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				liveSamples = m_LiveSamples.size();
+			}
+
+			Tier0_Msg(
+				"mirv_scrub_001 status:\n"
+				"  observer: %s\n"
+				"  parser: %s (tick %i, packets %llu, messages %llu, entity changes %llu, %llu bytes)\n"
+				"  engine: tick %i / %i, paused %s, skipping %s (%llu rows)\n"
+				"  live frames: %llu, manager probe: %s, entity list: %s\n"
+				"  result: %s\n  parser file: %s\n  frames file: %s\n  engine file: %s\n  live file: %s\n",
+				m_Active.load() ? "active" : "inactive",
+				m_ParserDone.load() ? "finished" : "running",
+				m_Shared.parserTick.load(),
+				static_cast<unsigned long long>(m_Shared.packets.load()),
+				static_cast<unsigned long long>(m_Shared.messages.load()),
+				static_cast<unsigned long long>(m_Shared.entityChanges.load()),
+				static_cast<unsigned long long>(m_Shared.parserBytes.load()),
+				m_Shared.liveTick.load(),
+				m_Shared.totalTicks.load(),
+				m_Shared.livePaused.load() ? "yes" : "no",
+				m_Shared.liveSkipping.load() ? "yes" : "no",
+				static_cast<unsigned long long>(m_EngineRows.load()),
+				static_cast<unsigned long long>(liveSamples),
+				m_FrameProbe.Ready() ? "yes" : "no",
+				m_EntityInventory.Ready() ? "yes" : "no",
+				result.c_str(), parserPath.c_str(), framePath.c_str(), enginePath.c_str(), livePath.c_str());
+		}
+
+		void Stop()
+		{
+			const bool hadSession = m_Active.exchange(false);
+			m_Shared.cancel.store(true);
+
+			if (m_Worker.joinable())
+				m_Worker.join();
+
+			{
+				const std::string comparisonSummary = BuildLiveComparisonSummary();
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				if (m_LiveWriter)
+				{
+					m_LiveWriter->Write(comparisonSummary);
+					m_LiveWriter->Close();
+					m_LiveWriter.reset();
+				}
+			}
+
+			{
+				std::lock_guard<std::mutex> lock(m_EngineMutex);
+				if (m_EngineWriter)
+				{
+					std::ostringstream row;
+					row << "{\"type\":\"session_stop\",\"parser_packets\":" << m_Shared.packets.load()
+						<< ",\"parser_messages\":" << m_Shared.messages.load()
+						<< ",\"entity_changes\":" << m_Shared.entityChanges.load()
+						<< ",\"engine_rows\":" << m_EngineRows.load()
+						<< ",\"engine_trace_truncated\":" << (m_EngineTraceTruncated ? "true" : "false") << "}";
+					m_EngineWriter->Write(row.str());
+					m_EngineWriter->Close();
+					m_EngineWriter.reset();
+				}
+			}
+
+			if (hadSession)
+			{
+				std::string result;
+				{
+					std::lock_guard<std::mutex> lock(m_StatusMutex);
+					result = m_ParserResult;
+				}
+				Tier0_Msg("mirv_scrub_001: stopped. Parser result: %s\n", result.c_str());
+			}
+		}
+
+	private:
+		void RunParser(const std::string &demoPath, const std::string &parserPath, const std::string &framePath)
+		{
+			SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+			JsonlWriter writer(parserPath, kParserTraceLimit);
+			JsonlWriter frameWriter(framePath, kFrameTraceLimit);
+			if (!writer.IsOpen())
+			{
+				SetParserResult("could_not_create_parser_trace");
+				m_ParserDone.store(true);
+				return;
+			}
+			if (!frameWriter.IsOpen())
+			{
+				SetParserResult("could_not_create_frame_trace");
+				writer.Close();
+				m_ParserDone.store(true);
+				return;
+			}
+
+			std::unique_ptr<ParserTraceHandler> handler;
+			try
+			{
+				tfdemo::DemoFile demo = OpenDemoBounded(demoPath);
+				tfdemo::ParseOptions options;
+				options.entities = true;
+				options.temp_entities = true;
+				options.sounds = true;
+
+				tfdemo::DemoParser parser(std::move(demo), options);
+				handler.reset(new ParserTraceHandler(writer, frameWriter, m_Shared));
+				while (parser.step(*handler))
+				{
+					m_Shared.parserTick.store(parser.state().demo_tick(), std::memory_order_relaxed);
+					m_Shared.parserBytes.store(writer.Bytes(), std::memory_order_relaxed);
+					if (m_Shared.cancel.load(std::memory_order_relaxed))
+						throw TraceStop("cancelled");
+				}
+
+				std::ostringstream row;
+				row << "{\"type\":\"parser_summary\",\"finished\":true"
+					<< ",\"ended_with_stop\":" << (parser.ended_with_stop() ? "true" : "false")
+					<< ",\"final_demo_tick\":" << parser.state().demo_tick()
+					<< ",\"final_server_tick\":" << parser.state().server_tick()
+					<< ",\"final_entity_count\":" << parser.state().entities().size()
+					<< ",\"packets\":" << m_Shared.packets.load()
+					<< ",\"messages\":" << m_Shared.messages.load()
+					<< ",\"entity_changes\":" << m_Shared.entityChanges.load() << "}";
+				writer.Write(row.str());
+				SetParserResult(parser.ended_with_stop() ? "finished_with_stop_frame" : "finished_without_stop_frame");
+			}
+			catch (const TraceStop &stop)
+			{
+				writer.Write("{\"type\":\"parser_stopped\",\"reason\":" + JsonQuote(stop.what()) + "}");
+				SetParserResult(stop.what());
+			}
+			catch (const std::exception &error)
+			{
+				writer.Write("{\"type\":\"parser_error\",\"message\":" + JsonQuote(error.what()) + "}");
+				SetParserResult(std::string("parser_error: ") + error.what());
+			}
+			catch (...)
+			{
+				writer.Write("{\"type\":\"parser_error\",\"message\":\"unknown exception\"}");
+				SetParserResult("parser_error_unknown_exception");
+			}
+
+			if (handler) handler->WriteFrameSummary();
+			m_Shared.parserBytes.store(writer.Bytes(), std::memory_order_relaxed);
+			writer.Close();
+			frameWriter.Close();
+			m_ParserDone.store(true);
+		}
+
+		void SetParserResult(const std::string &result)
+		{
+			std::lock_guard<std::mutex> lock(m_StatusMutex);
+			m_ParserResult = result;
+		}
+
+		ObserverShared m_Shared;
+		ClientFrameManagerProbe m_FrameProbe;
+		ClientEntityInventoryProbe m_EntityInventory;
+		std::mutex m_LiveMutex;
+		std::unique_ptr<JsonlWriter> m_LiveWriter;
+		std::vector<LiveFrameMetadata> m_LiveSamples;
+		bool m_HasLastLiveKey = false;
+		std::uintptr_t m_LastFrameAddress = 0;
+		int m_LastLiveServerTick = -1;
+		int m_LastLiveManagerCount = -1;
+		int m_LastLiveLastEntity = -1;
+		std::uint64_t m_LastLiveTransmitHash = 0;
+		std::vector<int> m_LastLiveRetainedTicks;
+		std::string m_LastProbeError;
+		std::uint64_t m_LastResolveAttempt = 0;
+		std::uint64_t m_LastEntityListResolveAttempt = 0;
+		std::atomic<bool> m_Active{ false };
+		std::atomic<bool> m_ParserDone{ true };
+		std::atomic<std::uint64_t> m_EngineRows{ 0 };
+		std::thread m_Worker;
+		std::unique_ptr<JsonlWriter> m_EngineWriter;
+		std::mutex m_EngineMutex;
+		std::mutex m_StatusMutex;
+		std::string m_ParserPath;
+		std::string m_EnginePath;
+		std::string m_FramePath;
+		std::string m_LivePath;
+		std::string m_ParserResult = "idle";
+		std::uint64_t m_StartTime = 0;
+		std::uint64_t m_LastEngineWriteTime = 0;
+		int m_LastEngineTick = -2;
+		int m_SeekEpoch = 0;
+		bool m_LastPaused = false;
+		bool m_LastSkipping = false;
+		bool m_LastPlaying = false;
+		bool m_EngineTraceTruncated = false;
+	};
+
+	Scrub001Observer g_Scrub001Observer;
+}
+
+void Scrub001Observer_OnEngineFrame(bool playing, int demoTick, int totalTicks, bool paused, bool skipping)
+{
+	g_Scrub001Observer.OnEngineFrame(playing, demoTick, totalTicks, paused, skipping);
+}
+
+void Scrub001Observer_OnClientFrameStage()
+{
+	g_Scrub001Observer.OnClientFrameStage();
+}
+
+CON_COMMAND(mirv_scrub_001, "SCRUB-001 offline parser and read-only live client-frame comparison (start/status/stop)")
+{
+	if (!args || args->ArgC() < 2)
+	{
+		Tier0_Msg(
+			"mirv_scrub_001 start <demo.dem> [output-prefix]\n"
+			"mirv_scrub_001 status\n"
+			"mirv_scrub_001 stop\n"
+			"The demo must already be playing; the supplied path must identify that same demo.\n"
+			"The parser reads the complete demo independently. Live CClientFrame sampling runs at FRAME_NET_UPDATE_END.\n");
+		return;
+	}
+
+	const char *action = args->ArgV(1);
+	if (!_stricmp(action, "start"))
+	{
+		if (args->ArgC() < 3)
+		{
+			Tier0_Warning("mirv_scrub_001: expected start <demo.dem> [output-prefix]\n");
+			return;
+		}
+		g_Scrub001Observer.Start(args->ArgV(2), args->ArgC() >= 4 ? args->ArgV(3) : "");
+	}
+	else if (!_stricmp(action, "status"))
+	{
+		g_Scrub001Observer.Status();
+	}
+	else if (!_stricmp(action, "stop"))
+	{
+		g_Scrub001Observer.Stop();
+	}
+	else
+	{
+		Tier0_Warning("mirv_scrub_001: unknown action '%s'. Use start, status or stop.\n", action);
+	}
+}
