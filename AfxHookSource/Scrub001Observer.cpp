@@ -838,7 +838,7 @@ namespace
 	public:
 		virtual IClientNetworkableProbe *GetClientNetworkable(int entnum) = 0;
 		virtual IClientNetworkableProbe *GetClientNetworkableFromHandle(CBaseHandleProbe handle) = 0;
-		virtual IClientUnknownProbe *GetClientUnknownFromHandle(CBaseHandleProbe handle) = 0;
+		virtual void *GetClientUnknownFromHandle(CBaseHandleProbe handle) = 0;
 		virtual void *GetClientEntity(int entnum) = 0;
 		virtual void *GetClientEntityFromHandle(CBaseHandleProbe handle) = 0;
 		virtual int NumberOfEntities(bool includeNonNetworkable) = 0;
