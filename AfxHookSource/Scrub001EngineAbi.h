@@ -236,7 +236,7 @@ namespace Scrub001EngineAbi
 	public:
 		virtual ~INetworkStringTableProbe() {}
 		virtual const char *GetTableName() const = 0;
-		virtual unsigned short GetTableId() const = 0;
+		virtual int GetTableId() const = 0;
 		virtual int GetNumStrings() const = 0;
 		virtual int GetMaxStrings() const = 0;
 		virtual int GetEntryBits() const = 0;
@@ -258,7 +258,7 @@ namespace Scrub001EngineAbi
 			int userDataFixedSize = 0, int userDataNetworkBits = 0) = 0;
 		virtual void RemoveAllTables() = 0;
 		virtual INetworkStringTableProbe *FindTable(const char *name) const = 0;
-		virtual INetworkStringTableProbe *GetTable(unsigned short tableId) const = 0;
+		virtual INetworkStringTableProbe *GetTable(int tableId) const = 0;
 		virtual int GetNumTables() const = 0;
 		virtual INetworkStringTableProbe *CreateStringTableEx(const char *name, int maxEntries,
 			int userDataFixedSize = 0, int userDataNetworkBits = 0, bool isFileNames = false) = 0;
