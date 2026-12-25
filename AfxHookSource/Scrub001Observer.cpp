@@ -2,11 +2,14 @@
 #include "Scrub001Observer.h"
 
 #include <tfdemo/parser.hpp>
+#include <tfdemo/prop.hpp>
 
 #include <algorithm>
+#include <bitset>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
@@ -74,6 +77,318 @@ namespace
 		stream << std::setprecision(9) << value;
 		return stream.str();
 	}
+
+
+	// Reconstruct the normal client's CClientFrame transmit_entity metadata
+	// from the exact PacketEntities reference frame and its explicit updates.
+	// This models frame-presence metadata only; it does not restore live
+	// entities, baselines, or engine playback state.
+	struct FrameEntityUpdate
+	{
+		enum class Kind { Enter, Delta, Leave, Delete, DeleteTrailer };
+		int index = -1;
+		Kind kind = Kind::Delta;
+	};
+
+	std::vector<FrameEntityUpdate> DecodeFrameEntityUpdates(
+		const tfdemo::ParserState &state,
+		const tfdemo::PacketEntitiesMessage &message,
+		int &deleteTrailerCount)
+	{
+		if (message.updated_entries < 0 || message.updated_entries > tfdemo::kMaxEdicts)
+			throw std::runtime_error("frame history: invalid PacketEntities updated-entry count");
+
+		tfdemo::BitStream data = message.data;
+		std::vector<FrameEntityUpdate> updates;
+		updates.reserve(static_cast<std::size_t>(message.updated_entries) + 16);
+		int previousIndex = -1;
+
+		for (int i = 0; i < message.updated_entries; ++i)
+		{
+			const std::int64_t nextIndex =
+				static_cast<std::int64_t>(previousIndex) + 1 + data.read_ubit_var();
+			if (nextIndex < 0 || nextIndex >= tfdemo::kMaxEdicts)
+				throw std::runtime_error("frame history: entity index is outside TF2 MAX_EDICTS");
+
+			const int index = static_cast<int>(nextIndex);
+			previousIndex = index;
+
+			FrameEntityUpdate update;
+			update.index = index;
+
+			const bool first = data.read_bool();
+			if (!first)
+			{
+				if (data.read_bool())
+				{
+					update.kind = FrameEntityUpdate::Kind::Enter;
+					const int classId = static_cast<int>(data.read_bits(state.send_tables().class_bits()));
+					(void)data.read_bits(tfdemo::kEntitySerialBits);
+					const auto &serverClass = state.send_tables().server_class(classId);
+					tfdemo::decode_props(data, serverClass);
+				}
+				else
+				{
+					update.kind = FrameEntityUpdate::Kind::Delta;
+					const tfdemo::Entity *entity = state.entity(index);
+					if (!entity || !entity->server_class)
+						throw std::runtime_error("frame history: delta entry has no parser-side entity class");
+					tfdemo::decode_props(data, *entity->server_class);
+				}
+			}
+			else
+			{
+				update.kind = data.read_bool()
+					? FrameEntityUpdate::Kind::Delete
+					: FrameEntityUpdate::Kind::Leave;
+			}
+
+			updates.push_back(update);
+		}
+
+		deleteTrailerCount = 0;
+		if (message.delta_from)
+		{
+			while (data.read_bool())
+			{
+				const int index = static_cast<int>(data.read_bits(tfdemo::kEntityIndexBits));
+				if (index < 0 || index >= tfdemo::kMaxEdicts)
+					throw std::runtime_error("frame history: delete-trailer index is outside TF2 MAX_EDICTS");
+				updates.push_back({ index, FrameEntityUpdate::Kind::DeleteTrailer });
+				++deleteTrailerCount;
+			}
+		}
+
+		return updates;
+	}
+
+	class ClientFrameHistory
+	{
+	private:
+		using EntityBits = std::bitset<tfdemo::kMaxEdicts>;
+
+		struct Frame
+		{
+			tfdemo::ServerTick serverTick = 0;
+			tfdemo::DemoTick demoTick = 0;
+			EntityBits transmitEntities;
+			int lastEntity = -1;
+		};
+
+		static std::uint64_t HashBits(const EntityBits &bits)
+		{
+			// Stable FNV-1a hash of the bit vector, packed low entity index first.
+			std::uint64_t hash = 14695981039346656037ull;
+			for (int base = 0; base < tfdemo::kMaxEdicts; base += 8)
+			{
+				unsigned char packed = 0;
+				for (int bit = 0; bit < 8 && base + bit < tfdemo::kMaxEdicts; ++bit)
+					if (bits.test(static_cast<std::size_t>(base + bit)))
+						packed |= static_cast<unsigned char>(1u << bit);
+				hash ^= packed;
+				hash *= 1099511628211ull;
+			}
+			return hash;
+		}
+
+		static int LastEntity(const EntityBits &bits)
+		{
+			for (int i = tfdemo::kMaxEdicts - 1; i >= 0; --i)
+				if (bits.test(static_cast<std::size_t>(i)))
+					return i;
+			return -1;
+		}
+
+	public:
+		void Process(const tfdemo::ParserState &state, const tfdemo::PacketEntitiesMessage &message,
+			const std::function<void(const std::string &)> &writeRecord)
+		{
+			const tfdemo::ServerTick serverTick = state.server_tick();
+			const tfdemo::DemoTick demoTick = state.demo_tick();
+			const std::size_t retainedBefore = m_Frames.size();
+
+			const Frame *reference = nullptr;
+			if (message.delta_from)
+			{
+				if (*message.delta_from == serverTick)
+				{
+					++m_SelfReferences;
+					std::ostringstream row;
+					row << "{\"type\":\"client_frame\",\"demo_tick\":" << demoTick
+						<< ",\"server_tick\":" << serverTick
+						<< ",\"delta_from\":" << *message.delta_from
+						<< ",\"applied\":false,\"reason\":\"self_reference\",\"retained_frames\":" << retainedBefore << "}";
+					writeRecord(row.str());
+					return;
+				}
+
+				// CClientFrameManager::GetClientFrame searches oldest to newest
+				// and returns the first exact tick match.
+				for (const Frame &frame : m_Frames)
+				{
+					if (frame.serverTick == *message.delta_from)
+					{
+						reference = &frame;
+						break;
+					}
+				}
+				if (!reference)
+				{
+					++m_MissingReferences;
+					std::ostringstream row;
+					row << "{\"type\":\"client_frame\",\"demo_tick\":" << demoTick
+						<< ",\"server_tick\":" << serverTick
+						<< ",\"delta_from\":" << *message.delta_from
+						<< ",\"applied\":false,\"reason\":\"missing_reference\",\"retained_frames\":" << retainedBefore << "}";
+					writeRecord(row.str());
+					return;
+				}
+			}
+
+			const int referenceDemoTick = reference ? reference->demoTick : -1;
+			const EntityBits referenceBits = reference ? reference->transmitEntities : EntityBits{};
+			int deleteTrailerCount = 0;
+			const std::vector<FrameEntityUpdate> updates =
+				DecodeFrameEntityUpdates(state, message, deleteTrailerCount);
+
+			EntityBits transmit = referenceBits;
+			EntityBits touched;
+
+			int enters = 0;
+			int deltas = 0;
+			int leaves = 0;
+			int deletes = 0;
+			int deletionConflicts = 0;
+
+			for (const FrameEntityUpdate &update : updates)
+			{
+				const std::size_t index = static_cast<std::size_t>(update.index);
+				switch (update.kind)
+				{
+				case FrameEntityUpdate::Kind::Enter:
+					transmit.set(index);
+					touched.set(index);
+					++enters;
+					break;
+				case FrameEntityUpdate::Kind::Delta:
+					transmit.set(index);
+					touched.set(index);
+					++deltas;
+					break;
+				case FrameEntityUpdate::Kind::Leave:
+					transmit.reset(index);
+					touched.set(index);
+					++leaves;
+					break;
+				case FrameEntityUpdate::Kind::Delete:
+					transmit.reset(index);
+					touched.set(index);
+					++deletes;
+					break;
+				case FrameEntityUpdate::Kind::DeleteTrailer:
+					// ReadDeletions asserts these entities are absent from
+					// the new frame's transmit_entity bit vector.
+					if (transmit.test(index))
+						++deletionConflicts;
+					++deletes;
+					break;
+				}
+			}
+
+			std::size_t preserved = 0;
+			if (reference)
+			{
+				for (int i = 0; i < tfdemo::kMaxEdicts; ++i)
+				{
+					const std::size_t index = static_cast<std::size_t>(i);
+					if (referenceBits.test(index) && !touched.test(index))
+						++preserved;
+				}
+			}
+
+			// CL_ProcessPacketEntities calls DeleteClientFrames(delta_from)
+			// after processing: remove strictly older frames, retain the
+			// reference and newer frames. A full update clears the history.
+			if (message.delta_from)
+			{
+				const tfdemo::ServerTick deltaFrom = *message.delta_from;
+				m_Frames.erase(std::remove_if(m_Frames.begin(), m_Frames.end(),
+					[deltaFrom](const Frame &frame) { return frame.serverTick < deltaFrom; }), m_Frames.end());
+			}
+			else
+			{
+				m_Frames.clear();
+			}
+
+			Frame frame;
+			frame.serverTick = serverTick;
+			frame.demoTick = demoTick;
+			frame.transmitEntities = transmit;
+			frame.lastEntity = LastEntity(transmit);
+			m_Frames.push_back(frame);
+			++m_ProcessedFrames;
+			m_MaxRetainedFrames = (std::max)(m_MaxRetainedFrames, m_Frames.size());
+			m_DeleteTrailerConflicts += static_cast<std::uint64_t>(deletionConflicts);
+
+			std::ostringstream row;
+			row << "{\"type\":\"client_frame\""
+				<< ",\"demo_tick\":" << demoTick
+				<< ",\"server_tick\":" << serverTick
+				<< ",\"delta_from\":";
+			if (message.delta_from) row << *message.delta_from;
+			else row << "null";
+			row << ",\"applied\":true"
+				<< ",\"reference_demo_tick\":";
+			if (reference) row << referenceDemoTick;
+			else row << "null";
+			row << ",\"reference_age\":";
+			if (message.delta_from) row << (static_cast<std::int64_t>(serverTick) - *message.delta_from);
+			else row << "null";
+			row << ",\"updated_entries\":" << message.updated_entries
+				<< ",\"entity_operations\":" << (enters + deltas + leaves + deletes - deleteTrailerCount)
+				<< ",\"enter_updates\":" << enters
+				<< ",\"delta_updates\":" << deltas
+				<< ",\"leave_updates\":" << leaves
+				<< ",\"delete_updates\":" << deletes
+				<< ",\"delete_trailer_entries\":" << deleteTrailerCount
+				<< ",\"deletion_conflicts\":" << deletionConflicts
+				<< ",\"preserved_entities\":" << preserved
+				<< ",\"transmit_entity_count\":" << transmit.count()
+				<< ",\"last_entity\":" << frame.lastEntity
+				<< ",\"transmit_hash\":\"";
+			{
+				std::ostringstream hash;
+				hash << std::hex << std::setw(16) << std::setfill('0') << HashBits(transmit);
+				row << hash.str();
+			}
+			row << "\""
+				<< ",\"retained_frames_before\":" << retainedBefore
+				<< ",\"retained_frames_after\":" << m_Frames.size()
+				<< ",\"max_retained_frames\":" << m_MaxRetainedFrames
+				<< "}";
+			writeRecord(row.str());
+		}
+
+		std::string SummaryJson() const
+		{
+			std::ostringstream row;
+			row << "{\"processed_frames\":" << m_ProcessedFrames
+				<< ",\"missing_references\":" << m_MissingReferences
+				<< ",\"self_references\":" << m_SelfReferences
+				<< ",\"delete_trailer_conflicts\":" << m_DeleteTrailerConflicts
+				<< ",\"max_retained_frames\":" << m_MaxRetainedFrames
+				<< ",\"retained_frames_at_end\":" << m_Frames.size() << "}";
+			return row.str();
+		}
+
+	private:
+		std::vector<Frame> m_Frames;
+		std::uint64_t m_ProcessedFrames = 0;
+		std::uint64_t m_MissingReferences = 0;
+		std::uint64_t m_SelfReferences = 0;
+		std::uint64_t m_DeleteTrailerConflicts = 0;
+		std::size_t m_MaxRetainedFrames = 0;
+	};
 
 	class JsonlWriter
 	{
@@ -261,17 +576,24 @@ namespace
 				<< ",\"message_type\":" << JsonQuote(tfdemo::to_string(tfdemo::message_type(message)))
 				<< ",\"begin_bit\":" << span.begin << ",\"end_bit\":" << span.end;
 
-			if (const auto *pe = std::get_if<tfdemo::PacketEntitiesMessage>(&message))
+			const auto *packetEntities = std::get_if<tfdemo::PacketEntitiesMessage>(&message);
+			if (packetEntities)
 			{
 				row << ",\"delta_from\":";
-				if (pe->delta_from) row << *pe->delta_from;
+				if (packetEntities->delta_from) row << *packetEntities->delta_from;
 				else row << "null";
-				row << ",\"baseline\":" << pe->baseline
-					<< ",\"updated_entries\":" << pe->updated_entries
-					<< ",\"update_baseline\":" << (pe->update_baseline ? "true" : "false");
+				row << ",\"baseline\":" << packetEntities->baseline
+					<< ",\"updated_entries\":" << packetEntities->updated_entries
+					<< ",\"update_baseline\":" << (packetEntities->update_baseline ? "true" : "false");
 			}
 			row << "}";
 			Record(row.str());
+
+			if (packetEntities)
+			{
+				m_FrameHistory.Process(state, *packetEntities,
+					[this](const std::string &frameRow) { Record(frameRow); });
+			}
 		}
 
 		void on_tick(const tfdemo::ParserState &state) override
@@ -453,6 +775,7 @@ namespace
 
 		void on_end(const tfdemo::ParserState &state) override
 		{
+			Record("{\"type\":\"client_frame_history_summary\"," + m_FrameHistory.SummaryJson() + "}");
 			const auto &d = state.diagnostics();
 			std::ostringstream row;
 			row << "{\"type\":\"parser_end\",\"demo_tick\":" << state.demo_tick()
@@ -512,6 +835,7 @@ namespace
 
 		JsonlWriter &m_Writer;
 		ObserverShared &m_Shared;
+		ClientFrameHistory m_FrameHistory;
 	};
 
 	class Scrub001Observer
