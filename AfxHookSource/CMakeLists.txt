@@ -228,6 +228,8 @@ target_sources(AfxHookSource PRIVATE
     aiming.h
     hlaeFolder.cpp
     hlaeFolder.h
+    Scrub001Observer.cpp
+    Scrub001Observer.h
     main.cpp
     MaterialSystemHooks.cpp
     MaterialSystemHooks.h
