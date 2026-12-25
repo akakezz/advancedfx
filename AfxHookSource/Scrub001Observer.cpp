@@ -2782,11 +2782,10 @@ namespace
 				entity.networkable->OnDataChanged(1);
 			}
 
-			if (!RestoreFrameManagerState(m_Checkpoint.managerAddress, m_Checkpoint.frames, liveFrameNodes, error))
-			{
-				report = "entity data was restored, but client frame history restore failed: " + error;
-				return false;
-			}
+			// All frame nodes and write destinations were validated before the first mutation.
+			// Commit is deliberately non-failing: returning an error here would leave a
+			// half-restored client after entity callbacks have already run.
+			CommitFrameManagerState(m_Checkpoint.managerAddress, m_Checkpoint.frames, liveFrameNodes);
 			ClientNetworkStateProbe::RestoreScalars(m_Checkpoint.clientStateAddress,
 				m_Checkpoint.clientNetworkState);
 			std::ostringstream message;
@@ -3040,14 +3039,13 @@ namespace
 			return true;
 		}
 
-		static bool RestoreFrameManagerState(std::uintptr_t manager, const std::vector<CheckpointFrame> &saved,
-			const std::vector<std::uintptr_t> &nodes, std::string &error)
+		// Preconditions are established by ValidateCurrentFrameNodes before the restore
+		// transaction starts: node count/order, object readability, null pointer-owned
+		// fields, and writability of every field below. This helper performs no further
+		// checks and has no failure path after entity/demo state has been committed.
+		static void CommitFrameManagerState(std::uintptr_t manager, const std::vector<CheckpointFrame> &saved,
+			const std::vector<std::uintptr_t> &nodes)
 		{
-			if (saved.empty() || saved.size() != nodes.size())
-			{
-				error = "checkpoint/current frame node counts differ";
-				return false;
-			}
 			const std::size_t pointerSize = sizeof(void *);
 			const std::size_t bitsOffset = pointerSize + 8;
 			const std::size_t nextOffset = 256 + 8 + 3 * pointerSize;
@@ -3055,35 +3053,17 @@ namespace
 			{
 				const std::uintptr_t node = nodes[i];
 				const std::uintptr_t next = i + 1 < nodes.size() ? nodes[i + 1] : 0;
-				if (!IsWritableMemory(reinterpret_cast<const void *>(node + pointerSize), 8) ||
-					!IsWritableMemory(reinterpret_cast<const void *>(node + bitsOffset), 256) ||
-					!IsWritableMemory(reinterpret_cast<const void *>(node + nextOffset), pointerSize))
-				{
-					error = "one or more CClientFrame fields are not writable";
-					return false;
-				}
 				std::memcpy(reinterpret_cast<void *>(node + pointerSize), &saved[i].lastEntity, sizeof(int));
 				std::memcpy(reinterpret_cast<void *>(node + pointerSize + 4), &saved[i].tick, sizeof(int));
 				std::memcpy(reinterpret_cast<void *>(node + bitsOffset), saved[i].transmitBits.data(), saved[i].transmitBits.size());
 				std::memcpy(reinterpret_cast<void *>(node + nextOffset), &next, sizeof(next));
 			}
-			const std::size_t headOffset = pointerSize;
-			const std::size_t tailOffset = 2 * pointerSize;
-			const std::size_t countOffset = 3 * pointerSize;
-			if (!IsWritableMemory(reinterpret_cast<const void *>(manager + headOffset), pointerSize) ||
-				!IsWritableMemory(reinterpret_cast<const void *>(manager + tailOffset), pointerSize) ||
-				!IsWritableMemory(reinterpret_cast<const void *>(manager + countOffset), sizeof(int)))
-			{
-				error = "client frame-manager header is not writable";
-				return false;
-			}
 			const std::uintptr_t head = nodes.front();
 			const std::uintptr_t tail = nodes.back();
 			const int count = static_cast<int>(nodes.size());
-			std::memcpy(reinterpret_cast<void *>(manager + headOffset), &head, sizeof(head));
-			std::memcpy(reinterpret_cast<void *>(manager + tailOffset), &tail, sizeof(tail));
-			std::memcpy(reinterpret_cast<void *>(manager + countOffset), &count, sizeof(count));
-			return true;
+			std::memcpy(reinterpret_cast<void *>(manager + pointerSize), &head, sizeof(head));
+			std::memcpy(reinterpret_cast<void *>(manager + 2 * pointerSize), &tail, sizeof(tail));
+			std::memcpy(reinterpret_cast<void *>(manager + 3 * pointerSize), &count, sizeof(count));
 		}
 
 		Scrub001Checkpoint m_Checkpoint;
