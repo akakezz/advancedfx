@@ -1680,21 +1680,28 @@ namespace
 
 		void Status()
 		{
-			std::string parserPath, enginePath, framePath, result;
+			std::string parserPath, enginePath, framePath, livePath, result;
 			{
 				std::lock_guard<std::mutex> lock(m_StatusMutex);
 				parserPath = m_ParserPath;
 				enginePath = m_EnginePath;
 				framePath = m_FramePath;
+				livePath = m_LivePath;
 				result = m_ParserResult;
+			}
+			std::size_t liveSamples = 0;
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				liveSamples = m_LiveSamples.size();
 			}
 
 			Tier0_Msg(
-				"mirv_scrub_001 status:\n"
-				"  observer: %s\n"
-				"  parser: %s (tick %i, packets %llu, messages %llu, entity changes %llu, %llu bytes)\n"
-				"  engine: tick %i / %i, paused %s, skipping %s (%llu rows)\n"
-				"  result: %s\n  parser file: %s\n  frames file: %s\n  engine file: %s\n",
+				"mirv_scrub_001 status:\\n"
+				"  observer: %s\\n"
+				"  parser: %s (tick %i, packets %llu, messages %llu, entity changes %llu, %llu bytes)\\n"
+				"  engine: tick %i / %i, paused %s, skipping %s (%llu rows)\\n"
+				"  live frames: %llu, manager probe: %s, entity list: %s\\n"
+				"  result: %s\\n  parser file: %s\\n  frames file: %s\\n  engine file: %s\\n  live file: %s\\n",
 				m_Active.load() ? "active" : "inactive",
 				m_ParserDone.load() ? "finished" : "running",
 				m_Shared.parserTick.load(),
@@ -1707,7 +1714,10 @@ namespace
 				m_Shared.livePaused.load() ? "yes" : "no",
 				m_Shared.liveSkipping.load() ? "yes" : "no",
 				static_cast<unsigned long long>(m_EngineRows.load()),
-				result.c_str(), parserPath.c_str(), framePath.c_str(), enginePath.c_str());
+				static_cast<unsigned long long>(liveSamples),
+				m_FrameProbe.Ready() ? "yes" : "no",
+				m_EntityInventory.Ready() ? "yes" : "no",
+				result.c_str(), parserPath.c_str(), framePath.c_str(), enginePath.c_str(), livePath.c_str());
 		}
 
 		void Stop()
@@ -1717,6 +1727,17 @@ namespace
 
 			if (m_Worker.joinable())
 				m_Worker.join();
+
+			{
+				const std::string comparisonSummary = BuildLiveComparisonSummary();
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				if (m_LiveWriter)
+				{
+					m_LiveWriter->Write(comparisonSummary);
+					m_LiveWriter->Close();
+					m_LiveWriter.reset();
+				}
+			}
 
 			{
 				std::lock_guard<std::mutex> lock(m_EngineMutex);
@@ -1826,6 +1847,14 @@ namespace
 		}
 
 		ObserverShared m_Shared;
+		ClientFrameManagerProbe m_FrameProbe;
+		ClientEntityInventoryProbe m_EntityInventory;
+		std::mutex m_LiveMutex;
+		std::unique_ptr<JsonlWriter> m_LiveWriter;
+		std::vector<LiveFrameMetadata> m_LiveSamples;
+		std::uint64_t m_LastLiveKey = 0;
+		bool m_HasLastLiveKey = false;
+		std::string m_LastProbeError;
 		std::atomic<bool> m_Active{ false };
 		std::atomic<bool> m_ParserDone{ true };
 		std::atomic<std::uint64_t> m_EngineRows{ 0 };
@@ -1836,6 +1865,7 @@ namespace
 		std::string m_ParserPath;
 		std::string m_EnginePath;
 		std::string m_FramePath;
+		std::string m_LivePath;
 		std::string m_ParserResult = "idle";
 		std::uint64_t m_StartTime = 0;
 		std::uint64_t m_LastEngineWriteTime = 0;
@@ -1853,6 +1883,11 @@ namespace
 void Scrub001Observer_OnEngineFrame(bool playing, int demoTick, int totalTicks, bool paused, bool skipping)
 {
 	g_Scrub001Observer.OnEngineFrame(playing, demoTick, totalTicks, paused, skipping);
+}
+
+void Scrub001Observer_OnClientFrameStage()
+{
+	g_Scrub001Observer.OnClientFrameStage();
 }
 
 CON_COMMAND(mirv_scrub_001, "Read-only SCRUB-001 parser/engine observer (start/status/stop)")
