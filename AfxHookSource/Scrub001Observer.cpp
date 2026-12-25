@@ -600,6 +600,7 @@ namespace
 		int transmitCount = 0;
 		std::uint64_t transmitHash = 0;
 		int managerCount = 0;
+		std::uintptr_t lastFrameAddress = 0;
 		std::vector<int> retainedTicks;
 	};
 
@@ -773,6 +774,7 @@ namespace
 				if (i == count - 1)
 				{
 					result.serverTick = tick;
+					result.lastFrameAddress = current;
 					result.lastEntity = lastEntity;
 					std::uint64_t hash = 14695981039346656037ull;
 					int bitCount = 0;
@@ -1411,7 +1413,14 @@ namespace
 			const std::uint64_t key = FrameKey(frame.demoTick, frame.serverTick);
 
 			std::lock_guard<std::mutex> lock(m_LiveMutex);
-			if (m_HasLastLiveKey && key == m_LastLiveKey) return;
+			// FRAME_NET_UPDATE_END is also reached on frames without a new
+			// PacketEntities message. Only emit a sample when the live frame
+			// manager tail or its metadata has actually changed.
+			if (m_HasLastLiveKey && frame.lastFrameAddress == m_LastFrameAddress &&
+				frame.serverTick == m_LastLiveServerTick && frame.managerCount == m_LastLiveManagerCount &&
+				frame.lastEntity == m_LastLiveLastEntity && frame.transmitHash == m_LastLiveTransmitHash &&
+				frame.retainedTicks == m_LastLiveRetainedTicks)
+				return;
 			// Entity-list inventory is intentionally sampled periodically; the
 			// per-packet CClientFrame comparison remains continuous.
 			EntityInventorySnapshot entities;
@@ -1421,6 +1430,12 @@ namespace
 			m_LiveSamples.push_back(frame);
 			m_LastLiveKey = key;
 			m_HasLastLiveKey = true;
+			m_LastFrameAddress = frame.lastFrameAddress;
+			m_LastLiveServerTick = frame.serverTick;
+			m_LastLiveManagerCount = frame.managerCount;
+			m_LastLiveLastEntity = frame.lastEntity;
+			m_LastLiveTransmitHash = frame.transmitHash;
+			m_LastLiveRetainedTicks = frame.retainedTicks;
 		}
 
 		std::string BuildLiveComparisonSummary()
@@ -1530,6 +1545,12 @@ namespace
 				m_LiveSamples.clear();
 				m_LastLiveKey = 0;
 				m_HasLastLiveKey = false;
+				m_LastFrameAddress = 0;
+				m_LastLiveServerTick = -1;
+				m_LastLiveManagerCount = -1;
+				m_LastLiveLastEntity = -1;
+				m_LastLiveTransmitHash = 0;
+				m_LastLiveRetainedTicks.clear();
 				m_LastProbeError.clear();
 				m_LiveWriter = std::move(liveWriter);
 			}
@@ -1856,6 +1877,12 @@ namespace
 		std::vector<LiveFrameMetadata> m_LiveSamples;
 		std::uint64_t m_LastLiveKey = 0;
 		bool m_HasLastLiveKey = false;
+		std::uintptr_t m_LastFrameAddress = 0;
+		int m_LastLiveServerTick = -1;
+		int m_LastLiveManagerCount = -1;
+		int m_LastLiveLastEntity = -1;
+		std::uint64_t m_LastLiveTransmitHash = 0;
+		std::vector<int> m_LastLiveRetainedTicks;
 		std::string m_LastProbeError;
 		std::uint64_t m_LastResolveAttempt = 0;
 		std::atomic<bool> m_Active{ false };
