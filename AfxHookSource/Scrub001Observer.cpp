@@ -561,14 +561,18 @@ namespace
 			m_Shared.parserBytes.store(0);
 
 			m_StartTime = GetTickCount64();
-			m_LastEngineWriteTime = 0;
-			m_EngineRows.store(0);
-			m_LastEngineTick = -2;
-			m_SeekEpoch = 0;
-			m_LastPaused = false;
-			m_LastSkipping = false;
-			m_LastPlaying = false;
-			m_EngineTraceTruncated = false;
+			{
+				std::lock_guard<std::mutex> lock(m_EngineMutex);
+				m_LastEngineWriteTime = 0;
+				m_EngineRows.store(0);
+				m_LastEngineTick = -2;
+				m_SeekEpoch = 0;
+				m_LastPaused = false;
+				m_LastSkipping = false;
+				m_LastPlaying = false;
+				m_EngineTraceTruncated = false;
+				m_EngineWriter = std::move(engineWriter);
+			}
 
 			{
 				std::lock_guard<std::mutex> lock(m_StatusMutex);
@@ -577,7 +581,6 @@ namespace
 				m_ParserResult = "running";
 			}
 
-			m_EngineWriter = std::move(engineWriter);
 			std::ostringstream startRow;
 			startRow << "{\"type\":\"session_start\",\"demo_path\":" << JsonQuote(demoPath)
 				<< ",\"game_directory\":" << JsonQuote(g_VEngineClient->GetGameDirectory() ? g_VEngineClient->GetGameDirectory() : "")
@@ -588,9 +591,17 @@ namespace
 				<< ",\"parser_trace_limit_bytes\":" << kParserTraceLimit
 				<< ",\"engine_trace_limit_bytes\":" << kEngineTraceLimit
 				<< ",\"parser_mode\":\"independent_demo_file_parser_paced_to_engine_tick\"}";
-			m_EngineWriter->Write(startRow.str());
-			m_Active.store(true);
-			m_ParserDone.store(false);
+			{
+				std::lock_guard<std::mutex> lock(m_EngineMutex);
+				if (!m_EngineWriter)
+				{
+					Tier0_Warning("mirv_scrub_001: engine trace writer was not available.\n");
+					return false;
+				}
+				m_EngineWriter->Write(startRow.str());
+				m_Active.store(true);
+				m_ParserDone.store(false);
+			}
 
 			try
 			{
@@ -600,9 +611,15 @@ namespace
 			{
 				m_Active.store(false);
 				m_ParserDone.store(true);
-				m_EngineWriter->Write("{\"type\":\"start_error\",\"message\":" + JsonQuote(error.what()) + "}");
-				m_EngineWriter->Close();
-				m_EngineWriter.reset();
+				{
+					std::lock_guard<std::mutex> lock(m_EngineMutex);
+					if (m_EngineWriter)
+					{
+						m_EngineWriter->Write("{\"type\":\"start_error\",\"message\":" + JsonQuote(error.what()) + "}");
+						m_EngineWriter->Close();
+						m_EngineWriter.reset();
+					}
+				}
 				Tier0_Warning("mirv_scrub_001: could not start parser worker: %s\n", error.what());
 				return false;
 			}
@@ -614,15 +631,15 @@ namespace
 
 		void OnEngineFrame(bool playing, int tick, int totalTicks, bool paused, bool skipping)
 		{
+			if (!m_Active.load(std::memory_order_relaxed))
+				return;
+
 			m_Shared.livePlaying.store(playing, std::memory_order_relaxed);
 			m_Shared.liveTick.store(tick, std::memory_order_relaxed);
 			m_Shared.totalTicks.store(totalTicks, std::memory_order_relaxed);
 			m_Shared.livePaused.store(paused, std::memory_order_relaxed);
 			m_Shared.liveSkipping.store(skipping, std::memory_order_relaxed);
 			m_Shared.waitCondition.notify_all();
-
-			if (!m_Active.load(std::memory_order_relaxed))
-				return;
 
 			std::lock_guard<std::mutex> lock(m_EngineMutex);
 			if (!m_EngineWriter || m_EngineTraceTruncated)
