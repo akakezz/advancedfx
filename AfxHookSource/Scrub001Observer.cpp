@@ -860,6 +860,7 @@ namespace
 		int entitiesWithDataTableBase = 0;
 		bool serialNumbersCaptured = false;
 		std::uint64_t identityFingerprint = 14695981039346656037ull;
+		std::map<int, int> classIdCounts;
 		std::map<std::string, int> classCounts;
 	};
 
@@ -906,6 +907,7 @@ namespace
 					if (SafeRead(reinterpret_cast<std::uintptr_t>(clientClass) + offsetof(ClientClassProbe, networkName), name))
 						ReadSmallCString(name, className, 96);
 				}
+				++result.classIdCounts[classId];
 				++result.classCounts[className];
 				const int actualIndex = entity->entindex();
 				if (entity->GetDataTableBasePtr()) ++result.entitiesWithDataTableBase;
@@ -959,8 +961,16 @@ namespace
 			<< ",\"entities_with_data_table_base\":" << entities.entitiesWithDataTableBase
 			<< ",\"serial_numbers_captured\":" << (entities.serialNumbersCaptured ? "true" : "false")
 			<< ",\"identity_fingerprint\":" << JsonQuote(HashHex(entities.identityFingerprint))
-			<< ",\"class_counts\":{";
+			<< ",\"class_id_counts\":{";
 		bool first = true;
+		for (const auto &entry : entities.classIdCounts)
+		{
+			if (!first) row << ",";
+			first = false;
+			row << JsonQuote(std::to_string(entry.first)) << ":" << entry.second;
+		}
+		row << "},\"class_counts\":{";
+		first = true;
 		for (const auto &entry : entities.classCounts)
 		{
 			if (!first) row << ",";
@@ -1371,6 +1381,20 @@ namespace
 		void OnClientFrameStage()
 		{
 			if (!m_Active.load(std::memory_order_relaxed)) return;
+			if (!m_EntityInventory.Ready())
+			{
+				const std::uint64_t now = GetTickCount64();
+				if (now - m_LastEntityListResolveAttempt >= 2000)
+				{
+					m_LastEntityListResolveAttempt = now;
+					m_EntityInventory.Initialize();
+					if (m_EntityInventory.Ready())
+					{
+						std::lock_guard<std::mutex> lock(m_LiveMutex);
+						if (m_LiveWriter) m_LiveWriter->Write("{\"type\":\"live_entity_list_ready\"}");
+					}
+				}
+			}
 			if (!m_FrameProbe.Ready())
 			{
 				const std::uint64_t now = GetTickCount64();
@@ -1533,6 +1557,7 @@ namespace
 			if (!m_FrameProbe.Ready() && !m_FrameProbe.Initialize(frameProbeError))
 				Tier0_Warning("mirv_scrub_001: live frame probe unavailable (will retry while playback runs): %s\n", frameProbeError.c_str());
 			m_EntityInventory.Initialize();
+			m_LastEntityListResolveAttempt = GetTickCount64();
 			{
 				std::lock_guard<std::mutex> lock(m_Shared.expectedMutex);
 				m_Shared.expectedFrames.clear();
@@ -1880,6 +1905,7 @@ namespace
 		std::vector<int> m_LastLiveRetainedTicks;
 		std::string m_LastProbeError;
 		std::uint64_t m_LastResolveAttempt = 0;
+		std::uint64_t m_LastEntityListResolveAttempt = 0;
 		std::atomic<bool> m_Active{ false };
 		std::atomic<bool> m_ParserDone{ true };
 		std::atomic<std::uint64_t> m_EngineRows{ 0 };
