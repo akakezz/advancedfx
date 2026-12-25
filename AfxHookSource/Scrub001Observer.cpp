@@ -1467,6 +1467,10 @@ namespace
 		std::uint64_t baselineFingerprint = 14695981039346656037ull;
 		int baselineCount = 0;
 		std::size_t baselineBytes = 0;
+		std::uintptr_t serverClassArrayAddress = 0;
+		std::uint64_t serverClassFingerprint = 14695981039346656037ull;
+		int serverClassCount = 0;
+		int serverClassBits = 0;
 	};
 
 	class ClientNetworkStateProbe
@@ -1572,6 +1576,53 @@ namespace
 					result.baselineBytes += byteCount;
 				}
 			}
+
+			if (state->numServerClasses < 0 || state->numServerClasses > 1024 ||
+				state->serverClassBits < 0 || state->serverClassBits > 32 ||
+				(state->numServerClasses > 0 &&
+					(!state->serverClasses || !IsReadableMemory(state->serverClasses,
+						static_cast<std::size_t>(state->numServerClasses) * sizeof(ServerClassInfoProbeLayout)))))
+			{
+				error = "client server-class registry is missing or outside supported bounds";
+				return false;
+			}
+			result.serverClassArrayAddress = reinterpret_cast<std::uintptr_t>(state->serverClasses);
+			result.serverClassCount = state->numServerClasses;
+			result.serverClassBits = state->serverClassBits;
+			result.serverClassFingerprint = HashCheckpointBytes(result.serverClassFingerprint,
+				&result.serverClassCount, sizeof(result.serverClassCount));
+			result.serverClassFingerprint = HashCheckpointBytes(result.serverClassFingerprint,
+				&result.serverClassBits, sizeof(result.serverClassBits));
+			for (int i = 0; i < state->numServerClasses; ++i)
+			{
+				const ServerClassInfoProbeLayout &info = state->serverClasses[i];
+				if (!info.clientClass)
+				{
+					error = "client server-class registry contains a null ClientClass";
+					return false;
+				}
+				std::string className, tableName;
+				if (!ReadSmallCString(info.className, className, 256) ||
+					!ReadSmallCString(info.dataTableName, tableName, 256))
+				{
+					error = "client server-class registry contains an unreadable name";
+					return false;
+				}
+				result.serverClassFingerprint = HashCheckpointBytes(result.serverClassFingerprint,
+					&info.clientClass, sizeof(info.clientClass));
+				result.serverClassFingerprint = HashCheckpointBytes(result.serverClassFingerprint,
+					&info.instanceBaselineIndex, sizeof(info.instanceBaselineIndex));
+				const std::uint32_t classNameLength = static_cast<std::uint32_t>(className.size());
+				const std::uint32_t tableNameLength = static_cast<std::uint32_t>(tableName.size());
+				result.serverClassFingerprint = HashCheckpointBytes(result.serverClassFingerprint,
+					&classNameLength, sizeof(classNameLength));
+				result.serverClassFingerprint = HashCheckpointBytes(result.serverClassFingerprint,
+					className.data(), className.size());
+				result.serverClassFingerprint = HashCheckpointBytes(result.serverClassFingerprint,
+					&tableNameLength, sizeof(tableNameLength));
+				result.serverClassFingerprint = HashCheckpointBytes(result.serverClassFingerprint,
+					tableName.data(), tableName.size());
+			}
 			return true;
 		}
 
@@ -1590,6 +1641,14 @@ namespace
 				current.baselineCount != saved.baselineCount || current.baselineBytes != saved.baselineBytes)
 			{
 				error = "client entity baselines changed since checkpoint capture";
+				return false;
+			}
+			if (current.serverClassArrayAddress != saved.serverClassArrayAddress ||
+				current.serverClassFingerprint != saved.serverClassFingerprint ||
+				current.serverClassCount != saved.serverClassCount ||
+				current.serverClassBits != saved.serverClassBits)
+			{
+				error = "client server-class registry changed since checkpoint capture";
 				return false;
 			}
 
@@ -2738,6 +2797,7 @@ namespace
 				<< ", network properties " << m_Checkpoint.totalProperties
 				<< ", frames " << m_Checkpoint.frames.size()
 				<< ", baselines " << m_Checkpoint.clientNetworkState.baselineCount
+				<< ", server classes " << m_Checkpoint.clientNetworkState.serverClassCount
 				<< ", file offset " << m_Checkpoint.demoCursor.readPosition;
 			return message.str();
 		}
