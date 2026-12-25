@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -21,6 +22,7 @@
 #include <thread>
 #include <type_traits>
 #include <variant>
+#include <vector>
 
 #include <windows.h>
 
@@ -184,6 +186,32 @@ namespace
 			else if constexpr (std::is_same_v<T, bool>) return item ? "true" : "false";
 			else return std::to_string(item);
 		}, value);
+	}
+
+
+	constexpr std::uint64_t kMaxDemoBytes = 512ull * 1024ull * 1024ull;
+
+	tfdemo::DemoFile OpenDemoBounded(const std::string &path)
+	{
+		std::ifstream file(path, std::ios::binary | std::ios::ate);
+		if (!file)
+			throw std::runtime_error("cannot open demo file: " + path);
+
+		const std::streamoff size = file.tellg();
+		if (size < 0)
+			throw std::runtime_error("cannot determine demo file size: " + path);
+		if (static_cast<std::uint64_t>(size) > kMaxDemoBytes)
+			throw std::runtime_error("demo exceeds the 512 MiB observer input limit");
+		if (static_cast<std::uint64_t>(size) > (std::numeric_limits<std::size_t>::max)() ||
+			size > (std::numeric_limits<std::streamsize>::max)())
+			throw std::runtime_error("demo is too large for this platform");
+
+		std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+		file.seekg(0);
+		if (!bytes.empty() && !file.read(reinterpret_cast<char *>(bytes.data()), static_cast<std::streamsize>(bytes.size())))
+			throw std::runtime_error("cannot read demo file: " + path);
+
+		return tfdemo::DemoFile(tfdemo::Bytes::take(std::move(bytes)));
 	}
 
 	class ParserTraceHandler final : public tfdemo::DemoHandler
@@ -590,6 +618,7 @@ namespace
 				<< ",\"total_ticks\":" << m_Shared.totalTicks.load()
 				<< ",\"parser_trace_limit_bytes\":" << kParserTraceLimit
 				<< ",\"engine_trace_limit_bytes\":" << kEngineTraceLimit
+				<< ",\"max_demo_input_bytes\":" << kMaxDemoBytes
 				<< ",\"parser_mode\":\"independent_demo_file_parser_paced_to_engine_tick\"}";
 			{
 				std::lock_guard<std::mutex> lock(m_EngineMutex);
@@ -747,6 +776,7 @@ namespace
 	private:
 		void RunParser(const std::string &demoPath, const std::string &parserPath)
 		{
+			SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 			JsonlWriter writer(parserPath, kParserTraceLimit);
 			if (!writer.IsOpen())
 			{
@@ -757,7 +787,7 @@ namespace
 
 			try
 			{
-				tfdemo::DemoFile demo = tfdemo::DemoFile::open(demoPath);
+				tfdemo::DemoFile demo = OpenDemoBounded(demoPath);
 				tfdemo::ParseOptions options;
 				options.entities = true;
 				options.temp_entities = true;
