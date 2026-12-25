@@ -9,8 +9,8 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <functional>
 #include <cstdio>
+#include <functional>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -36,6 +36,7 @@ namespace
 {
 	constexpr std::uint64_t kParserTraceLimit = 64ull * 1024ull * 1024ull;
 	constexpr std::uint64_t kEngineTraceLimit = 16ull * 1024ull * 1024ull;
+	constexpr std::uint64_t kFrameTraceLimit = 8ull * 1024ull * 1024ull;
 
 	std::string JsonQuote(std::string_view value)
 	{
@@ -245,8 +246,9 @@ namespace
 				}
 			}
 
-			const int referenceDemoTick = reference ? reference->demoTick : -1;
-			const EntityBits referenceBits = reference ? reference->transmitEntities : EntityBits{};
+			const bool hasReference = reference != nullptr;
+			const int referenceDemoTick = hasReference ? reference->demoTick : -1;
+			const EntityBits referenceBits = hasReference ? reference->transmitEntities : EntityBits{};
 			int deleteTrailerCount = 0;
 			const std::vector<FrameEntityUpdate> updates =
 				DecodeFrameEntityUpdates(state, message, deleteTrailerCount);
@@ -290,13 +292,12 @@ namespace
 					// the new frame's transmit_entity bit vector.
 					if (transmit.test(index))
 						++deletionConflicts;
-					++deletes;
 					break;
 				}
 			}
 
 			std::size_t preserved = 0;
-			if (reference)
+			if (hasReference)
 			{
 				for (int i = 0; i < tfdemo::kMaxEdicts; ++i)
 				{
@@ -339,13 +340,13 @@ namespace
 			else row << "null";
 			row << ",\"applied\":true"
 				<< ",\"reference_demo_tick\":";
-			if (reference) row << referenceDemoTick;
+			if (hasReference) row << referenceDemoTick;
 			else row << "null";
 			row << ",\"reference_age\":";
 			if (message.delta_from) row << (static_cast<std::int64_t>(serverTick) - *message.delta_from);
 			else row << "null";
 			row << ",\"updated_entries\":" << message.updated_entries
-				<< ",\"entity_operations\":" << (enters + deltas + leaves + deletes - deleteTrailerCount)
+				<< ",\"entity_operations\":" << (enters + deltas + leaves + deletes)
 				<< ",\"enter_updates\":" << enters
 				<< ",\"delta_updates\":" << deltas
 				<< ",\"leave_updates\":" << leaves
@@ -526,8 +527,8 @@ namespace
 	class ParserTraceHandler final : public tfdemo::DemoHandler
 	{
 	public:
-		ParserTraceHandler(JsonlWriter &writer, ObserverShared &shared)
-			: m_Writer(writer), m_Shared(shared) {}
+		ParserTraceHandler(JsonlWriter &writer, JsonlWriter &frameWriter, ObserverShared &shared)
+			: m_Writer(writer), m_FrameWriter(frameWriter), m_Shared(shared) {}
 
 		void on_header(const tfdemo::ParserState &state) override
 		{
@@ -592,7 +593,7 @@ namespace
 			if (packetEntities)
 			{
 				m_FrameHistory.Process(state, *packetEntities,
-					[this](const std::string &frameRow) { Record(frameRow); });
+					[this](const std::string &frameRow) { RecordFrame(frameRow); });
 			}
 		}
 
@@ -775,7 +776,6 @@ namespace
 
 		void on_end(const tfdemo::ParserState &state) override
 		{
-			Record("{\"type\":\"client_frame_history_summary\"," + m_FrameHistory.SummaryJson() + "}");
 			const auto &d = state.diagnostics();
 			std::ostringstream row;
 			row << "{\"type\":\"parser_end\",\"demo_tick\":" << state.demo_tick()
@@ -794,9 +794,30 @@ namespace
 			if (m_Shared.cancel.load(std::memory_order_relaxed))
 				throw TraceStop("cancelled");
 			if (!m_Writer.Write(row))
-				throw TraceStop("parser_trace_limit_or_write_error");
+				m_ParserTraceTruncated = true;
 			m_Shared.parserBytes.store(m_Writer.Bytes(), std::memory_order_relaxed);
 		}
+
+		void RecordFrame(const std::string &row)
+		{
+			if (m_Shared.cancel.load(std::memory_order_relaxed))
+				throw TraceStop("cancelled");
+			if (!m_FrameWriter.Write(row))
+				throw TraceStop("frame_trace_limit_or_write_error");
+		}
+
+	public:
+		void WriteFrameSummary()
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"client_frame_history_summary\""
+				<< ",\"parser_trace_truncated\":" << (m_ParserTraceTruncated ? "true" : "false")
+				<< ",\"history\":" << m_FrameHistory.SummaryJson() << "}";
+			// Summary is best-effort if the frame trace itself reached its cap.
+			m_FrameWriter.Write(row.str());
+		}
+
+	private:
 
 		void WriteStringTableEntry(int demoTick, const tfdemo::StringTable &table, int index, const char *change)
 		{
@@ -834,8 +855,10 @@ namespace
 		}
 
 		JsonlWriter &m_Writer;
+		JsonlWriter &m_FrameWriter;
 		ObserverShared &m_Shared;
 		ClientFrameHistory m_FrameHistory;
+		bool m_ParserTraceTruncated = false;
 	};
 
 	class Scrub001Observer
@@ -869,6 +892,7 @@ namespace
 
 			const std::string parserPath = outputBase + ".parser.jsonl";
 			const std::string enginePath = outputBase + ".engine.jsonl";
+			const std::string framePath = outputBase + ".frames.jsonl";
 			std::unique_ptr<JsonlWriter> engineWriter(new JsonlWriter(enginePath, kEngineTraceLimit));
 			if (!engineWriter->IsOpen())
 			{
@@ -905,6 +929,7 @@ namespace
 				std::lock_guard<std::mutex> lock(m_StatusMutex);
 				m_ParserPath = parserPath;
 				m_EnginePath = enginePath;
+				m_FramePath = framePath;
 				m_ParserResult = "running";
 			}
 
@@ -916,6 +941,7 @@ namespace
 				<< ",\"initial_playback_tick\":" << m_Shared.liveTick.load()
 				<< ",\"total_ticks\":" << m_Shared.totalTicks.load()
 				<< ",\"parser_trace_limit_bytes\":" << kParserTraceLimit
+				<< ",\"frame_trace_limit_bytes\":" << kFrameTraceLimit
 				<< ",\"engine_trace_limit_bytes\":" << kEngineTraceLimit
 				<< ",\"max_demo_input_bytes\":" << kMaxDemoBytes
 				<< ",\"parser_mode\":\"independent_full_demo_file_parse\"}";
@@ -933,7 +959,7 @@ namespace
 
 			try
 			{
-				m_Worker = std::thread([this, demoPath, parserPath]() { RunParser(demoPath, parserPath); });
+				m_Worker = std::thread([this, demoPath, parserPath, framePath]() { RunParser(demoPath, parserPath, framePath); });
 			}
 			catch (const std::exception &error)
 			{
@@ -952,8 +978,8 @@ namespace
 				return false;
 			}
 
-			Tier0_Msg("mirv_scrub_001: read-only observer started.\n  Parser: %s\n  Engine: %s\n",
-				parserPath.c_str(), enginePath.c_str());
+			Tier0_Msg("mirv_scrub_001: read-only observer started.\n  Parser: %s\n  Frames: %s\n  Engine: %s\n",
+				parserPath.c_str(), framePath.c_str(), enginePath.c_str());
 			return true;
 		}
 
@@ -1005,11 +1031,12 @@ namespace
 
 		void Status()
 		{
-			std::string parserPath, enginePath, result;
+			std::string parserPath, enginePath, framePath, result;
 			{
 				std::lock_guard<std::mutex> lock(m_StatusMutex);
 				parserPath = m_ParserPath;
 				enginePath = m_EnginePath;
+				framePath = m_FramePath;
 				result = m_ParserResult;
 			}
 
@@ -1018,7 +1045,7 @@ namespace
 				"  observer: %s\n"
 				"  parser: %s (tick %i, packets %llu, messages %llu, entity changes %llu, %llu bytes)\n"
 				"  engine: tick %i / %i, paused %s, skipping %s (%llu rows)\n"
-				"  result: %s\n  parser file: %s\n  engine file: %s\n",
+				"  result: %s\n  parser file: %s\n  frames file: %s\n  engine file: %s\n",
 				m_Active.load() ? "active" : "inactive",
 				m_ParserDone.load() ? "finished" : "running",
 				m_Shared.parserTick.load(),
@@ -1031,7 +1058,7 @@ namespace
 				m_Shared.livePaused.load() ? "yes" : "no",
 				m_Shared.liveSkipping.load() ? "yes" : "no",
 				static_cast<unsigned long long>(m_EngineRows.load()),
-				result.c_str(), parserPath.c_str(), enginePath.c_str());
+				result.c_str(), parserPath.c_str(), framePath.c_str(), enginePath.c_str());
 		}
 
 		void Stop()
@@ -1070,17 +1097,26 @@ namespace
 		}
 
 	private:
-		void RunParser(const std::string &demoPath, const std::string &parserPath)
+		void RunParser(const std::string &demoPath, const std::string &parserPath, const std::string &framePath)
 		{
 			SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 			JsonlWriter writer(parserPath, kParserTraceLimit);
+			JsonlWriter frameWriter(framePath, kFrameTraceLimit);
 			if (!writer.IsOpen())
 			{
 				SetParserResult("could_not_create_parser_trace");
 				m_ParserDone.store(true);
 				return;
 			}
+			if (!frameWriter.IsOpen())
+			{
+				SetParserResult("could_not_create_frame_trace");
+				writer.Close();
+				m_ParserDone.store(true);
+				return;
+			}
 
+			std::unique_ptr<ParserTraceHandler> handler;
 			try
 			{
 				tfdemo::DemoFile demo = OpenDemoBounded(demoPath);
@@ -1090,8 +1126,8 @@ namespace
 				options.sounds = true;
 
 				tfdemo::DemoParser parser(std::move(demo), options);
-				ParserTraceHandler handler(writer, m_Shared);
-				while (parser.step(handler))
+				handler.reset(new ParserTraceHandler(writer, frameWriter, m_Shared));
+				while (parser.step(*handler))
 				{
 					m_Shared.parserTick.store(parser.state().demo_tick(), std::memory_order_relaxed);
 					m_Shared.parserBytes.store(writer.Bytes(), std::memory_order_relaxed);
@@ -1148,6 +1184,7 @@ namespace
 		std::mutex m_StatusMutex;
 		std::string m_ParserPath;
 		std::string m_EnginePath;
+		std::string m_FramePath;
 		std::string m_ParserResult = "idle";
 		std::uint64_t m_StartTime = 0;
 		std::uint64_t m_LastEngineWriteTime = 0;
