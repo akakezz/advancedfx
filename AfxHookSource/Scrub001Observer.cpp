@@ -620,7 +620,13 @@ namespace
 				{ error = "CClientState complete-object locator is unreadable"; return false; }
 
 			std::uint32_t signature = 0, hierarchyReference = 0;
-			if (!SafeRead(completeObjectLocator, signature) || !SafeRead(completeObjectLocator + 16, hierarchyReference))
+#ifdef _WIN64
+			constexpr std::uintptr_t hierarchyReferenceOffset = 16; // x64 COL: pClassDescriptor RVA.
+#else
+			constexpr std::uintptr_t hierarchyReferenceOffset = 12; // x86 COL: pClassDescriptor absolute pointer.
+#endif
+			if (!SafeRead(completeObjectLocator, signature) ||
+				!SafeRead(completeObjectLocator + hierarchyReferenceOffset, hierarchyReference))
 				{ error = "CClientState RTTI header is unreadable"; return false; }
 #ifdef _WIN64
 			if (signature != 1) { error = "unexpected x64 RTTI complete-object-locator signature"; return false; }
