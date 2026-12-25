@@ -208,6 +208,16 @@ namespace
 			const tfdemo::DemoTick demoTick = state.demo_tick();
 			const std::size_t retainedBefore = m_Frames.size();
 
+			if (serverTick <= 0)
+			{
+				std::ostringstream row;
+				row << "{\\"type\\":\\"client_frame\\",\\"demo_tick\\":" << demoTick
+					<< ",\\"server_tick\\":" << serverTick
+					<< ",\\"applied\\":false,\\"reason\\":\\"nonpositive_server_tick\\",\\"retained_frames\\":" << retainedBefore << "}";
+				writeRecord(row.str());
+				return;
+			}
+
 			const Frame *reference = nullptr;
 			if (message.delta_from)
 			{
@@ -1163,8 +1173,10 @@ namespace
 				SetParserResult("parser_error_unknown_exception");
 			}
 
+			if (handler) handler->WriteFrameSummary();
 			m_Shared.parserBytes.store(writer.Bytes(), std::memory_order_relaxed);
 			writer.Close();
+			frameWriter.Close();
 			m_ParserDone.store(true);
 		}
 
