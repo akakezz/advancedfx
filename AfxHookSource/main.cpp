@@ -965,6 +965,9 @@ void __fastcall new_CVClient_FrameStageNotify_TF2(void* This,
 	switch (curStage)
 	{
 	case SOURCESDK::TF2::FRAME_NET_UPDATE_END:
+		// CL_ProcessPacketEntities reaches FRAME_NET_UPDATE_END after it has
+		// appended the new CClientFrame to cl's rolling frame manager.
+		Scrub001Observer_OnClientFrameStage();
 		MirvFix_PlayerRepairFrameEnd();
 		MirvFix_PlayerAngleTraceFrame(0);
 		break;
