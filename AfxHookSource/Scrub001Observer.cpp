@@ -745,6 +745,7 @@ namespace
 				if (head || tail) { error = "empty live frame manager has non-null list pointers"; return false; }
 				result.managerCount = 0;
 				result.retainedTicks.clear();
+				error = "client frame manager is empty at FRAME_NET_UPDATE_END";
 				return false;
 			}
 			if (!head || !tail) { error = "non-empty live frame manager has null list pointers"; return false; }
@@ -804,25 +805,6 @@ namespace
 
 	struct CBaseHandleProbe { std::uint32_t value = 0; };
 
-	class IHandleEntityProbe
-	{
-	public:
-		virtual ~IHandleEntityProbe() {}
-		virtual void SetRefEHandle(const CBaseHandleProbe &handle) = 0;
-		virtual const CBaseHandleProbe &GetRefEHandle() const = 0;
-	};
-
-	class IClientUnknownProbe : public IHandleEntityProbe
-	{
-	public:
-		virtual void *GetCollideable() = 0;
-		virtual void *GetClientNetworkable() = 0;
-		virtual void *GetClientRenderable() = 0;
-		virtual void *GetIClientEntity() = 0;
-		virtual void *GetBaseEntity() = 0;
-		virtual void *GetClientThinkable() = 0;
-	};
-
 	struct ClientClassProbe
 	{
 		void *createFn;
@@ -836,7 +818,7 @@ namespace
 	class IClientNetworkableProbe
 	{
 	public:
-		virtual IClientUnknownProbe *GetIClientUnknown() = 0;
+		virtual void *GetIClientUnknown() = 0;
 		virtual void Release() = 0;
 		virtual ClientClassProbe *GetClientClass() = 0;
 		virtual void NotifyShouldTransmit(int state) = 0;
@@ -874,6 +856,7 @@ namespace
 		int dormantEntities = 0;
 		int highestEntityIndex = -1;
 		int entitiesWithDataTableBase = 0;
+		bool serialNumbersCaptured = false;
 		std::uint64_t identityFingerprint = 14695981039346656037ull;
 		std::map<std::string, int> classCounts;
 	};
@@ -922,12 +905,9 @@ namespace
 						ReadSmallCString(name, className, 96);
 				}
 				++result.classCounts[className];
-				IClientUnknownProbe *unknown = entity->GetIClientUnknown();
-				std::uint32_t handle = 0;
-				if (unknown && IsReadableMemory(unknown, sizeof(void *)))
-					handle = unknown->GetRefEHandle().value;
+				const int actualIndex = entity->entindex();
 				if (entity->GetDataTableBasePtr()) ++result.entitiesWithDataTableBase;
-				const std::uint32_t values[] = { static_cast<std::uint32_t>(index), static_cast<std::uint32_t>(classId), handle, dormant ? 1u : 0u };
+				const std::uint32_t values[] = { static_cast<std::uint32_t>(actualIndex), static_cast<std::uint32_t>(classId), dormant ? 1u : 0u };
 				for (std::uint32_t value : values)
 				{
 					for (int b = 0; b < 4; ++b)
@@ -975,6 +955,7 @@ namespace
 			<< ",\"dormant_entities\":" << entities.dormantEntities
 			<< ",\"highest_entity_index\":" << entities.highestEntityIndex
 			<< ",\"entities_with_data_table_base\":" << entities.entitiesWithDataTableBase
+			<< ",\"serial_numbers_captured\":" << (entities.serialNumbersCaptured ? "true" : "false")
 			<< ",\"identity_fingerprint\":" << JsonQuote(HashHex(entities.identityFingerprint))
 			<< ",\"class_counts\":{";
 		bool first = true;
@@ -1696,12 +1677,12 @@ namespace
 			}
 
 			Tier0_Msg(
-				"mirv_scrub_001 status:\\n"
-				"  observer: %s\\n"
-				"  parser: %s (tick %i, packets %llu, messages %llu, entity changes %llu, %llu bytes)\\n"
-				"  engine: tick %i / %i, paused %s, skipping %s (%llu rows)\\n"
-				"  live frames: %llu, manager probe: %s, entity list: %s\\n"
-				"  result: %s\\n  parser file: %s\\n  frames file: %s\\n  engine file: %s\\n  live file: %s\\n",
+				"mirv_scrub_001 status:\n"
+				"  observer: %s\n"
+				"  parser: %s (tick %i, packets %llu, messages %llu, entity changes %llu, %llu bytes)\n"
+				"  engine: tick %i / %i, paused %s, skipping %s (%llu rows)\n"
+				"  live frames: %llu, manager probe: %s, entity list: %s\n"
+				"  result: %s\n  parser file: %s\n  frames file: %s\n  engine file: %s\n  live file: %s\n",
 				m_Active.load() ? "active" : "inactive",
 				m_ParserDone.load() ? "finished" : "running",
 				m_Shared.parserTick.load(),
@@ -1890,7 +1871,7 @@ void Scrub001Observer_OnClientFrameStage()
 	g_Scrub001Observer.OnClientFrameStage();
 }
 
-CON_COMMAND(mirv_scrub_001, "Read-only SCRUB-001 parser/engine observer (start/status/stop)")
+CON_COMMAND(mirv_scrub_001, "SCRUB-001 offline parser and read-only live client-frame comparison (start/status/stop)")
 {
 	if (!args || args->ArgC() < 2)
 	{
@@ -1899,7 +1880,7 @@ CON_COMMAND(mirv_scrub_001, "Read-only SCRUB-001 parser/engine observer (start/s
 			"mirv_scrub_001 status\n"
 			"mirv_scrub_001 stop\n"
 			"The demo must already be playing; the supplied path must identify that same demo.\n"
-			"The parser reads the complete demo independently; it is not a live packet hook.\n");
+			"The parser reads the complete demo independently. Live CClientFrame sampling runs at FRAME_NET_UPDATE_END.\n");
 		return;
 	}
 
