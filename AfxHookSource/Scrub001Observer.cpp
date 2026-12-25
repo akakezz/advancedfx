@@ -10,6 +10,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <cstddef>
 #include <functional>
 #include <fstream>
 #include <iomanip>
@@ -42,6 +44,7 @@ namespace
 	constexpr std::uint64_t kParserTraceLimit = 64ull * 1024ull * 1024ull;
 	constexpr std::uint64_t kEngineTraceLimit = 16ull * 1024ull * 1024ull;
 	constexpr std::uint64_t kFrameTraceLimit = 8ull * 1024ull * 1024ull;
+	constexpr std::uint64_t kLiveTraceLimit = 32ull * 1024ull * 1024ull;
 
 	std::string JsonQuote(std::string_view value)
 	{
@@ -864,6 +867,7 @@ namespace
 
 	struct EntityInventorySnapshot
 	{
+		bool sampled = false;
 		bool available = false;
 		int networkableEntities = 0;
 		int observedNetworkables = 0;
@@ -890,6 +894,7 @@ namespace
 		EntityInventorySnapshot Capture() const
 		{
 			EntityInventorySnapshot result;
+			result.sampled = true;
 			if (!m_EntityList || !IsReadableMemory(m_EntityList, sizeof(void *))) return result;
 			result.available = true;
 			result.networkableEntities = m_EntityList->NumberOfEntities(false);
@@ -947,28 +952,29 @@ namespace
 	std::string LiveFrameJson(const LiveFrameMetadata &frame, const EntityInventorySnapshot &entities)
 	{
 		std::ostringstream row;
-		row << "{\\"type\\":\\"live_client_frame\\""
-			<< ",\\"demo_tick\\":" << frame.demoTick
-			<< ",\\"server_tick\\":" << frame.serverTick
-			<< ",\\"last_entity\\":" << frame.lastEntity
-			<< ",\\"transmit_entity_count\\":" << frame.transmitCount
-			<< ",\\"transmit_hash\\":" << JsonQuote(HashHex(frame.transmitHash))
-			<< ",\\"manager_frame_count\\":" << frame.managerCount
-			<< ",\\"retained_ticks\\":[";
+		row << "{\"type\":\"live_client_frame\""
+			<< ",\"demo_tick\":" << frame.demoTick
+			<< ",\"server_tick\":" << frame.serverTick
+			<< ",\"last_entity\":" << frame.lastEntity
+			<< ",\"transmit_entity_count\":" << frame.transmitCount
+			<< ",\"transmit_hash\":" << JsonQuote(HashHex(frame.transmitHash))
+			<< ",\"manager_frame_count\":" << frame.managerCount
+			<< ",\"retained_ticks\":[";
 		for (std::size_t i = 0; i < frame.retainedTicks.size(); ++i)
 		{
 			if (i) row << ",";
 			row << frame.retainedTicks[i];
 		}
-		row << "],\\"entity_inventory\\":{";
-		row << "\\"available\\":" << (entities.available ? "true" : "false")
-			<< ",\\"networkable_entities\\":" << entities.networkableEntities
-			<< ",\\"observed_networkables\\":" << entities.observedNetworkables
-			<< ",\\"dormant_entities\\":" << entities.dormantEntities
-			<< ",\\"highest_entity_index\\":" << entities.highestEntityIndex
-			<< ",\\"entities_with_data_table_base\\":" << entities.entitiesWithDataTableBase
-			<< ",\\"identity_fingerprint\\":" << JsonQuote(HashHex(entities.identityFingerprint))
-			<< ",\\"class_counts\\":{";
+		row << "],\"entity_inventory\":{";
+		row << "\"sampled\":" << (entities.sampled ? "true" : "false")
+			<< ",\"available\":" << (entities.available ? "true" : "false")
+			<< ",\"networkable_entities\":" << entities.networkableEntities
+			<< ",\"observed_networkables\":" << entities.observedNetworkables
+			<< ",\"dormant_entities\":" << entities.dormantEntities
+			<< ",\"highest_entity_index\":" << entities.highestEntityIndex
+			<< ",\"entities_with_data_table_base\":" << entities.entitiesWithDataTableBase
+			<< ",\"identity_fingerprint\":" << JsonQuote(HashHex(entities.identityFingerprint))
+			<< ",\"class_counts\":{";
 		bool first = true;
 		for (const auto &entry : entities.classCounts)
 		{
@@ -976,7 +982,7 @@ namespace
 			first = false;
 			row << JsonQuote(entry.first) << ":" << entry.second;
 		}
-		row << "},\\"networked_property_bytes_hashed\\":false}}";
+		row << "},\"networked_property_bytes_hashed\":false}}";
 		return row.str();
 	}
 
@@ -1377,6 +1383,92 @@ namespace
 	class Scrub001Observer
 	{
 	public:
+		void OnClientFrameStage()
+		{
+			if (!m_Active.load(std::memory_order_relaxed)) return;
+			if (!m_FrameProbe.Ready()) return;
+			auto *demoInfo = g_VEngineClient ? g_VEngineClient->GetDemoInfoEx() : nullptr;
+			if (!demoInfo) return;
+
+			LiveFrameMetadata frame;
+			std::string error;
+			if (!m_FrameProbe.Capture(frame, error))
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				if (error != m_LastProbeError && m_LiveWriter)
+				{
+					m_LiveWriter->Write("{\"type\":\"live_probe_error\",\"message\":" + JsonQuote(error) + "}");
+					m_LastProbeError = error;
+				}
+				return;
+			}
+
+			frame.demoTick = demoInfo->GetDemoPlaybackTick();
+			if (frame.demoTick < 0 || frame.serverTick <= 0) return;
+			const std::uint64_t key = FrameKey(frame.demoTick, frame.serverTick);
+
+			std::lock_guard<std::mutex> lock(m_LiveMutex);
+			if (m_HasLastLiveKey && key == m_LastLiveKey) return;
+			// Entity-list inventory is intentionally sampled periodically; the
+			// per-packet CClientFrame comparison remains continuous.
+			EntityInventorySnapshot entities;
+			const bool sampleInventory = m_LiveSamples.empty() || (m_LiveSamples.size() % 128 == 0);
+			if (sampleInventory) entities = m_EntityInventory.Capture();
+			if (m_LiveWriter) m_LiveWriter->Write(LiveFrameJson(frame, entities));
+			m_LiveSamples.push_back(frame);
+			m_LastLiveKey = key;
+			m_HasLastLiveKey = true;
+		}
+
+		std::string BuildLiveComparisonSummary()
+		{
+			std::unordered_map<std::uint64_t, ExpectedFrameMetadata> expected;
+			{
+				std::lock_guard<std::mutex> lock(m_Shared.expectedMutex);
+				expected = m_Shared.expectedFrames;
+			}
+			std::vector<LiveFrameMetadata> live;
+			{
+				std::lock_guard<std::mutex> lock(m_LiveMutex);
+				live = m_LiveSamples;
+			}
+
+			std::uint64_t matched = 0, unmatchedLive = 0;
+			std::uint64_t countMismatches = 0, lastEntityMismatches = 0;
+			std::uint64_t hashMismatches = 0, windowMismatches = 0;
+			for (const LiveFrameMetadata &sample : live)
+			{
+				auto it = expected.find(FrameKey(sample.demoTick, sample.serverTick));
+				if (it == expected.end()) { ++unmatchedLive; continue; }
+				++matched;
+				const ExpectedFrameMetadata &reference = it->second;
+				if (sample.transmitCount != reference.transmitCount) ++countMismatches;
+				if (sample.lastEntity != reference.lastEntity) ++lastEntityMismatches;
+				if (sample.transmitHash != reference.transmitHash) ++hashMismatches;
+				if (sample.retainedTicks != reference.retainedTicks) ++windowMismatches;
+			}
+			const std::uint64_t unobservedExpected = expected.size() > matched ? expected.size() - matched : 0;
+			const bool allMatch = !expected.empty() && matched == expected.size() &&
+				unmatchedLive == 0 && countMismatches == 0 && lastEntityMismatches == 0 &&
+				hashMismatches == 0 && windowMismatches == 0;
+
+			std::ostringstream row;
+			row << "{\"type\":\"live_comparison_summary\""
+				<< ",\"parser_finished\":" << (m_ParserDone.load() ? "true" : "false")
+				<< ",\"offline_expected_frames\":" << expected.size()
+				<< ",\"live_samples\":" << live.size()
+				<< ",\"matched\":" << matched
+				<< ",\"unmatched_live_samples\":" << unmatchedLive
+				<< ",\"offline_frames_not_observed_live\":" << unobservedExpected
+				<< ",\"transmit_count_mismatches\":" << countMismatches
+				<< ",\"last_entity_mismatches\":" << lastEntityMismatches
+				<< ",\"transmit_hash_mismatches\":" << hashMismatches
+				<< ",\"retained_window_mismatches\":" << windowMismatches
+				<< ",\"all_frames_match\":" << (allMatch ? "true" : "false")
+				<< ",\"key\":\"demo_tick+server_tick\"}";
+			return row.str();
+		}
+
 		~Scrub001Observer() { Stop(); }
 
 		bool Start(const std::string &demoPath, const std::string &requestedOutputBase)
