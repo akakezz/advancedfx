@@ -1762,7 +1762,7 @@ namespace
 
 		for (int i = 0; i < count; ++i)
 		{
-			RecvProp *prop = table->GetProp(i);
+			RecvProp *prop = table->GetPropByIndex(i);
 			if (!prop || !IsReadableMemory(prop, sizeof(RecvProp)))
 			{
 				activeTables.erase(table);
