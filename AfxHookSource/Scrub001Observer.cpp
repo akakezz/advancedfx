@@ -1410,8 +1410,6 @@ namespace
 
 			frame.demoTick = demoInfo->GetDemoPlaybackTick();
 			if (frame.demoTick < 0 || frame.serverTick <= 0) return;
-			const std::uint64_t key = FrameKey(frame.demoTick, frame.serverTick);
-
 			std::lock_guard<std::mutex> lock(m_LiveMutex);
 			// FRAME_NET_UPDATE_END is also reached on frames without a new
 			// PacketEntities message. Only emit a sample when the live frame
@@ -1428,7 +1426,6 @@ namespace
 			if (sampleInventory) entities = m_EntityInventory.Capture();
 			if (m_LiveWriter) m_LiveWriter->Write(LiveFrameJson(frame, entities));
 			m_LiveSamples.push_back(frame);
-			m_LastLiveKey = key;
 			m_HasLastLiveKey = true;
 			m_LastFrameAddress = frame.lastFrameAddress;
 			m_LastLiveServerTick = frame.serverTick;
@@ -1543,7 +1540,6 @@ namespace
 			{
 				std::lock_guard<std::mutex> lock(m_LiveMutex);
 				m_LiveSamples.clear();
-				m_LastLiveKey = 0;
 				m_HasLastLiveKey = false;
 				m_LastFrameAddress = 0;
 				m_LastLiveServerTick = -1;
@@ -1875,7 +1871,6 @@ namespace
 		std::mutex m_LiveMutex;
 		std::unique_ptr<JsonlWriter> m_LiveWriter;
 		std::vector<LiveFrameMetadata> m_LiveSamples;
-		std::uint64_t m_LastLiveKey = 0;
 		bool m_HasLastLiveKey = false;
 		std::uintptr_t m_LastFrameAddress = 0;
 		int m_LastLiveServerTick = -1;
