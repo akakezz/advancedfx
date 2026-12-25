@@ -324,7 +324,7 @@ namespace Scrub001EngineAbi
 	static_assert(offsetof(CBaseClientStatePrefix, currentSequence) == (sizeof(void *) == 8 ? 360 : 336), "unexpected CBaseClientState sequence ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, clockDrift) == (sizeof(void *) == 8 ? 364 : 340), "unexpected CBaseClientState clock ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, deltaTick) == (sizeof(void *) == 8 ? 440 : 416), "unexpected CBaseClientState delta ABI");
-	static_assert(offsetof(CBaseClientStatePrefix, entityBaselines) == (sizeof(void *) == 8 ? 472 : 448), "unexpected CBaseClientState baselines ABI");
+	static_assert(offsetof(CBaseClientStatePrefix, entityBaselines) == (sizeof(void *) == 8 ? 720 : 696), "unexpected CBaseClientState baselines ABI");
 
 	static_assert(sizeof(demoheader_t) == 1072, "unexpected Source demoheader_t ABI");
 	static_assert(sizeof(DemoCmdInfo) == 76, "unexpected Source democmdinfo_t ABI");
