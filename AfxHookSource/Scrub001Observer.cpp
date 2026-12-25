@@ -620,11 +620,10 @@ namespace
 				{ error = "CClientState complete-object locator is unreadable"; return false; }
 
 			std::uint32_t signature = 0, hierarchyReference = 0;
-#ifdef _WIN64
-			constexpr std::uintptr_t hierarchyReferenceOffset = 16; // x64 COL: pClassDescriptor RVA.
-#else
-			constexpr std::uintptr_t hierarchyReferenceOffset = 12; // x86 COL: pClassDescriptor absolute pointer.
-#endif
+			// pClassDescriptor is the fifth DWORD in both COL layouts (+16).
+			// The reference is an image-relative RVA on x64 and an absolute
+			// pointer on x86; ResolveRttiReference handles that distinction.
+			constexpr std::uintptr_t hierarchyReferenceOffset = 16;
 			if (!SafeRead(completeObjectLocator, signature) ||
 				!SafeRead(completeObjectLocator + hierarchyReferenceOffset, hierarchyReference))
 				{ error = "CClientState RTTI header is unreadable"; return false; }
