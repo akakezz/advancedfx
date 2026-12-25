@@ -227,6 +227,44 @@ namespace Scrub001EngineAbi
 		bool resetInterpolation;
 	};
 
+	struct INetworkStringTableProbe;
+	using StringTableChangedFn = void (*)(void *object, INetworkStringTableProbe *table,
+		int stringNumber, const char *newString, const void *newData);
+
+	class INetworkStringTableProbe
+	{
+	public:
+		virtual ~INetworkStringTableProbe() {}
+		virtual const char *GetTableName() const = 0;
+		virtual unsigned short GetTableId() const = 0;
+		virtual int GetNumStrings() const = 0;
+		virtual int GetMaxStrings() const = 0;
+		virtual int GetEntryBits() const = 0;
+		virtual void SetTick(int tick) = 0;
+		virtual bool ChangedSinceTick(int tick) const = 0;
+		virtual int AddString(bool isServer, const char *value, int length = -1, const void *userData = nullptr) = 0;
+		virtual const char *GetString(int stringNumber) = 0;
+		virtual void SetStringUserData(int stringNumber, int length, const void *userData) = 0;
+		virtual const void *GetStringUserData(int stringNumber, int *length) = 0;
+		virtual int FindStringIndex(const char *value) = 0;
+		virtual void SetStringChangedCallback(void *object, StringTableChangedFn callback) = 0;
+	};
+
+	class INetworkStringTableContainerProbe
+	{
+	public:
+		virtual ~INetworkStringTableContainerProbe() {}
+		virtual INetworkStringTableProbe *CreateStringTable(const char *name, int maxEntries,
+			int userDataFixedSize = 0, int userDataNetworkBits = 0) = 0;
+		virtual void RemoveAllTables() = 0;
+		virtual INetworkStringTableProbe *FindTable(const char *name) const = 0;
+		virtual INetworkStringTableProbe *GetTable(unsigned short tableId) const = 0;
+		virtual int GetNumTables() const = 0;
+		virtual INetworkStringTableProbe *CreateStringTableEx(const char *name, int maxEntries,
+			int userDataFixedSize = 0, int userDataNetworkBits = 0, bool isFileNames = false) = 0;
+		virtual void SetAllowClientSideAddString(INetworkStringTableProbe *table, bool allow) = 0;
+	};
+
 	static_assert(sizeof(demoheader_t) == 1072, "unexpected Source demoheader_t ABI");
 	static_assert(sizeof(DemoCmdInfo) == 76, "unexpected Source democmdinfo_t ABI");
 	static_assert(sizeof(DemoCommandQueue) == 84, "unexpected Source DemoCommandQueue ABI");
