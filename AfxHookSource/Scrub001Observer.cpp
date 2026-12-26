@@ -2800,7 +2800,7 @@ namespace
 			return false;
 		}
 		if (pointerOffset < 0 ||
-			pointerOffset > (1 << 20) - static_cast<int>(sizeof(void *)) ||
+			pointerOffset > (1 << 20) - 0x10 ||
 			(pointerOffset % static_cast<int>(alignof(void *))) != 0)
 		{
 			reason = "indexed leaf-array pointer offset is outside supported aligned bounds";
