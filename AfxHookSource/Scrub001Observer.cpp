@@ -772,6 +772,49 @@ namespace
 			"IClientNetworkable::GetDataTableBasePtr", error))
 			return false;
 
+		// Dec-23 engine.dll: public network-string-table interfaces.
+		if (!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 1, 0x001ea440,
+			"INetworkStringTableContainer::CreateStringTable", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 2, 0x001ec6b0,
+			"INetworkStringTableContainer::RemoveAllTables", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 3, 0x001eae00,
+			"INetworkStringTableContainer::FindTable", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 4, 0x001eaf50,
+			"INetworkStringTableContainer::GetTable", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 5, 0x001eaea0,
+			"INetworkStringTableContainer::GetNumTables", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 6, 0x001ea460,
+			"INetworkStringTableContainer::CreateStringTableEx", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 7, 0x001eca70,
+			"INetworkStringTableContainer::SetAllowClientSideAddString", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 1, 0x00018680,
+			"INetworkStringTable::GetTableName", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 2, 0x00017b10,
+			"INetworkStringTable::GetTableId", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 3, 0x001eae90,
+			"INetworkStringTable::GetNumStrings", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 4, 0x00055b70,
+			"INetworkStringTable::GetMaxStrings", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 5, 0x00165530,
+			"INetworkStringTable::GetEntryBits", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 6, 0x001ecc80,
+			"INetworkStringTable::SetTick", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 7, 0x001ea390,
+			"INetworkStringTable::ChangedSinceTick", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 8, 0x001e9fa0,
+			"INetworkStringTable::AddString", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 9, 0x001eaeb0,
+			"INetworkStringTable::GetString", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 10, 0x001ecbd0,
+			"INetworkStringTable::SetStringUserData", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 11, 0x001eaf10,
+			"INetworkStringTable::GetStringUserData", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 12, 0x001eadb0,
+			"INetworkStringTable::FindStringIndex", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5208, 13, 0x001ecbc0,
+			"INetworkStringTable::SetStringChangedCallback", error))
+			return false;
+
 		return true;
 #endif
 	}
@@ -1554,6 +1597,16 @@ namespace
 				error = "VEngineClientStringTable001 is unavailable";
 				return false;
 			}
+			void *containerVtable = nullptr;
+			const std::uintptr_t expectedContainerVtable =
+				reinterpret_cast<std::uintptr_t>(engine) + 0x003b5290;
+			if (!SafeRead(reinterpret_cast<std::uintptr_t>(instance), containerVtable) ||
+				reinterpret_cast<std::uintptr_t>(containerVtable) != expectedContainerVtable ||
+				!IsReadableMemory(containerVtable, 8 * sizeof(void *)))
+			{
+				error = "string-table interface does not use the verified CNetworkStringTableContainer vtable";
+				return false;
+			}
 			m_Container = static_cast<INetworkStringTableContainerProbe *>(instance);
 			m_EngineModule = engine;
 			return true;
@@ -1566,6 +1619,14 @@ namespace
 			if (!m_Container || !IsReadableMemory(m_Container, sizeof(void *)))
 			{
 				error = "client string-table container is no longer readable";
+				return false;
+			}
+			void *containerVtable = nullptr;
+			if (!SafeRead(reinterpret_cast<std::uintptr_t>(m_Container), containerVtable) ||
+				reinterpret_cast<std::uintptr_t>(containerVtable) !=
+					reinterpret_cast<std::uintptr_t>(m_EngineModule) + 0x003b5290)
+			{
+				error = "client string-table container vtable changed since probe initialization";
 				return false;
 			}
 
@@ -1591,6 +1652,15 @@ namespace
 				if (!table || !IsReadableMemory(table, sizeof(void *)))
 				{
 					error = "client string-table slot is null or unreadable";
+					return false;
+				}
+				void *tableVtable = nullptr;
+				if (!SafeRead(reinterpret_cast<std::uintptr_t>(table), tableVtable) ||
+					reinterpret_cast<std::uintptr_t>(tableVtable) !=
+						reinterpret_cast<std::uintptr_t>(m_EngineModule) + 0x003b5208 ||
+					!IsReadableMemory(tableVtable, 14 * sizeof(void *)))
+				{
+					error = "client string-table instance does not use the verified CNetworkStringTable vtable";
 					return false;
 				}
 				const int tableId = table->GetTableId();
