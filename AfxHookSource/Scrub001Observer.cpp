@@ -599,6 +599,28 @@ namespace
 		return true;
 	}
 
+	bool IsExecutableMemory(const void *address)
+	{
+		if (!address) return false;
+		MEMORY_BASIC_INFORMATION info{};
+		if (!VirtualQuery(address, &info, sizeof(info)) || info.State != MEM_COMMIT ||
+			(info.Protect & PAGE_GUARD)) return false;
+		const DWORD protection = info.Protect & 0xff;
+		return protection == PAGE_EXECUTE || protection == PAGE_EXECUTE_READ ||
+			protection == PAGE_EXECUTE_READWRITE || protection == PAGE_EXECUTE_WRITECOPY;
+	}
+
+	bool HasExecutableGetOverflowCallback(const CUtlBuffer *buffer)
+	{
+		if (!buffer || !buffer->m_GetOverflowFunc) return false;
+		CUtlBuffer::UtlBufferOverflowFunc_t callback = buffer->m_GetOverflowFunc;
+		std::uintptr_t address = 0;
+		static_assert(sizeof(callback) == sizeof(address),
+			"unexpected CUtlBuffer get-overflow callback representation");
+		std::memcpy(&address, &callback, sizeof(address));
+		return IsExecutableMemory(reinterpret_cast<const void *>(address));
+	}
+
 	template<class T>
 	bool SafeRead(std::uintptr_t address, T &value)
 	{
@@ -1439,16 +1461,95 @@ namespace
 	};
 
 
-	static bool SetBufferReadPosition(CUtlBuffer *buffer, int position)
+	static bool SetBufferReadPosition(CUtlBuffer *buffer, int position, int expectedMaxPut)
 	{
-		if (!buffer || !buffer->m_Memory.m_pMemory || buffer->m_Memory.m_nAllocationCount <= 0)
+		if (!buffer || !buffer->m_Memory.m_pMemory ||
+			buffer->m_Memory.m_nAllocationCount <= 0 ||
+			buffer->m_Memory.m_nAllocationCount > 16 * 1024 * 1024 ||
+			buffer->m_nOffset < 0 ||
+			buffer->m_nOffset > (std::numeric_limits<int>::max)() - buffer->m_Memory.m_nAllocationCount ||
+			position < 0 || position >= expectedMaxPut || buffer->m_nMaxPut != expectedMaxPut)
 			return false;
-		if (position < buffer->m_nOffset || position >= buffer->m_nMaxPut ||
-			position >= buffer->m_nOffset + buffer->m_Memory.m_nAllocationCount)
+
+		const std::uintptr_t memoryAddress = reinterpret_cast<std::uintptr_t>(buffer->m_Memory.m_pMemory);
+		const int allocationCount = buffer->m_Memory.m_nAllocationCount;
+		const int previousGet = buffer->m_Get;
+		const int previousPut = buffer->m_Put;
+		const int previousMaxPut = buffer->m_nMaxPut;
+		const int previousOffset = buffer->m_nOffset;
+		const std::uint8_t previousError = buffer->m_Error;
+		const int previousWindowEnd = previousOffset + allocationCount;
+
+		if (!IsReadableMemory(buffer->m_Memory.m_pMemory, static_cast<std::size_t>(allocationCount)))
 			return false;
+
 		buffer->m_Get = position;
+		if (position > buffer->m_nMaxPut)
+		{
+			buffer->m_Error |= kGetOverflow;
+			buffer->m_Get = previousGet;
+			return false;
+		}
+
 		buffer->m_Error &= static_cast<std::uint8_t>(~kGetOverflow);
-		return buffer->m_Get == position;
+		if (position < buffer->m_nOffset || position >= previousWindowEnd)
+		{
+			if (!HasExecutableGetOverflowCallback(buffer))
+			{
+				buffer->m_Get = previousGet;
+				buffer->m_Error = previousError;
+				return false;
+			}
+
+			// StreamGetOverflow(-1) may refill the memory window from the saved
+			// absolute file position. Preserve the old window so a failed refill
+			// cannot leave the paused playback cursor half-mutated.
+			std::vector<std::uint8_t> previousWindow;
+			try
+			{
+				previousWindow.assign(buffer->m_Memory.m_pMemory,
+					buffer->m_Memory.m_pMemory + allocationCount);
+			}
+			catch (...)
+			{
+				buffer->m_Get = previousGet;
+				buffer->m_Error = previousError;
+				return false;
+			}
+
+			const bool refilled = buffer->InvokeGetOverflow(-1);
+			const bool windowValid =
+				buffer->m_Get == position &&
+				buffer->m_Memory.m_pMemory == reinterpret_cast<void *>(memoryAddress) &&
+				buffer->m_Memory.m_nAllocationCount == allocationCount &&
+				buffer->m_nMaxPut == expectedMaxPut &&
+				buffer->m_nOffset >= 0 &&
+				buffer->m_nOffset <= (std::numeric_limits<int>::max)() - allocationCount &&
+				position >= buffer->m_nOffset &&
+				position < buffer->m_nOffset + allocationCount &&
+				position < buffer->m_nMaxPut &&
+				IsReadableMemory(buffer->m_Memory.m_pMemory, static_cast<std::size_t>(allocationCount));
+
+			if (!refilled || !windowValid)
+			{
+				if (buffer->m_Memory.m_pMemory == reinterpret_cast<void *>(memoryAddress) &&
+					buffer->m_Memory.m_nAllocationCount == allocationCount)
+					std::memcpy(buffer->m_Memory.m_pMemory, previousWindow.data(), previousWindow.size());
+				buffer->m_Get = previousGet;
+				buffer->m_Put = previousPut;
+				buffer->m_nMaxPut = previousMaxPut;
+				buffer->m_nOffset = previousOffset;
+				buffer->m_Error = previousError;
+				return false;
+			}
+		}
+
+		return buffer->m_Get == position &&
+			position >= buffer->m_nOffset &&
+			buffer->m_nOffset <= (std::numeric_limits<int>::max)() - allocationCount &&
+			position < buffer->m_nOffset + allocationCount &&
+			position < buffer->m_nMaxPut &&
+			(buffer->m_Error & kGetOverflow) == 0;
 	}
 
 	using DemoFileProbeLayout = DemoFile;
@@ -1490,6 +1591,7 @@ namespace
 		std::uintptr_t playerAddress = 0;
 		std::uintptr_t fileAddress = 0;
 		std::uintptr_t bufferAddress = 0;
+		bool streamBuffer = false;
 		int readPosition = -1;
 		int bufferLength = -1;
 		std::uintptr_t bufferDataAddress = 0;
@@ -1606,33 +1708,33 @@ namespace
 			}
 
 			const Scrub001EngineAbi::CUtlBuffer &buffer = *file->buffer;
-			if (file->isStreamBuffer)
+			const bool streamBuffer = file->isStreamBuffer;
+			const int readPosition = buffer.TellGet();
+			const int bufferLength = buffer.TellMaxPut();
+			const int allocationCount = buffer.m_Memory.m_nAllocationCount;
+			if (readPosition < 0 || bufferLength <= 0 || readPosition >= bufferLength ||
+				!buffer.m_Memory.m_pMemory || allocationCount <= 0 || allocationCount > 16 * 1024 * 1024 ||
+				buffer.m_Memory.m_nGrowSize < 0 || buffer.m_nOffset < 0 ||
+				buffer.m_nOffset > (std::numeric_limits<int>::max)() - allocationCount ||
+				readPosition < buffer.m_nOffset ||
+				readPosition >= buffer.m_nOffset + allocationCount ||
+				(!streamBuffer && (bufferLength > buffer.m_nOffset + allocationCount ||
+					buffer.m_Put < buffer.m_nOffset)) ||
+				(buffer.m_Error & static_cast<std::uint8_t>(~Scrub001EngineAbi::kGetOverflow)) != 0 ||
+				!IsReadableMemory(buffer.m_Memory.m_pMemory, static_cast<std::size_t>(allocationCount)) ||
+				(streamBuffer && !HasExecutableGetOverflowCallback(file->buffer)))
 			{
 				std::string fileName;
 				ReadSmallCString(file->fileName, fileName, kMaxOsPath);
 				std::ostringstream message;
-				message << "active CDemoFile is marked as a stream buffer (file=" << fileName
-					<< ", file_address=0x" << std::hex << reinterpret_cast<std::uintptr_t>(file)
-					<< ", buffer_address=0x" << reinterpret_cast<std::uintptr_t>(file->buffer)
-					<< ", buffer_data=0x" << reinterpret_cast<std::uintptr_t>(buffer.m_Memory.m_pMemory)
-					<< ", allocation_count=" << std::dec << buffer.m_Memory.m_nAllocationCount
-					<< ", get=" << buffer.m_Get << ", put=" << buffer.m_Put
-					<< ", max_put=" << buffer.m_nMaxPut << ", offset=" << buffer.m_nOffset << ")";
+				message << "demo buffer cursor/allocation metadata is outside the supported range"
+					<< " (stream=" << (streamBuffer ? "true" : "false")
+					<< ", file=" << fileName
+					<< ", get=" << readPosition << ", max_put=" << bufferLength
+					<< ", offset=" << buffer.m_nOffset << ", allocation=" << allocationCount
+					<< ", callback=" << (HasExecutableGetOverflowCallback(file->buffer) ? "executable" : "unavailable")
+					<< ")";
 				error = message.str();
-				return false;
-			}
-			const int readPosition = buffer.TellGet();
-			const int bufferLength = buffer.TellMaxPut();
-			if (readPosition < 0 || bufferLength <= 0 || readPosition >= bufferLength ||
-				!buffer.m_Memory.m_pMemory || buffer.m_Memory.m_nAllocationCount <= 0 ||
-				buffer.m_Memory.m_nGrowSize < 0 ||
-				bufferLength > buffer.m_nOffset + buffer.m_Memory.m_nAllocationCount ||
-				readPosition < buffer.m_nOffset || buffer.m_Put < buffer.m_nOffset ||
-				buffer.m_Error & static_cast<std::uint8_t>(~Scrub001EngineAbi::kGetOverflow) ||
-				!IsReadableMemory(buffer.m_Memory.m_pMemory,
-					static_cast<std::size_t>(buffer.m_Memory.m_nAllocationCount)))
-			{
-				error = "demo buffer cursor/allocation metadata is outside the supported read-only range";
 				return false;
 			}
 
@@ -1640,6 +1742,7 @@ namespace
 			checkpoint.playerAddress = m_PlayerAddress;
 			checkpoint.fileAddress = reinterpret_cast<std::uintptr_t>(file);
 			checkpoint.bufferAddress = reinterpret_cast<std::uintptr_t>(file->buffer);
+			checkpoint.streamBuffer = streamBuffer;
 			checkpoint.readPosition = readPosition;
 			checkpoint.bufferLength = bufferLength;
 			checkpoint.bufferDataAddress = reinterpret_cast<std::uintptr_t>(buffer.m_Memory.m_pMemory);
@@ -1714,28 +1817,38 @@ namespace
 			DemoFileProbeLayout *file = player->GetDemoFile();
 			if (!file || reinterpret_cast<std::uintptr_t>(file) != checkpoint.fileAddress ||
 				!file->buffer || reinterpret_cast<std::uintptr_t>(file->buffer) != checkpoint.bufferAddress ||
-				!IsReadableMemory(file->buffer, sizeof(CUtlBuffer)) || file->isStreamBuffer)
+				!IsReadableMemory(file->buffer, sizeof(CUtlBuffer)) ||
+				file->isStreamBuffer != checkpoint.streamBuffer)
 			{
-				error = "demo file or buffer changed since checkpoint capture";
+				error = "demo file or buffer identity/type changed since checkpoint capture";
 				return false;
 			}
 			std::string currentName;
 			const Scrub001EngineAbi::CUtlBuffer &buffer = *file->buffer;
+			const int currentAllocation = buffer.m_Memory.m_nAllocationCount;
+			const bool streamWindowValid = checkpoint.streamBuffer &&
+				buffer.m_nOffset >= 0 && currentAllocation > 0 &&
+				buffer.m_nOffset <= (std::numeric_limits<int>::max)() - currentAllocation &&
+				buffer.m_Get >= buffer.m_nOffset &&
+				buffer.m_Get < buffer.m_nOffset + currentAllocation;
+			const bool memoryWindowValid = !checkpoint.streamBuffer &&
+				buffer.m_nOffset == checkpoint.bufferOffset;
 			if (!ReadSmallCString(file->fileName, currentName, kMaxOsPath) ||
 				currentName != checkpoint.fileName ||
 				buffer.TellMaxPut() != checkpoint.bufferLength ||
 				checkpoint.readPosition < 0 || checkpoint.readPosition >= checkpoint.bufferLength ||
 				reinterpret_cast<std::uintptr_t>(buffer.m_Memory.m_pMemory) != checkpoint.bufferDataAddress ||
-				buffer.m_Memory.m_nAllocationCount != checkpoint.bufferAllocationCount ||
+				currentAllocation != checkpoint.bufferAllocationCount ||
 				buffer.m_Memory.m_nGrowSize != checkpoint.bufferGrowSize ||
 				buffer.m_Put != checkpoint.bufferPut ||
 				buffer.m_Flags != checkpoint.bufferFlags ||
 				buffer.m_Reserved != checkpoint.bufferReserved ||
 				buffer.m_nTab != checkpoint.bufferTab ||
-				buffer.m_nOffset != checkpoint.bufferOffset ||
+				(!streamWindowValid && !memoryWindowValid) ||
 				(buffer.m_Error & static_cast<std::uint8_t>(~Scrub001EngineAbi::kGetOverflow)) != 0 ||
 				!IsReadableMemory(buffer.m_Memory.m_pMemory,
-					static_cast<std::size_t>(checkpoint.bufferAllocationCount)))
+					static_cast<std::size_t>(checkpoint.bufferAllocationCount)) ||
+				(checkpoint.streamBuffer && !HasExecutableGetOverflowCallback(file->buffer)))
 			{
 				error = "demo buffer allocation, metadata or file identity changed since checkpoint capture";
 				return false;
@@ -1781,7 +1894,7 @@ namespace
 			DemoFileProbeLayout *file = player->GetDemoFile();
 			const int hostTick = player->GetPlaybackTick() + player->GetPlaybackStartTick();
 			const int newStartTick = hostTick - checkpoint.playbackTick;
-			if (!SetBufferReadPosition(file->buffer, checkpoint.readPosition))
+			if (!SetBufferReadPosition(file->buffer, checkpoint.readPosition, checkpoint.bufferLength))
 			{
 				error = "failed to reposition the demo file reader";
 				return false;
