@@ -95,8 +95,9 @@ namespace Scrub001EngineAbi
 		int m_ObjectID;
 	};
 
-	// Prefix through m_nOffset from Source's CUtlBuffer. Later members are not
-	// needed by the probe. CUtlMemory<T> is pointer + allocation count + grow size.
+	// Source CUtlBuffer read-window prefix and its get-overflow callback.
+	// The callback member-pointer representation is asserted below because
+	// stream demo restoration invokes the engine's existing refill callback.
 	struct CUtlMemoryPrefix
 	{
 		void *m_pMemory;
@@ -106,6 +107,8 @@ namespace Scrub001EngineAbi
 
 	struct CUtlBuffer
 	{
+		using UtlBufferOverflowFunc_t = bool (CUtlBuffer::*)(int);
+
 		CUtlMemoryPrefix m_Memory;
 		int m_Get;
 		int m_Put;
@@ -118,9 +121,16 @@ namespace Scrub001EngineAbi
 		int m_nTab;
 		int m_nMaxPut;
 		int m_nOffset;
+		UtlBufferOverflowFunc_t m_GetOverflowFunc;
+		UtlBufferOverflowFunc_t m_PutOverflowFunc;
 
 		int TellGet() const { return m_Get; }
 		int TellMaxPut() const { return m_nMaxPut; }
+
+		bool InvokeGetOverflow(int nSize)
+		{
+			return m_GetOverflowFunc ? (this->*m_GetOverflowFunc)(nSize) : false;
+		}
 	};
 
 	// Source public/globalvars_base.h layout. The final two integer fields
@@ -504,6 +514,10 @@ namespace Scrub001EngineAbi
 	static_assert(offsetof(DemoPlayerPrefix, startTick) == sizeof(void *) + sizeof(DemoFile), "unexpected CDemoPlayer prefix ABI");
 	static_assert(offsetof(CUtlBuffer, m_Get) == sizeof(void *) + 8, "unexpected Source CUtlBuffer prefix ABI");
 	static_assert(offsetof(CUtlBuffer, m_nMaxPut) == sizeof(void *) + 24, "unexpected Source CUtlBuffer prefix ABI");
+	static_assert(offsetof(CUtlBuffer, m_GetOverflowFunc) == sizeof(void *) + 32,
+		"unexpected Source CUtlBuffer get-overflow callback ABI");
+	static_assert(sizeof(CUtlBuffer::UtlBufferOverflowFunc_t) == sizeof(void *),
+		"unexpected Source CUtlBuffer member-function pointer ABI");
 	static_assert(offsetof(RecvTable, m_pProps) == 0, "unexpected Source RecvTable ABI");
 	static_assert(offsetof(RecvProp, m_pVarName) == 0, "unexpected Source RecvProp ABI");
 	static_assert(sizeof(DVariant) == (sizeof(void *) == 8 ? 24 : 16), "unexpected Source DVariant ABI");
