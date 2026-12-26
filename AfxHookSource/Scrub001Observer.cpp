@@ -1310,6 +1310,8 @@ namespace
 		int entityIndex = -1;
 		int classId = -1;
 		std::uintptr_t handle = 0;
+		std::uintptr_t networkableAddress = 0;
+		std::uintptr_t dataBaseAddress = 0;
 		bool dormant = false;
 		std::string className;
 		const ClientClassProbe *clientClass = nullptr;
@@ -1744,6 +1746,7 @@ namespace
 		std::uintptr_t next = 0;
 		std::uintptr_t snapshot = 0;
 		std::uint64_t transmitHash = 0;
+		std::vector<std::uint8_t> transmitBits;
 		int transmitBitCount = 0;
 		bool transmitBitsReadable = false;
 		bool writable = false;
@@ -1847,6 +1850,7 @@ namespace
 			{
 				frame.transmitBitsReadable = true;
 				const auto *bits = reinterpret_cast<const std::uint8_t *>(current + bitsOffset);
+				frame.transmitBits.assign(bits, bits + 256);
 				frame.transmitHash = HashCheckpointBytes(14695981039346656037ull, bits, 256);
 				for (std::size_t b = 0; b < 256; ++b)
 				{
@@ -3974,6 +3978,7 @@ namespace
 						<< ",\"next\":" << JsonQuote(CheckpointPointerString(frame.next))
 						<< ",\"transmit_bits_readable\":" << (frame.transmitBitsReadable ? "true" : "false")
 						<< ",\"transmit_hash\":" << JsonQuote(HashHex(frame.transmitHash))
+						<< ",\"transmit_bits_hex\":" << JsonQuote(CheckpointBytesHex(frame.transmitBits.data(), frame.transmitBits.size()))
 						<< ",\"transmit_bit_count\":" << frame.transmitBitCount
 						<< ",\"writable\":" << (frame.writable ? "true" : "false") << "}";
 					WriteCheckpointDiagnostic(row.str());
@@ -4028,6 +4033,8 @@ namespace
 						<< ",\"class_id\":" << entity.classId
 						<< ",\"class_name\":" << JsonQuote(entity.className)
 						<< ",\"handle\":" << JsonQuote(CheckpointPointerString(entity.handle))
+						<< ",\"networkable\":" << JsonQuote(CheckpointPointerString(entity.networkableAddress))
+						<< ",\"data_base\":" << JsonQuote(CheckpointPointerString(entity.dataBaseAddress))
 						<< ",\"dormant\":" << (entity.dormant ? "true" : "false")
 						<< ",\"recv_table\":" << JsonQuote(CheckpointPointerString(
 							reinterpret_cast<std::uintptr_t>(entity.recvTable)))
@@ -4098,6 +4105,17 @@ namespace
 						continue;
 					}
 					const CheckpointEntity &now = *currentEntity->second;
+					if (now.networkableAddress != savedEntity.networkableAddress || now.dataBaseAddress != savedEntity.dataBaseAddress)
+					{
+						std::ostringstream memoryDelta;
+						memoryDelta << "{\"type\":\"entity_memory_delta\",\"phase\":" << JsonQuote(phase)
+							<< ",\"entity_index\":" << savedEntity.entityIndex
+							<< ",\"saved_networkable\":" << JsonQuote(CheckpointPointerString(savedEntity.networkableAddress))
+							<< ",\"current_networkable\":" << JsonQuote(CheckpointPointerString(now.networkableAddress))
+							<< ",\"saved_data_base\":" << JsonQuote(CheckpointPointerString(savedEntity.dataBaseAddress))
+							<< ",\"current_data_base\":" << JsonQuote(CheckpointPointerString(now.dataBaseAddress)) << "}";
+						WriteCheckpointDiagnostic(memoryDelta.str());
+					}
 					std::size_t entityChangedProperties = 0;
 					if (now.classId != savedEntity.classId || now.handle != savedEntity.handle ||
 						now.dormant != savedEntity.dormant || now.recvTable != savedEntity.recvTable)
@@ -4307,6 +4325,8 @@ namespace
 				entity.entityIndex = index;
 				entity.classId = clientClass->classId;
 				entity.handle = handle;
+				entity.networkableAddress = reinterpret_cast<std::uintptr_t>(networkable);
+				entity.dataBaseAddress = reinterpret_cast<std::uintptr_t>(base);
 				entity.dormant = networkable->IsDormant();
 				if (!ReadSmallCString(clientClass->networkName, entity.className, 256))
 					entity.className = "<unreadable-class-name>";
