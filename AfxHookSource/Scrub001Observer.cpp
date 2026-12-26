@@ -1811,7 +1811,6 @@ namespace
 			// outgoing/incoming counters at +0x0C/+0x10; its SetSequenceData vtable
 			// entry writes those plus the ack counter at +0x14. Capture these fields
 			// directly rather than calling the non-virtual GetSequenceData helper.
-			const std::uintptr_t channelAddress = result.netChannelAddress;
 			if (!SafeRead(channelAddress + 0x0C, result.netOutSequence) ||
 				!SafeRead(channelAddress + 0x10, result.netInSequence) ||
 				!SafeRead(channelAddress + 0x14, result.netOutSequenceAck))
