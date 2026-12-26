@@ -1459,6 +1459,9 @@ namespace
 		std::uintptr_t clientStateAddress = 0;
 		std::uintptr_t netChannelAddress = 0;
 		int currentSequence = 0;
+		int netOutSequence = 0;
+		int netInSequence = 0;
+		int netOutSequenceAck = 0;
 		Scrub001EngineAbi::ClockDriftState clockDrift{};
 		int deltaTick = -1;
 		bool paused = false;
@@ -1506,15 +1509,17 @@ namespace
 			}
 			void *channelVtable = nullptr;
 			if (!SafeRead(reinterpret_cast<std::uintptr_t>(state->netChannel), channelVtable) ||
-				!channelVtable || !IsReadableMemory(channelVtable, sizeof(void *)))
+				!channelVtable || !IsReadableMemory(channelVtable, 64 * sizeof(void *)))
 			{
-				error = "client network-channel vtable is invalid";
+				error = "client network-channel vtable is invalid or too short for sequence APIs";
 				return false;
 			}
 
 			result = ClientNetworkStateCheckpoint{};
 			result.clientStateAddress = address;
 			result.netChannelAddress = reinterpret_cast<std::uintptr_t>(state->netChannel);
+			auto *netChannel = reinterpret_cast<INetChannelProbe *>(state->netChannel);
+			netChannel->GetSequenceData(result.netOutSequence, result.netInSequence, result.netOutSequenceAck);
 			result.currentSequence = state->currentSequence;
 			std::memcpy(&result.clockDrift, &state->clockDrift, sizeof(result.clockDrift));
 			result.deltaTick = state->deltaTick;
@@ -1691,6 +1696,8 @@ namespace
 			std::memcpy(&state->paused, &saved.paused, sizeof(saved.paused));
 			std::memcpy(&state->pausedExpireTime, &saved.pausedExpireTime, sizeof(saved.pausedExpireTime));
 			std::memcpy(&state->viewEntity, &saved.viewEntity, sizeof(saved.viewEntity));
+			auto *netChannel = reinterpret_cast<INetChannelProbe *>(state->netChannel);
+			netChannel->SetSequenceData(saved.netOutSequence, saved.netInSequence, saved.netOutSequenceAck);
 		}
 	};
 
