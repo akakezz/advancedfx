@@ -2015,6 +2015,26 @@ namespace
 		RecvVarProxyFn vectorXYToVectorXY = nullptr;
 	};
 
+	bool ValidateClientFunctionBytes(HMODULE client, std::uint32_t rva,
+		const std::uint8_t *expected, std::size_t length, std::string &error)
+	{
+		if (!client || !expected || length == 0 || rva > 0x0130e000 ||
+			length > 0x0130e000 - rva)
+		{
+			error = "standard receive-proxy function range is invalid";
+			return false;
+		}
+		std::array<std::uint8_t, 16> actual{};
+		if (length > actual.size() ||
+			!SafeRead(reinterpret_cast<std::uintptr_t>(client) + rva, actual.data(), length) ||
+			std::memcmp(actual.data(), expected, length) != 0)
+		{
+			error = "client standard receive-proxy machine code differs from the verified TF2 target";
+			return false;
+		}
+		return true;
+	}
+
 	bool ReadStandardRecvProxySet(StandardRecvProxySet &set, std::string &error)
 	{
 		HMODULE client = GetModuleHandleA("client.dll");
@@ -2054,6 +2074,16 @@ namespace
 		set.floatToFloat = reinterpret_cast<RecvVarProxyFn>(values[3]);
 		set.vectorToVector = reinterpret_cast<RecvVarProxyFn>(values[4]);
 		set.vectorXYToVectorXY = reinterpret_cast<RecvVarProxyFn>(base + 0x00268160);
+
+		// The VectorXY proxy is not part of CStandardRecvProxies. Verify its
+		// exact target code: two 32-bit components copied from DVariant to pOut.
+		static constexpr std::uint8_t kVectorXYProxyBytes[] = {
+			0x8B, 0x41, 0x08, 0x41, 0x89, 0x00, 0x8B, 0x41,
+			0x0C, 0x41, 0x89, 0x40, 0x04, 0xC3
+		};
+		if (!ValidateClientFunctionBytes(client, 0x00268160,
+			kVectorXYProxyBytes, sizeof(kVectorXYProxyBytes), error))
+			return false;
 		return true;
 	}
 
