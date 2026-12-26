@@ -819,6 +819,30 @@ namespace
 #endif
 	}
 
+	struct DataChangedQueueDiagnostic
+	{
+		std::uintptr_t address = 0;
+		std::uint16_t head = 0xFFFFu;
+		std::uint16_t tail = 0xFFFFu;
+		std::uint16_t count = 0;
+	};
+
+	bool ReadDataChangedQueueDiagnostic(DataChangedQueueDiagnostic &result, std::string &error)
+	{
+		result = DataChangedQueueDiagnostic{};
+		HMODULE client = GetModuleHandleA("client.dll");
+		if (!client) { error = "client.dll is not loaded"; return false; }
+		result.address = reinterpret_cast<std::uintptr_t>(client) + 0x00FCDFA8;
+		if (!SafeRead(result.address + 0x10, result.head) ||
+			!SafeRead(result.address + 0x12, result.tail) ||
+			!SafeRead(result.address + 0x16, result.count))
+		{
+			error = "client data-change event queue metadata is unreadable";
+			return false;
+		}
+		return true;
+	}
+
 	// The pinned client.dll's global CUtlLinkedList<CDataChangedEvent,
 	// unsigned short> starts at RVA 0x00FCDFA8. Source's CUtlLinkedList layout
 	// and AddDataChangeEvent disassembly place head/tail/count at +0x10/+0x12/+0x16.
@@ -3223,6 +3247,7 @@ namespace
 				report = "capture refused: " + buildError;
 				return false;
 			}
+			WriteCheckpointStage("capture_build_guard_passed");
 			if (!ValidateDataChangedQueueEmpty(buildError))
 			{
 				report = "capture refused: " + buildError;
@@ -3269,6 +3294,7 @@ namespace
 			}
 			next.demoTick = liveFrame.demoTick;
 			next.serverTick = liveFrame.serverTick;
+			WriteCheckpointStage("capture_live_frame_saved", "demo_tick=" + std::to_string(next.demoTick) + ", server_tick=" + std::to_string(next.serverTick));
 			StringTableFingerprint stringTables;
 			if (!m_StringTableProbe.Capture(stringTables, error))
 			{
@@ -3294,12 +3320,14 @@ namespace
 				report = "frame history capture: " + error;
 				return false;
 			}
+			WriteCheckpointStage("capture_frame_history_saved", "frames=" + std::to_string(next.frames.size()));
 			if (!CaptureEntityState(m_EntityInventory.EntityList(), next.entities, next.totalProperties,
 				next.unsupportedProperties, error))
 			{
 				report = "entity state capture: " + error;
 				return false;
 			}
+			WriteCheckpointStage("capture_entity_state_walked", "entities=" + std::to_string(next.entities.size()) + ", properties=" + std::to_string(next.totalProperties) + ", unsupported=" + std::to_string(next.unsupportedProperties));
 			if (next.unsupportedProperties)
 			{
 				std::ostringstream message;
@@ -3312,6 +3340,7 @@ namespace
 			next.entitySetFingerprint = EntitySetFingerprint(next.entities);
 			next.valid = true;
 			m_Checkpoint = std::move(next);
+			WriteCheckpointStage("capture_checkpoint_stored", "demo_tick=" + std::to_string(m_Checkpoint.demoTick));
 
 			std::ostringstream message;
 			message << "checkpoint captured: demo tick " << m_Checkpoint.demoTick
@@ -3334,6 +3363,7 @@ namespace
 				report = "restore refused: " + buildError;
 				return false;
 			}
+			WriteCheckpointStage("restore_build_guard_passed");
 			if (!ValidateDataChangedQueueEmpty(buildError))
 			{
 				report = "restore refused: " + buildError;
@@ -3392,6 +3422,7 @@ namespace
 			}
 
 
+			WriteCheckpointStage("restore_frame_and_network_preflight_passed");
 			if (!m_DemoCursorProbe.ValidateRestore(m_Checkpoint.demoCursor, error))
 			{
 				report = "restore preflight: demo cursor: " + error;
@@ -3502,6 +3533,8 @@ namespace
 				resolvedEntities.push_back(std::move(resolved));
 			}
 
+			WriteCheckpointStage("restore_all_destinations_resolved", "entities=" + std::to_string(resolvedEntities.size()));
+
 			// Recheck immediately before the first mutation. Restore will create
 			// OnDataChanged events via PreDataUpdate; do not mix them with unrelated
 			// pending events from the advanced timeline.
@@ -3513,16 +3546,22 @@ namespace
 
 			// All destinations, retained-frame nodes and the demo cursor passed preflight.
 			// Rewind the file cursor/clock while playback is paused, before entity writes.
+			WriteCheckpointStage("restore_commit_started", "saved_tick=" + std::to_string(m_Checkpoint.demoTick));
 			if (!m_DemoCursorProbe.Restore(m_Checkpoint.demoCursor, error))
 			{
 				report = "restore refused before entity writes: demo cursor restore failed: " + error;
 				return false;
 			}
+			std::size_t callbackEntities = 0;
 			for (ResolvedEntityRestore &entity : resolvedEntities)
 			{
 				if (entity.needsCallbacks)
+				{
+					++callbackEntities;
 					entity.networkable->PreDataUpdate(1); // DATA_UPDATE_DATATABLE_CHANGED
+				}
 			}
+			WriteCheckpointStage("restore_pre_data_update_complete", "callback_entities=" + std::to_string(callbackEntities));
 
 			for (ResolvedEntityRestore &entity : resolvedEntities)
 			{
@@ -3536,6 +3575,7 @@ namespace
 				}
 			}
 
+			WriteCheckpointStage("restore_entity_bytes_written");
 			for (ResolvedEntityRestore &entity : resolvedEntities)
 			{
 				if (entity.needsCallbacks)
@@ -3549,9 +3589,12 @@ namespace
 			// All frame nodes and write destinations were validated before the first mutation.
 			// Commit is deliberately non-failing: returning an error here would leave a
 			// half-restored client after entity callbacks have already run.
+			WriteCheckpointStage("restore_post_data_update_complete", "callback_entities=" + std::to_string(callbackEntities));
 			CommitFrameManagerState(m_Checkpoint.managerAddress, m_Checkpoint.frames, liveFrameNodes);
+			WriteCheckpointStage("restore_frame_manager_committed");
 			ClientNetworkStateProbe::RestoreScalars(m_Checkpoint.clientStateAddress,
 				m_Checkpoint.clientNetworkState);
+			WriteCheckpointStage("restore_client_scalars_committed");
 			std::ostringstream message;
 			message << "checkpoint restored: demo tick " << m_Checkpoint.demoTick
 				<< ", server tick " << m_Checkpoint.serverTick
@@ -3606,6 +3649,20 @@ namespace
 			m_CheckpointDiagnosticFile.flush();
 		}
 
+		void WriteCheckpointStage(const char *stage, const std::string &details = std::string())
+		{
+			std::ostringstream row;
+			row << "{\\\"type\\\":\\\"checkpoint_stage\\\",\\\"stage\\\":" << JsonQuote(stage)
+				<< ",\\\"details\\\":" << JsonQuote(details);
+			if (g_VEngineClient)
+			{
+				auto *demoInfo = g_VEngineClient->GetDemoInfoEx();
+				if (demoInfo) row << ",\\\"demo_tick\\\":" << demoInfo->GetDemoPlaybackTick();
+			}
+			row << "}";
+			WriteCheckpointDiagnostic(row.str());
+		}
+
 		void WriteCheckpointDiagnosticResult(const char *action, bool ok, const std::string &report)
 		{
 			std::ostringstream row;
@@ -3647,6 +3704,24 @@ namespace
 				<< ",\"checkpoint_tick\":" << (m_Checkpoint.valid ? m_Checkpoint.demoTick : -1)
 				<< ",\"diagnostic_file\":" << JsonQuote(m_CheckpointDiagnosticPath) << "}";
 			WriteCheckpointDiagnostic(run.str());
+
+			if (buildOk)
+			{
+				DataChangedQueueDiagnostic queue;
+				std::string queueError;
+				const bool queueReadable = ReadDataChangedQueueDiagnostic(queue, queueError);
+				std::ostringstream row;
+				row << "{\\\"type\\\":\\\"data_changed_queue\\\",\\\"phase\\\":" << JsonQuote(phase)
+					<< ",\\\"readable\\\":" << (queueReadable ? "true" : "false")
+					<< ",\\\"address\\\":" << JsonQuote(CheckpointPointerString(queue.address));
+				if (queueReadable)
+					row << ",\\\"head\\\":" << queue.head << ",\\\"tail\\\":" << queue.tail
+						<< ",\\\"count\\\":" << queue.count
+						<< ",\\\"empty\\\":" << (queue.count == 0 && queue.head == 0xFFFFu && queue.tail == 0xFFFFu ? "true" : "false");
+				else row << ",\\\"error\\\":" << JsonQuote(queueError);
+				row << "}";
+				WriteCheckpointDiagnostic(row.str());
+			}
 
 			if (!buildOk)
 			{
@@ -4007,6 +4082,7 @@ namespace
 				std::size_t changedProperties = 0;
 				std::size_t missingProperties = 0;
 				std::size_t changedEntities = 0;
+				std::size_t callbackEntities = 0;
 				std::unordered_map<int, const CheckpointEntity *> currentByIndex;
 				for (const auto &entity : entities) currentByIndex.emplace(entity.entityIndex, &entity);
 				for (const CheckpointEntity &savedEntity : m_Checkpoint.entities)
@@ -4021,6 +4097,7 @@ namespace
 						continue;
 					}
 					const CheckpointEntity &now = *currentEntity->second;
+					std::size_t entityChangedProperties = 0;
 					if (now.classId != savedEntity.classId || now.handle != savedEntity.handle ||
 						now.dormant != savedEntity.dormant || now.recvTable != savedEntity.recvTable)
 					{
@@ -4055,6 +4132,7 @@ namespace
 								(std::min)(savedProperty.value.size(), currentProperty->value.size())) != 0)
 						{
 							++changedProperties;
+							++entityChangedProperties;
 							std::ostringstream row;
 							row << "{\"type\":\"property_delta\",\"phase\":" << JsonQuote(phase)
 								<< ",\"entity_index\":" << savedEntity.entityIndex
@@ -4068,6 +4146,16 @@ namespace
 							WriteCheckpointDiagnostic(row.str());
 						}
 					}
+					}
+					const bool needsCallbacks = entityChangedProperties != 0;
+					if (needsCallbacks) ++callbackEntities;
+					std::ostringstream callbackPlan;
+					callbackPlan << "{\"type\":\"entity_callback_plan\",\"phase\":" << JsonQuote(phase)
+						<< ",\"entity_index\":" << savedEntity.entityIndex
+						<< ",\"class_name\":" << JsonQuote(savedEntity.className)
+						<< ",\"changed_properties\":" << entityChangedProperties
+						<< ",\"needs_callbacks\":" << (needsCallbacks ? "true" : "false") << "}";
+					WriteCheckpointDiagnostic(callbackPlan.str());
 				}
 				std::ostringstream compare;
 				compare << "{\"type\":\"checkpoint_comparison\",\"phase\":" << JsonQuote(phase)
@@ -4076,6 +4164,7 @@ namespace
 					<< ",\"current_entity_count\":" << entities.size()
 					<< ",\"changed_entities\":" << changedEntities
 					<< ",\"changed_properties\":" << changedProperties
+					<< ",\"entities_needing_callbacks\":" << callbackEntities
 					<< ",\"missing_saved_properties\":" << missingProperties
 					<< ",\"saved_entity_fingerprint\":" << JsonQuote(HashHex(m_Checkpoint.entitySetFingerprint))
 					<< ",\"current_entity_fingerprint\":" << JsonQuote(HashHex(EntitySetFingerprint(entities))) << "}";
