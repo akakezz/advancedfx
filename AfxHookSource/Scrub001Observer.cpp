@@ -1593,6 +1593,10 @@ namespace
 						&packed->referenceCount, sizeof(packed->referenceCount));
 					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
 						&packed->bits, sizeof(packed->bits));
+					// These two bitfields carry snapshot-creation semantics. They are
+					// not restored, so include them in the mutation guard.
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&packed->snapshotFlags, sizeof(packed->snapshotFlags));
 					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
 						packed->data, byteCount);
 					++result.baselineCount;
