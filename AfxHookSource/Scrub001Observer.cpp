@@ -1720,10 +1720,14 @@ namespace
 				return false;
 			}
 			void *channelVtable = nullptr;
-			if (!SafeRead(reinterpret_cast<std::uintptr_t>(state->netChannel), channelVtable) ||
-				!channelVtable || !IsReadableMemory(channelVtable, 64 * sizeof(void *)))
+			const std::uintptr_t channelAddress = reinterpret_cast<std::uintptr_t>(state->netChannel);
+			const std::uintptr_t expectedChannelVtable =
+				reinterpret_cast<std::uintptr_t>(GetModuleHandleA("engine.dll")) + 0x003b1668;
+			if (!SafeRead(channelAddress, channelVtable) ||
+				reinterpret_cast<std::uintptr_t>(channelVtable) != expectedChannelVtable ||
+				!IsReadableMemory(channelVtable, 52 * sizeof(void *)))
 			{
-				error = "client network-channel vtable is invalid or too short for sequence APIs";
+				error = "client network channel is not the verified Dec-23 TF2 CNetChan implementation";
 				return false;
 			}
 
@@ -1899,7 +1903,8 @@ namespace
 
 			using namespace Scrub001EngineAbi;
 			auto *state = reinterpret_cast<CBaseClientStatePrefix *>(address);
-			if (!IsWritableMemory(&state->currentSequence, sizeof(state->currentSequence)) ||
+			if (!IsWritableMemory(reinterpret_cast<const void *>(saved.netChannelAddress + 0x0C), 3 * sizeof(int)) ||
+				!IsWritableMemory(&state->currentSequence, sizeof(state->currentSequence)) ||
 				!IsWritableMemory(&state->clockDrift, sizeof(state->clockDrift)) ||
 				!IsWritableMemory(&state->deltaTick, sizeof(state->deltaTick)) ||
 				!IsWritableMemory(&state->paused, sizeof(state->paused)) ||
