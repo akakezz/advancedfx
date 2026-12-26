@@ -1720,7 +1720,7 @@ namespace
 				readPosition >= buffer.m_nOffset + allocationCount ||
 				(!streamBuffer && (bufferLength > buffer.m_nOffset + allocationCount ||
 					buffer.m_Put < buffer.m_nOffset)) ||
-				(buffer.m_Error & static_cast<std::uint8_t>(~Scrub001EngineAbi::kGetOverflow)) != 0 ||
+				buffer.m_Error != 0 ||
 				!IsReadableMemory(buffer.m_Memory.m_pMemory, static_cast<std::size_t>(allocationCount)) ||
 				(streamBuffer && !HasExecutableGetOverflowCallback(file->buffer)))
 			{
@@ -1832,7 +1832,11 @@ namespace
 				buffer.m_Get >= buffer.m_nOffset &&
 				buffer.m_Get < buffer.m_nOffset + currentAllocation;
 			const bool memoryWindowValid = !checkpoint.streamBuffer &&
-				buffer.m_nOffset == checkpoint.bufferOffset;
+				buffer.m_nOffset == checkpoint.bufferOffset &&
+				buffer.m_nOffset >= 0 && currentAllocation > 0 &&
+				buffer.m_nOffset <= (std::numeric_limits<int>::max)() - currentAllocation &&
+				buffer.m_Get >= buffer.m_nOffset &&
+				buffer.m_Get < buffer.m_nOffset + currentAllocation;
 			if (!ReadSmallCString(file->fileName, currentName, kMaxOsPath) ||
 				currentName != checkpoint.fileName ||
 				buffer.TellMaxPut() != checkpoint.bufferLength ||
