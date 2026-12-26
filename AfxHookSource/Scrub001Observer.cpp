@@ -2013,6 +2013,7 @@ namespace
 		RecvVarProxyFn vectorToVector = nullptr;
 		RecvVarProxyFn vectorXYToVectorXY = nullptr;
 		RecvVarProxyFn stringToString = nullptr;
+		DataTableRecvVarProxyFn staticDataTable = nullptr;
 	};
 
 	bool ValidateClientFunctionBytes(HMODULE client, std::uint32_t rva,
@@ -2095,6 +2096,15 @@ namespace
 		if (!ValidateClientFunctionBytes(client, 0x00268100,
 			kStringToStringProxyBytes, sizeof(kStringToStringProxyBytes), error))
 			return false;
+
+		// Default RecvPropDataTable resolver: *pOut = pData.
+		static constexpr std::uint8_t kStaticDataTableProxyBytes[] = {
+			0x4C, 0x89, 0x02, 0xC3
+		};
+		if (!ValidateClientFunctionBytes(client, 0x00267C50,
+			kStaticDataTableProxyBytes, sizeof(kStaticDataTableProxyBytes), error))
+			return false;
+		set.staticDataTable = reinterpret_cast<DataTableRecvVarProxyFn>(base + 0x00267C50);
 		return true;
 	}
 
@@ -2224,8 +2234,11 @@ namespace
 			{
 				RecvTable *child = prop->GetDataTable();
 				DataTableRecvVarProxyFn proxy = prop->GetDataTableProxyFn();
-				if (!child || !proxy)
+				if (!child || proxy != standardProxies.staticDataTable)
 				{
+					// Pointer/custom table resolvers may dereference a different object
+					// or depend on side state; this checkpoint only supports the
+					// verified static child-base mapping.
 					++entity.unsupportedProperties;
 					continue;
 				}
@@ -2250,6 +2263,13 @@ namespace
 			}
 			else if (type == DPT_Array)
 			{
+				if (prop->m_ArrayLengthProxy)
+				{
+					// A dynamic array-length callback can carry independent client
+					// state which the current checkpoint does not save.
+					++entity.unsupportedProperties;
+					continue;
+				}
 				RecvProp *elementProp = prop->GetArrayProp();
 				const int elements = prop->GetNumElements();
 				const int stride = prop->GetElementStride();
