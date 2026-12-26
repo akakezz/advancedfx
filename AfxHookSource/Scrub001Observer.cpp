@@ -2373,7 +2373,7 @@ namespace
 			!SafeRead(reinterpret_cast<std::uintptr_t>(client) + rva, actual) ||
 			std::memcmp(actual.data(), expected, length) != 0)
 		{
-			error = "client standard receive-proxy machine code differs from the verified TF2 target";
+			error = "client function bytes differ from the verified TF2 target";
 			return false;
 		}
 		return true;
@@ -3472,6 +3472,10 @@ namespace
 				report = "client global-time capture: " + error;
 				return false;
 			}
+			WriteCheckpointStage("capture_client_time_saved",
+				"packet_time=" + std::to_string(next.clientGlobalTime.lastPacketTimestamp) +
+				", render_time=" + std::to_string(next.clientGlobalTime.renderCurtime) +
+				", render_tick=" + std::to_string(next.clientGlobalTime.renderTickcount));
 			WriteCheckpointStage("capture_live_frame_saved", "demo_tick=" + std::to_string(next.demoTick) + ", server_tick=" + std::to_string(next.serverTick));
 			StringTableFingerprint stringTables;
 			if (!m_StringTableProbe.Capture(stringTables, error))
@@ -3528,6 +3532,7 @@ namespace
 				<< ", " << m_Checkpoint.frames.size() << " retained client frames"
 				<< ", string tables " << m_Checkpoint.stringTableCount
 				<< "/" << m_Checkpoint.stringTableEntryCount << " entries"
+				<< ", packet time " << m_Checkpoint.clientGlobalTime.lastPacketTimestamp
 				<< ", demo file offset " << m_Checkpoint.demoCursor.readPosition;
 			report = message.str();
 			return true;
@@ -3794,8 +3799,9 @@ namespace
 				<< ", " << livePropertyCount << " receive properties preflighted"
 				<< ", " << m_Checkpoint.frames.size() << " client frames"
 				<< ", demo file offset " << m_Checkpoint.demoCursor.readPosition
-				<< ". Playback remains paused. Interpolation histories, prediction state, "
-				<< "temporary effects and other derived client state are not fully restored.";
+				<< ". Packet callbacks used the saved time context; playback remains paused. "
+				<< "Interpolation samples pruned before capture, prediction state, temporary effects "
+				<< "and other derived client state are not fully restored.";
 			report = message.str();
 			return true;
 		}
