@@ -1475,7 +1475,6 @@ namespace
 		const int allocationCount = buffer->m_Memory.m_nAllocationCount;
 		const int previousGet = buffer->m_Get;
 		const int previousPut = buffer->m_Put;
-		const int previousMaxPut = buffer->m_nMaxPut;
 		const int previousOffset = buffer->m_nOffset;
 		const std::uint8_t previousError = buffer->m_Error;
 		const int previousWindowEnd = previousOffset + allocationCount;
@@ -4345,6 +4344,7 @@ namespace
 					row << ",\"player\":" << JsonQuote(CheckpointPointerString(cursor.playerAddress))
 						<< ",\"file\":" << JsonQuote(CheckpointPointerString(cursor.fileAddress))
 						<< ",\"buffer\":" << JsonQuote(CheckpointPointerString(cursor.bufferAddress))
+						<< ",\"stream_buffer\":" << (cursor.streamBuffer ? "true" : "false")
 						<< ",\"file_name\":" << JsonQuote(cursor.fileName)
 						<< ",\"read_position\":" << cursor.readPosition
 						<< ",\"buffer_length\":" << cursor.bufferLength
