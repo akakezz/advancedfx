@@ -1198,6 +1198,8 @@ namespace
 		int leafOffset = 0;
 		int elementIndex = 0;
 		int type = -1;
+		RecvVarProxyFn proxyFunction = nullptr;
+		std::size_t storageSize = 0;
 		std::vector<std::uint8_t> value;
 	};
 
@@ -2003,9 +2005,61 @@ namespace
 		}
 	};
 
+	struct StandardRecvProxySet
+	{
+		RecvVarProxyFn int32ToInt8 = nullptr;
+		RecvVarProxyFn int32ToInt16 = nullptr;
+		RecvVarProxyFn int32ToInt32 = nullptr;
+		RecvVarProxyFn floatToFloat = nullptr;
+		RecvVarProxyFn vectorToVector = nullptr;
+		RecvVarProxyFn vectorXYToVectorXY = nullptr;
+	};
+
+	bool ReadStandardRecvProxySet(StandardRecvProxySet &set, std::string &error)
+	{
+		HMODULE client = GetModuleHandleA("client.dll");
+		if (!client)
+		{
+			error = "client.dll is not loaded while resolving standard receive proxies";
+			return false;
+		}
+		const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(client);
+		std::uintptr_t values[5]{};
+		for (std::size_t i = 0; i < 5; ++i)
+		{
+			if (!SafeRead(base + 0x00FCF858 + i * sizeof(void *), values[i]))
+			{
+				error = "client standard receive-proxy table is unreadable";
+				return false;
+			}
+		}
+		const std::uintptr_t expected[5] = {
+			base + 0x002680F0, // RecvProxy_Int32ToInt8
+			base + 0x002680E0, // RecvProxy_Int32ToInt16
+			base + 0x00222210, // RecvProxy_Int32ToInt32
+			base + 0x00222210, // RecvProxy_FloatToFloat (identical machine code)
+			base + 0x00268140  // RecvProxy_VectorToVector
+		};
+		for (std::size_t i = 0; i < 5; ++i)
+		{
+			if (values[i] != expected[i])
+			{
+				error = "client standard receive-proxy table differs from the verified TF2 build";
+				return false;
+			}
+		}
+		set.int32ToInt8 = reinterpret_cast<RecvVarProxyFn>(values[0]);
+		set.int32ToInt16 = reinterpret_cast<RecvVarProxyFn>(values[1]);
+		set.int32ToInt32 = reinterpret_cast<RecvVarProxyFn>(values[2]);
+		set.floatToFloat = reinterpret_cast<RecvVarProxyFn>(values[3]);
+		set.vectorToVector = reinterpret_cast<RecvVarProxyFn>(values[4]);
+		set.vectorXYToVectorXY = reinterpret_cast<RecvVarProxyFn>(base + 0x00268160);
+		return true;
+	}
+
 	bool CaptureRecvLeaf(const RecvProp *prop, std::uint8_t *tableBase,
 		const std::vector<const RecvProp *> &tablePath, int offset, int elementIndex,
-		CheckpointEntity &entity, std::string &error)
+		const StandardRecvProxySet &standardProxies, CheckpointEntity &entity, std::string &error)
 	{
 		CheckpointProperty property;
 		property.tablePath = tablePath;
@@ -2015,24 +2069,55 @@ namespace
 		property.type = static_cast<int>(prop->GetType());
 
 		std::size_t size = 0;
+		property.proxyFunction = prop->GetProxyFn();
 		switch (property.type)
 		{
-		case DPT_Int: size = sizeof(std::int32_t); break;
-		case DPT_Float: size = sizeof(float); break;
-		case DPT_Vector: size = sizeof(float) * 3; break;
-		case DPT_VectorXY: size = sizeof(float) * 2; break;
-		case DPT_String:
-			if (prop->m_StringBufferSize <= 0 || prop->m_StringBufferSize > 4096)
+		case DPT_Int:
+			if (property.proxyFunction == standardProxies.int32ToInt8) size = 1;
+			else if (property.proxyFunction == standardProxies.int32ToInt16) size = 2;
+			else if (property.proxyFunction == standardProxies.int32ToInt32) size = 4;
+			else
+			{
+				// A custom DPT_Int proxy may write a different width or have
+				// side effects. Its destination size is not stored in RecvProp.
+				++entity.unsupportedProperties;
+				return true;
+			}
+			break;
+		case DPT_Float:
+			if (property.proxyFunction && property.proxyFunction != standardProxies.floatToFloat)
 			{
 				++entity.unsupportedProperties;
 				return true;
 			}
-			size = static_cast<std::size_t>(prop->m_StringBufferSize);
+			size = sizeof(float);
 			break;
+		case DPT_Vector:
+			if (property.proxyFunction && property.proxyFunction != standardProxies.vectorToVector)
+			{
+				++entity.unsupportedProperties;
+				return true;
+			}
+			size = sizeof(float) * 3;
+			break;
+		case DPT_VectorXY:
+			if (property.proxyFunction && property.proxyFunction != standardProxies.vectorXYToVectorXY)
+			{
+				++entity.unsupportedProperties;
+				return true;
+			}
+			size = sizeof(float) * 2;
+			break;
+		case DPT_String:
+			// String receive proxies are not yet mapped to a verified target
+			// function. Avoid re-running them or assuming their output layout.
+			++entity.unsupportedProperties;
+			return true;
 		default:
 			++entity.unsupportedProperties;
 			return true;
 		}
+		property.storageSize = size;
 
 		if (offset < 0 || offset > (1 << 20) || !IsReadableMemory(tableBase + offset, size))
 		{
@@ -2041,6 +2126,9 @@ namespace
 		}
 		property.value.resize(size);
 		std::memcpy(property.value.data(), tableBase + offset, size);
+		entity.fingerprint = HashCheckpointBytes(entity.fingerprint, &property.type, sizeof(property.type));
+		entity.fingerprint = HashCheckpointBytes(entity.fingerprint, &property.storageSize, sizeof(property.storageSize));
+		entity.fingerprint = HashCheckpointBytes(entity.fingerprint, &property.proxyFunction, sizeof(property.proxyFunction));
 		entity.fingerprint = HashCheckpointBytes(entity.fingerprint, property.value.data(), property.value.size());
 		entity.properties.push_back(std::move(property));
 		return true;
@@ -2048,7 +2136,7 @@ namespace
 
 	bool WalkRecvTable(RecvTable *table, std::uint8_t *tableBase, int objectId,
 		std::vector<const RecvProp *> &tablePath, std::set<const RecvTable *> &activeTables,
-		CheckpointEntity &entity, std::string &error, int depth = 0)
+		const StandardRecvProxySet &standardProxies, CheckpointEntity &entity, std::string &error, int depth = 0)
 	{
 		if (!table || depth > 24 || !IsReadableMemory(table, sizeof(RecvTable)))
 		{
@@ -2106,7 +2194,7 @@ namespace
 				}
 				tablePath.push_back(prop);
 				const bool ok = WalkRecvTable(child, static_cast<std::uint8_t *>(childBase), objectId,
-					tablePath, activeTables, entity, error, depth + 1);
+					tablePath, activeTables, standardProxies, entity, error, depth + 1);
 				tablePath.pop_back();
 				if (!ok)
 				{
@@ -2127,14 +2215,14 @@ namespace
 				for (int element = 0; element < elements; ++element)
 				{
 					if (!CaptureRecvLeaf(elementProp, tableBase, tablePath, offset + element * stride,
-						element, entity, error))
+						element, standardProxies, entity, error))
 					{
 						activeTables.erase(table);
 						return false;
 					}
 				}
 			}
-			else if (!CaptureRecvLeaf(prop, tableBase, tablePath, offset, 0, entity, error))
+			else if (!CaptureRecvLeaf(prop, tableBase, tablePath, offset, 0, standardProxies, entity, error))
 			{
 				activeTables.erase(table);
 				return false;
@@ -3020,16 +3108,10 @@ namespace
 						return false;
 					}
 
-					if (property.type != DPT_Int && property.type != DPT_Float &&
-						property.type != DPT_Vector && property.type != DPT_VectorXY &&
-						property.type != DPT_String)
+					if (property.storageSize == 0 || property.value.size() != property.storageSize ||
+						property.prop->GetProxyFn() != property.proxyFunction)
 					{
-						report = "restore refused: checkpoint contains an unsupported receive-property type";
-						return false;
-					}
-					if (property.type == DPT_Int && !property.prop->GetProxyFn())
-					{
-						report = "restore refused: integer property has no width-aware receive proxy";
+						report = "restore refused: receive-property storage size or proxy identity changed";
 						return false;
 					}
 					ResolvedPropertyRestore target;
@@ -3056,46 +3138,10 @@ namespace
 				for (const ResolvedPropertyRestore &target : entity.properties)
 				{
 					const CheckpointProperty &saved = *target.property;
-					RecvVarProxyFn proxy = saved.prop->GetProxyFn();
-					if (!proxy)
-					{
-						std::memcpy(target.output, saved.value.data(), saved.value.size());
-						continue;
-					}
-
-					CRecvProxyData proxyData{};
-					proxyData.m_pRecvProp = saved.prop;
-					proxyData.m_iElement = saved.elementIndex;
-					proxyData.m_ObjectID = entity.entityIndex;
-					proxyData.m_Value.m_Type = static_cast<SendPropType>(saved.type);
-
-					switch (saved.type)
-					{
-					case DPT_Int:
-						std::memcpy(&proxyData.m_Value.m_Int, saved.value.data(), sizeof(proxyData.m_Value.m_Int));
-						break;
-					case DPT_Float:
-						std::memcpy(&proxyData.m_Value.m_Float, saved.value.data(), sizeof(proxyData.m_Value.m_Float));
-						break;
-					case DPT_Vector:
-					case DPT_VectorXY:
-						std::memcpy(proxyData.m_Value.m_Vector, saved.value.data(), saved.value.size());
-						break;
-					case DPT_String:
-					{
-						std::string textValue(reinterpret_cast<const char *>(saved.value.data()), saved.value.size());
-						const std::size_t terminator = textValue.find('\0');
-						if (terminator != std::string::npos) textValue.resize(terminator);
-						proxyData.m_Value.m_pString = textValue.c_str();
-						std::memset(target.output, 0, saved.value.size());
-						proxy(&proxyData, target.tableBase, target.output);
-						continue;
-					}
-					default:
-						report = "restore aborted: unsupported receive-property type encountered";
-						return false;
-					}
-					proxy(&proxyData, target.tableBase, target.output);
+					// Checkpoint bytes are the post-proxy storage representation.
+					// Re-running a receive proxy would transform them a second time
+					// (e.g. EHANDLE, model-index and minus-one proxies).
+					std::memcpy(target.output, saved.value.data(), saved.storageSize);
 				}
 			}
 
@@ -3166,6 +3212,9 @@ namespace
 			propertyCount = 0;
 			unsupported = 0;
 			if (!list) { error = "entity-list interface is null"; return false; }
+			StandardRecvProxySet standardProxies;
+			if (!ReadStandardRecvProxySet(standardProxies, error))
+				return false;
 			const int highest = list->GetHighestEntityIndex();
 			if (highest < 0 || highest >= 2048) { error = "entity-list highest index is outside TF2 limits"; return false; }
 
@@ -3219,7 +3268,7 @@ namespace
 				std::vector<const RecvProp *> tablePath;
 				std::set<const RecvTable *> activeTables;
 				if (!WalkRecvTable(recvTable, static_cast<std::uint8_t *>(base), index,
-					tablePath, activeTables, entity, error))
+					tablePath, activeTables, standardProxies, entity, error))
 					return false;
 				propertyCount += entity.properties.size();
 				unsupported += entity.unsupportedProperties;
