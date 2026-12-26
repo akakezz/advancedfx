@@ -2696,7 +2696,7 @@ namespace
 		float lastPacketTimestamp = 0.0f;
 		if (!SafeRead(moduleBase + 0x00FCDB58, globalVarsAddress) ||
 			!SafeRead(moduleBase + 0x010E71C8, lastPacketTimestamp) ||
-			!globalVarsAddress ||
+			globalVarsAddress != moduleBase + 0x00FCDF60 ||
 			!IsReadableMemory(reinterpret_cast<const void *>(globalVarsAddress),
 				sizeof(Scrub001EngineAbi::CGlobalVarsBaseProbeLayout)))
 		{
@@ -2756,6 +2756,7 @@ namespace
 		std::uintptr_t currentGlobalsAddress = 0;
 		if (!SafeRead(saved.clientModuleBase + 0x00FCDB58, currentGlobalsAddress) ||
 			currentGlobalsAddress != saved.globalVarsAddress ||
+			saved.globalVarsAddress != saved.clientModuleBase + 0x00FCDF60 ||
 			!IsReadableMemory(reinterpret_cast<const void *>(currentGlobalsAddress),
 				sizeof(Scrub001EngineAbi::CGlobalVarsBaseProbeLayout)))
 		{
