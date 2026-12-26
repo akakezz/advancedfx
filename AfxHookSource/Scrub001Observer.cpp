@@ -616,6 +616,135 @@ namespace
 #endif
 	}
 
+	struct PeBuildFingerprint
+	{
+		std::uint32_t timeDateStamp;
+		std::uint32_t sizeOfImage;
+	};
+
+	bool ReadPeBuildFingerprint(HMODULE module, PeBuildFingerprint &fingerprint, std::string &error)
+	{
+		if (!module)
+		{
+			error = "required module is not loaded";
+			return false;
+		}
+		const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(module);
+		IMAGE_DOS_HEADER dos{};
+		if (!SafeRead(base, dos) || dos.e_magic != IMAGE_DOS_SIGNATURE ||
+			dos.e_lfanew <= 0 || dos.e_lfanew > 0x1000)
+		{
+			error = "module has an invalid DOS header";
+			return false;
+		}
+		const std::uintptr_t ntAddress = base + static_cast<std::uintptr_t>(dos.e_lfanew);
+		DWORD signature = 0;
+		IMAGE_FILE_HEADER fileHeader{};
+		IMAGE_OPTIONAL_HEADER64 optionalHeader{};
+		if (!SafeRead(ntAddress, signature) || signature != IMAGE_NT_SIGNATURE ||
+			!SafeRead(ntAddress + sizeof(DWORD), fileHeader) ||
+			!SafeRead(ntAddress + sizeof(DWORD) + sizeof(IMAGE_FILE_HEADER), optionalHeader))
+		{
+			error = "module PE headers are unreadable";
+			return false;
+		}
+		if (fileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+			optionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+			optionalHeader.SizeOfImage == 0)
+		{
+			error = "module is not the expected x64 PE image";
+			return false;
+		}
+		fingerprint.timeDateStamp = fileHeader.TimeDateStamp;
+		fingerprint.sizeOfImage = optionalHeader.SizeOfImage;
+		return true;
+	}
+
+	bool ValidateVtableEntry(HMODULE module, std::uint32_t imageSize,
+		std::uintptr_t vtableRva, std::size_t slot, std::uintptr_t functionRva,
+		const char *description, std::string &error)
+	{
+		const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(module);
+		const std::uint64_t entryOffset = static_cast<std::uint64_t>(vtableRva) +
+			static_cast<std::uint64_t>(slot) * sizeof(void *);
+		if (entryOffset + sizeof(void *) > imageSize || functionRva >= imageSize)
+		{
+			error = std::string(description) + " expected vtable/function RVA is outside the image";
+			return false;
+		}
+		std::uintptr_t actual = 0;
+		if (!SafeRead(base + static_cast<std::uintptr_t>(entryOffset), actual) ||
+			actual != base + functionRva)
+		{
+			std::ostringstream message;
+			message << description << " vtable slot " << slot << " does not match the verified TF2 function";
+			error = message.str();
+			return false;
+		}
+		return true;
+	}
+
+	// The checkpoint writes engine/client object memory using build-specific
+	// offsets and calls a specific INetChannel vtable slot. Fail closed unless
+	// both supplied binaries and the critical engine vtable entries match the
+	// exact Dec-23 engine / Dec-17 client pair inspected for this prototype.
+	bool ValidateScrub001TargetBuild(std::string &error)
+	{
+#ifndef _WIN64
+		error = "SCRUB-001 checkpoint restore is disabled on x86; only the inspected x64 TF2 binaries are supported";
+		return false;
+#else
+		HMODULE engine = GetModuleHandleA("engine.dll");
+		HMODULE client = GetModuleHandleA("client.dll");
+		PeBuildFingerprint engineFingerprint{}, clientFingerprint{};
+		if (!ReadPeBuildFingerprint(engine, engineFingerprint, error))
+			{ error = "engine.dll build check failed: " + error; return false; }
+		if (!ReadPeBuildFingerprint(client, clientFingerprint, error))
+			{ error = "client.dll build check failed: " + error; return false; }
+
+		constexpr PeBuildFingerprint kExpectedEngine{ 0x6b2b582d, 0x00802000 };
+		constexpr PeBuildFingerprint kExpectedClient{ 0x6b243606, 0x0130e000 };
+		if (engineFingerprint.timeDateStamp != kExpectedEngine.timeDateStamp ||
+			engineFingerprint.sizeOfImage != kExpectedEngine.sizeOfImage)
+		{
+			std::ostringstream message;
+			message << "engine.dll build is not the verified target (timestamp=0x" << std::hex
+				<< engineFingerprint.timeDateStamp << ", imageSize=0x" << engineFingerprint.sizeOfImage << ")";
+			error = message.str();
+			return false;
+		}
+		if (clientFingerprint.timeDateStamp != kExpectedClient.timeDateStamp ||
+			clientFingerprint.sizeOfImage != kExpectedClient.sizeOfImage)
+		{
+			std::ostringstream message;
+			message << "client.dll build is not the verified target (timestamp=0x" << std::hex
+				<< clientFingerprint.timeDateStamp << ", imageSize=0x" << clientFingerprint.sizeOfImage << ")";
+			error = message.str();
+			return false;
+		}
+
+		// Dec-23 engine.dll: CNetChan vtable and target slots.
+		if (!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b1668, 16, 0x001d2e30,
+			"CNetChan::GetSequenceNr", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b1668, 51, 0x001d7150,
+			"CNetChan::SetSequenceData", error))
+			return false;
+
+		// Dec-23 engine.dll: CDemoPlayer cursor accessors and packet reader.
+		if (!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x00369838, 1, 0x00073f50,
+			"CDemoPlayer::GetDemoFile", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x00369838, 2, 0x00073f60,
+			"CDemoPlayer::GetPlaybackStartTick", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x00369838, 3, 0x00073f70,
+			"CDemoPlayer::GetPlaybackTick", error) ||
+			!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x00369838, 19, 0x00074f30,
+			"CDemoPlayer::ReadPacket", error))
+			return false;
+
+		return true;
+#endif
+	}
+
 	struct LiveFrameMetadata
 	{
 		int demoTick = -1;
@@ -2473,6 +2602,12 @@ namespace
 
 		bool CaptureCheckpoint(std::string &report)
 		{
+			std::string buildError;
+			if (!ValidateScrub001TargetBuild(buildError))
+			{
+				report = "capture refused: " + buildError;
+				return false;
+			}
 			if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() || !g_VEngineClient->IsPaused())
 			{
 				report = "capture requires a loaded demo that is paused";
@@ -2573,6 +2708,12 @@ namespace
 
 		bool RestoreCheckpoint(std::string &report)
 		{
+			std::string buildError;
+			if (!ValidateScrub001TargetBuild(buildError))
+			{
+				report = "restore refused: " + buildError;
+				return false;
+			}
 			if (!m_Checkpoint.valid) { report = "no checkpoint is stored"; return false; }
 			if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() || !g_VEngineClient->IsPaused())
 			{
@@ -3103,6 +3244,12 @@ namespace
 		bool Start(const std::string &demoPath, const std::string &requestedOutputBase)
 		{
 			Stop();
+			std::string buildError;
+			if (!ValidateScrub001TargetBuild(buildError))
+			{
+				Tier0_Warning("mirv_scrub_001: target build verification failed: %s\\n", buildError.c_str());
+				return false;
+			}
 			if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo())
 			{
 				Tier0_Warning("mirv_scrub_001: start requires a demo to be playing.\n");
