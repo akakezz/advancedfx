@@ -2596,7 +2596,10 @@ namespace
 		RecvVarProxyFn vectorToVector = nullptr;
 		RecvVarProxyFn vectorXYToVectorXY = nullptr;
 		RecvVarProxyFn stringToString = nullptr;
+		RecvVarProxyFn int32MinusOneToInt32 = nullptr;
+		RecvVarProxyFn encodedHandleToInt32 = nullptr;
 		DataTableRecvVarProxyFn staticDataTable = nullptr;
+		DataTableRecvVarProxyFn indexedDataTable = nullptr;
 	};
 
 	bool ValidateClientFunctionBytes(HMODULE client, std::uint32_t rva,
@@ -2608,7 +2611,7 @@ namespace
 			error = "standard receive-proxy function range is invalid";
 			return false;
 		}
-		std::array<std::uint8_t, 16> actual{};
+		std::array<std::uint8_t, 64> actual{};
 		if (length > actual.size() ||
 			!SafeRead(reinterpret_cast<std::uintptr_t>(client) + rva, actual) ||
 			std::memcmp(actual.data(), expected, length) != 0)
@@ -2688,6 +2691,44 @@ namespace
 			kStaticDataTableProxyBytes, sizeof(kStaticDataTableProxyBytes), error))
 			return false;
 		set.staticDataTable = reinterpret_cast<DataTableRecvVarProxyFn>(base + 0x00267C50);
+
+		// This target-build wrapper resolves an indexed child table without
+		// mutating the entity: it calculates *(pData + pointerOffset) +
+		// elementStride * multiplier, then tail-calls the verified static
+		// resolver stored at extra-data +0.
+		static constexpr std::uint8_t kIndexedDataTableProxyBytes[] = {
+			0x4C, 0x8B, 0x59, 0x18, 0x4D, 0x8B, 0xD0, 0x8B,
+			0x41, 0x4C, 0x41, 0x0F, 0xAF, 0x43, 0x20, 0x4C,
+			0x63, 0xC0, 0x49, 0x63, 0x43, 0x24, 0x4E, 0x03,
+			0x04, 0x10, 0x49, 0xFF, 0x23
+		};
+		if (!ValidateClientFunctionBytes(client, 0x002686B0,
+			kIndexedDataTableProxyBytes, sizeof(kIndexedDataTableProxyBytes), error))
+			return false;
+		set.indexedDataTable = reinterpret_cast<DataTableRecvVarProxyFn>(base + 0x002686B0);
+
+		// These target-build integer callbacks each write exactly one decoded
+		// 32-bit value to pOut. They make no calls and perform no other writes.
+		static constexpr std::uint8_t kInt32MinusOneProxyBytes[] = {
+			0x8B, 0x41, 0x08, 0xFF, 0xC8, 0x41, 0x89, 0x00, 0xC3
+		};
+		if (!ValidateClientFunctionBytes(client, 0x0030A640,
+			kInt32MinusOneProxyBytes, sizeof(kInt32MinusOneProxyBytes), error))
+			return false;
+		set.int32MinusOneToInt32 = reinterpret_cast<RecvVarProxyFn>(base + 0x0030A640);
+
+		static constexpr std::uint8_t kEncodedHandleProxyBytes[] = {
+			0x8B, 0x51, 0x08, 0x81, 0xFA, 0xFF, 0xFF, 0x1F,
+			0x00, 0x75, 0x08, 0x41, 0xC7, 0x00, 0xFF, 0xFF,
+			0xFF, 0xFF, 0xC3, 0x8B, 0xC2, 0x81, 0xE2, 0xFF,
+			0x07, 0x00, 0x00, 0xC1, 0xE0, 0x05, 0x25, 0x00,
+			0x00, 0xFF, 0xFF, 0x0B, 0xC2, 0x41, 0x89, 0x00,
+			0xC3
+		};
+		if (!ValidateClientFunctionBytes(client, 0x0030A680,
+			kEncodedHandleProxyBytes, sizeof(kEncodedHandleProxyBytes), error))
+			return false;
+		set.encodedHandleToInt32 = reinterpret_cast<RecvVarProxyFn>(base + 0x0030A680);
 		return true;
 	}
 
@@ -2710,7 +2751,9 @@ namespace
 		case DPT_Int:
 			if (property.proxyFunction == standardProxies.int32ToInt8) size = 1;
 			else if (property.proxyFunction == standardProxies.int32ToInt16) size = 2;
-			else if (property.proxyFunction == standardProxies.int32ToInt32) size = 4;
+			else if (property.proxyFunction == standardProxies.int32ToInt32 ||
+				property.proxyFunction == standardProxies.int32MinusOneToInt32 ||
+				property.proxyFunction == standardProxies.encodedHandleToInt32) size = 4;
 			else
 			{
 				RecordUnsupportedProperty(entity, prop, tablePath, offset, elementIndex,
@@ -2777,6 +2820,114 @@ namespace
 		return true;
 	}
 
+
+	// Resolve only the exact indexed DataTable wrapper verified above. Unlike
+	// arbitrary custom callbacks, this wrapper performs bounded pointer/stride
+	// arithmetic and tail-calls the already-verified static resolver. Mirror
+	// that calculation here rather than invoking a function pointer from
+	// RecvProp metadata during capture.
+	bool ResolveIndexedDataTableBase(const RecvProp *prop, std::uint8_t *tableBase,
+		int offset, const StandardRecvProxySet &standardProxies,
+		void *&childBase, std::string &reason)
+	{
+		childBase = nullptr;
+		reason.clear();
+		if (!prop || !tableBase || !standardProxies.staticDataTable)
+		{
+			reason = "indexed data-table resolver inputs are incomplete";
+			return false;
+		}
+
+		const std::uintptr_t extraAddress = reinterpret_cast<std::uintptr_t>(prop->m_pExtraData);
+		if (!extraAddress || !IsReadableMemory(reinterpret_cast<const void *>(extraAddress), 0x28))
+		{
+			reason = "indexed data-table resolver extra-data block is unreadable";
+			return false;
+		}
+
+		DataTableRecvVarProxyFn delegate = nullptr;
+		std::int32_t multiplier = 0;
+		std::int32_t pointerOffset = 0;
+		if (!SafeRead(extraAddress, delegate) ||
+			!SafeRead(extraAddress + 0x20, multiplier) ||
+			!SafeRead(extraAddress + 0x24, pointerOffset))
+		{
+			reason = "indexed data-table resolver metadata could not be read";
+			return false;
+		}
+		if (delegate != standardProxies.staticDataTable)
+		{
+			reason = "indexed data-table resolver delegate is not the verified static resolver";
+			return false;
+		}
+		if (multiplier <= 0 || multiplier > 65536)
+		{
+			reason = "indexed data-table resolver stride multiplier is outside supported bounds";
+			return false;
+		}
+		if (pointerOffset < 0 || pointerOffset > (1 << 20) - static_cast<int>(sizeof(void *)))
+		{
+			reason = "indexed data-table resolver pointer offset is outside supported bounds";
+			return false;
+		}
+		const int elementStride = prop->GetElementStride();
+		if (elementStride < 0 || elementStride > (1 << 20))
+		{
+			reason = "indexed data-table property stride is outside supported bounds";
+			return false;
+		}
+
+		// The target's IMUL is a signed 32-bit operation followed by sign
+		// extension. Refuse overflow instead of reproducing wrapped arithmetic.
+		const std::int64_t scaledOffset =
+			static_cast<std::int64_t>(elementStride) * static_cast<std::int64_t>(multiplier);
+		if (scaledOffset < 0 ||
+			scaledOffset > (1 << 20) ||
+			scaledOffset > (std::numeric_limits<std::int32_t>::max)())
+		{
+			reason = "indexed data-table resolver computed offset is outside supported bounds";
+			return false;
+		}
+
+		const std::uintptr_t baseAddress = reinterpret_cast<std::uintptr_t>(tableBase);
+		if (offset < 0 || offset > (1 << 20) ||
+			baseAddress > (std::numeric_limits<std::uintptr_t>::max)() - static_cast<std::uintptr_t>(offset))
+		{
+			reason = "indexed data-table property base address is outside supported bounds";
+			return false;
+		}
+		const std::uintptr_t dataAddress = baseAddress + static_cast<std::uintptr_t>(offset);
+		if (dataAddress > (std::numeric_limits<std::uintptr_t>::max)() - static_cast<std::uintptr_t>(pointerOffset))
+		{
+			reason = "indexed data-table backing-pointer address overflows";
+			return false;
+		}
+		const std::uintptr_t pointerAddress = dataAddress + static_cast<std::uintptr_t>(pointerOffset);
+		void *arrayBase = nullptr;
+		if (!SafeRead(pointerAddress, arrayBase))
+		{
+			reason = "indexed data-table backing pointer is unreadable";
+			return false;
+		}
+		if (!arrayBase) return true;
+
+		const std::uintptr_t arrayAddress = reinterpret_cast<std::uintptr_t>(arrayBase);
+		if (arrayAddress > (std::numeric_limits<std::uintptr_t>::max)() -
+			static_cast<std::uintptr_t>(scaledOffset))
+		{
+			reason = "indexed data-table child address overflows";
+			return false;
+		}
+		const std::uintptr_t resolvedAddress = arrayAddress + static_cast<std::uintptr_t>(scaledOffset);
+		if (!IsReadableMemory(reinterpret_cast<const void *>(resolvedAddress), sizeof(void *)))
+		{
+			reason = "indexed data-table child address is unreadable";
+			return false;
+		}
+		childBase = reinterpret_cast<void *>(resolvedAddress);
+		return true;
+	}
+
 	bool WalkRecvTable(RecvTable *table, std::uint8_t *tableBase, int objectId,
 		std::vector<const RecvProp *> &tablePath, std::set<const RecvTable *> &activeTables,
 		const StandardRecvProxySet &standardProxies, CheckpointEntity &entity, std::string &error, int depth = 0)
@@ -2823,19 +2974,39 @@ namespace
 			{
 				RecvTable *child = prop->GetDataTable();
 				DataTableRecvVarProxyFn proxy = prop->GetDataTableProxyFn();
-				if (!child || proxy != standardProxies.staticDataTable)
+				if (!child)
 				{
-					// Pointer/custom table resolvers may dereference a different object
-					// or depend on side state; this checkpoint only supports the
-					// verified static child-base mapping.
 					RecordUnsupportedProperty(entity, prop, tablePath, offset, -1,
-						!child ? "data-table property has no child RecvTable" :
-							"custom data-table resolver is not the verified static resolver",
+						"data-table property has no child RecvTable",
 						reinterpret_cast<std::uintptr_t>(proxy));
 					continue;
 				}
+
 				void *childBase = nullptr;
-				proxy(prop, &childBase, tableBase + offset, objectId);
+				if (proxy == standardProxies.staticDataTable)
+				{
+					proxy(prop, &childBase, tableBase + offset, objectId);
+				}
+				else if (proxy == standardProxies.indexedDataTable)
+				{
+					std::string resolverReason;
+					if (!ResolveIndexedDataTableBase(prop, tableBase, offset,
+						standardProxies, childBase, resolverReason))
+					{
+						RecordUnsupportedProperty(entity, prop, tablePath, offset, -1,
+							resolverReason.c_str(), reinterpret_cast<std::uintptr_t>(proxy));
+						continue;
+					}
+				}
+				else
+				{
+					// Other pointer/data-table callbacks may allocate, mutate, or
+					// resolve unrelated storage. Keep them fail-closed.
+					RecordUnsupportedProperty(entity, prop, tablePath, offset, -1,
+						"custom data-table resolver is not a verified read-only resolver",
+						reinterpret_cast<std::uintptr_t>(proxy));
+					continue;
+				}
 				if (!childBase) continue;
 				if (!IsReadableMemory(childBase, sizeof(void *)))
 				{
