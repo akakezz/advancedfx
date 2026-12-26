@@ -800,6 +800,21 @@ namespace
 			return false;
 
 		// C_BaseEntity::PostDataUpdate loads gpGlobals and reads tickcount at +0x18.
+		// A second client path loads gpGlobals from the same pointer slot and
+		// reads interpolation_amount at +0x20.
+		static constexpr std::uint8_t kLoadGlobalVarsForInterpolation[] = {
+			0x48, 0x8B, 0x05, 0x77, 0xB8, 0xE6, 0x00
+		};
+		if (!ValidateClientFunctionBytes(client, 0x001622DA,
+			kLoadGlobalVarsForInterpolation, sizeof(kLoadGlobalVarsForInterpolation), error))
+			return false;
+		static constexpr std::uint8_t kGlobalInterpolationAmountRead[] = {
+			0xF3, 0x0F, 0x10, 0x70, 0x20
+		};
+		if (!ValidateClientFunctionBytes(client, 0x00162301,
+			kGlobalInterpolationAmountRead, sizeof(kGlobalInterpolationAmountRead), error))
+			return false;
+
 		// Client entity timing code also reads curtime at gpGlobals + 0x0C.
 		static constexpr std::uint8_t kGlobalCurtimeRead[] = { 0x8B, 0x50, 0x0C };
 		if (!ValidateClientFunctionBytes(client, 0x00180A29,
