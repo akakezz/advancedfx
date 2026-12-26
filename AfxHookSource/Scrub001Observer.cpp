@@ -3601,13 +3601,14 @@ namespace
 				m_Checkpoint.clientNetworkState);
 			WriteCheckpointStage("restore_client_scalars_committed");
 			std::ostringstream message;
-			message << "checkpoint restored: demo tick " << m_Checkpoint.demoTick
+			message << "partial checkpoint applied: demo tick " << m_Checkpoint.demoTick
 				<< ", server tick " << m_Checkpoint.serverTick
 				<< ", " << resolvedEntities.size() << " entities"
 				<< ", " << livePropertyCount << " receive properties preflighted"
 				<< ", " << m_Checkpoint.frames.size() << " client frames"
 				<< ", demo file offset " << m_Checkpoint.demoCursor.readPosition
-				<< ". Playback remains paused.";
+				<< ". Playback remains paused. Interpolation histories, prediction state, "
+				<< "temporary effects and other derived client state are not fully restored.";
 			report = message.str();
 			return true;
 		}
