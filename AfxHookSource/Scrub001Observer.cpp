@@ -2870,6 +2870,7 @@ namespace
 		property.leafOffset = offset;
 		property.elementIndex = elementIndex;
 		property.type = static_cast<int>(prop->GetType());
+		property.proxyFunction = prop->GetProxyFn();
 
 		void *resolvedDestination = nullptr;
 		std::uint8_t *destination = nullptr;
@@ -2888,7 +2889,6 @@ namespace
 		}
 
 		std::size_t size = 0;
-		property.proxyFunction = prop->GetProxyFn();
 		const std::uintptr_t proxyAddress = reinterpret_cast<std::uintptr_t>(property.proxyFunction);
 		switch (property.type)
 		{
