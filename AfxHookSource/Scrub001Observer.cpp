@@ -1236,17 +1236,63 @@ namespace
 		return true;
 	}
 
+	struct CheckpointUnsupportedProperty
+	{
+		std::string path;
+		int type = -1;
+		int offset = -1;
+		int elementIndex = -1;
+		std::uintptr_t proxyFunction = 0;
+		std::string reason;
+	};
+
 	struct CheckpointEntity
 	{
 		int entityIndex = -1;
 		int classId = -1;
 		std::uintptr_t handle = 0;
 		bool dormant = false;
+		std::string className;
 		const ClientClassProbe *clientClass = nullptr;
 		RecvTable *recvTable = nullptr;
 		std::vector<CheckpointProperty> properties;
+		std::vector<CheckpointUnsupportedProperty> unsupportedDetails;
 		std::uint64_t fingerprint = 14695981039346656037ull;
 		int unsupportedProperties = 0;
+	};
+
+	static std::string CheckpointRecvPropertyPath(const std::vector<const RecvProp *> &tablePath,
+		const RecvProp *prop, int elementIndex)
+	{
+		std::string result;
+		auto appendName = [&result](const char *name)
+		{
+			std::string value;
+			if (!ReadSmallCString(name, value, 128) || value.empty()) value = "<unnamed>";
+			if (!result.empty()) result += ".";
+			result += value;
+		};
+		for (const RecvProp *tableProp : tablePath)
+			if (tableProp) appendName(tableProp->m_pVarName);
+		if (prop) appendName(prop->m_pVarName);
+		if (elementIndex >= 0) result += "[" + std::to_string(elementIndex) + "]";
+		return result.empty() ? "<unknown>" : result;
+	}
+
+	static void RecordUnsupportedProperty(CheckpointEntity &entity, const RecvProp *prop,
+		const std::vector<const RecvProp *> &tablePath, int offset, int elementIndex,
+		const char *reason, std::uintptr_t proxyFunction = 0)
+	{
+		++entity.unsupportedProperties;
+		if (entity.unsupportedDetails.size() >= 65536) return;
+		CheckpointUnsupportedProperty detail;
+		detail.path = CheckpointRecvPropertyPath(tablePath, prop, elementIndex);
+		detail.type = prop ? static_cast<int>(prop->GetType()) : -1;
+		detail.offset = offset;
+		detail.elementIndex = elementIndex;
+		detail.proxyFunction = proxyFunction;
+		detail.reason = reason ? reason : "unsupported receive property";
+		entity.unsupportedDetails.push_back(std::move(detail));
 	};
 
 
@@ -1604,6 +1650,165 @@ namespace
 			hash *= 1099511628211ull;
 		}
 		return hash;
+	}
+
+	static std::string CheckpointPointerString(std::uintptr_t value)
+	{
+		std::ostringstream stream;
+		stream << "0x" << std::hex << value;
+		return stream.str();
+	}
+
+	static std::string CheckpointBytesHex(const void *data, std::size_t size)
+	{
+		static const char digits[] = "0123456789abcdef";
+		const auto *bytes = static_cast<const std::uint8_t *>(data);
+		std::string result;
+		result.reserve(size * 2);
+		for (std::size_t i = 0; i < size; ++i)
+		{
+			result.push_back(digits[(bytes[i] >> 4) & 0x0f]);
+			result.push_back(digits[bytes[i] & 0x0f]);
+		}
+		return result;
+	}
+
+	struct CheckpointFrameDiagnostic
+	{
+		int index = -1;
+		std::uintptr_t address = 0;
+		std::uintptr_t vtable = 0;
+		int tick = -1;
+		int lastEntity = -1;
+		std::uintptr_t fromBaseline = 0;
+		std::uintptr_t transmitAlways = 0;
+		std::uintptr_t next = 0;
+		std::uintptr_t snapshot = 0;
+		std::uint64_t transmitHash = 0;
+		int transmitBitCount = 0;
+		bool transmitBitsReadable = false;
+		bool writable = false;
+	};
+
+	struct CheckpointFrameManagerDiagnostic
+	{
+		bool headerReadable = false;
+		bool listConsistent = false;
+		bool managerWritable = false;
+		std::uintptr_t manager = 0;
+		std::uintptr_t vtable = 0;
+		std::uintptr_t head = 0;
+		std::uintptr_t tail = 0;
+		int count = -1;
+		std::string error;
+		std::vector<CheckpointFrameDiagnostic> frames;
+	};
+
+	static bool DiagnoseCheckpointFrameManager(std::uintptr_t manager,
+		CheckpointFrameManagerDiagnostic &result)
+	{
+		result = CheckpointFrameManagerDiagnostic{};
+		result.manager = manager;
+		const std::size_t pointerSize = sizeof(void *);
+		if (!manager || !IsReadableMemory(reinterpret_cast<const void *>(manager), 4 * pointerSize))
+		{
+			result.error = "frame-manager header is null or unreadable";
+			return false;
+		}
+		if (!SafeRead(manager, result.vtable) ||
+			!SafeRead(manager + pointerSize, result.head) ||
+			!SafeRead(manager + 2 * pointerSize, result.tail) ||
+			!SafeRead(manager + 3 * pointerSize, result.count))
+		{
+			result.error = "could not read all frame-manager header fields";
+			return false;
+		}
+		result.headerReadable = true;
+		result.managerWritable =
+			IsWritableMemory(reinterpret_cast<const void *>(manager + pointerSize), 2 * pointerSize) &&
+			IsWritableMemory(reinterpret_cast<const void *>(manager + 3 * pointerSize), sizeof(int));
+		if (result.count < 0 || result.count > 512)
+		{
+			result.error = "frame-manager count is outside diagnostic bounds 0..512";
+			return false;
+		}
+		if (result.count == 0)
+		{
+			result.listConsistent = !result.head && !result.tail;
+			if (!result.listConsistent) result.error = "empty frame manager has non-null head/tail";
+			return true;
+		}
+		if (!result.head || !result.tail)
+		{
+			result.error = "non-empty frame manager has a null head/tail";
+			return false;
+		}
+
+		const std::size_t bitsOffset = pointerSize + 8;
+		const std::size_t fromBaselineOffset = bitsOffset + 256;
+		const std::size_t transmitAlwaysOffset = fromBaselineOffset + pointerSize;
+		const std::size_t nextOffset = transmitAlwaysOffset + pointerSize;
+		const std::size_t snapshotOffset = nextOffset + pointerSize;
+		std::uintptr_t current = result.head;
+		std::uintptr_t last = 0;
+		std::uintptr_t firstVtable = 0;
+		std::set<std::uintptr_t> visited;
+
+		for (int i = 0; i < result.count; ++i)
+		{
+			if (!current)
+			{
+				result.error = "frame list ended before its declared count";
+				break;
+			}
+			if (!visited.insert(current).second)
+			{
+				result.error = "frame list contains a cycle";
+				break;
+			}
+			CheckpointFrameDiagnostic frame;
+			frame.index = i;
+			frame.address = current;
+			if (!IsReadableMemory(reinterpret_cast<const void *>(current), snapshotOffset + pointerSize) ||
+				!SafeRead(current, frame.vtable) ||
+				!SafeRead(current + pointerSize, frame.lastEntity) ||
+				!SafeRead(current + pointerSize + 4, frame.tick) ||
+				!SafeRead(current + fromBaselineOffset, frame.fromBaseline) ||
+				!SafeRead(current + transmitAlwaysOffset, frame.transmitAlways) ||
+				!SafeRead(current + nextOffset, frame.next) ||
+				!SafeRead(current + snapshotOffset, frame.snapshot))
+			{
+				result.error = "frame node or one of its metadata fields is unreadable";
+				break;
+			}
+			if (i == 0) firstVtable = frame.vtable;
+			if (frame.vtable != firstVtable && result.error.empty())
+				result.error = "frame nodes do not share one vtable";
+			if (IsReadableMemory(reinterpret_cast<const void *>(current + bitsOffset), 256))
+			{
+				frame.transmitBitsReadable = true;
+				const auto *bits = reinterpret_cast<const std::uint8_t *>(current + bitsOffset);
+				frame.transmitHash = HashCheckpointBytes(14695981039346656037ull, bits, 256);
+				for (std::size_t b = 0; b < 256; ++b)
+				{
+					unsigned value = bits[b];
+					while (value) { value &= value - 1; ++frame.transmitBitCount; }
+				}
+			}
+			const std::size_t nextWriteOffset = 256 + 8 + 3 * pointerSize;
+			frame.writable =
+				IsWritableMemory(reinterpret_cast<const void *>(current + pointerSize), 8) &&
+				IsWritableMemory(reinterpret_cast<const void *>(current + bitsOffset), 256) &&
+				IsWritableMemory(reinterpret_cast<const void *>(current + nextWriteOffset), pointerSize);
+			result.frames.push_back(frame);
+			last = current;
+			current = frame.next;
+		}
+		result.listConsistent = result.frames.size() == static_cast<std::size_t>(result.count) &&
+			last == result.tail && current == 0;
+		if (!result.listConsistent && result.error.empty())
+			result.error = "frame-node traversal disagrees with manager count/tail";
+		return result.headerReadable;
 	}
 
 	struct StringTableFingerprint
@@ -2169,6 +2374,7 @@ namespace
 
 		std::size_t size = 0;
 		property.proxyFunction = prop->GetProxyFn();
+		const std::uintptr_t proxyAddress = reinterpret_cast<std::uintptr_t>(property.proxyFunction);
 		switch (property.type)
 		{
 		case DPT_Int:
@@ -2177,16 +2383,16 @@ namespace
 			else if (property.proxyFunction == standardProxies.int32ToInt32) size = 4;
 			else
 			{
-				// A custom DPT_Int proxy may write a different width or have
-				// side effects. Its destination size is not stored in RecvProp.
-				++entity.unsupportedProperties;
+				RecordUnsupportedProperty(entity, prop, tablePath, offset, elementIndex,
+					"custom integer receive proxy has unknown destination width or side effects", proxyAddress);
 				return true;
 			}
 			break;
 		case DPT_Float:
 			if (property.proxyFunction && property.proxyFunction != standardProxies.floatToFloat)
 			{
-				++entity.unsupportedProperties;
+				RecordUnsupportedProperty(entity, prop, tablePath, offset, elementIndex,
+					"custom float receive proxy is not yet modeled", proxyAddress);
 				return true;
 			}
 			size = sizeof(float);
@@ -2194,7 +2400,8 @@ namespace
 		case DPT_Vector:
 			if (property.proxyFunction && property.proxyFunction != standardProxies.vectorToVector)
 			{
-				++entity.unsupportedProperties;
+				RecordUnsupportedProperty(entity, prop, tablePath, offset, elementIndex,
+					"custom vector receive proxy is not yet modeled", proxyAddress);
 				return true;
 			}
 			size = sizeof(float) * 3;
@@ -2202,7 +2409,8 @@ namespace
 		case DPT_VectorXY:
 			if (property.proxyFunction && property.proxyFunction != standardProxies.vectorXYToVectorXY)
 			{
-				++entity.unsupportedProperties;
+				RecordUnsupportedProperty(entity, prop, tablePath, offset, elementIndex,
+					"custom VectorXY receive proxy is not yet modeled", proxyAddress);
 				return true;
 			}
 			size = sizeof(float) * 2;
@@ -2211,14 +2419,15 @@ namespace
 			if (property.proxyFunction != standardProxies.stringToString ||
 				prop->m_StringBufferSize <= 0 || prop->m_StringBufferSize > 4096)
 			{
-				// Custom or malformed string proxies are not assumed safe.
-				++entity.unsupportedProperties;
+				RecordUnsupportedProperty(entity, prop, tablePath, offset, elementIndex,
+					"string proxy is custom or its fixed buffer size is outside 1..4096", proxyAddress);
 				return true;
 			}
 			size = static_cast<std::size_t>(prop->m_StringBufferSize);
 			break;
 		default:
-			++entity.unsupportedProperties;
+			RecordUnsupportedProperty(entity, prop, tablePath, offset, elementIndex,
+				"receive property type is not supported by the checkpoint prototype", proxyAddress);
 			return true;
 		}
 		property.storageSize = size;
@@ -2238,7 +2447,9 @@ namespace
 		return true;
 	}
 
-	bool WalkRecvTable(RecvTable *table, std::uint8_t *tableBase, int objectId,
+	bool WalkRecvTable(RecvTable *table,
+
+		bool WalkRecvTable(RecvTable *table, std::uint8_t *tableBase, int objectId,
 		std::vector<const RecvProp *> &tablePath, std::set<const RecvTable *> &activeTables,
 		const StandardRecvProxySet &standardProxies, CheckpointEntity &entity, std::string &error, int depth = 0)
 	{
@@ -2274,7 +2485,9 @@ namespace
 			const int type = static_cast<int>(prop->GetType());
 			if (offset < 0 || offset > (1 << 20))
 			{
-				++entity.unsupportedProperties;
+				RecordUnsupportedProperty(entity, prop, tablePath, offset, -1,
+					"receive property offset is outside the supported 0..1MiB range",
+					reinterpret_cast<std::uintptr_t>(prop->GetProxyFn()));
 				continue;
 			}
 
@@ -2287,7 +2500,10 @@ namespace
 					// Pointer/custom table resolvers may dereference a different object
 					// or depend on side state; this checkpoint only supports the
 					// verified static child-base mapping.
-					++entity.unsupportedProperties;
+					RecordUnsupportedProperty(entity, prop, tablePath, offset, -1,
+						!child ? "data-table property has no child RecvTable" :
+							"custom data-table resolver is not the verified static resolver",
+						reinterpret_cast<std::uintptr_t>(proxy));
 					continue;
 				}
 				void *childBase = nullptr;
@@ -2315,7 +2531,9 @@ namespace
 				{
 					// A dynamic array-length callback can carry independent client
 					// state which the current checkpoint does not save.
-					++entity.unsupportedProperties;
+					RecordUnsupportedProperty(entity, prop, tablePath, offset, -1,
+						"dynamic array-length callback is not captured",
+						reinterpret_cast<std::uintptr_t>(prop->m_ArrayLengthProxy));
 					continue;
 				}
 				RecvProp *elementProp = prop->GetArrayProp();
@@ -2323,7 +2541,9 @@ namespace
 				const int stride = prop->GetElementStride();
 				if (!elementProp || elements < 0 || elements > 4096 || stride <= 0 || stride > 4096)
 				{
-					++entity.unsupportedProperties;
+					RecordUnsupportedProperty(entity, prop, tablePath, offset, -1,
+						"array element descriptor/count/stride is outside supported bounds",
+						reinterpret_cast<std::uintptr_t>(prop->GetProxyFn()));
 					continue;
 				}
 				for (int element = 0; element < elements; ++element)
@@ -2962,7 +3182,7 @@ namespace
 		}
 
 
-		bool CaptureCheckpoint(std::string &report)
+		bool CaptureCheckpointCore(std::string &report)
 		{
 			std::string buildError;
 			if (!ValidateScrub001TargetBuild(buildError))
@@ -3068,7 +3288,7 @@ namespace
 			return true;
 		}
 
-		bool RestoreCheckpoint(std::string &report)
+		bool RestoreCheckpointCore(std::string &report)
 		{
 			std::string buildError;
 			if (!ValidateScrub001TargetBuild(buildError))
@@ -3285,6 +3505,563 @@ namespace
 			return true;
 		}
 
+		void BeginCheckpointDiagnosticFile()
+		{
+			if (m_CheckpointDiagnosticFile.is_open()) m_CheckpointDiagnosticFile.close();
+			char tempPath[MAX_PATH] = {};
+			const DWORD length = GetTempPathA(MAX_PATH, tempPath);
+			std::string directory;
+			if (length > 0 && length < MAX_PATH) directory.assign(tempPath, length);
+			std::ostringstream name;
+			name << "scrub001_checkpoint_" << GetCurrentProcessId() << "_" << GetTickCount64() << ".jsonl";
+			m_CheckpointDiagnosticPath = directory + name.str();
+			m_CheckpointDiagnosticBytes = 0;
+			m_CheckpointDiagnosticLimitReached = false;
+			m_CheckpointDiagnosticFile.open(m_CheckpointDiagnosticPath.c_str(),
+				std::ios::binary | std::ios::out | std::ios::trunc);
+		}
+
+		void WriteCheckpointDiagnostic(const std::string &row)
+		{
+			if (m_CheckpointDiagnosticPath.empty()) return;
+			if (!m_CheckpointDiagnosticFile.is_open())
+				m_CheckpointDiagnosticFile.open(m_CheckpointDiagnosticPath.c_str(),
+					std::ios::binary | std::ios::out | std::ios::app);
+			if (!m_CheckpointDiagnosticFile.good()) return;
+			const std::string data = row + "\n";
+			constexpr std::uint64_t kCheckpointDiagnosticLimit = 64ull * 1024ull * 1024ull;
+			if (m_CheckpointDiagnosticBytes + data.size() > kCheckpointDiagnosticLimit)
+			{
+				if (!m_CheckpointDiagnosticLimitReached)
+				{
+					const std::string marker = "{\"type\":\"diagnostic_limit_reached\",\"limit_bytes\":67108864}\n";
+					m_CheckpointDiagnosticFile.write(marker.data(), static_cast<std::streamsize>(marker.size()));
+					m_CheckpointDiagnosticBytes += marker.size();
+					m_CheckpointDiagnosticLimitReached = true;
+				}
+				m_CheckpointDiagnosticFile.flush();
+				return;
+			}
+			m_CheckpointDiagnosticFile.write(data.data(), static_cast<std::streamsize>(data.size()));
+			m_CheckpointDiagnosticBytes += data.size();
+			m_CheckpointDiagnosticFile.flush();
+		}
+
+		void WriteCheckpointDiagnosticResult(const char *action, bool ok, const std::string &report)
+		{
+			std::ostringstream row;
+			row << "{\"type\":\"operation_result\",\"action\":" << JsonQuote(action)
+				<< ",\"ok\":" << (ok ? "true" : "false")
+				<< ",\"report\":" << JsonQuote(report) << "}";
+			WriteCheckpointDiagnostic(row.str());
+		}
+
+		void RunCheckpointDiagnostics(const char *phase)
+		{
+			std::string buildError;
+			const bool buildOk = ValidateScrub001TargetBuild(buildError);
+			const bool playing = g_VEngineClient && g_VEngineClient->IsPlayingDemo();
+			const bool paused = g_VEngineClient && g_VEngineClient->IsPaused();
+			int demoTick = -1;
+			int totalTicks = -1;
+			if (g_VEngineClient)
+			{
+				if (auto *demoInfo = g_VEngineClient->GetDemoInfoEx())
+				{
+					demoTick = demoInfo->GetDemoPlaybackTick();
+					totalTicks = demoInfo->GetDemoPlaybackTotalTicks();
+				}
+			}
+			std::ostringstream run;
+			run << "{\"type\":\"run\",\"phase\":" << JsonQuote(phase)
+				<< ",\"build_guard_ok\":" << (buildOk ? "true" : "false")
+				<< ",\"build_guard_error\":" << JsonQuote(buildError)
+				<< ",\"playing_demo\":" << (playing ? "true" : "false")
+				<< ",\"paused\":" << (paused ? "true" : "false")
+				<< ",\"demo_tick\":" << demoTick
+				<< ",\"total_demo_ticks\":" << totalTicks
+				<< ",\"engine_base\":" << JsonQuote(CheckpointPointerString(
+					reinterpret_cast<std::uintptr_t>(GetModuleHandleA("engine.dll"))))
+				<< ",\"client_base\":" << JsonQuote(CheckpointPointerString(
+					reinterpret_cast<std::uintptr_t>(GetModuleHandleA("client.dll"))))
+				<< ",\"checkpoint_stored\":" << (m_Checkpoint.valid ? "true" : "false")
+				<< ",\"checkpoint_tick\":" << (m_Checkpoint.valid ? m_Checkpoint.demoTick : -1)
+				<< ",\"diagnostic_file\":" << JsonQuote(m_CheckpointDiagnosticPath) << "}";
+			WriteCheckpointDiagnostic(run.str());
+
+			if (!buildOk)
+			{
+				WriteCheckpointDiagnostic("{\"type\":\"diagnostic_summary\",\"phase\":" +
+					JsonQuote(phase) + ",\"result\":\"target_build_guard_failed; runtime probes skipped\"}");
+				return;
+			}
+
+			std::string initError;
+			if (!m_FrameProbe.Ready() && !m_FrameProbe.Initialize(initError))
+			{
+				WriteCheckpointDiagnostic("{\"type\":\"component\",\"phase\":" + JsonQuote(phase) +
+					",\"component\":\"frame_probe\",\"ok\":false,\"error\":" + JsonQuote(initError) + "}");
+			}
+			else
+			{
+				WriteCheckpointDiagnostic("{\"type\":\"component\",\"phase\":" + JsonQuote(phase) +
+					",\"component\":\"frame_probe\",\"ok\":true,\"client_state\":" +
+					JsonQuote(CheckpointPointerString(m_FrameProbe.ClientStateAddress())) +
+					",\"frame_manager\":" + JsonQuote(CheckpointPointerString(m_FrameProbe.ManagerAddress())) + "}");
+			}
+
+			if (!m_EntityInventory.Ready()) m_EntityInventory.Initialize();
+			WriteCheckpointDiagnostic("{\"type\":\"component\",\"phase\":" + JsonQuote(phase) +
+				",\"component\":\"entity_list_probe\",\"ok\":" +
+				(m_EntityInventory.Ready() ? "true" : "false") + "}");
+
+			if (!m_StringTableProbe.Ready())
+			{
+				initError.clear();
+				if (!m_StringTableProbe.Initialize(initError))
+					WriteCheckpointDiagnostic("{\"type\":\"component\",\"phase\":" + JsonQuote(phase) +
+						",\"component\":\"string_table_probe\",\"ok\":false,\"error\":" + JsonQuote(initError) + "}");
+			}
+			if (m_StringTableProbe.Ready())
+			{
+				StringTableFingerprint stringTables;
+				std::string error;
+				const bool ok = m_StringTableProbe.Capture(stringTables, error);
+				std::ostringstream row;
+				row << "{\"type\":\"component\",\"phase\":" << JsonQuote(phase)
+					<< ",\"component\":\"string_tables\",\"ok\":" << (ok ? "true" : "false");
+				if (ok)
+					row << ",\"table_count\":" << stringTables.tableCount
+						<< ",\"entry_count\":" << stringTables.entryCount
+						<< ",\"user_data_bytes\":" << stringTables.userDataBytes
+						<< ",\"fingerprint\":" << JsonQuote(HashHex(stringTables.hash));
+				else row << ",\"error\":" << JsonQuote(error);
+				row << "}";
+				WriteCheckpointDiagnostic(row.str());
+				if (ok && m_Checkpoint.valid)
+				{
+					WriteCheckpointDiagnostic("{\"type\":\"checkpoint_comparison\",\"phase\":" +
+						JsonQuote(phase) + ",\"component\":\"string_tables\",\"same\":" +
+						((stringTables.hash == m_Checkpoint.stringTableFingerprint &&
+							stringTables.tableCount == m_Checkpoint.stringTableCount &&
+							stringTables.entryCount == m_Checkpoint.stringTableEntryCount &&
+							stringTables.userDataBytes == m_Checkpoint.stringTableUserDataBytes) ? "true" : "false") + "}");
+				}
+			}
+
+			ClientNetworkStateCheckpoint networkState;
+			bool networkStateOk = false;
+			if (m_FrameProbe.Ready())
+			{
+				std::string error;
+				networkStateOk = ClientNetworkStateProbe::Capture(
+					m_FrameProbe.ClientStateAddress(), networkState, error);
+				std::ostringstream row;
+				row << "{\"type\":\"component\",\"phase\":" << JsonQuote(phase)
+					<< ",\"component\":\"client_network_state\",\"ok\":"
+					<< (networkStateOk ? "true" : "false");
+				if (networkStateOk)
+				{
+					row << ",\"client_state\":" << JsonQuote(CheckpointPointerString(networkState.clientStateAddress))
+						<< ",\"net_channel\":" << JsonQuote(CheckpointPointerString(networkState.netChannelAddress))
+						<< ",\"current_sequence\":" << networkState.currentSequence
+						<< ",\"net_out_sequence\":" << networkState.netOutSequence
+						<< ",\"net_in_sequence\":" << networkState.netInSequence
+						<< ",\"net_out_sequence_ack\":" << networkState.netOutSequenceAck
+						<< ",\"delta_tick\":" << networkState.deltaTick
+						<< ",\"paused\":" << (networkState.paused ? "true" : "false")
+						<< ",\"paused_expire_time\":" << JsonFloat(networkState.pausedExpireTime)
+						<< ",\"view_entity\":" << networkState.viewEntity
+						<< ",\"server_count\":" << networkState.serverCount
+						<< ",\"signon_state\":" << networkState.signonState
+						<< ",\"max_clients\":" << networkState.maxClients
+						<< ",\"player_slot\":" << networkState.playerSlot
+						<< ",\"clock_drift_hex\":" << JsonQuote(CheckpointBytesHex(
+							&networkState.clockDrift, sizeof(networkState.clockDrift)))
+						<< ",\"baseline_count\":" << networkState.baselineCount
+						<< ",\"baseline_bytes\":" << networkState.baselineBytes
+						<< ",\"baseline_fingerprint\":" << JsonQuote(HashHex(networkState.baselineFingerprint))
+						<< ",\"server_class_count\":" << networkState.serverClassCount
+						<< ",\"server_class_bits\":" << networkState.serverClassBits
+						<< ",\"server_class_array\":" << JsonQuote(CheckpointPointerString(networkState.serverClassArrayAddress))
+						<< ",\"server_class_fingerprint\":" << JsonQuote(HashHex(networkState.serverClassFingerprint));
+				}
+				else row << ",\"error\":" << JsonQuote(error);
+				row << "}";
+				WriteCheckpointDiagnostic(row.str());
+				if (networkStateOk && m_Checkpoint.valid)
+				{
+					const auto &saved = m_Checkpoint.clientNetworkState;
+					std::ostringstream compare;
+					compare << "{\"type\":\"checkpoint_comparison\",\"phase\":" << JsonQuote(phase)
+						<< ",\"component\":\"client_network_state\""
+						<< ",\"same_client_state\":" << (networkState.clientStateAddress == saved.clientStateAddress ? "true" : "false")
+						<< ",\"same_net_channel\":" << (networkState.netChannelAddress == saved.netChannelAddress ? "true" : "false")
+						<< ",\"current_sequence_changed\":" << (networkState.currentSequence != saved.currentSequence ? "true" : "false")
+						<< ",\"net_out_sequence_changed\":" << (networkState.netOutSequence != saved.netOutSequence ? "true" : "false")
+						<< ",\"net_in_sequence_changed\":" << (networkState.netInSequence != saved.netInSequence ? "true" : "false")
+						<< ",\"net_out_sequence_ack_changed\":" << (networkState.netOutSequenceAck != saved.netOutSequenceAck ? "true" : "false")
+						<< ",\"delta_tick_changed\":" << (networkState.deltaTick != saved.deltaTick ? "true" : "false")
+						<< ",\"clock_drift_changed\":" << (std::memcmp(&networkState.clockDrift, &saved.clockDrift, sizeof(saved.clockDrift)) != 0 ? "true" : "false")
+						<< ",\"baseline_fingerprint_same\":" << (networkState.baselineFingerprint == saved.baselineFingerprint ? "true" : "false")
+						<< ",\"server_class_fingerprint_same\":" << (networkState.serverClassFingerprint == saved.serverClassFingerprint ? "true" : "false") << "}";
+					WriteCheckpointDiagnostic(compare.str());
+				}
+			}
+
+			DemoCursorCheckpoint cursor;
+			bool cursorOk = false;
+			if (!m_DemoCursorProbe.Ready())
+			{
+				initError.clear();
+				if (!m_DemoCursorProbe.Initialize(initError))
+					WriteCheckpointDiagnostic("{\"type\":\"component\",\"phase\":" + JsonQuote(phase) +
+						",\"component\":\"demo_cursor_probe\",\"ok\":false,\"error\":" + JsonQuote(initError) + "}");
+			}
+			if (m_DemoCursorProbe.Ready())
+			{
+				std::string error;
+				cursorOk = m_DemoCursorProbe.Capture(cursor, error);
+				std::ostringstream row;
+				row << "{\"type\":\"component\",\"phase\":" << JsonQuote(phase)
+					<< ",\"component\":\"demo_cursor\",\"ok\":" << (cursorOk ? "true" : "false");
+				if (cursorOk)
+				{
+					row << ",\"player\":" << JsonQuote(CheckpointPointerString(cursor.playerAddress))
+						<< ",\"file\":" << JsonQuote(CheckpointPointerString(cursor.fileAddress))
+						<< ",\"buffer\":" << JsonQuote(CheckpointPointerString(cursor.bufferAddress))
+						<< ",\"file_name\":" << JsonQuote(cursor.fileName)
+						<< ",\"read_position\":" << cursor.readPosition
+						<< ",\"buffer_length\":" << cursor.bufferLength
+						<< ",\"buffer_data\":" << JsonQuote(CheckpointPointerString(cursor.bufferDataAddress))
+						<< ",\"buffer_allocation_count\":" << cursor.bufferAllocationCount
+						<< ",\"buffer_grow_size\":" << cursor.bufferGrowSize
+						<< ",\"buffer_put\":" << cursor.bufferPut
+						<< ",\"buffer_error\":" << static_cast<unsigned>(cursor.bufferError)
+						<< ",\"buffer_flags\":" << static_cast<unsigned>(cursor.bufferFlags)
+						<< ",\"buffer_reserved\":" << static_cast<unsigned>(cursor.bufferReserved)
+						<< ",\"buffer_tab\":" << cursor.bufferTab
+						<< ",\"buffer_offset\":" << cursor.bufferOffset
+						<< ",\"playback_tick\":" << cursor.playbackTick
+						<< ",\"previous_tick\":" << cursor.previousTick
+						<< ",\"skip_to_tick\":" << cursor.skipToTick
+						<< ",\"end_tick\":" << cursor.endTick
+						<< ",\"skip_packets_played\":" << cursor.skipPacketsPlayed
+						<< ",\"auto_resume_time\":" << JsonFloat(cursor.autoResumeTime)
+						<< ",\"playback_rate_modifier\":" << JsonFloat(cursor.playbackRateModifier)
+						<< ",\"interpolate_view\":" << (cursor.interpolateView ? "true" : "false")
+						<< ",\"reset_interpolation\":" << (cursor.resetInterpolation ? "true" : "false")
+						<< ",\"destination_command_count\":" << cursor.destinationCommands.size()
+						<< ",\"last_command_info_hex\":" << JsonQuote(CheckpointBytesHex(
+							&cursor.lastCmdInfo, sizeof(cursor.lastCmdInfo)));
+				}
+				else row << ",\"error\":" << JsonQuote(error);
+				row << "}";
+				WriteCheckpointDiagnostic(row.str());
+				if (cursorOk && m_Checkpoint.valid)
+				{
+					const auto &saved = m_Checkpoint.demoCursor;
+					std::ostringstream compare;
+					compare << "{\"type\":\"checkpoint_comparison\",\"phase\":" << JsonQuote(phase)
+						<< ",\"component\":\"demo_cursor\""
+						<< ",\"same_player\":" << (cursor.playerAddress == saved.playerAddress ? "true" : "false")
+						<< ",\"same_file\":" << (cursor.fileAddress == saved.fileAddress ? "true" : "false")
+						<< ",\"same_buffer\":" << (cursor.bufferAddress == saved.bufferAddress ? "true" : "false")
+						<< ",\"same_buffer_data\":" << (cursor.bufferDataAddress == saved.bufferDataAddress ? "true" : "false")
+						<< ",\"read_position_delta\":" << (cursor.readPosition - saved.readPosition)
+						<< ",\"playback_tick_delta\":" << (cursor.playbackTick - saved.playbackTick)
+						<< ",\"previous_tick_delta\":" << (cursor.previousTick - saved.previousTick)
+						<< ",\"queue_count_delta\":" << (static_cast<long long>(cursor.destinationCommands.size()) -
+							static_cast<long long>(saved.destinationCommands.size())) << "}";
+					WriteCheckpointDiagnostic(compare.str());
+				}
+			}
+
+			LiveFrameMetadata liveFrame;
+			bool liveFrameOk = false;
+			if (m_FrameProbe.Ready())
+			{
+				std::string error;
+				liveFrameOk = m_FrameProbe.Capture(liveFrame, error);
+				std::ostringstream row;
+				row << "{\"type\":\"component\",\"phase\":" << JsonQuote(phase)
+					<< ",\"component\":\"live_frame\",\"ok\":" << (liveFrameOk ? "true" : "false");
+				if (liveFrameOk)
+				{
+					row << ",\"demo_tick\":" << liveFrame.demoTick
+						<< ",\"server_tick\":" << liveFrame.serverTick
+						<< ",\"frame_manager_count\":" << liveFrame.managerCount
+						<< ",\"last_frame\":" << JsonQuote(CheckpointPointerString(liveFrame.lastFrameAddress))
+						<< ",\"last_entity\":" << liveFrame.lastEntity
+						<< ",\"transmit_count\":" << liveFrame.transmitCount
+						<< ",\"transmit_hash\":" << JsonQuote(HashHex(liveFrame.transmitHash))
+						<< ",\"retained_ticks\":[";
+					for (std::size_t i = 0; i < liveFrame.retainedTicks.size(); ++i)
+					{
+						if (i) row << ",";
+						row << liveFrame.retainedTicks[i];
+					}
+					row << "]";
+				}
+				else row << ",\"error\":" << JsonQuote(error);
+				row << "}";
+				WriteCheckpointDiagnostic(row.str());
+			}
+
+			if (m_FrameProbe.Ready())
+			{
+				CheckpointFrameManagerDiagnostic frameManager;
+				const bool frameHeaderOk = DiagnoseCheckpointFrameManager(m_FrameProbe.ManagerAddress(), frameManager);
+				std::ostringstream managerRow;
+				managerRow << "{\"type\":\"frame_manager\",\"phase\":" << JsonQuote(phase)
+					<< ",\"ok\":" << (frameHeaderOk ? "true" : "false")
+					<< ",\"manager\":" << JsonQuote(CheckpointPointerString(frameManager.manager))
+					<< ",\"vtable\":" << JsonQuote(CheckpointPointerString(frameManager.vtable))
+					<< ",\"head\":" << JsonQuote(CheckpointPointerString(frameManager.head))
+					<< ",\"tail\":" << JsonQuote(CheckpointPointerString(frameManager.tail))
+					<< ",\"count\":" << frameManager.count
+					<< ",\"list_consistent\":" << (frameManager.listConsistent ? "true" : "false")
+					<< ",\"manager_writable\":" << (frameManager.managerWritable ? "true" : "false")
+					<< ",\"error\":" << JsonQuote(frameManager.error) << "}";
+				WriteCheckpointDiagnostic(managerRow.str());
+				for (const CheckpointFrameDiagnostic &frame : frameManager.frames)
+				{
+					std::ostringstream row;
+					row << "{\"type\":\"frame\",\"phase\":" << JsonQuote(phase)
+						<< ",\"index\":" << frame.index
+						<< ",\"address\":" << JsonQuote(CheckpointPointerString(frame.address))
+						<< ",\"vtable\":" << JsonQuote(CheckpointPointerString(frame.vtable))
+						<< ",\"tick\":" << frame.tick
+						<< ",\"last_entity\":" << frame.lastEntity
+						<< ",\"from_baseline\":" << JsonQuote(CheckpointPointerString(frame.fromBaseline))
+						<< ",\"transmit_always\":" << JsonQuote(CheckpointPointerString(frame.transmitAlways))
+						<< ",\"snapshot\":" << JsonQuote(CheckpointPointerString(frame.snapshot))
+						<< ",\"next\":" << JsonQuote(CheckpointPointerString(frame.next))
+						<< ",\"transmit_bits_readable\":" << (frame.transmitBitsReadable ? "true" : "false")
+						<< ",\"transmit_hash\":" << JsonQuote(HashHex(frame.transmitHash))
+						<< ",\"transmit_bit_count\":" << frame.transmitBitCount
+						<< ",\"writable\":" << (frame.writable ? "true" : "false") << "}";
+					WriteCheckpointDiagnostic(row.str());
+				}
+				if (m_Checkpoint.valid)
+				{
+					std::size_t changedFrames = 0;
+					for (std::size_t i = 0; i < m_Checkpoint.frames.size(); ++i)
+					{
+						const CheckpointFrame &saved = m_Checkpoint.frames[i];
+						if (i >= frameManager.frames.size()) { ++changedFrames; continue; }
+						const auto &current = frameManager.frames[i];
+						const std::uint64_t savedHash = HashCheckpointBytes(
+							14695981039346656037ull, saved.transmitBits.data(), saved.transmitBits.size());
+						if (saved.tick != current.tick || saved.lastEntity != current.lastEntity ||
+							savedHash != current.transmitHash) ++changedFrames;
+					}
+					std::ostringstream compare;
+					compare << "{\"type\":\"checkpoint_comparison\",\"phase\":" << JsonQuote(phase)
+						<< ",\"component\":\"frame_manager\""
+						<< ",\"saved_frame_count\":" << m_Checkpoint.frames.size()
+						<< ",\"current_frame_count\":" << frameManager.frames.size()
+						<< ",\"changed_or_missing_frames\":" << changedFrames;
+					if (!liveFrameOk) compare << ",\"live_frame_capture_failed\":true";
+					compare << "}";
+					WriteCheckpointDiagnostic(compare.str());
+				}
+			}
+
+			std::vector<CheckpointEntity> entities;
+			std::size_t propertyCount = 0;
+			int unsupportedCount = 0;
+			bool entitiesOk = false;
+			std::string entityError;
+			if (m_EntityInventory.Ready())
+			{
+				entitiesOk = CaptureEntityState(m_EntityInventory.EntityList(), entities,
+					propertyCount, unsupportedCount, entityError);
+				std::ostringstream component;
+				component << "{\"type\":\"component\",\"phase\":" << JsonQuote(phase)
+					<< ",\"component\":\"entity_state\",\"ok\":" << (entitiesOk ? "true" : "false")
+					<< ",\"entity_count\":" << entities.size()
+					<< ",\"supported_property_count\":" << propertyCount
+					<< ",\"unsupported_property_count\":" << unsupportedCount
+					<< ",\"error\":" << JsonQuote(entityError) << "}";
+				WriteCheckpointDiagnostic(component.str());
+				for (const CheckpointEntity &entity : entities)
+				{
+					std::ostringstream row;
+					row << "{\"type\":\"entity\",\"phase\":" << JsonQuote(phase)
+						<< ",\"entity_index\":" << entity.entityIndex
+						<< ",\"class_id\":" << entity.classId
+						<< ",\"class_name\":" << JsonQuote(entity.className)
+						<< ",\"handle\":" << JsonQuote(CheckpointPointerString(entity.handle))
+						<< ",\"dormant\":" << (entity.dormant ? "true" : "false")
+						<< ",\"recv_table\":" << JsonQuote(CheckpointPointerString(
+							reinterpret_cast<std::uintptr_t>(entity.recvTable)))
+						<< ",\"fingerprint\":" << JsonQuote(HashHex(entity.fingerprint))
+						<< ",\"property_count\":" << entity.properties.size()
+						<< ",\"unsupported_property_count\":" << entity.unsupportedProperties
+						<< ",\"unsupported_detail_count\":" << entity.unsupportedDetails.size()
+						<< ",\"unsupported_details_omitted\":"
+						<< (entity.unsupportedProperties > static_cast<int>(entity.unsupportedDetails.size()) ?
+							entity.unsupportedProperties - static_cast<int>(entity.unsupportedDetails.size()) : 0)
+						<< "}";
+					WriteCheckpointDiagnostic(row.str());
+					for (const CheckpointProperty &property : entity.properties)
+					{
+						std::ostringstream propertyRow;
+						propertyRow << "{\"type\":\"property\",\"phase\":" << JsonQuote(phase)
+							<< ",\"entity_index\":" << entity.entityIndex
+							<< ",\"class_name\":" << JsonQuote(entity.className)
+							<< ",\"path\":" << JsonQuote(CheckpointRecvPropertyPath(
+								property.tablePath, property.prop, property.elementIndex))
+							<< ",\"recv_type\":" << property.type
+							<< ",\"offset\":" << property.leafOffset
+							<< ",\"element_index\":" << property.elementIndex
+							<< ",\"storage_size\":" << property.storageSize
+							<< ",\"proxy\":" << JsonQuote(CheckpointPointerString(
+								reinterpret_cast<std::uintptr_t>(property.proxyFunction)))
+							<< ",\"value_hex\":" << JsonQuote(CheckpointBytesHex(
+								property.value.data(), property.value.size())) << "}";
+						WriteCheckpointDiagnostic(propertyRow.str());
+					}
+					for (const CheckpointUnsupportedProperty &detail : entity.unsupportedDetails)
+					{
+						std::ostringstream unsupportedRow;
+						unsupportedRow << "{\"type\":\"unsupported_property\",\"phase\":" << JsonQuote(phase)
+							<< ",\"entity_index\":" << entity.entityIndex
+							<< ",\"class_name\":" << JsonQuote(entity.className)
+							<< ",\"path\":" << JsonQuote(detail.path)
+							<< ",\"recv_type\":" << detail.type
+							<< ",\"offset\":" << detail.offset
+							<< ",\"element_index\":" << detail.elementIndex
+							<< ",\"proxy\":" << JsonQuote(CheckpointPointerString(detail.proxyFunction))
+							<< ",\"reason\":" << JsonQuote(detail.reason) << "}";
+						WriteCheckpointDiagnostic(unsupportedRow.str());
+					}
+				}
+			}
+			else
+				WriteCheckpointDiagnostic("{\"type\":\"component\",\"phase\":" + JsonQuote(phase) +
+					",\"component\":\"entity_state\",\"ok\":false,\"error\":\"entity-list probe unavailable\"}");
+
+			if (m_Checkpoint.valid)
+			{
+				std::size_t changedProperties = 0;
+				std::size_t missingProperties = 0;
+				std::size_t changedEntities = 0;
+				std::unordered_map<int, const CheckpointEntity *> currentByIndex;
+				for (const auto &entity : entities) currentByIndex.emplace(entity.entityIndex, &entity);
+				for (const CheckpointEntity &savedEntity : m_Checkpoint.entities)
+				{
+					auto currentEntity = currentByIndex.find(savedEntity.entityIndex);
+					if (currentEntity == currentByIndex.end())
+					{
+						++changedEntities;
+						WriteCheckpointDiagnostic("{\"type\":\"entity_delta\",\"phase\":" + JsonQuote(phase) +
+							",\"entity_index\":" + std::to_string(savedEntity.entityIndex) +
+							",\"status\":\"missing\"}");
+						continue;
+					}
+					const CheckpointEntity &now = *currentEntity->second;
+					if (now.classId != savedEntity.classId || now.handle != savedEntity.handle ||
+						now.dormant != savedEntity.dormant || now.recvTable != savedEntity.recvTable)
+					{
+						++changedEntities;
+						std::ostringstream row;
+						row << "{\"type\":\"entity_delta\",\"phase\":" << JsonQuote(phase)
+							<< ",\"entity_index\":" << savedEntity.entityIndex
+							<< ",\"saved_class\":" << JsonQuote(savedEntity.className)
+							<< ",\"current_class\":" << JsonQuote(now.className)
+							<< ",\"saved_handle\":" << JsonQuote(CheckpointPointerString(savedEntity.handle))
+							<< ",\"current_handle\":" << JsonQuote(CheckpointPointerString(now.handle))
+							<< ",\"saved_dormant\":" << (savedEntity.dormant ? "true" : "false")
+							<< ",\"current_dormant\":" << (now.dormant ? "true" : "false") << "}";
+						WriteCheckpointDiagnostic(row.str());
+					}
+					for (const CheckpointProperty &savedProperty : savedEntity.properties)
+					{
+						auto currentProperty = std::find_if(now.properties.begin(), now.properties.end(),
+							[&savedProperty](const CheckpointProperty &candidate)
+							{
+								return candidate.prop == savedProperty.prop &&
+									candidate.elementIndex == savedProperty.elementIndex &&
+									candidate.leafOffset == savedProperty.leafOffset;
+							});
+						if (currentProperty == now.properties.end())
+						{
+							++missingProperties;
+							continue;
+						}
+						if (savedProperty.value.size() != currentProperty->value.size() ||
+							std::memcmp(savedProperty.value.data(), currentProperty->value.data(),
+								(std::min)(savedProperty.value.size(), currentProperty->value.size())) != 0)
+						{
+							++changedProperties;
+							std::ostringstream row;
+							row << "{\"type\":\"property_delta\",\"phase\":" << JsonQuote(phase)
+								<< ",\"entity_index\":" << savedEntity.entityIndex
+								<< ",\"class_name\":" << JsonQuote(savedEntity.className)
+								<< ",\"path\":" << JsonQuote(CheckpointRecvPropertyPath(
+									savedProperty.tablePath, savedProperty.prop, savedProperty.elementIndex))
+								<< ",\"saved_hex\":" << JsonQuote(CheckpointBytesHex(
+									savedProperty.value.data(), savedProperty.value.size()))
+								<< ",\"current_hex\":" << JsonQuote(CheckpointBytesHex(
+									currentProperty->value.data(), currentProperty->value.size())) << "}";
+							WriteCheckpointDiagnostic(row.str());
+						}
+					}
+				}
+				std::ostringstream compare;
+				compare << "{\"type\":\"checkpoint_comparison\",\"phase\":" << JsonQuote(phase)
+					<< ",\"component\":\"entities\""
+					<< ",\"saved_entity_count\":" << m_Checkpoint.entities.size()
+					<< ",\"current_entity_count\":" << entities.size()
+					<< ",\"changed_entities\":" << changedEntities
+					<< ",\"changed_properties\":" << changedProperties
+					<< ",\"missing_saved_properties\":" << missingProperties
+					<< ",\"saved_entity_fingerprint\":" << JsonQuote(HashHex(m_Checkpoint.entitySetFingerprint))
+					<< ",\"current_entity_fingerprint\":" << JsonQuote(HashHex(EntitySetFingerprint(entities))) << "}";
+				WriteCheckpointDiagnostic(compare.str());
+			}
+
+			std::ostringstream summary;
+			summary << "{\"type\":\"diagnostic_summary\",\"phase\":" << JsonQuote(phase)
+				<< ",\"build_guard_ok\":" << (buildOk ? "true" : "false")
+				<< ",\"frame_probe_ready\":" << (m_FrameProbe.Ready() ? "true" : "false")
+				<< ",\"entity_probe_ready\":" << (m_EntityInventory.Ready() ? "true" : "false")
+				<< ",\"entity_capture_ok\":" << (entitiesOk ? "true" : "false")
+				<< ",\"entity_count\":" << entities.size()
+				<< ",\"supported_properties\":" << propertyCount
+				<< ",\"unsupported_properties\":" << unsupportedCount
+				<< ",\"network_state_ok\":" << (networkStateOk ? "true" : "false")
+				<< ",\"demo_cursor_ok\":" << (cursorOk ? "true" : "false")
+				<< ",\"live_frame_ok\":" << (liveFrameOk ? "true" : "false") << "}";
+			WriteCheckpointDiagnostic(summary.str());
+		}
+
+		bool CaptureCheckpoint(std::string &report)
+		{
+			BeginCheckpointDiagnosticFile();
+			RunCheckpointDiagnostics("capture_before");
+			const bool ok = CaptureCheckpointCore(report);
+			WriteCheckpointDiagnosticResult("capture", ok, report);
+			if (ok) RunCheckpointDiagnostics("capture_after");
+			if (!m_CheckpointDiagnosticPath.empty())
+				report += " | diagnostics: " + m_CheckpointDiagnosticPath;
+			return ok;
+		}
+
+		bool RestoreCheckpoint(std::string &report)
+		{
+			if (m_CheckpointDiagnosticPath.empty()) BeginCheckpointDiagnosticFile();
+			RunCheckpointDiagnostics("restore_before");
+			const bool ok = RestoreCheckpointCore(report);
+			WriteCheckpointDiagnosticResult("restore", ok, report);
+			if (ok) RunCheckpointDiagnostics("restore_after");
+			if (!m_CheckpointDiagnosticPath.empty())
+				report += " | diagnostics: " + m_CheckpointDiagnosticPath;
+			return ok;
+		}
+
 		std::string CheckpointStatus() const
 		{
 			if (!m_Checkpoint.valid) return "no checkpoint stored";
@@ -3379,6 +4156,8 @@ namespace
 				entity.classId = clientClass->classId;
 				entity.handle = handle;
 				entity.dormant = networkable->IsDormant();
+				if (!ReadSmallCString(clientClass->networkName, entity.className, 256))
+					entity.className = "<unreadable-class-name>";
 				entity.clientClass = clientClass;
 				entity.recvTable = recvTable;
 				std::vector<const RecvProp *> tablePath;
@@ -3982,6 +4761,10 @@ namespace
 		std::string m_FramePath;
 		std::string m_LivePath;
 		std::string m_ParserResult = "idle";
+		std::string m_CheckpointDiagnosticPath;
+		std::ofstream m_CheckpointDiagnosticFile;
+		std::uint64_t m_CheckpointDiagnosticBytes = 0;
+		bool m_CheckpointDiagnosticLimitReached = false;
 		std::uint64_t m_StartTime = 0;
 		std::uint64_t m_LastEngineWriteTime = 0;
 		int m_LastEngineTick = -2;
@@ -4014,6 +4797,7 @@ CON_COMMAND(mirv_scrub_001, "SCRUB-001 offline parser and read-only live client-
 			"mirv_scrub_001 status\n"
 			"mirv_scrub_001 stop\n"
 			"mirv_scrub_001 checkpoint capture|restore|status|clear\n"
+			"Capture and restore automatically append detailed JSONL diagnostics under %TEMP%.\n"
 			"The demo must already be playing; the supplied path must identify that same demo.\n"
 			"The parser reads the complete demo independently. Live CClientFrame sampling runs at FRAME_NET_UPDATE_END.\n");
 		return;
@@ -4042,7 +4826,7 @@ CON_COMMAND(mirv_scrub_001, "SCRUB-001 offline parser and read-only live client-
 	{
 		if (args->ArgC() < 3)
 		{
-			Tier0_Msg("mirv_scrub_001 checkpoint capture|restore|status|clear\n");
+			Tier0_Msg("mirv_scrub_001 checkpoint capture|restore|status|clear (capture/restore write detailed JSONL diagnostics under %TEMP%)\n");
 			return;
 		}
 		const char *checkpointAction = args->ArgV(2);
