@@ -397,9 +397,9 @@ namespace Scrub001EngineAbi
 		virtual const netadr_s &GetRemoteAddress() const = 0;
 		virtual INetChannelHandler *GetMsgHandler() const = 0;
 		virtual int GetDropNumber() const = 0;
-		virtual int GetSocket() const = 0;
-		virtual unsigned int GetChallengeNr() const = 0;
-		virtual void GetSequenceData(int &outSequence, int &inSequence, int &outSequenceAck) = 0;
+		// The Dec-23 TF2 engine vtable exposes SetSequenceData at slot 51.
+		// GetSocket, GetChallengeNr and GetSequenceData are not virtual slots
+		// in this binary; do not add them here or the call below will be misaligned.
 		virtual void SetSequenceData(int outSequence, int inSequence, int outSequenceAck) = 0;
 	};
 
