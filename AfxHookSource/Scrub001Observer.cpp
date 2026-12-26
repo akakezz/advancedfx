@@ -2012,6 +2012,7 @@ namespace
 		RecvVarProxyFn floatToFloat = nullptr;
 		RecvVarProxyFn vectorToVector = nullptr;
 		RecvVarProxyFn vectorXYToVectorXY = nullptr;
+		RecvVarProxyFn stringToString = nullptr;
 	};
 
 	bool ValidateClientFunctionBytes(HMODULE client, std::uint32_t rva,
@@ -2073,15 +2074,26 @@ namespace
 		set.floatToFloat = reinterpret_cast<RecvVarProxyFn>(values[3]);
 		set.vectorToVector = reinterpret_cast<RecvVarProxyFn>(values[4]);
 		set.vectorXYToVectorXY = reinterpret_cast<RecvVarProxyFn>(base + 0x00268160);
+		set.stringToString = reinterpret_cast<RecvVarProxyFn>(base + 0x00268100);
 
-		// The VectorXY proxy is not part of CStandardRecvProxies. Verify its
-		// exact target code: two 32-bit components copied from DVariant to pOut.
+		// The VectorXY and StringToString functions are not members of
+		// CStandardRecvProxies. Verify their exact target code before accepting them.
 		static constexpr std::uint8_t kVectorXYProxyBytes[] = {
 			0x8B, 0x41, 0x08, 0x41, 0x89, 0x00, 0x8B, 0x41,
 			0x0C, 0x41, 0x89, 0x40, 0x04, 0xC3
 		};
 		if (!ValidateClientFunctionBytes(client, 0x00268160,
 			kVectorXYProxyBytes, sizeof(kVectorXYProxyBytes), error))
+			return false;
+
+		// RecvProxy_StringToString copies from DVariant::m_pString into the
+		// RecvProp-declared fixed buffer and guarantees the final byte is NUL.
+		static constexpr std::uint8_t kStringToStringProxyBytes[] = {
+			0x48, 0x8B, 0x01, 0x83, 0x78, 0x10, 0x00, 0x7E,
+			0x34, 0x45, 0x33, 0xD2, 0x45, 0x8B, 0xCA, 0x90
+		};
+		if (!ValidateClientFunctionBytes(client, 0x00268100,
+			kStringToStringProxyBytes, sizeof(kStringToStringProxyBytes), error))
 			return false;
 		return true;
 	}
@@ -2138,10 +2150,15 @@ namespace
 			size = sizeof(float) * 2;
 			break;
 		case DPT_String:
-			// String receive proxies are not yet mapped to a verified target
-			// function. Avoid re-running them or assuming their output layout.
-			++entity.unsupportedProperties;
-			return true;
+			if (property.proxyFunction != standardProxies.stringToString ||
+				prop->m_StringBufferSize <= 0 || prop->m_StringBufferSize > 4096)
+			{
+				// Custom or malformed string proxies are not assumed safe.
+				++entity.unsupportedProperties;
+				return true;
+			}
+			size = static_cast<std::size_t>(prop->m_StringBufferSize);
+			break;
 		default:
 			++entity.unsupportedProperties;
 			return true;
