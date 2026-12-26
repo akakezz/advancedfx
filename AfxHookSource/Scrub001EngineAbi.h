@@ -481,6 +481,13 @@ namespace Scrub001EngineAbi
 	static_assert(offsetof(CBaseClientStatePrefix, clockDrift) == (sizeof(void *) == 8 ? 364 : 340), "unexpected CBaseClientState clock ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, deltaTick) == (sizeof(void *) == 8 ? 440 : 416), "unexpected CBaseClientState delta ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, entityBaselines) == (sizeof(void *) == 8 ? 984 : 960), "unexpected CBaseClientState baselines ABI");
+	static_assert(sizeof(CBaseClientStatePrefix::entityBaselines) == 0x8000, "unexpected CBaseClientState baseline-table size");
+	static_assert(offsetof(CBaseClientStatePrefix, serverClasses) == offsetof(CBaseClientStatePrefix, entityBaselines) + 0x8000, "unexpected CBaseClientState server-class pointer position");
+#if defined(_WIN64)
+	static_assert(offsetof(CBaseClientStatePrefix, levelBaseName) == 0x2D0, "unexpected Dec-23 TF2 level-base-name offset");
+	static_assert(offsetof(CBaseClientStatePrefix, maxClients) == 0x3D4, "unexpected Dec-23 TF2 max-clients offset");
+	static_assert(offsetof(CBaseClientStatePrefix, serverClasses) == 0x83D8, "unexpected Dec-23 TF2 server-class pointer offset");
+#endif
 
 	static_assert(sizeof(demoheader_t) == 1072, "unexpected Source demoheader_t ABI");
 #if defined(_WIN64)
