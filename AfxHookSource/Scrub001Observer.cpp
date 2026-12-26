@@ -1182,6 +1182,15 @@ namespace
 		std::uintptr_t bufferAddress = 0;
 		int readPosition = -1;
 		int bufferLength = -1;
+		std::uintptr_t bufferDataAddress = 0;
+		int bufferAllocationCount = 0;
+		int bufferGrowSize = 0;
+		int bufferPut = -1;
+		std::uint8_t bufferError = 0;
+		std::uint8_t bufferFlags = 0;
+		std::uint8_t bufferReserved = 0;
+		int bufferTab = 0;
+		int bufferOffset = 0;
 		int playbackTick = -1;
 		int previousTick = -1;
 		int skipToTick = -1;
@@ -1267,11 +1276,19 @@ namespace
 				return false;
 			}
 
-			const int readPosition = file->buffer->TellGet();
-			const int bufferLength = file->buffer->TellMaxPut();
-			if (readPosition < 0 || bufferLength <= 0 || readPosition >= bufferLength)
+			const Scrub001EngineAbi::CUtlBuffer &buffer = *file->buffer;
+			const int readPosition = buffer.TellGet();
+			const int bufferLength = buffer.TellMaxPut();
+			if (readPosition < 0 || bufferLength <= 0 || readPosition >= bufferLength ||
+				!buffer.m_Memory.m_pMemory || buffer.m_Memory.m_nAllocationCount <= 0 ||
+				buffer.m_Memory.m_nGrowSize < 0 ||
+				bufferLength > buffer.m_nOffset + buffer.m_Memory.m_nAllocationCount ||
+				readPosition < buffer.m_nOffset || buffer.m_Put < buffer.m_nOffset ||
+				buffer.m_Error & static_cast<std::uint8_t>(~Scrub001EngineAbi::kGetOverflow) ||
+				!IsReadableMemory(buffer.m_Memory.m_pMemory,
+					static_cast<std::size_t>(buffer.m_Memory.m_nAllocationCount)))
 			{
-				error = "demo buffer read cursor is outside its valid range";
+				error = "demo buffer cursor/allocation metadata is outside the supported read-only range";
 				return false;
 			}
 
@@ -1281,6 +1298,15 @@ namespace
 			checkpoint.bufferAddress = reinterpret_cast<std::uintptr_t>(file->buffer);
 			checkpoint.readPosition = readPosition;
 			checkpoint.bufferLength = bufferLength;
+			checkpoint.bufferDataAddress = reinterpret_cast<std::uintptr_t>(buffer.m_Memory.m_pMemory);
+			checkpoint.bufferAllocationCount = buffer.m_Memory.m_nAllocationCount;
+			checkpoint.bufferGrowSize = buffer.m_Memory.m_nGrowSize;
+			checkpoint.bufferPut = buffer.m_Put;
+			checkpoint.bufferError = buffer.m_Error;
+			checkpoint.bufferFlags = buffer.m_Flags;
+			checkpoint.bufferReserved = buffer.m_Reserved;
+			checkpoint.bufferTab = buffer.m_nTab;
+			checkpoint.bufferOffset = buffer.m_nOffset;
 			checkpoint.playbackTick = player->GetPlaybackTick();
 			checkpoint.fileName.clear();
 			if (!ReadSmallCString(file->fileName, checkpoint.fileName, kMaxOsPath))
@@ -1350,12 +1376,24 @@ namespace
 				return false;
 			}
 			std::string currentName;
+			const Scrub001EngineAbi::CUtlBuffer &buffer = *file->buffer;
 			if (!ReadSmallCString(file->fileName, currentName, kMaxOsPath) ||
 				currentName != checkpoint.fileName ||
-				file->buffer->TellMaxPut() != checkpoint.bufferLength ||
-				checkpoint.readPosition < 0 || checkpoint.readPosition >= checkpoint.bufferLength)
+				buffer.TellMaxPut() != checkpoint.bufferLength ||
+				checkpoint.readPosition < 0 || checkpoint.readPosition >= checkpoint.bufferLength ||
+				reinterpret_cast<std::uintptr_t>(buffer.m_Memory.m_pMemory) != checkpoint.bufferDataAddress ||
+				buffer.m_Memory.m_nAllocationCount != checkpoint.bufferAllocationCount ||
+				buffer.m_Memory.m_nGrowSize != checkpoint.bufferGrowSize ||
+				buffer.m_Put != checkpoint.bufferPut ||
+				buffer.m_Flags != checkpoint.bufferFlags ||
+				buffer.m_Reserved != checkpoint.bufferReserved ||
+				buffer.m_nTab != checkpoint.bufferTab ||
+				buffer.m_nOffset != checkpoint.bufferOffset ||
+				(buffer.m_Error & static_cast<std::uint8_t>(~Scrub001EngineAbi::kGetOverflow)) != 0 ||
+				!IsReadableMemory(buffer.m_Memory.m_pMemory,
+					static_cast<std::size_t>(checkpoint.bufferAllocationCount)))
 			{
-				error = "demo file identity/length/cursor no longer matches the checkpoint";
+				error = "demo buffer allocation, metadata or file identity changed since checkpoint capture";
 				return false;
 			}
 			const std::uintptr_t startTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, startTick);
@@ -1404,6 +1442,9 @@ namespace
 				error = "failed to reposition the demo file reader";
 				return false;
 			}
+			// Restore the original read-overflow flag after SetBufferReadPosition
+			// clears it as part of safely repositioning the reader.
+			file->buffer->m_Error = checkpoint.bufferError;
 			const std::uintptr_t startTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, startTick);
 			const std::uintptr_t previousTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, previousTick);
 			auto *state = reinterpret_cast<DemoPlayerPrefixProbeLayout *>(m_PlayerAddress);
