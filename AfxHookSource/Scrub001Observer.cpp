@@ -684,6 +684,9 @@ namespace
 		return true;
 	}
 
+	bool ValidateClientFunctionBytes(HMODULE client, std::uint32_t rva,
+		const std::uint8_t *expected, std::size_t length, std::string &error);
+
 	// The checkpoint writes engine/client object memory using build-specific
 	// offsets and calls a specific INetChannel vtable slot. Fail closed unless
 	// both supplied binaries and the critical engine vtable entries match the
