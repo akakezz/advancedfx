@@ -791,7 +791,7 @@ namespace
 			"CHLClient::FrameStageNotify", error))
 			return false;
 
-		// CHLClient::Init stores its CGlobalVarsBase* (R9) at client RVA 0x00FCDB58.
+		// CHLClient::Init stores the engine-supplied CGlobalVarsBase* (R9) at client RVA 0x00FCDB58.
 		static constexpr std::uint8_t kStoreGlobalVarsPointer[] = {
 			0x48, 0x89, 0x1D, 0x2F, 0xA2, 0xD9, 0x00
 		};
@@ -2734,13 +2734,24 @@ namespace
 		const std::uintptr_t moduleBase = reinterpret_cast<std::uintptr_t>(client);
 		std::uintptr_t globalVarsAddress = 0;
 		float lastPacketTimestamp = 0.0f;
-		if (!SafeRead(moduleBase + 0x00FCDB58, globalVarsAddress) ||
-			!SafeRead(moduleBase + 0x010E71C8, lastPacketTimestamp) ||
-			globalVarsAddress != moduleBase + 0x00FCDF60 ||
+		if (!SafeRead(moduleBase + 0x00FCDB58, globalVarsAddress))
+		{
+			error = "client gpGlobals pointer slot at RVA 0x00FCDB58 is unreadable";
+			return false;
+		}
+		if (!SafeRead(moduleBase + 0x010E71C8, lastPacketTimestamp))
+		{
+			error = "client last-packet timestamp at RVA 0x010E71C8 is unreadable";
+			return false;
+		}
+		if (!globalVarsAddress ||
 			!IsReadableMemory(reinterpret_cast<const void *>(globalVarsAddress),
 				sizeof(Scrub001EngineAbi::CGlobalVarsBaseProbeLayout)))
 		{
-			error = "client global-vars pointer or packet-timestamp global is unreadable";
+			std::ostringstream message;
+			message << "the live gpGlobals pointer does not reference a readable CGlobalVarsBase (address=0x"
+				<< std::hex << globalVarsAddress << ")";
+			error = message.str();
 			return false;
 		}
 
@@ -2794,13 +2805,21 @@ namespace
 			return false;
 		}
 		std::uintptr_t currentGlobalsAddress = 0;
-		if (!SafeRead(saved.clientModuleBase + 0x00FCDB58, currentGlobalsAddress) ||
-			currentGlobalsAddress != saved.globalVarsAddress ||
-			saved.globalVarsAddress != saved.clientModuleBase + 0x00FCDF60 ||
+		if (!SafeRead(saved.clientModuleBase + 0x00FCDB58, currentGlobalsAddress))
+		{
+			error = "client gpGlobals pointer slot at RVA 0x00FCDB58 is unreadable";
+			return false;
+		}
+		if (currentGlobalsAddress != saved.globalVarsAddress)
+		{
+			error = "gpGlobals identity changed since checkpoint capture";
+			return false;
+		}
+		if (!currentGlobalsAddress ||
 			!IsReadableMemory(reinterpret_cast<const void *>(currentGlobalsAddress),
 				sizeof(Scrub001EngineAbi::CGlobalVarsBaseProbeLayout)))
 		{
-			error = "gpGlobals identity changed since checkpoint capture";
+			error = "the live gpGlobals pointer no longer references a readable CGlobalVarsBase";
 			return false;
 		}
 		auto *globals = reinterpret_cast<Scrub001EngineAbi::CGlobalVarsBaseProbeLayout *>(currentGlobalsAddress);
