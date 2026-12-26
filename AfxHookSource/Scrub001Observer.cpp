@@ -2839,7 +2839,7 @@ namespace
 		}
 
 		const std::uintptr_t extraAddress = reinterpret_cast<std::uintptr_t>(prop->m_pExtraData);
-		if (!extraAddress || !IsReadableMemory(reinterpret_cast<const void *>(extraAddress), 0x28))
+		if (!extraAddress || !IsReadableMemory(reinterpret_cast<const void *>(extraAddress), 0x2C))
 		{
 			reason = "indexed data-table resolver extra-data block is unreadable";
 			return false;
@@ -2848,9 +2848,11 @@ namespace
 		DataTableRecvVarProxyFn delegate = nullptr;
 		std::int32_t multiplier = 0;
 		std::int32_t pointerOffset = 0;
+		std::int32_t elementLimit = 0;
 		if (!SafeRead(extraAddress, delegate) ||
 			!SafeRead(extraAddress + 0x20, multiplier) ||
-			!SafeRead(extraAddress + 0x24, pointerOffset))
+			!SafeRead(extraAddress + 0x24, pointerOffset) ||
+			!SafeRead(extraAddress + 0x28, elementLimit))
 		{
 			reason = "indexed data-table resolver metadata could not be read";
 			return false;
@@ -2871,9 +2873,10 @@ namespace
 			return false;
 		}
 		const int elementStride = prop->GetElementStride();
-		if (elementStride < 0 || elementStride > (1 << 20))
+		if (elementLimit <= 0 || elementLimit > 4096 ||
+			elementStride < 0 || elementStride >= elementLimit)
 		{
-			reason = "indexed data-table property stride is outside supported bounds";
+			reason = "indexed data-table property index is outside its declared element limit";
 			return false;
 		}
 
