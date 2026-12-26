@@ -2026,7 +2026,7 @@ namespace
 		}
 		std::array<std::uint8_t, 16> actual{};
 		if (length > actual.size() ||
-			!SafeRead(reinterpret_cast<std::uintptr_t>(client) + rva, actual.data(), length) ||
+			!SafeRead(reinterpret_cast<std::uintptr_t>(client) + rva, actual) ||
 			std::memcmp(actual.data(), expected, length) != 0)
 		{
 			error = "client standard receive-proxy machine code differs from the verified TF2 target";
