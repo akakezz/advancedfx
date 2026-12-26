@@ -1501,22 +1501,12 @@ namespace
 				return false;
 			}
 
-			// StreamGetOverflow(-1) may refill the memory window from the saved
-			// absolute file position. Preserve the old window so a failed refill
-			// cannot leave the paused playback cursor half-mutated.
-			std::vector<std::uint8_t> previousWindow;
-			try
-			{
-				const auto *previousBytes = static_cast<const std::uint8_t *>(buffer->m_Memory.m_pMemory);
-				previousWindow.assign(previousBytes, previousBytes + allocationCount);
-			}
-			catch (...)
-			{
-				buffer->m_Get = previousGet;
-				buffer->m_Error = previousError;
-				return false;
-			}
-
+			// StreamGetOverflow(-1) seeks the underlying file handle as well as
+			// replacing the cached memory window. If the requested refill fails,
+			// re-seek the previous logical cursor through the same engine callback.
+			// If that rollback cannot be verified, leave GET_OVERFLOW set so normal
+			// playback cannot continue using a buffer whose file-handle position is
+			// no longer known to match its cached window.
 			const bool refilled = buffer->InvokeGetOverflow(-1);
 			const bool windowValid =
 				buffer->m_Get == position &&
@@ -1532,14 +1522,36 @@ namespace
 
 			if (!refilled || !windowValid)
 			{
-				if (buffer->m_Memory.m_pMemory == reinterpret_cast<void *>(memoryAddress) &&
-					buffer->m_Memory.m_nAllocationCount == allocationCount)
-					std::memcpy(buffer->m_Memory.m_pMemory, previousWindow.data(), previousWindow.size());
-				buffer->m_Get = previousGet;
-				buffer->m_Put = previousPut;
-				buffer->m_nMaxPut = previousMaxPut;
-				buffer->m_nOffset = previousOffset;
-				buffer->m_Error = previousError;
+				const bool canAttemptRollback = !refilled &&
+					buffer->m_Memory.m_pMemory == reinterpret_cast<void *>(memoryAddress) &&
+					buffer->m_Memory.m_nAllocationCount == allocationCount &&
+					buffer->m_nMaxPut == expectedMaxPut &&
+					IsReadableMemory(buffer->m_Memory.m_pMemory, static_cast<std::size_t>(allocationCount));
+				if (canAttemptRollback)
+				{
+					buffer->m_Get = previousGet;
+					buffer->m_Error &= static_cast<std::uint8_t>(~kGetOverflow);
+					const bool rollbackRead = buffer->InvokeGetOverflow(-1);
+					const bool rollbackValid = rollbackRead &&
+						buffer->m_Get == previousGet &&
+						buffer->m_Memory.m_pMemory == reinterpret_cast<void *>(memoryAddress) &&
+						buffer->m_Memory.m_nAllocationCount == allocationCount &&
+						buffer->m_nMaxPut == expectedMaxPut &&
+						buffer->m_nOffset >= 0 &&
+						buffer->m_nOffset <= (std::numeric_limits<int>::max)() - allocationCount &&
+						previousGet >= buffer->m_nOffset &&
+						previousGet < buffer->m_nOffset + allocationCount &&
+						previousGet < buffer->m_nMaxPut &&
+						IsReadableMemory(buffer->m_Memory.m_pMemory, static_cast<std::size_t>(allocationCount));
+					if (rollbackValid)
+					{
+						buffer->m_Put = previousPut;
+						buffer->m_Error = previousError;
+						return false;
+					}
+				}
+
+				buffer->m_Error |= kGetOverflow;
 				return false;
 			}
 		}
@@ -1849,7 +1861,7 @@ namespace
 				buffer.m_Reserved != checkpoint.bufferReserved ||
 				buffer.m_nTab != checkpoint.bufferTab ||
 				(!streamWindowValid && !memoryWindowValid) ||
-				(buffer.m_Error & static_cast<std::uint8_t>(~Scrub001EngineAbi::kGetOverflow)) != 0 ||
+				buffer.m_Error != 0 ||
 				!IsReadableMemory(buffer.m_Memory.m_pMemory,
 					static_cast<std::size_t>(checkpoint.bufferAllocationCount)) ||
 				(checkpoint.streamBuffer && !HasExecutableGetOverflowCallback(file->buffer)))
