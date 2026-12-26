@@ -741,6 +741,37 @@ namespace
 			"CDemoPlayer::ReadPacket", error))
 			return false;
 
+		// Dec-17 client.dll: VClientEntityList003 is the IClientEntityList
+		// secondary-base vtable, and C_BaseEntity's IClientNetworkable
+		// subobject has the expected Pre/PostDataUpdate slots.
+		if (!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 0, 0x0023df10,
+			"IClientEntityList::GetClientNetworkable", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 1, 0x0023df30,
+			"IClientEntityList::GetClientNetworkableFromHandle", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 2, 0x0023dfe0,
+			"IClientEntityList::GetClientUnknownFromHandle", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 3, 0x0023deb0,
+			"IClientEntityList::GetClientEntity", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 4, 0x0023dee0,
+			"IClientEntityList::GetClientEntityFromHandle", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 5, 0x0023e150,
+			"IClientEntityList::NumberOfEntities", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 6, 0x0023e020,
+			"IClientEntityList::GetHighestEntityIndex", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 7, 0x001a1f70,
+			"IClientEntityList::SetMaxEntities", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b3a4c8, 8, 0x001a1910,
+			"IClientEntityList::GetMaxEntities", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b0ef00, 2, 0x001e2860,
+			"IClientNetworkable::GetClientClass", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b0ef00, 6, 0x001e6ab0,
+			"IClientNetworkable::PreDataUpdate", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b0ef00, 7, 0x001e60d0,
+			"IClientNetworkable::PostDataUpdate", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b0ef00, 11, 0x001e2970,
+			"IClientNetworkable::GetDataTableBasePtr", error))
+			return false;
+
 		return true;
 #endif
 	}
@@ -1039,7 +1070,18 @@ namespace
 			using CreateInterfaceFn = void *(__cdecl *)(const char *, int *);
 			CreateInterfaceFn createInterface = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(client, "CreateInterface"));
 			if (!createInterface) return;
-			m_EntityList = reinterpret_cast<IClientEntityListProbe *>(createInterface("VClientEntityList003", nullptr));
+			void *instance = createInterface("VClientEntityList003", nullptr);
+			void *interfaceVtable = nullptr;
+			const std::uintptr_t expectedVtable =
+				reinterpret_cast<std::uintptr_t>(client) + 0x00b3a4c8;
+			if (!instance || !SafeRead(reinterpret_cast<std::uintptr_t>(instance), interfaceVtable) ||
+				reinterpret_cast<std::uintptr_t>(interfaceVtable) != expectedVtable ||
+				!IsReadableMemory(interfaceVtable, 9 * sizeof(void *)))
+			{
+				m_EntityList = nullptr;
+				return;
+			}
+			m_EntityList = reinterpret_cast<IClientEntityListProbe *>(instance);
 		}
 
 		EntityInventorySnapshot Capture() const
