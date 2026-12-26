@@ -2447,9 +2447,7 @@ namespace
 		return true;
 	}
 
-	bool WalkRecvTable(RecvTable *table,
-
-		bool WalkRecvTable(RecvTable *table, std::uint8_t *tableBase, int objectId,
+	bool WalkRecvTable(RecvTable *table, std::uint8_t *tableBase, int objectId,
 		std::vector<const RecvProp *> &tablePath, std::set<const RecvTable *> &activeTables,
 		const StandardRecvProxySet &standardProxies, CheckpointEntity &entity, std::string &error, int depth = 0)
 	{
@@ -4042,6 +4040,8 @@ namespace
 		{
 			BeginCheckpointDiagnosticFile();
 			RunCheckpointDiagnostics("capture_before");
+			// A failed new capture must not leave an older checkpoint silently restorable.
+			m_Checkpoint = Scrub001Checkpoint{};
 			const bool ok = CaptureCheckpointCore(report);
 			WriteCheckpointDiagnosticResult("capture", ok, report);
 			if (ok) RunCheckpointDiagnostics("capture_after");
@@ -4077,7 +4077,8 @@ namespace
 				<< ", frames " << m_Checkpoint.frames.size()
 				<< ", baselines " << m_Checkpoint.clientNetworkState.baselineCount
 				<< ", server classes " << m_Checkpoint.clientNetworkState.serverClassCount
-				<< ", file offset " << m_Checkpoint.demoCursor.readPosition;
+				<< ", file offset " << m_Checkpoint.demoCursor.readPosition
+				<< ", diagnostics " << (m_CheckpointDiagnosticPath.empty() ? "not written" : m_CheckpointDiagnosticPath);
 			return message.str();
 		}
 
