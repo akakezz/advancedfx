@@ -1366,6 +1366,7 @@ namespace
 		const RecvProp *prop = nullptr;
 		int leafOffset = 0;
 		int elementIndex = 0;
+		bool indexedLeafArray = false;
 		int type = -1;
 		RecvVarProxyFn proxyFunction = nullptr;
 		std::size_t storageSize = 0;
@@ -2600,6 +2601,7 @@ namespace
 		RecvVarProxyFn encodedHandleToInt32 = nullptr;
 		DataTableRecvVarProxyFn staticDataTable = nullptr;
 		DataTableRecvVarProxyFn indexedDataTable = nullptr;
+		RecvVarProxyFn indexedLeafArray = nullptr;
 	};
 
 	bool ValidateClientFunctionBytes(HMODULE client, std::uint32_t rva,
@@ -2707,6 +2709,21 @@ namespace
 			return false;
 		set.indexedDataTable = reinterpret_cast<DataTableRecvVarProxyFn>(base + 0x002686B0);
 
+		// Indexed leaf-array wrapper: resolve an element destination from the
+		// parent structure and delegate the four-byte value transform. Mirror
+		// its arithmetic instead of invoking the wrapper during capture/restore.
+		static constexpr std::uint8_t kIndexedLeafArrayProxyBytes[] = {
+			0x48, 0x8B, 0x01, 0x4D, 0x8B, 0xD8, 0x4C, 0x8B,
+			0x50, 0x18, 0x44, 0x8B, 0x48, 0x4C, 0x45, 0x0F,
+			0xAF, 0x4A, 0x20, 0x49, 0x63, 0x42, 0x24, 0x4D,
+			0x63, 0xC1, 0x4C, 0x03, 0x04, 0x10, 0x49, 0x8B,
+			0xD3, 0x49, 0xFF, 0x62, 0x08
+		};
+		if (!ValidateClientFunctionBytes(client, 0x00268680,
+			kIndexedLeafArrayProxyBytes, sizeof(kIndexedLeafArrayProxyBytes), error))
+			return false;
+		set.indexedLeafArray = reinterpret_cast<RecvVarProxyFn>(base + 0x00268680);
+
 		// These target-build integer callbacks each write exactly one decoded
 		// 32-bit value to pOut. They make no calls and perform no other writes.
 		static constexpr std::uint8_t kInt32MinusOneProxyBytes[] = {
@@ -2732,6 +2749,117 @@ namespace
 		return true;
 	}
 
+	bool ResolveIndexedLeafArrayDestination(const RecvProp *prop, const std::uint8_t *tableBase,
+		const StandardRecvProxySet &standardProxies, void *&destination, std::string &reason)
+	{
+		destination = nullptr;
+		reason.clear();
+		if (!prop || !tableBase || !standardProxies.indexedLeafArray ||
+			!standardProxies.encodedHandleToInt32 ||
+			!IsReadableMemory(prop, sizeof(RecvProp)))
+		{
+			reason = "indexed leaf-array resolver inputs are incomplete";
+			return false;
+		}
+		if (prop->GetProxyFn() != standardProxies.indexedLeafArray ||
+			prop->GetType() != DPT_Int)
+		{
+			reason = "indexed leaf-array property does not use the verified integer wrapper";
+			return false;
+		}
+
+		const std::uintptr_t extraAddress = reinterpret_cast<std::uintptr_t>(prop->m_pExtraData);
+		if (!extraAddress || !IsReadableMemory(reinterpret_cast<const void *>(extraAddress), 0x2C))
+		{
+			reason = "indexed leaf-array extra-data block is unreadable";
+			return false;
+		}
+
+		RecvVarProxyFn delegate = nullptr;
+		std::int32_t multiplier = 0;
+		std::int32_t pointerOffset = 0;
+		std::int32_t elementLimit = 0;
+		if (!SafeRead(extraAddress + 0x08, delegate) ||
+			!SafeRead(extraAddress + 0x20, multiplier) ||
+			!SafeRead(extraAddress + 0x24, pointerOffset) ||
+			!SafeRead(extraAddress + 0x28, elementLimit))
+		{
+			reason = "indexed leaf-array metadata could not be read";
+			return false;
+		}
+		if (delegate != standardProxies.encodedHandleToInt32)
+		{
+			reason = "indexed leaf-array delegate is not the verified encoded-handle transform";
+			return false;
+		}
+		// The verified delegate writes one 32-bit handle. Do not generalize this
+		// resolver to other destination widths or callback implementations.
+		if (multiplier != static_cast<std::int32_t>(sizeof(std::uint32_t)))
+		{
+			reason = "indexed leaf-array element multiplier is not four bytes";
+			return false;
+		}
+		if (pointerOffset < 0 ||
+			pointerOffset > (1 << 20) - static_cast<int>(sizeof(void *)) ||
+			(pointerOffset % static_cast<int>(alignof(void *))) != 0)
+		{
+			reason = "indexed leaf-array pointer offset is outside supported aligned bounds";
+			return false;
+		}
+
+		const int elementIndex = prop->GetElementStride();
+		if (elementLimit <= 0 || elementLimit > 4096 ||
+			elementIndex < 0 || elementIndex >= elementLimit)
+		{
+			reason = "indexed leaf-array element index is outside its declared limit";
+			return false;
+		}
+		const std::int64_t scaledOffset =
+			static_cast<std::int64_t>(elementIndex) * static_cast<std::int64_t>(multiplier);
+		if (scaledOffset < 0 ||
+			scaledOffset > (1 << 20) - static_cast<int>(sizeof(std::uint32_t)))
+		{
+			reason = "indexed leaf-array computed element offset is outside supported bounds";
+			return false;
+		}
+
+		const std::uintptr_t tableAddress = reinterpret_cast<std::uintptr_t>(tableBase);
+		if (tableAddress > (std::numeric_limits<std::uintptr_t>::max)() -
+			static_cast<std::uintptr_t>(pointerOffset))
+		{
+			reason = "indexed leaf-array pointer-field address overflows";
+			return false;
+		}
+		void *arrayBase = nullptr;
+		if (!SafeRead(tableAddress + static_cast<std::uintptr_t>(pointerOffset), arrayBase))
+		{
+			reason = "indexed leaf-array backing pointer is unreadable";
+			return false;
+		}
+		if (!arrayBase)
+		{
+			reason = "indexed leaf-array backing pointer is null";
+			return false;
+		}
+
+		const std::uintptr_t arrayAddress = reinterpret_cast<std::uintptr_t>(arrayBase);
+		if (arrayAddress > (std::numeric_limits<std::uintptr_t>::max)() -
+			static_cast<std::uintptr_t>(scaledOffset))
+		{
+			reason = "indexed leaf-array destination address overflows";
+			return false;
+		}
+		const std::uintptr_t destinationAddress =
+			arrayAddress + static_cast<std::uintptr_t>(scaledOffset);
+		if (!IsReadableMemory(reinterpret_cast<const void *>(destinationAddress), sizeof(std::uint32_t)))
+		{
+			reason = "indexed leaf-array destination is unreadable";
+			return false;
+		}
+		destination = reinterpret_cast<void *>(destinationAddress);
+		return true;
+	}
+
 	bool CaptureRecvLeaf(const RecvProp *prop, std::uint8_t *tableBase,
 		const std::vector<const RecvProp *> &tablePath, int offset, int elementIndex,
 		const StandardRecvProxySet &standardProxies, CheckpointEntity &entity, std::string &error)
@@ -2743,13 +2871,30 @@ namespace
 		property.elementIndex = elementIndex;
 		property.type = static_cast<int>(prop->GetType());
 
+		void *resolvedDestination = nullptr;
+		std::uint8_t *destination = nullptr;
+		property.indexedLeafArray = property.proxyFunction == standardProxies.indexedLeafArray;
+		if (property.indexedLeafArray)
+		{
+			std::string resolverReason;
+			if (!ResolveIndexedLeafArrayDestination(prop, tableBase, standardProxies,
+				resolvedDestination, resolverReason))
+			{
+				RecordUnsupportedProperty(entity, prop, tablePath, offset, elementIndex,
+					resolverReason.c_str(), reinterpret_cast<std::uintptr_t>(property.proxyFunction));
+				return true;
+			}
+			destination = static_cast<std::uint8_t *>(resolvedDestination);
+		}
+
 		std::size_t size = 0;
 		property.proxyFunction = prop->GetProxyFn();
 		const std::uintptr_t proxyAddress = reinterpret_cast<std::uintptr_t>(property.proxyFunction);
 		switch (property.type)
 		{
 		case DPT_Int:
-			if (property.proxyFunction == standardProxies.int32ToInt8) size = 1;
+			if (property.indexedLeafArray) size = sizeof(std::uint32_t);
+			else if (property.proxyFunction == standardProxies.int32ToInt8) size = 1;
 			else if (property.proxyFunction == standardProxies.int32ToInt16) size = 2;
 			else if (property.proxyFunction == standardProxies.int32ToInt32 ||
 				property.proxyFunction == standardProxies.int32MinusOneToInt32 ||
@@ -2805,13 +2950,14 @@ namespace
 		}
 		property.storageSize = size;
 
-		if (offset < 0 || offset > (1 << 20) || !IsReadableMemory(tableBase + offset, size))
+		if (!destination) destination = tableBase + offset;
+		if (offset < 0 || offset > (1 << 20) || !IsReadableMemory(destination, size))
 		{
 			error = "a receive-table property points outside readable entity memory";
 			return false;
 		}
 		property.value.resize(size);
-		std::memcpy(property.value.data(), tableBase + offset, size);
+		std::memcpy(property.value.data(), destination, size);
 		entity.fingerprint = HashCheckpointBytes(entity.fingerprint, &property.type, sizeof(property.type));
 		entity.fingerprint = HashCheckpointBytes(entity.fingerprint, &property.storageSize, sizeof(property.storageSize));
 		entity.fingerprint = HashCheckpointBytes(entity.fingerprint, &property.proxyFunction, sizeof(property.proxyFunction));
@@ -4172,13 +4318,41 @@ namespace
 						tableBase = static_cast<std::uint8_t *>(childBase);
 					}
 
-					if (!property.prop || property.leafOffset < 0 || property.value.empty() ||
-						!IsWritableMemory(tableBase + property.leafOffset, property.value.size()))
+					if (!property.prop || property.leafOffset < 0 || property.value.empty())
 					{
 						report = "restore refused: a receive-table destination is no longer writable";
 						return false;
 					}
 
+					std::uint8_t *propertyOutput = nullptr;
+					if (property.indexedLeafArray)
+					{
+						if (property.proxyFunction != restoreProxies.indexedLeafArray ||
+							property.type != DPT_Int)
+						{
+							report = "restore refused: indexed leaf-array proxy identity or type changed";
+							return false;
+						}
+						void *resolvedDestination = nullptr;
+						std::string resolverReason;
+						if (!ResolveIndexedLeafArrayDestination(property.prop, tableBase,
+							restoreProxies, resolvedDestination, resolverReason))
+						{
+							report = "restore refused: indexed leaf-array destination: " + resolverReason;
+							return false;
+						}
+						propertyOutput = static_cast<std::uint8_t *>(resolvedDestination);
+					}
+					else
+					{
+						propertyOutput = tableBase + property.leafOffset;
+					}
+
+					if (!IsWritableMemory(propertyOutput, property.value.size()))
+					{
+						report = "restore refused: a receive-table destination is no longer writable";
+						return false;
+					}
 					if (property.storageSize == 0 || property.value.size() != property.storageSize ||
 						property.prop->GetProxyFn() != property.proxyFunction)
 					{
@@ -4187,7 +4361,7 @@ namespace
 					}
 					ResolvedPropertyRestore target;
 					target.tableBase = tableBase;
-					target.output = tableBase + property.leafOffset;
+					target.output = propertyOutput;
 					target.property = &property;
 					if (std::memcmp(target.output, property.value.data(), property.storageSize) != 0)
 						resolved.needsCallbacks = true;
