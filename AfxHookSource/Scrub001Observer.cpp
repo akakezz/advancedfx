@@ -3323,7 +3323,7 @@ namespace
 				const std::uintptr_t handle = reinterpret_cast<IHandleEntityProbe *>(unknown)->GetRefEHandle();
 				// CBaseHandle's INVALID_EHANDLE_INDEX is 0xFFFFFFFF even in
 				// 64-bit builds; it is not necessarily uintptr_t(-1).
-				if (!handle || handle == static_cast<std::uintptr_t>(0xFFFFFFFFu) ||
+				if (handle == static_cast<std::uintptr_t>(0xFFFFFFFFu) ||
 					handle == (std::numeric_limits<std::uintptr_t>::max)())
 				{
 					error = "entity " + std::to_string(index) + " has an invalid reference handle";
