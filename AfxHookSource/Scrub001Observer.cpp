@@ -4138,29 +4138,29 @@ namespace
 
 						void *childBase = nullptr;
 						if (proxy == restoreProxies.staticDataTable)
-					{
-						if (!IsReadableMemory(tableBase + offset, sizeof(void *)))
 						{
-							report = "restore refused: static receive-table base is unreadable";
-							return false;
+							if (!IsReadableMemory(tableBase + offset, sizeof(void *)))
+							{
+								report = "restore refused: static receive-table base is unreadable";
+								return false;
+							}
+							proxy(tableProp, &childBase, tableBase + offset, saved.entityIndex);
 						}
-						proxy(tableProp, &childBase, tableBase + offset, saved.entityIndex);
-					}
 						else if (proxy == restoreProxies.indexedDataTable)
-					{
-						std::string resolverReason;
-						if (!ResolveIndexedDataTableBase(tableProp, tableBase, offset,
-							restoreProxies, childBase, resolverReason))
 						{
-							report = "restore refused: indexed receive-table resolver: " + resolverReason;
+							std::string resolverReason;
+							if (!ResolveIndexedDataTableBase(tableProp, tableBase, offset,
+								restoreProxies, childBase, resolverReason))
+							{
+								report = "restore refused: indexed receive-table resolver: " + resolverReason;
+								return false;
+							}
+						}
+						else
+						{
+							report = "restore refused: receive-table path contains an unverified resolver";
 							return false;
 						}
-						}
-					else
-					{
-						report = "restore refused: receive-table path contains an unverified resolver";
-						return false;
-					}
 						if (!childBase || !IsWritableMemory(childBase, sizeof(void *)))
 						{
 							report = "restore refused: data-table resolver did not resolve a writable child base";
