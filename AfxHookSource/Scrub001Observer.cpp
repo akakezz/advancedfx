@@ -1203,6 +1203,39 @@ namespace
 		std::vector<std::uint8_t> value;
 	};
 
+	bool ValidateHandleInterface(void *unknown, std::string &error)
+	{
+		if (!unknown || !IsReadableMemory(unknown, sizeof(void *)))
+		{
+			error = "IClientUnknown/IHandleEntity subobject is null or unreadable";
+			return false;
+		}
+		void *vtable = nullptr;
+		if (!SafeRead(reinterpret_cast<std::uintptr_t>(unknown), vtable) ||
+			!vtable || !IsReadableMemory(vtable, 3 * sizeof(void *)))
+		{
+			error = "IHandleEntity vtable is unreadable";
+			return false;
+		}
+		void *getHandleFunction = nullptr;
+		if (!SafeRead(reinterpret_cast<std::uintptr_t>(vtable) + 2 * sizeof(void *), getHandleFunction))
+		{
+			error = "IHandleEntity::GetRefEHandle slot is unreadable";
+			return false;
+		}
+		const std::uintptr_t clientBase =
+			reinterpret_cast<std::uintptr_t>(GetModuleHandleA("client.dll"));
+		const std::uintptr_t functionAddress = reinterpret_cast<std::uintptr_t>(getHandleFunction);
+		// Uploaded Dec-17 client.dll .text section: RVA 0x1000, VirtualSize 0xA9BBEC.
+		if (!clientBase || functionAddress < clientBase + 0x1000 ||
+			functionAddress >= clientBase + 0x00A9CBEC)
+		{
+			error = "IHandleEntity::GetRefEHandle does not point into the verified client code section";
+			return false;
+		}
+		return true;
+	}
+
 	struct CheckpointEntity
 	{
 		int entityIndex = -1;
@@ -3315,9 +3348,9 @@ namespace
 					return false;
 				}
 				void *unknown = networkable->GetIClientUnknown();
-				if (!unknown || !IsReadableMemory(unknown, sizeof(void *)))
+				if (!ValidateHandleInterface(unknown, error))
 				{
-					error = "entity handle interface is unavailable for entity " + std::to_string(index);
+					error = "entity " + std::to_string(index) + ": " + error;
 					return false;
 				}
 				const std::uintptr_t handle = reinterpret_cast<IHandleEntityProbe *>(unknown)->GetRefEHandle();
