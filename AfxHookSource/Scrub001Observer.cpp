@@ -772,6 +772,30 @@ namespace
 			"IClientNetworkable::GetDataTableBasePtr", error))
 			return false;
 
+		// Dec-17 client.dll: CHLClient primary vtable and global-time wiring.
+		if (!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b38f50, 0, 0x002338a0,
+			"CHLClient::Init", error) ||
+			!ValidateVtableEntry(client, clientFingerprint.sizeOfImage, 0x00b38f50, 35, 0x00233010,
+			"CHLClient::FrameStageNotify", error))
+			return false;
+
+		// CHLClient::Init stores its CGlobalVarsBase* (R9) at client RVA 0x00FCDB58.
+		static constexpr std::uint8_t kStoreGlobalVarsPointer[] = {
+			0x48, 0x89, 0x1D, 0x2F, 0xA2, 0xD9, 0x00
+		};
+		if (!ValidateClientFunctionBytes(client, 0x00233922,
+			kStoreGlobalVarsPointer, sizeof(kStoreGlobalVarsPointer), error))
+			return false;
+
+		// FRAME_NET_UPDATE_START calls engine GetLastTimeStamp and stores the
+		// returned float at client RVA 0x010E71C8 (g_flLastPacketTimestamp).
+		static constexpr std::uint8_t kStoreLastPacketTimestamp[] = {
+			0xF3, 0x0F, 0x11, 0x05, 0x92, 0x40, 0xEB, 0x00
+		};
+		if (!ValidateClientFunctionBytes(client, 0x0023312E,
+			kStoreLastPacketTimestamp, sizeof(kStoreLastPacketTimestamp), error))
+			return false;
+
 		// Dec-23 engine.dll: public network-string-table interfaces.
 		if (!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 1, 0x001ea440,
 			"INetworkStringTableContainer::CreateStringTable", error) ||
@@ -2642,6 +2666,147 @@ namespace
 		return hash;
 	}
 
+	struct ClientGlobalTimeCheckpoint
+	{
+		bool valid = false;
+		std::uintptr_t clientModuleBase = 0;
+		std::uintptr_t globalVarsAddress = 0;
+		int serverTick = -1;
+		float renderCurtime = 0.0f;
+		int renderTickcount = 0;
+		float renderInterpolationAmount = 0.0f;
+		float intervalPerTick = 0.0f;
+		float lastPacketTimestamp = 0.0f;
+	};
+
+	bool CaptureClientGlobalTime(ClientGlobalTimeCheckpoint &result, int serverTick, std::string &error)
+	{
+		result = ClientGlobalTimeCheckpoint{};
+		HMODULE client = GetModuleHandleA("client.dll");
+		if (!client)
+		{
+			error = "client.dll is not loaded while capturing client time context";
+			return false;
+		}
+		const std::uintptr_t moduleBase = reinterpret_cast<std::uintptr_t>(client);
+		std::uintptr_t globalVarsAddress = 0;
+		float lastPacketTimestamp = 0.0f;
+		if (!SafeRead(moduleBase + 0x00FCDB58, globalVarsAddress) ||
+			!SafeRead(moduleBase + 0x010E71C8, lastPacketTimestamp) ||
+			!globalVarsAddress ||
+			!IsReadableMemory(reinterpret_cast<const void *>(globalVarsAddress),
+				sizeof(Scrub001EngineAbi::CGlobalVarsBaseProbeLayout)))
+		{
+			error = "client global-vars pointer or packet-timestamp global is unreadable";
+			return false;
+		}
+
+		auto *globals = reinterpret_cast<Scrub001EngineAbi::CGlobalVarsBaseProbeLayout *>(globalVarsAddress);
+		if (!globals->isClient || globals->timestampNetworkingBase != 100 ||
+			globals->timestampRandomizeWindow != 32 ||
+			!std::isfinite(globals->curtime) ||
+			!std::isfinite(globals->interpolationAmount) ||
+			!std::isfinite(globals->intervalPerTick) ||
+			!std::isfinite(lastPacketTimestamp) ||
+			globals->intervalPerTick <= 0.0f || globals->intervalPerTick > 1.0f ||
+			globals->interpolationAmount < 0.0f || globals->interpolationAmount > 1.0f ||
+			serverTick < 0)
+		{
+			error = "client global-vars time fields do not match the verified TF2 client layout";
+			return false;
+		}
+		if (!IsWritableMemory(&globals->curtime, sizeof(globals->curtime)) ||
+			!IsWritableMemory(&globals->tickcount, sizeof(globals->tickcount)) ||
+			!IsWritableMemory(&globals->interpolationAmount, sizeof(globals->interpolationAmount)) ||
+			!IsWritableMemory(reinterpret_cast<const void *>(moduleBase + 0x010E71C8),
+				sizeof(lastPacketTimestamp)))
+		{
+			error = "client global-vars time destinations are not writable";
+			return false;
+		}
+
+		result.valid = true;
+		result.clientModuleBase = moduleBase;
+		result.globalVarsAddress = globalVarsAddress;
+		result.serverTick = serverTick;
+		result.renderCurtime = globals->curtime;
+		result.renderTickcount = globals->tickcount;
+		result.renderInterpolationAmount = globals->interpolationAmount;
+		result.intervalPerTick = globals->intervalPerTick;
+		result.lastPacketTimestamp = lastPacketTimestamp;
+		return true;
+	}
+
+	bool ValidateClientGlobalTimeRestore(const ClientGlobalTimeCheckpoint &saved, std::string &error)
+	{
+		if (!saved.valid || saved.serverTick < 0)
+		{
+			error = "checkpoint has no valid client global-time context";
+			return false;
+		}
+		HMODULE client = GetModuleHandleA("client.dll");
+		if (!client || reinterpret_cast<std::uintptr_t>(client) != saved.clientModuleBase)
+		{
+			error = "client module identity changed since global-time capture";
+			return false;
+		}
+		std::uintptr_t currentGlobalsAddress = 0;
+		if (!SafeRead(saved.clientModuleBase + 0x00FCDB58, currentGlobalsAddress) ||
+			currentGlobalsAddress != saved.globalVarsAddress ||
+			!IsReadableMemory(reinterpret_cast<const void *>(currentGlobalsAddress),
+				sizeof(Scrub001EngineAbi::CGlobalVarsBaseProbeLayout)))
+		{
+			error = "gpGlobals identity changed since checkpoint capture";
+			return false;
+		}
+		auto *globals = reinterpret_cast<Scrub001EngineAbi::CGlobalVarsBaseProbeLayout *>(currentGlobalsAddress);
+		float currentPacketTimestamp = 0.0f;
+		if (!SafeRead(saved.clientModuleBase + 0x010E71C8, currentPacketTimestamp) ||
+			!globals->isClient || globals->timestampNetworkingBase != 100 ||
+			globals->timestampRandomizeWindow != 32 ||
+			!std::isfinite(globals->intervalPerTick) ||
+			std::fabs(globals->intervalPerTick - saved.intervalPerTick) > 0.000001f ||
+			!std::isfinite(currentPacketTimestamp) ||
+			!std::isfinite(saved.lastPacketTimestamp) ||
+			!std::isfinite(saved.renderCurtime) ||
+			!std::isfinite(saved.renderInterpolationAmount))
+		{
+			error = "client global-time context no longer matches the captured demo tick interval";
+			return false;
+		}
+		if (!IsWritableMemory(&globals->curtime, sizeof(globals->curtime)) ||
+			!IsWritableMemory(&globals->tickcount, sizeof(globals->tickcount)) ||
+			!IsWritableMemory(&globals->interpolationAmount, sizeof(globals->interpolationAmount)) ||
+			!IsWritableMemory(reinterpret_cast<const void *>(saved.clientModuleBase + 0x010E71C8),
+				sizeof(currentPacketTimestamp)))
+		{
+			error = "client global-time restore destinations are not writable";
+			return false;
+		}
+		return true;
+	}
+
+	// Present the original packet's time context to PreDataUpdate/PostDataUpdate.
+	// The regular render-time values are restored before the queued OnDataChanged
+	// events are processed at the client render-start phase.
+	void ApplyClientPacketTimeContext(const ClientGlobalTimeCheckpoint &saved)
+	{
+		auto *globals = reinterpret_cast<Scrub001EngineAbi::CGlobalVarsBaseProbeLayout *>(saved.globalVarsAddress);
+		globals->curtime = saved.lastPacketTimestamp;
+		globals->tickcount = saved.serverTick;
+		globals->interpolationAmount = saved.renderInterpolationAmount;
+		*reinterpret_cast<float *>(saved.clientModuleBase + 0x010E71C8) = saved.lastPacketTimestamp;
+	}
+
+	void RestoreClientRenderTimeContext(const ClientGlobalTimeCheckpoint &saved)
+	{
+		auto *globals = reinterpret_cast<Scrub001EngineAbi::CGlobalVarsBaseProbeLayout *>(saved.globalVarsAddress);
+		globals->curtime = saved.renderCurtime;
+		globals->tickcount = saved.renderTickcount;
+		globals->interpolationAmount = saved.renderInterpolationAmount;
+		*reinterpret_cast<float *>(saved.clientModuleBase + 0x010E71C8) = saved.lastPacketTimestamp;
+	}
+
 	struct Scrub001Checkpoint
 	{
 		bool valid = false;
@@ -2653,6 +2818,7 @@ namespace
 		std::vector<CheckpointEntity> entities;
 		DemoCursorCheckpoint demoCursor;
 		ClientNetworkStateCheckpoint clientNetworkState;
+		ClientGlobalTimeCheckpoint clientGlobalTime;
 		std::uint64_t entitySetFingerprint = 0;
 		std::uint64_t stringTableFingerprint = 0;
 		int stringTableCount = 0;
@@ -3298,6 +3464,11 @@ namespace
 			}
 			next.demoTick = liveFrame.demoTick;
 			next.serverTick = liveFrame.serverTick;
+			if (!CaptureClientGlobalTime(next.clientGlobalTime, next.serverTick, error))
+			{
+				report = "client global-time capture: " + error;
+				return false;
+			}
 			WriteCheckpointStage("capture_live_frame_saved", "demo_tick=" + std::to_string(next.demoTick) + ", server_tick=" + std::to_string(next.serverTick));
 			StringTableFingerprint stringTables;
 			if (!m_StringTableProbe.Capture(stringTables, error))
@@ -3392,6 +3563,11 @@ namespace
 			}
 
 			std::string error;
+			if (!ValidateClientGlobalTimeRestore(m_Checkpoint.clientGlobalTime, error))
+			{
+				report = "restore preflight: client global-time context: " + error;
+				return false;
+			}
 			StringTableFingerprint currentStringTables;
 			if (!m_StringTableProbe.Capture(currentStringTables, error))
 			{
@@ -3557,6 +3733,9 @@ namespace
 				return false;
 			}
 			WriteCheckpointStage("restore_demo_cursor_rewound", "read_position=" + std::to_string(m_Checkpoint.demoCursor.readPosition));
+			ApplyClientPacketTimeContext(m_Checkpoint.clientGlobalTime);
+			WriteCheckpointStage("restore_packet_time_context_applied",
+				"server_tick=" + std::to_string(m_Checkpoint.clientGlobalTime.serverTick));
 			std::size_t callbackEntities = 0;
 			for (ResolvedEntityRestore &entity : resolvedEntities)
 			{
@@ -3590,6 +3769,11 @@ namespace
 					entity.networkable->PostDataUpdate(1);
 				}
 			}
+
+			// Restore the checkpoint's paused/render-time globals before the client
+			// drains PreDataUpdate's queued OnDataChanged callbacks at render start.
+			RestoreClientRenderTimeContext(m_Checkpoint.clientGlobalTime);
+			WriteCheckpointStage("restore_render_time_context_restored");
 
 			// All frame nodes and write destinations were validated before the first mutation.
 			// Commit is deliberately non-failing: returning an error here would leave a
