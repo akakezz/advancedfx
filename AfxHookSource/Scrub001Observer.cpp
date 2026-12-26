@@ -1507,8 +1507,8 @@ namespace
 			std::vector<std::uint8_t> previousWindow;
 			try
 			{
-				previousWindow.assign(buffer->m_Memory.m_pMemory,
-					buffer->m_Memory.m_pMemory + allocationCount);
+				const auto *previousBytes = static_cast<const std::uint8_t *>(buffer->m_Memory.m_pMemory);
+				previousWindow.assign(previousBytes, previousBytes + allocationCount);
 			}
 			catch (...)
 			{
