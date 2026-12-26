@@ -2830,15 +2830,37 @@ namespace
 			reason = "indexed leaf-array pointer-field address overflows";
 			return false;
 		}
-		void *arrayBase = nullptr;
-		if (!SafeRead(tableAddress + static_cast<std::uintptr_t>(pointerOffset), arrayBase))
+		const std::uintptr_t memoryHeaderAddress =
+			tableAddress + static_cast<std::uintptr_t>(pointerOffset);
+		// The corresponding target length-proxy path shows this field is the
+		// pointer member of a CUtlMemory-style header: allocation count at +8,
+		// grow size at +12. Validate the existing allocation without invoking
+		// the mutating length-proxy callback or any allocator.
+		if (!IsReadableMemory(reinterpret_cast<const void *>(memoryHeaderAddress), 0x10))
 		{
-			reason = "indexed leaf-array backing pointer is unreadable";
+			reason = "indexed leaf-array memory header is unreadable";
+			return false;
+		}
+
+		void *arrayBase = nullptr;
+		std::int32_t allocationCount = 0;
+		std::int32_t growSize = 0;
+		if (!SafeRead(memoryHeaderAddress, arrayBase) ||
+			!SafeRead(memoryHeaderAddress + 0x08, allocationCount) ||
+			!SafeRead(memoryHeaderAddress + 0x0C, growSize))
+		{
+			reason = "indexed leaf-array memory header fields could not be read";
 			return false;
 		}
 		if (!arrayBase)
 		{
 			reason = "indexed leaf-array backing pointer is null";
+			return false;
+		}
+		if (allocationCount <= elementIndex || allocationCount > 4096 ||
+			growSize < -1 || growSize > 4096)
+		{
+			reason = "indexed leaf-array element is outside its validated allocation";
 			return false;
 		}
 
