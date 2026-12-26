@@ -123,6 +123,27 @@ namespace Scrub001EngineAbi
 		int TellMaxPut() const { return m_nMaxPut; }
 	};
 
+	// Source public/globalvars_base.h layout. The final two integer fields
+	// are private in the SDK class but remain part of the object ABI.
+	struct CGlobalVarsBaseProbeLayout
+	{
+		float realtime;
+		int framecount;
+		float absoluteframetime;
+		float curtime;
+		float frametime;
+		int maxClients;
+		int tickcount;
+		float intervalPerTick;
+		float interpolationAmount;
+		int simTicksThisFrame;
+		int networkProtocol;
+		void *saveData;
+		bool isClient;
+		int timestampNetworkingBase;
+		int timestampRandomizeWindow;
+	};
+
 	struct DemoCmdInfo
 	{
 		int flags;
@@ -407,6 +428,15 @@ namespace Scrub001EngineAbi
 	static_assert(sizeof(ServerClassInfoProbeLayout) == (sizeof(void *) == 8 ? 32 : 16), "unexpected Source C_ServerClassInfo ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, serverClasses) == (sizeof(void *) == 8 ? 33488 : 17080), "unexpected CBaseClientState server-class ABI");
 #if defined(_WIN64)
+	static_assert(sizeof(CGlobalVarsBaseProbeLayout) == 0x48, "unexpected x64 CGlobalVarsBase size");
+	static_assert(offsetof(CGlobalVarsBaseProbeLayout, curtime) == 0x0C, "unexpected x64 CGlobalVarsBase curtime offset");
+	static_assert(offsetof(CGlobalVarsBaseProbeLayout, tickcount) == 0x18, "unexpected x64 CGlobalVarsBase tickcount offset");
+	static_assert(offsetof(CGlobalVarsBaseProbeLayout, intervalPerTick) == 0x1C, "unexpected x64 CGlobalVarsBase tick interval offset");
+	static_assert(offsetof(CGlobalVarsBaseProbeLayout, interpolationAmount) == 0x20, "unexpected x64 CGlobalVarsBase interpolation offset");
+	static_assert(offsetof(CGlobalVarsBaseProbeLayout, saveData) == 0x30, "unexpected x64 CGlobalVarsBase save-data offset");
+	static_assert(offsetof(CGlobalVarsBaseProbeLayout, isClient) == 0x38, "unexpected x64 CGlobalVarsBase client flag offset");
+	static_assert(offsetof(CGlobalVarsBaseProbeLayout, timestampNetworkingBase) == 0x3C, "unexpected x64 CGlobalVarsBase timestamp base offset");
+	static_assert(offsetof(CGlobalVarsBaseProbeLayout, timestampRandomizeWindow) == 0x40, "unexpected x64 CGlobalVarsBase timestamp randomization offset");
 	static_assert(sizeof(RecvProp) == 0x60, "unexpected TF2 x64 RecvProp size");
 	static_assert(offsetof(RecvProp, m_StringBufferSize) == 0x10, "unexpected TF2 x64 RecvProp string-size offset");
 	static_assert(offsetof(RecvProp, m_ProxyFn) == 0x30, "unexpected TF2 x64 RecvProp proxy offset");
