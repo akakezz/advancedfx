@@ -799,6 +799,15 @@ namespace
 			kStoreLastPacketTimestamp, sizeof(kStoreLastPacketTimestamp), error))
 			return false;
 
+		// C_BaseEntity::PostDataUpdate loads gpGlobals and reads tickcount at +0x18.
+		static constexpr std::uint8_t kPostDataUpdateGlobalTickcountRead[] = {
+			0x48, 0x8B, 0x05, 0x8D, 0x75, 0xDE, 0x00, 0x8B,
+			0x48, 0x18
+		};
+		if (!ValidateClientFunctionBytes(client, 0x001E65C4,
+			kPostDataUpdateGlobalTickcountRead, sizeof(kPostDataUpdateGlobalTickcountRead), error))
+			return false;
+
 		// Dec-23 engine.dll: public network-string-table interfaces.
 		if (!ValidateVtableEntry(engine, engineFingerprint.sizeOfImage, 0x003b5290, 1, 0x001ea440,
 			"INetworkStringTableContainer::CreateStringTable", error) ||
