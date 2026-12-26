@@ -328,6 +328,81 @@ namespace Scrub001EngineAbi
 		virtual void SetAllowClientSideAddString(INetworkStringTableProbe *table, bool allow) = 0;
 	};
 
+	// Public INetChannelInfo / INetChannel method order, reduced to the API
+	// needed for demo sequence checkpointing. Keep every preceding virtual in
+	// declaration order: this is an ABI mirror, not a source-compatible wrapper.
+	class INetChannelInfoProbe
+	{
+	public:
+		virtual const char *GetName() const = 0;
+		virtual const char *GetAddress() const = 0;
+		virtual float GetTime() const = 0;
+		virtual float GetTimeConnected() const = 0;
+		virtual int GetBufferSize() const = 0;
+		virtual int GetDataRate() const = 0;
+		virtual bool IsLoopback() const = 0;
+		virtual bool IsTimingOut() const = 0;
+		virtual bool IsPlayback() const = 0;
+		virtual float GetLatency(int flow) const = 0;
+		virtual float GetAvgLatency(int flow) const = 0;
+		virtual float GetAvgLoss(int flow) const = 0;
+		virtual float GetAvgChoke(int flow) const = 0;
+		virtual float GetAvgData(int flow) const = 0;
+		virtual float GetAvgPackets(int flow) const = 0;
+		virtual int GetTotalData(int flow) const = 0;
+		virtual int GetSequenceNr(int flow) const = 0;
+		virtual bool IsValidPacket(int flow, int frameNumber) const = 0;
+		virtual float GetPacketTime(int flow, int frameNumber) const = 0;
+		virtual int GetPacketBytes(int flow, int frameNumber, int group) const = 0;
+		virtual bool GetStreamProgress(int flow, int *received, int *total) const = 0;
+		virtual float GetTimeSinceLastReceived() const = 0;
+		virtual float GetCommandInterpolationAmount(int flow, int frameNumber) const = 0;
+		virtual void GetPacketResponseLatency(int flow, int frameNumber, int *latencyMsecs, int *choke) const = 0;
+		virtual void GetRemoteFramerate(float *frameTime, float *frameTimeStdDeviation) const = 0;
+		virtual float GetTimeoutSeconds() const = 0;
+	};
+
+	struct netadr_s;
+	struct netpacket_s;
+	class INetMessage;
+	class INetChannelHandler;
+	class IDemoRecorder;
+	class bf_write;
+
+	class INetChannelProbe : public INetChannelInfoProbe
+	{
+	public:
+		virtual ~INetChannelProbe() {}
+		virtual void SetDataRate(float rate) = 0;
+		virtual bool RegisterMessage(INetMessage *message) = 0;
+		virtual bool StartStreaming(unsigned int challengeNumber) = 0;
+		virtual void ResetStreaming() = 0;
+		virtual void SetTimeout(float seconds) = 0;
+		virtual void SetDemoRecorder(IDemoRecorder *recorder) = 0;
+		virtual void SetChallengeNr(unsigned int challengeNumber) = 0;
+		virtual void Reset() = 0;
+		virtual void Clear() = 0;
+		virtual void Shutdown(const char *reason) = 0;
+		virtual void ProcessPlayback() = 0;
+		virtual bool ProcessStream() = 0;
+		virtual void ProcessPacket(netpacket_s *packet, bool hasHeader) = 0;
+		virtual bool SendNetMsg(INetMessage &message, bool forceReliable = false, bool voice = false) = 0;
+		virtual bool SendData(bf_write &message, bool reliable = true) = 0;
+		virtual bool SendFile(const char *filename, unsigned int transferId) = 0;
+		virtual void DenyFile(const char *filename, unsigned int transferId) = 0;
+		virtual void RequestFile_OLD(const char *filename, unsigned int transferId) = 0;
+		virtual void SetChoked() = 0;
+		virtual int SendDatagram(bf_write *data) = 0;
+		virtual bool Transmit(bool onlyReliable = false) = 0;
+		virtual const netadr_s &GetRemoteAddress() const = 0;
+		virtual INetChannelHandler *GetMsgHandler() const = 0;
+		virtual int GetDropNumber() const = 0;
+		virtual int GetSocket() const = 0;
+		virtual unsigned int GetChallengeNr() const = 0;
+		virtual void GetSequenceData(int &outSequence, int &inSequence, int &outSequenceAck) = 0;
+		virtual void SetSequenceData(int outSequence, int inSequence, int outSequenceAck) = 0;
+	};
+
 	static_assert(sizeof(ClockDriftState) == 76, "unexpected Source CClockDriftMgr ABI");
 	static_assert(sizeof(ServerClassInfoProbeLayout) == (sizeof(void *) == 8 ? 32 : 16), "unexpected Source C_ServerClassInfo ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, serverClasses) == (sizeof(void *) == 8 ? 33488 : 17080), "unexpected CBaseClientState server-class ABI");
@@ -376,5 +451,6 @@ using Scrub001EngineAbi::RecvVarProxyFn;
 using Scrub001EngineAbi::SendPropType;
 using Scrub001EngineAbi::INetworkStringTableProbe;
 using Scrub001EngineAbi::INetworkStringTableContainerProbe;
+using Scrub001EngineAbi::INetChannelProbe;
 using Scrub001EngineAbi::kGetOverflow;
 using Scrub001EngineAbi::kMaxOsPath;
