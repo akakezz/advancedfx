@@ -2813,6 +2813,10 @@ namespace
 			std::ostringstream message;
 			message << "checkpoint: demo tick " << m_Checkpoint.demoTick
 				<< ", server tick " << m_Checkpoint.serverTick
+				<< ", netchannel sequences out/in/ack "
+				<< m_Checkpoint.clientNetworkState.netOutSequence << "/"
+				<< m_Checkpoint.clientNetworkState.netInSequence << "/"
+				<< m_Checkpoint.clientNetworkState.netOutSequenceAck
 				<< ", entities " << m_Checkpoint.entities.size()
 				<< ", network properties " << m_Checkpoint.totalProperties
 				<< ", frames " << m_Checkpoint.frames.size()
@@ -2871,7 +2875,10 @@ namespace
 					return false;
 				}
 				const std::uintptr_t handle = reinterpret_cast<IHandleEntityProbe *>(unknown)->GetRefEHandle();
-				if (!handle || handle == (std::numeric_limits<std::uintptr_t>::max)())
+				// CBaseHandle's INVALID_EHANDLE_INDEX is 0xFFFFFFFF even in
+				// 64-bit builds; it is not necessarily uintptr_t(-1).
+				if (!handle || handle == static_cast<std::uintptr_t>(0xFFFFFFFFu) ||
+					handle == (std::numeric_limits<std::uintptr_t>::max)())
 				{
 					error = "entity " + std::to_string(index) + " has an invalid reference handle";
 					return false;
