@@ -1844,6 +1844,8 @@ namespace
 					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint, &index, sizeof(index));
 					const bool present = packed != nullptr;
 					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint, &present, sizeof(present));
+					const std::uintptr_t packedAddress = reinterpret_cast<std::uintptr_t>(packed);
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint, &packedAddress, sizeof(packedAddress));
 					if (!packed) continue;
 
 					if (!IsReadableMemory(packed, sizeof(PackedEntityProbeLayout)))
@@ -1861,6 +1863,19 @@ namespace
 						error = "a client baseline uses compressed data, recipients, changelist state, or an invalid layout";
 						return false;
 					}
+
+					// Recipient lists must stay empty, but their allocation identity
+					// and allocator metadata are part of the PackedEntity lifetime.
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&recipients.m_pMemory, sizeof(recipients.m_pMemory));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&recipients.m_nAllocationCount, sizeof(recipients.m_nAllocationCount));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&recipients.m_nGrowSize, sizeof(recipients.m_nGrowSize));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&recipients.m_Size, sizeof(recipients.m_Size));
+					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint,
+						&recipients.m_pElements, sizeof(recipients.m_pElements));
 
 					const std::uint32_t bits = static_cast<std::uint32_t>(packed->bits);
 					const std::size_t byteCount = static_cast<std::size_t>((bits + 7u) >> 3);
