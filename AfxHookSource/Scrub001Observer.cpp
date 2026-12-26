@@ -3552,6 +3552,7 @@ namespace
 				report = "restore refused before entity writes: demo cursor restore failed: " + error;
 				return false;
 			}
+			WriteCheckpointStage("restore_demo_cursor_rewound", "read_position=" + std::to_string(m_Checkpoint.demoCursor.readPosition));
 			std::size_t callbackEntities = 0;
 			for (ResolvedEntityRestore &entity : resolvedEntities)
 			{
@@ -3652,12 +3653,12 @@ namespace
 		void WriteCheckpointStage(const char *stage, const std::string &details = std::string())
 		{
 			std::ostringstream row;
-			row << "{\\\"type\\\":\\\"checkpoint_stage\\\",\\\"stage\\\":" << JsonQuote(stage)
-				<< ",\\\"details\\\":" << JsonQuote(details);
+			row << "{\"type\":\"checkpoint_stage\",\"stage\":" << JsonQuote(stage)
+				<< ",\"details\":" << JsonQuote(details);
 			if (g_VEngineClient)
 			{
 				auto *demoInfo = g_VEngineClient->GetDemoInfoEx();
-				if (demoInfo) row << ",\\\"demo_tick\\\":" << demoInfo->GetDemoPlaybackTick();
+				if (demoInfo) row << ",\"demo_tick\":" << demoInfo->GetDemoPlaybackTick();
 			}
 			row << "}";
 			WriteCheckpointDiagnostic(row.str());
@@ -3711,14 +3712,14 @@ namespace
 				std::string queueError;
 				const bool queueReadable = ReadDataChangedQueueDiagnostic(queue, queueError);
 				std::ostringstream row;
-				row << "{\\\"type\\\":\\\"data_changed_queue\\\",\\\"phase\\\":" << JsonQuote(phase)
-					<< ",\\\"readable\\\":" << (queueReadable ? "true" : "false")
-					<< ",\\\"address\\\":" << JsonQuote(CheckpointPointerString(queue.address));
+				row << "{\"type\":\"data_changed_queue\",\"phase\":" << JsonQuote(phase)
+					<< ",\"readable\":" << (queueReadable ? "true" : "false")
+					<< ",\"address\":" << JsonQuote(CheckpointPointerString(queue.address));
 				if (queueReadable)
-					row << ",\\\"head\\\":" << queue.head << ",\\\"tail\\\":" << queue.tail
-						<< ",\\\"count\\\":" << queue.count
-						<< ",\\\"empty\\\":" << (queue.count == 0 && queue.head == 0xFFFFu && queue.tail == 0xFFFFu ? "true" : "false");
-				else row << ",\\\"error\\\":" << JsonQuote(queueError);
+					row << ",\"head\":" << queue.head << ",\"tail\":" << queue.tail
+						<< ",\"count\":" << queue.count
+						<< ",\"empty\":" << (queue.count == 0 && queue.head == 0xFFFFu && queue.tail == 0xFFFFu ? "true" : "false");
+				else row << ",\"error\":" << JsonQuote(queueError);
 				row << "}";
 				WriteCheckpointDiagnostic(row.str());
 			}
@@ -4145,7 +4146,6 @@ namespace
 									currentProperty->value.data(), currentProperty->value.size())) << "}";
 							WriteCheckpointDiagnostic(row.str());
 						}
-					}
 					}
 					const bool needsCallbacks = entityChangedProperties != 0;
 					if (needsCallbacks) ++callbackEntities;
