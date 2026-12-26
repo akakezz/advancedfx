@@ -1206,6 +1206,7 @@ namespace
 		int entityIndex = -1;
 		int classId = -1;
 		std::uintptr_t handle = 0;
+		bool dormant = false;
 		const ClientClassProbe *clientClass = nullptr;
 		RecvTable *recvTable = nullptr;
 		std::vector<CheckpointProperty> properties;
@@ -2152,6 +2153,7 @@ namespace
 			hash = HashCheckpointBytes(hash, &entity.entityIndex, sizeof(entity.entityIndex));
 			hash = HashCheckpointBytes(hash, &entity.classId, sizeof(entity.classId));
 			hash = HashCheckpointBytes(hash, &entity.handle, sizeof(entity.handle));
+			hash = HashCheckpointBytes(hash, &entity.dormant, sizeof(entity.dormant));
 			hash = HashCheckpointBytes(hash, &entity.fingerprint, sizeof(entity.fingerprint));
 		}
 		return hash;
@@ -2959,9 +2961,10 @@ namespace
 			{
 				auto it = currentByIndex.find(saved.entityIndex);
 				if (it == currentByIndex.end() || it->second->classId != saved.classId ||
-					it->second->handle != saved.handle || it->second->recvTable != saved.recvTable)
+					it->second->handle != saved.handle || it->second->recvTable != saved.recvTable ||
+					it->second->dormant != saved.dormant)
 				{
-					report = "restore refused: entity index/class/serial identity changed for entity " +
+					report = "restore refused: entity identity or dormancy/PVS state changed for entity " +
 						std::to_string(saved.entityIndex);
 					return false;
 				}
@@ -3210,6 +3213,7 @@ namespace
 				entity.entityIndex = index;
 				entity.classId = clientClass->classId;
 				entity.handle = handle;
+				entity.dormant = networkable->IsDormant();
 				entity.clientClass = clientClass;
 				entity.recvTable = recvTable;
 				std::vector<const RecvProp *> tablePath;
