@@ -407,6 +407,13 @@ namespace Scrub001EngineAbi
 	static_assert(sizeof(ServerClassInfoProbeLayout) == (sizeof(void *) == 8 ? 32 : 16), "unexpected Source C_ServerClassInfo ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, serverClasses) == (sizeof(void *) == 8 ? 33488 : 17080), "unexpected CBaseClientState server-class ABI");
 	static_assert(sizeof(PackedEntityProbeLayout) == (sizeof(void *) == 8 ? 88 : 52), "unexpected Source PackedEntity ABI");
+#if defined(_WIN64)
+	static_assert(offsetof(PackedEntityProbeLayout, recipients) == 0x18, "unexpected x64 PackedEntity recipients offset");
+	static_assert(offsetof(PackedEntityProbeLayout, data) == 0x38, "unexpected x64 PackedEntity data offset");
+	static_assert(offsetof(PackedEntityProbeLayout, bits) == 0x40, "unexpected x64 PackedEntity bits offset");
+	static_assert(offsetof(PackedEntityProbeLayout, changeFrameList) == 0x48, "unexpected x64 PackedEntity changelist offset");
+	static_assert(offsetof(PackedEntityProbeLayout, snapshotFlags) == 0x50, "unexpected x64 PackedEntity snapshot flags offset");
+#endif
 	static_assert(offsetof(CBaseClientStatePrefix, socket) == 3 * sizeof(void *), "unexpected CBaseClientState base ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, netChannel) == (sizeof(void *) == 8 ? 32 : 16), "unexpected CBaseClientState netchannel ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, currentSequence) == (sizeof(void *) == 8 ? 360 : 336), "unexpected CBaseClientState sequence ABI");
