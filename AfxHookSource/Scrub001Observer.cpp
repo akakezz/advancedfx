@@ -1518,8 +1518,18 @@ namespace
 			result = ClientNetworkStateCheckpoint{};
 			result.clientStateAddress = address;
 			result.netChannelAddress = reinterpret_cast<std::uintptr_t>(state->netChannel);
-			auto *netChannel = reinterpret_cast<INetChannelProbe *>(state->netChannel);
-			netChannel->GetSequenceData(result.netOutSequence, result.netInSequence, result.netOutSequenceAck);
+			// The actual TF2 engine binary's GetSequenceNr implementation reads
+			// outgoing/incoming counters at +0x0C/+0x10; its SetSequenceData vtable
+			// entry writes those plus the ack counter at +0x14. Capture these fields
+			// directly rather than calling the non-virtual GetSequenceData helper.
+			const std::uintptr_t channelAddress = result.netChannelAddress;
+			if (!SafeRead(channelAddress + 0x0C, result.netOutSequence) ||
+				!SafeRead(channelAddress + 0x10, result.netInSequence) ||
+				!SafeRead(channelAddress + 0x14, result.netOutSequenceAck))
+			{
+				error = "TF2 netchannel sequence fields are unreadable";
+				return false;
+			}
 			result.currentSequence = state->currentSequence;
 			std::memcpy(&result.clockDrift, &state->clockDrift, sizeof(result.clockDrift));
 			result.deltaTick = state->deltaTick;
