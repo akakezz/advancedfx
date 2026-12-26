@@ -618,7 +618,13 @@ namespace
 		static_assert(sizeof(callback) == sizeof(address),
 			"unexpected CUtlBuffer get-overflow callback representation");
 		std::memcpy(&address, &callback, sizeof(address));
-		return IsExecutableMemory(reinterpret_cast<const void *>(address));
+		if (!IsExecutableMemory(reinterpret_cast<const void *>(address))) return false;
+		HMODULE owner = nullptr;
+		if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+			GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+			reinterpret_cast<LPCSTR>(address), &owner))
+			return false;
+		return owner == GetModuleHandleA("engine.dll");
 	}
 
 	template<class T>
@@ -1865,7 +1871,7 @@ namespace
 					static_cast<std::size_t>(checkpoint.bufferAllocationCount)) ||
 				(checkpoint.streamBuffer && !HasExecutableGetOverflowCallback(file->buffer)))
 			{
-				error = "demo buffer allocation, metadata or file identity changed since checkpoint capture";
+				error = "demo buffer allocation, metadata, file identity or error state changed since checkpoint capture";
 				return false;
 			}
 			const std::uintptr_t startTickAddress = m_PlayerAddress + offsetof(DemoPlayerPrefixProbeLayout, startTick);
