@@ -819,6 +819,41 @@ namespace
 #endif
 	}
 
+	// The pinned client.dll's global CUtlLinkedList<CDataChangedEvent,
+	// unsigned short> starts at RVA 0x00FCDFA8. Source's CUtlLinkedList layout
+	// and AddDataChangeEvent disassembly place head/tail/count at +0x10/+0x12/+0x16.
+	// PreDataUpdate appends events here; ProcessOnDataChangedEvents drains them at
+	// client render-start. Keep this queue empty at capture and restore boundaries.
+	bool ValidateDataChangedQueueEmpty(std::string &error)
+	{
+		HMODULE client = GetModuleHandleA("client.dll");
+		if (!client)
+		{
+			error = "client.dll is not loaded while checking the data-change event queue";
+			return false;
+		}
+		const std::uintptr_t queue = reinterpret_cast<std::uintptr_t>(client) + 0x00FCDFA8;
+		std::uint16_t head = 0;
+		std::uint16_t tail = 0;
+		std::uint16_t count = 0;
+		if (!SafeRead(queue + 0x10, head) ||
+			!SafeRead(queue + 0x12, tail) ||
+			!SafeRead(queue + 0x16, count))
+		{
+			error = "client data-change event queue metadata is unreadable";
+			return false;
+		}
+		if (count != 0 || head != 0xFFFFu || tail != 0xFFFFu)
+		{
+			std::ostringstream message;
+			message << "client data-change event queue is not empty (count=" << count
+				<< ", head=0x" << std::hex << head << ", tail=0x" << tail << ")";
+			error = message.str();
+			return false;
+		}
+		return true;
+	}
+
 	struct LiveFrameMetadata
 	{
 		int demoTick = -1;
@@ -3188,6 +3223,11 @@ namespace
 				report = "capture refused: " + buildError;
 				return false;
 			}
+			if (!ValidateDataChangedQueueEmpty(buildError))
+			{
+				report = "capture refused: " + buildError;
+				return false;
+			}
 			if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() || !g_VEngineClient->IsPaused())
 			{
 				report = "capture requires a loaded demo that is paused";
@@ -3290,6 +3330,11 @@ namespace
 		{
 			std::string buildError;
 			if (!ValidateScrub001TargetBuild(buildError))
+			{
+				report = "restore refused: " + buildError;
+				return false;
+			}
+			if (!ValidateDataChangedQueueEmpty(buildError))
 			{
 				report = "restore refused: " + buildError;
 				return false;
@@ -3450,9 +3495,20 @@ namespace
 					target.tableBase = tableBase;
 					target.output = tableBase + property.leafOffset;
 					target.property = &property;
+					if (std::memcmp(target.output, property.value.data(), property.storageSize) != 0)
+						resolved.needsCallbacks = true;
 					resolved.properties.push_back(target);
 				}
 				resolvedEntities.push_back(std::move(resolved));
+			}
+
+			// Recheck immediately before the first mutation. Restore will create
+			// OnDataChanged events via PreDataUpdate; do not mix them with unrelated
+			// pending events from the advanced timeline.
+			if (!ValidateDataChangedQueueEmpty(error))
+			{
+				report = "restore refused before commit: " + error;
+				return false;
 			}
 
 			// All destinations, retained-frame nodes and the demo cursor passed preflight.
@@ -3463,7 +3519,10 @@ namespace
 				return false;
 			}
 			for (ResolvedEntityRestore &entity : resolvedEntities)
-				entity.networkable->PreDataUpdate(1); // DATA_UPDATE_DATATABLE_CHANGED
+			{
+				if (entity.needsCallbacks)
+					entity.networkable->PreDataUpdate(1); // DATA_UPDATE_DATATABLE_CHANGED
+			}
 
 			for (ResolvedEntityRestore &entity : resolvedEntities)
 			{
@@ -3479,10 +3538,12 @@ namespace
 
 			for (ResolvedEntityRestore &entity : resolvedEntities)
 			{
-				// PreDataUpdate schedules OnDataChanged through the entity's normal
-				// data-change event queue. Match the engine's packet flow here:
-				// PostDataUpdate now, let Simulate dispatch OnDataChanged later.
-				entity.networkable->PostDataUpdate(1);
+				if (entity.needsCallbacks)
+				{
+					// PreDataUpdate queues OnDataChanged for the client's normal
+					// render-start phase; do not dispatch that event here.
+					entity.networkable->PostDataUpdate(1);
+				}
 			}
 
 			// All frame nodes and write destinations were validated before the first mutation.
@@ -4096,6 +4157,7 @@ namespace
 			int entityIndex = -1;
 			IClientNetworkableProbe *networkable = nullptr;
 			std::uint8_t *dataBase = nullptr;
+			bool needsCallbacks = false;
 			std::vector<ResolvedPropertyRestore> properties;
 		};
 
