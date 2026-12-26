@@ -673,8 +673,17 @@ namespace
 			return false;
 		}
 		std::uintptr_t actual = 0;
-		if (!SafeRead(base + static_cast<std::uintptr_t>(entryOffset), actual) ||
-			actual != base + functionRva)
+		if (!SafeRead(base + static_cast<std::uintptr_t>(entryOffset), actual))
+		{
+			std::ostringstream message;
+			message << description << " vtable slot " << slot << " is unreadable";
+			error = message.str();
+			return false;
+		}
+		const void *actualEntry = reinterpret_cast<const void *>(actual);
+		const void *expectedEntry = reinterpret_cast<const void *>(base + functionRva);
+		if (actual != base + functionRva &&
+			!Scrub001_IsKnownTf2ClientHook(static_cast<unsigned>(slot), actualEntry, expectedEntry))
 		{
 			std::ostringstream message;
 			message << description << " vtable slot " << slot << " does not match the verified TF2 function";
