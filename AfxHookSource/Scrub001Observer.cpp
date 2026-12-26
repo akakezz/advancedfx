@@ -800,6 +800,13 @@ namespace
 			return false;
 
 		// C_BaseEntity::PostDataUpdate loads gpGlobals and reads tickcount at +0x18.
+		// Client entity timing code also reads curtime at gpGlobals + 0x0C.
+		static constexpr std::uint8_t kGlobalCurtimeRead[] = { 0x8B, 0x50, 0x0C };
+		if (!ValidateClientFunctionBytes(client, 0x00180A29,
+			kGlobalCurtimeRead, sizeof(kGlobalCurtimeRead), error))
+			return false;
+
+		// C_BaseEntity::PostDataUpdate loads gpGlobals and reads tickcount at +0x18.
 		static constexpr std::uint8_t kPostDataUpdateGlobalTickcountRead[] = {
 			0x48, 0x8B, 0x05, 0x8D, 0x75, 0xDE, 0x00, 0x8B,
 			0x48, 0x18
