@@ -3261,8 +3261,10 @@ namespace
 
 			for (ResolvedEntityRestore &entity : resolvedEntities)
 			{
+				// PreDataUpdate schedules OnDataChanged through the entity's normal
+				// data-change event queue. Match the engine's packet flow here:
+				// PostDataUpdate now, let Simulate dispatch OnDataChanged later.
 				entity.networkable->PostDataUpdate(1);
-				entity.networkable->OnDataChanged(1);
 			}
 
 			// All frame nodes and write destinations were validated before the first mutation.
