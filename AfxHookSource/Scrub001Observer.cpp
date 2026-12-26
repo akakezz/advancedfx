@@ -3989,6 +3989,12 @@ namespace
 				return false;
 			}
 			WriteCheckpointStage("restore_build_guard_passed");
+			StandardRecvProxySet restoreProxies;
+			if (!ReadStandardRecvProxySet(restoreProxies, buildError))
+			{
+				report = "restore refused: client receive-proxy guard: " + buildError;
+				return false;
+			}
 			if (!ValidateDataChangedQueueEmpty(buildError))
 			{
 				report = "restore refused: " + buildError;
@@ -4122,18 +4128,42 @@ namespace
 					{
 						DataTableRecvVarProxyFn proxy = tableProp ? tableProp->GetDataTableProxyFn() : nullptr;
 						const int offset = tableProp ? tableProp->GetOffset() : -1;
-						if (!proxy || offset < 0 || offset > (1 << 20) ||
-							!IsReadableMemory(tableBase + offset, sizeof(void *)))
+						if (!tableProp || !proxy || offset < 0 || offset > (1 << 20) ||
+							!IsReadableMemory(tableProp, sizeof(RecvProp)))
 						{
 							report = "restore refused: receive-table path is no longer valid for entity " +
 								std::to_string(saved.entityIndex);
 							return false;
 						}
+
 						void *childBase = nullptr;
+						if (proxy == restoreProxies.staticDataTable)
+					{
+						if (!IsReadableMemory(tableBase + offset, sizeof(void *)))
+						{
+							report = "restore refused: static receive-table base is unreadable";
+							return false;
+						}
 						proxy(tableProp, &childBase, tableBase + offset, saved.entityIndex);
+					}
+						else if (proxy == restoreProxies.indexedDataTable)
+					{
+						std::string resolverReason;
+						if (!ResolveIndexedDataTableBase(tableProp, tableBase, offset,
+							restoreProxies, childBase, resolverReason))
+						{
+							report = "restore refused: indexed receive-table resolver: " + resolverReason;
+							return false;
+						}
+						}
+					else
+					{
+						report = "restore refused: receive-table path contains an unverified resolver";
+						return false;
+					}
 						if (!childBase || !IsWritableMemory(childBase, sizeof(void *)))
 						{
-							report = "restore refused: data-table proxy did not resolve a writable child base";
+							report = "restore refused: data-table resolver did not resolve a writable child base";
 							return false;
 						}
 						tableBase = static_cast<std::uint8_t *>(childBase);
