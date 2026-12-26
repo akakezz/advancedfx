@@ -415,7 +415,15 @@ namespace Scrub001EngineAbi
 	static_assert(offsetof(RecvProp, m_nElements) == 0x50, "unexpected TF2 x64 RecvProp element-count member");
 	static_assert(sizeof(RecvTable) == 0x28, "unexpected TF2 x64 RecvTable size");
 #endif
-		static_assert(sizeof(PackedEntityProbeLayout) == (sizeof(void *) == 8 ? 88 : 52), "unexpected Source PackedEntity ABI");
+#if defined(_WIN64)
+	static_assert(sizeof(CUtlVector<std::uint8_t>) == 0x18, "unexpected x64 CUtlVector size");
+	static_assert(offsetof(CUtlVector<std::uint8_t>, m_pMemory) == 0x00, "unexpected x64 CUtlVector memory offset");
+	static_assert(offsetof(CUtlVector<std::uint8_t>, m_nAllocationCount) == 0x08, "unexpected x64 CUtlVector allocation-count offset");
+	static_assert(offsetof(CUtlVector<std::uint8_t>, m_nGrowSize) == 0x0C, "unexpected x64 CUtlVector grow-size offset");
+	static_assert(offsetof(CUtlVector<std::uint8_t>, m_Size) == 0x10, "unexpected x64 CUtlVector size offset");
+	static_assert(offsetof(CUtlVector<std::uint8_t>, m_pElements) == 0x14, "unexpected x64 CUtlVector elements offset");
+#endif
+	static_assert(sizeof(PackedEntityProbeLayout) == (sizeof(void *) == 8 ? 88 : 52), "unexpected Source PackedEntity ABI");
 #if defined(_WIN64)
 	static_assert(offsetof(PackedEntityProbeLayout, recipients) == 0x18, "unexpected x64 PackedEntity recipients offset");
 	static_assert(offsetof(PackedEntityProbeLayout, data) == 0x38, "unexpected x64 PackedEntity data offset");
