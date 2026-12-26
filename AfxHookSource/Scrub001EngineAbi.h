@@ -415,6 +415,31 @@ namespace Scrub001EngineAbi
 	static_assert(offsetof(CBaseClientStatePrefix, entityBaselines) == (sizeof(void *) == 8 ? 720 : 696), "unexpected CBaseClientState baselines ABI");
 
 	static_assert(sizeof(demoheader_t) == 1072, "unexpected Source demoheader_t ABI");
+#if defined(_WIN64)
+	// Verified against the uploaded Dec-23-2026 TF2 engine DLL:
+	// CDemoPlayer::ReadPacket / InterpolateViewpoint use these exact offsets.
+	static_assert(sizeof(DemoFile) == 0x548, "unexpected TF2 x64 CDemoFile ABI");
+	static_assert(offsetof(DemoFile, buffer) == 0x538, "unexpected TF2 x64 CDemoFile buffer offset");
+	static_assert(offsetof(DemoPlayerPrefix, startTick) == 0x550, "unexpected TF2 x64 demo start-tick offset");
+	static_assert(offsetof(DemoPlayerPrefix, previousTick) == 0x554, "unexpected TF2 x64 demo previous-tick offset");
+	static_assert(offsetof(DemoPlayerPrefix, demoPacket) == 0x558, "unexpected TF2 x64 demo packet offset");
+	static_assert(offsetof(DemoPlayerPrefix, playingBack) == 0x5B0, "unexpected TF2 x64 demo playback flag offset");
+	static_assert(offsetof(DemoPlayerPrefix, playbackPaused) == 0x5B1, "unexpected TF2 x64 demo paused flag offset");
+	static_assert(offsetof(DemoPlayerPrefix, autoResumeTime) == 0x5B4, "unexpected TF2 x64 auto-resume offset");
+	static_assert(offsetof(DemoPlayerPrefix, playbackRateModifier) == 0x5B8, "unexpected TF2 x64 playback-rate offset");
+	static_assert(offsetof(DemoPlayerPrefix, skipToTick) == 0x5BC, "unexpected TF2 x64 skip-to-tick offset");
+	static_assert(offsetof(DemoPlayerPrefix, endTick) == 0x5C0, "unexpected TF2 x64 end-tick offset");
+	static_assert(offsetof(DemoPlayerPrefix, loading) == 0x5C4, "unexpected TF2 x64 loading flag offset");
+	static_assert(offsetof(DemoPlayerPrefix, skipPacketsPlayed) == 0x5C8, "unexpected TF2 x64 skip-packet count offset");
+	static_assert(offsetof(DemoPlayerPrefix, destCmdInfo) == 0x5D0, "unexpected TF2 x64 destination-command vector offset");
+	static_assert(offsetof(DemoPlayerPrefix, lastCmdInfo) == 0x5F0, "unexpected TF2 x64 last-command offset");
+	static_assert(offsetof(DemoPlayerPrefix, interpolateView) == 0x63C, "unexpected TF2 x64 interpolate-view flag offset");
+	static_assert(offsetof(DemoPlayerPrefix, resetInterpolation) == 0x63D, "unexpected TF2 x64 reset-interpolation flag offset");
+	static_assert(offsetof(NetPacket, data) == 0x18, "unexpected TF2 x64 netpacket data-pointer offset");
+	static_assert(offsetof(NetPacket, message) == 0x20, "unexpected TF2 x64 netpacket bf_read offset");
+	static_assert(offsetof(NetPacket, size) == 0x40, "unexpected TF2 x64 netpacket size offset");
+	static_assert(offsetof(NetPacket, pNext) == 0x50, "unexpected TF2 x64 netpacket next-pointer offset");
+#endif
 	static_assert(sizeof(DemoCmdInfo) == 76, "unexpected Source democmdinfo_t ABI");
 	static_assert(sizeof(DemoCommandQueue) == 84, "unexpected Source DemoCommandQueue ABI");
 	static_assert(sizeof(NetAddress) == 12, "unexpected Source netadr_t ABI");
