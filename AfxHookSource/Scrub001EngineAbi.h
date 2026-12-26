@@ -406,7 +406,16 @@ namespace Scrub001EngineAbi
 	static_assert(sizeof(ClockDriftState) == 76, "unexpected Source CClockDriftMgr ABI");
 	static_assert(sizeof(ServerClassInfoProbeLayout) == (sizeof(void *) == 8 ? 32 : 16), "unexpected Source C_ServerClassInfo ABI");
 	static_assert(offsetof(CBaseClientStatePrefix, serverClasses) == (sizeof(void *) == 8 ? 33488 : 17080), "unexpected CBaseClientState server-class ABI");
-	static_assert(sizeof(PackedEntityProbeLayout) == (sizeof(void *) == 8 ? 88 : 52), "unexpected Source PackedEntity ABI");
+#if defined(_WIN64)
+	static_assert(sizeof(RecvProp) == 0x60, "unexpected TF2 x64 RecvProp size");
+	static_assert(offsetof(RecvProp, m_StringBufferSize) == 0x10, "unexpected TF2 x64 RecvProp string-size offset");
+	static_assert(offsetof(RecvProp, m_ProxyFn) == 0x30, "unexpected TF2 x64 RecvProp proxy offset");
+	static_assert(offsetof(RecvProp, m_Offset) == 0x48, "unexpected TF2 x64 RecvProp offset member");
+	static_assert(offsetof(RecvProp, m_ElementStride) == 0x4C, "unexpected TF2 x64 RecvProp stride member");
+	static_assert(offsetof(RecvProp, m_nElements) == 0x50, "unexpected TF2 x64 RecvProp element-count member");
+	static_assert(sizeof(RecvTable) == 0x28, "unexpected TF2 x64 RecvTable size");
+#endif
+		static_assert(sizeof(PackedEntityProbeLayout) == (sizeof(void *) == 8 ? 88 : 52), "unexpected Source PackedEntity ABI");
 #if defined(_WIN64)
 	static_assert(offsetof(PackedEntityProbeLayout, recipients) == 0x18, "unexpected x64 PackedEntity recipients offset");
 	static_assert(offsetof(PackedEntityProbeLayout, data) == 0x38, "unexpected x64 PackedEntity data offset");
