@@ -563,6 +563,21 @@ namespace
 	}
 
 
+	std::string DescribeMemoryRegion(const void *address)
+	{
+		if (!address) return "address=null";
+		MEMORY_BASIC_INFORMATION info{};
+		if (!VirtualQuery(address, &info, sizeof(info))) return "VirtualQuery failed";
+		std::ostringstream result;
+		result << "region=0x" << std::hex << reinterpret_cast<std::uintptr_t>(info.BaseAddress)
+			<< ", region_size=0x" << info.RegionSize
+			<< ", state=0x" << info.State
+			<< ", protect=0x" << info.Protect
+			<< ", type=0x" << info.Type
+			<< ", allocation_base=0x" << reinterpret_cast<std::uintptr_t>(info.AllocationBase);
+		return result.str();
+	}
+
 	bool IsWritableMemory(const void *address, std::size_t size)
 	{
 		if (!IsReadableMemory(address, size)) return false;
@@ -1564,14 +1579,48 @@ namespace
 			}
 
 			DemoFileProbeLayout *file = player->GetDemoFile();
-			if (!file || !IsReadableMemory(file, sizeof(DemoFileProbeLayout)) || !file->buffer ||
-				!IsReadableMemory(file->buffer, sizeof(CUtlBuffer)) || file->isStreamBuffer)
+			if (!file)
 			{
-				error = "active demo file/buffer is not a supported seekable file buffer";
+				error = "active CDemoPlayer has no CDemoFile";
+				return false;
+			}
+			if (!IsReadableMemory(file, sizeof(DemoFileProbeLayout)))
+			{
+				error = "active CDemoFile object is unreadable";
+				return false;
+			}
+			if (!file->buffer)
+			{
+				error = "active CDemoFile has a null CUtlBuffer pointer";
+				return false;
+			}
+			if (!IsReadableMemory(file->buffer, sizeof(CUtlBuffer)))
+			{
+				std::ostringstream message;
+				message << "active demo CUtlBuffer object is unreadable (file=0x" << std::hex
+					<< reinterpret_cast<std::uintptr_t>(file) << ", buffer=0x"
+					<< reinterpret_cast<std::uintptr_t>(file->buffer) << ", "
+					<< DescribeMemoryRegion(file->buffer) << ")";
+				error = message.str();
 				return false;
 			}
 
 			const Scrub001EngineAbi::CUtlBuffer &buffer = *file->buffer;
+			if (file->isStreamBuffer)
+			{
+				std::string fileName;
+				ReadSmallCString(file->fileName, fileName, kMaxOsPath);
+				std::ostringstream message;
+				message << "active CDemoFile is marked as a stream buffer (file=" << fileName
+					<< ", file_address=0x" << std::hex << reinterpret_cast<std::uintptr_t>(file)
+					<< ", buffer_address=0x" << reinterpret_cast<std::uintptr_t>(file->buffer)
+					<< ", buffer_data=0x" << reinterpret_cast<std::uintptr_t>(buffer.m_Memory.m_pMemory)
+					<< ", allocation_count=" << std::dec << buffer.m_Memory.m_nAllocationCount
+					<< ", get=" << buffer.m_Get << ", put=" << buffer.m_Put
+					<< ", max_put=" << buffer.m_nMaxPut << ", offset=" << buffer.m_nOffset << ")";
+				error = message.str();
+				return false;
+			}
 			const int readPosition = buffer.TellGet();
 			const int bufferLength = buffer.TellMaxPut();
 			if (readPosition < 0 || bufferLength <= 0 || readPosition >= bufferLength ||
@@ -2207,7 +2256,17 @@ namespace
 			{
 				for (int index = 0; index < 2048; ++index)
 				{
-					PackedEntityProbeLayout *packed = state->entityBaselines[baseline][index];
+					const std::uintptr_t slotAddress = reinterpret_cast<std::uintptr_t>(&state->entityBaselines[baseline][index]);
+					PackedEntityProbeLayout *packed = nullptr;
+					if (!SafeRead(slotAddress, packed))
+					{
+						std::ostringstream message;
+						message << "client entity-baseline pointer slot is unreadable (table=" << baseline
+							<< ", index=" << index << ", slot=0x" << std::hex << slotAddress
+							<< ", " << DescribeMemoryRegion(reinterpret_cast<const void *>(slotAddress)) << ")";
+						error = message.str();
+						return false;
+					}
 					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint, &baseline, sizeof(baseline));
 					result.baselineFingerprint = HashCheckpointBytes(result.baselineFingerprint, &index, sizeof(index));
 					const bool present = packed != nullptr;
@@ -2218,7 +2277,14 @@ namespace
 
 					if (!IsReadableMemory(packed, sizeof(PackedEntityProbeLayout)))
 					{
-						error = "a client PackedEntity baseline is unreadable";
+						std::ostringstream message;
+						message << "a client PackedEntity baseline is unreadable (table=" << baseline
+							<< ", index=" << index << ", slot=0x" << std::hex << slotAddress
+							<< ", pointer=0x" << packedAddress
+							<< ", required_bytes=0x" << sizeof(PackedEntityProbeLayout)
+							<< ", alignment=" << std::dec << (packedAddress % alignof(PackedEntityProbeLayout))
+							<< ", " << DescribeMemoryRegion(packed) << ")";
+						error = message.str();
 						return false;
 					}
 					const auto &recipients = packed->recipients;
@@ -3525,8 +3591,19 @@ namespace
 				report = "live frame capture: " + error;
 				return false;
 			}
-			next.demoTick = liveFrame.demoTick;
+			auto *demoInfo = g_VEngineClient ? g_VEngineClient->GetDemoInfoEx() : nullptr;
+			if (!demoInfo)
+			{
+				report = "demo playback tick information became unavailable during capture";
+				return false;
+			}
+			next.demoTick = demoInfo->GetDemoPlaybackTick();
 			next.serverTick = liveFrame.serverTick;
+			if (next.demoTick < 0)
+			{
+				report = "demo playback tick is invalid during checkpoint capture";
+				return false;
+			}
 			if (!CaptureClientGlobalTime(next.clientGlobalTime, next.serverTick, error))
 			{
 				report = "client global-time capture: " + error;
@@ -3877,6 +3954,7 @@ namespace
 			name << "scrub001_checkpoint_" << GetCurrentProcessId() << "_" << GetTickCount64() << ".jsonl";
 			m_CheckpointDiagnosticPath = directory + name.str();
 			m_CheckpointDiagnosticBytes = 0;
+			m_CheckpointDiagnosticRowsSinceFlush = 0;
 			m_CheckpointDiagnosticLimitReached = false;
 			m_CheckpointDiagnosticFile.open(m_CheckpointDiagnosticPath.c_str(),
 				std::ios::binary | std::ios::out | std::ios::trunc);
@@ -3901,11 +3979,25 @@ namespace
 					m_CheckpointDiagnosticLimitReached = true;
 				}
 				m_CheckpointDiagnosticFile.flush();
+				m_CheckpointDiagnosticRowsSinceFlush = 0;
 				return;
 			}
 			m_CheckpointDiagnosticFile.write(data.data(), static_cast<std::streamsize>(data.size()));
 			m_CheckpointDiagnosticBytes += data.size();
-			m_CheckpointDiagnosticFile.flush();
+			if (++m_CheckpointDiagnosticRowsSinceFlush >= 128)
+			{
+				m_CheckpointDiagnosticFile.flush();
+				m_CheckpointDiagnosticRowsSinceFlush = 0;
+			}
+		}
+
+		void FlushCheckpointDiagnostic()
+		{
+			if (m_CheckpointDiagnosticFile.is_open())
+			{
+				m_CheckpointDiagnosticFile.flush();
+				m_CheckpointDiagnosticRowsSinceFlush = 0;
+			}
 		}
 
 		void WriteCheckpointStage(const char *stage, const std::string &details = std::string())
@@ -3920,6 +4012,7 @@ namespace
 			}
 			row << "}";
 			WriteCheckpointDiagnostic(row.str());
+			FlushCheckpointDiagnostic();
 		}
 
 		void WriteCheckpointDiagnosticResult(const char *action, bool ok, const std::string &report)
@@ -4466,6 +4559,7 @@ namespace
 			m_Checkpoint = Scrub001Checkpoint{};
 			const bool ok = CaptureCheckpointCore(report);
 			WriteCheckpointDiagnosticResult("capture", ok, report);
+			FlushCheckpointDiagnostic();
 			if (ok) RunCheckpointDiagnostics("capture_after");
 			if (!m_CheckpointDiagnosticPath.empty())
 				report += " | diagnostics: " + m_CheckpointDiagnosticPath;
@@ -4478,6 +4572,7 @@ namespace
 			RunCheckpointDiagnostics("restore_before");
 			const bool ok = RestoreCheckpointCore(report);
 			WriteCheckpointDiagnosticResult("restore", ok, report);
+			FlushCheckpointDiagnostic();
 			if (ok) RunCheckpointDiagnostics("restore_after");
 			if (!m_CheckpointDiagnosticPath.empty())
 				report += " | diagnostics: " + m_CheckpointDiagnosticPath;
@@ -5190,6 +5285,7 @@ namespace
 		std::string m_CheckpointDiagnosticPath;
 		std::ofstream m_CheckpointDiagnosticFile;
 		std::uint64_t m_CheckpointDiagnosticBytes = 0;
+		unsigned m_CheckpointDiagnosticRowsSinceFlush = 0;
 		bool m_CheckpointDiagnosticLimitReached = false;
 		std::uint64_t m_StartTime = 0;
 		std::uint64_t m_LastEngineWriteTime = 0;
