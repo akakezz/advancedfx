@@ -136,3 +136,62 @@ jobs:
 
       - name: Run all portable cinematic C++ tests
         run: ctest --test-dir build-demo-storage-tests -C Release -R 'camera_core|sequencer_core|scene_cache_core|demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_seek_state_regressions|demo_entity_state_parser_regressions|sampler_core|camera_motion_core|campath_visualization' --output-on-failure
+
+      - name: Prepare SCRUB-001 test package notes
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'experiment/scrub-001-checkpoint-prototype'
+        shell: pwsh
+        run: |
+          $stage = "build/staging-release/bin"
+          $hook = Join-Path $stage "x64/AfxHookSource.dll"
+          if (-not (Test-Path -LiteralPath $hook)) {
+            throw "The staged x64 Source 1 hook is missing: $hook"
+          }
+
+          $notes = @"
+          SCRUB-001 CHECKPOINT PROTOTYPE — EXPERIMENTAL TEST BUILD
+
+          This is not a normal HLAE release. Extract this folder into a separate,
+          disposable test directory. Do not overwrite the stable HLAE installation.
+
+          TARGET RESTRICTION
+          Checkpoint capture/restore is guarded for this exact x64 TF2 module pair:
+            engine.dll timestamp 0x6b2b582d, image size 0x00802000
+            client.dll timestamp 0x6b243606, image size 0x0130e000
+          A different build must be refused by the guard. Do not bypass it.
+
+          BASIC CAPTURE / RESTORE TEST
+          1. Load a local TF2 demo and let it reach a repeatable point.
+          2. Pause the demo, then run:
+               mirv_scrub_001 checkpoint capture
+          3. Resume playback for a short interval, then pause the same demo again.
+          4. Run:
+               mirv_scrub_001 checkpoint status
+               mirv_scrub_001 checkpoint restore
+          5. If restore succeeds, resume playback and observe whether the same segment
+             replays coherently. Record the console output and the diagnostics path
+             printed by the command (the JSONL diagnostics are written under %TEMP%).
+
+          SAFETY / INTERPRETATION
+          - Capture and restore require the same loaded demo to be paused.
+          - "partial checkpoint applied" is an honest prototype status, not a claim
+            of complete simulation restoration.
+          - Interpolation histories, prediction, temporary effects and other derived
+            client state are not fully represented yet; visual or state divergence
+            is useful test evidence.
+          - If a guard refuses the operation, preserve the exact message and JSONL
+            diagnostics. Do not bypass the guard.
+          - Use local/offline demos only. Do not use this experimental build on
+            VAC-protected or public multiplayer servers.
+          "@
+          $notesPath = Join-Path $stage "SCRUB-001-TEST-NOTES.txt"
+          Set-Content -LiteralPath $notesPath -Value $notes -Encoding utf8
+
+      - name: Upload SCRUB-001 staging package
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'experiment/scrub-001-checkpoint-prototype'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hlae-scrub-001-checkpoint-${{ github.event.pull_request.head.sha }}
+          path: build/staging-release/bin/
+          if-no-files-found: error
+          retention-days: 14
+
