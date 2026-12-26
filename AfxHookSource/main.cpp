@@ -2066,6 +2066,23 @@ __declspec(naked) void CAfxBaseClientDll::_UNKOWN_139(void)
 #endif //#ifndef _WIN64
 
 
+// SCRUB-001 validates the original TF2 methods but must account for the
+// hooks AfxHookSource installs on this same VClient interface.
+bool Scrub001_IsKnownTf2ClientHook(unsigned slot, const void *liveEntry, const void *expectedEntry)
+{
+	switch (slot)
+	{
+	case 0:
+		return liveEntry == reinterpret_cast<const void *>(new_CVClient_Init_Unknown)
+			&& reinterpret_cast<const void *>(old_CVClient_Init_Unkown) == expectedEntry;
+	case 35:
+		return liveEntry == reinterpret_cast<const void *>(new_CVClient_FrameStageNotify_TF2)
+			&& reinterpret_cast<const void *>(old_CVClient_FrameStageNotify_TF2) == expectedEntry;
+	default:
+		return false;
+	}
+}
+
 void HookClientDllInterface_011_Init(void * iface)
 {
 	void ** vtable = *(void***)iface;
