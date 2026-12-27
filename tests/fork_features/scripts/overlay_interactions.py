@@ -897,6 +897,27 @@ void clickSpanSelection(std::uint64_t selectionId,bool ctrl=false,bool shift=fal
  if(shift)ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift,false);
  frame();
 }
+
+void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
+ if(selectionIds.empty())throw std::runtime_error("Box selection requires at least one span");
+ ImGui::SetWindowFocus("HLAE Sequencer");frame();
+ float minX=FLT_MAX,minY=FLT_MAX,maxX=-FLT_MAX,maxY=-FLT_MAX;
+ for(const auto id:selectionIds){
+  auto found=spanSelectionBounds.find(id);
+  if(found==spanSelectionBounds.end())throw std::runtime_error("Missing box-select span rectangle for ID "+std::to_string(id));
+  minX=std::min(minX,found->second.Min.x);minY=std::min(minY,found->second.Min.y);
+  maxX=std::max(maxX,found->second.Max.x);maxY=std::max(maxY,found->second.Max.y);
+ }
+ auto *window=ImGui::FindWindowByName("HLAE Sequencer");
+ if(!window)throw std::runtime_error("Sequencer window missing during box-selection test");
+ float startX=maxX+8.0f;
+ if(startX>window->ClipRect.Max.x-8.0f)startX=maxX-2.0f;
+ float startY=maxY+6.0f;
+ if(startY>window->ClipRect.Max.y-8.0f)startY=(minY+maxY)*0.5f;
+ const ImVec2 start(startX,startY),finish(minX+2.0f,minY-2.0f);
+ frame(start,false);frame(start,true);frame(finish,true);frame(finish,false);frame();
+}
+
 void groupDisclosure(const char*l,bool&open){
   auto found=widgets.find(l);
   if(found==widgets.end())throw std::runtime_error(std::string("Missing Neo Sequencer disclosure: ")+l);
@@ -1224,6 +1245,9 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   auto secondEffectLink=testCameraClips[0].Modifiers.front();secondEffectLink.Id=777;const double effectDuration=secondEffectLink.End-secondEffectLink.Begin;secondEffectLink.Begin+=0.5;secondEffectLink.End=secondEffectLink.Begin+effectDuration;secondEffectLink.FadeIn=secondEffectLink.FadeOut=0;testCameraClips[0].Modifiers.push_back(secondEffectLink);
   frame();frame();
   const auto effectA=CameraClipModifierSpanSelectionId(testCameraClips[0].Id,0),effectB=CameraClipModifierSpanSelectionId(testCameraClips[0].Id,1);
+  check(spanSelectionBounds.count(effectA)&&spanSelectionBounds.count(effectB),"Nested camera-clip effects register real selectable span IDs");
+  boxSelectSpans({effectA,effectB});
+  check(ImGui::NeoIsTimelineSpanSelected(effectA)&&ImGui::NeoIsTimelineSpanSelected(effectB),"Marquee selection selects nested camera-clip effects across their rows");
   clickSpanSelection(effectA);check(ImGui::NeoIsTimelineSpanSelected(effectA),"Plain-click selects a nested camera-clip effect span");
   clickSpanSelection(effectB,true);check(ImGui::NeoIsTimelineSpanSelected(effectA)&&ImGui::NeoIsTimelineSpanSelected(effectB),"Ctrl-click adds a second nested camera-clip effect span");
   clickSpanSelection(effectA);check(ImGui::NeoIsTimelineSpanSelected(effectA)&&ImGui::NeoIsTimelineSpanSelected(effectB),"Plain-click preserves a nested effect selection group");
