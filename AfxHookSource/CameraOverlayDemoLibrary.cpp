@@ -2254,7 +2254,7 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
             ui.Status.clear();
             EnsureDemoCollections();
             ui.CollectionsLoaded = false;
-    ui.CollectionsSourceIndexDirty = true;
+            ui.CollectionsSourceIndexDirty = true;
         }
         return;
     }
@@ -2465,7 +2465,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             ui.Status.clear();
             EnsureDemoCollections();
             ui.CollectionsLoaded = false;
-    ui.CollectionsSourceIndexDirty = true;
+            ui.CollectionsSourceIndexDirty = true;
         }
         return;
     }
@@ -3142,7 +3142,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                                 ui.SelectedReferenceId = reference.Id;
                                 ui.EditReferenceId = 0;
                                 ui.CollectionsLoaded = false;
-    ui.CollectionsSourceIndexDirty = true;
+                                ui.CollectionsSourceIndexDirty = true;
                                 ui.Status = "Reference rating saved.";
                             }
                             else ui.Status = error;
@@ -3291,7 +3291,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                 if (g_DemoCollections.UpdateReference(selectedCollection->Id, edited, &error))
                 {
                     ui.CollectionsLoaded = false;
-    ui.CollectionsSourceIndexDirty = true;
+                    ui.CollectionsSourceIndexDirty = true;
                     ui.Status = "Reference details saved.";
                 }
                 else ui.Status = error;
@@ -3317,7 +3317,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                 std::string error;
                 if (!g_DemoCollections.MoveReference(selectedCollection->Id, selectedReference->Id, -1, &error)) ui.Status = error;
                 else ui.CollectionsLoaded = false;
-    ui.CollectionsSourceIndexDirty = true;
+                ui.CollectionsSourceIndexDirty = true;
             }
             ImGui::SameLine();
             if (ImGui::SmallButton("Move down"))
@@ -3325,7 +3325,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                 std::string error;
                 if (!g_DemoCollections.MoveReference(selectedCollection->Id, selectedReference->Id, 1, &error)) ui.Status = error;
                 else ui.CollectionsLoaded = false;
-    ui.CollectionsSourceIndexDirty = true;
+                ui.CollectionsSourceIndexDirty = true;
             }
             ImGui::SameLine();
             if (ImGui::SmallButton("Remove reference...")) ImGui::OpenPopup("Remove collection reference");
@@ -3371,7 +3371,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             ui.Status = "Source demo relinked. The moment tick/range, title, notes, and rating were retained.";
             ui.EditReferenceId = 0;
             ui.CollectionsLoaded = false;
-    ui.CollectionsSourceIndexDirty = true;
+            ui.CollectionsSourceIndexDirty = true;
         }
         else ui.Status = error;
         relinkDemoDialog.ClearSelected();
