@@ -777,43 +777,64 @@ static std::string DemoLibraryUniqueSourceFolderLabel(
     return label;
 }
 
-static void RefreshDemoBookmarkList(DemoLibraryUiState &ui,
-                                     const std::vector<std::filesystem::path> &roots)
+static DemoBookmarkScanResult BuildDemoBookmarkList(
+    const std::vector<std::filesystem::path> &roots,
+    const std::shared_ptr<std::atomic_bool> &cancel,
+    std::uint64_t requestGeneration)
 {
-    const auto selectedFile = ui.BookmarkDemoFile;
-    const int selectedTick = ui.BookmarkSelectedTick;
-    const auto selectedLabel = ui.BookmarkSelectedLabel;
-    const auto selectedRecordedAt = ui.BookmarkSelectedRecordedAt;
-    const auto selectedJsonEventIndex = ui.BookmarkSelectedJsonEventIndex;
-    ui.BookmarkResults.clear();
-    ui.BookmarkListStatus.clear();
+    DemoBookmarkScanResult result;
+    result.RequestGeneration = requestGeneration;
+    auto lower = [](std::string value) {
+        for (auto &c : value)
+            if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
+        return value;
+    };
     std::size_t folderErrors = 0;
-
     for (const auto &root : roots)
     {
+        if (cancel && cancel->load())
+        {
+            result.Status = "Bookmark scan cancellation requested.";
+            return result;
+        }
+        const auto start = std::chrono::steady_clock::now();
         std::vector<advancedfx::DemoBookmarks::FolderBookmark> folderBookmarks;
         std::string error;
-        if (!advancedfx::DemoBookmarks::ListFolderBookmarks(root, folderBookmarks, &error))
+        const bool success = advancedfx::DemoBookmarks::ListFolderBookmarks(root, folderBookmarks, &error);
+        DemoBookmarkRootScanTiming timing;
+        timing.Root = root;
+        timing.ElapsedMilliseconds = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count());
+        timing.BookmarkCount = folderBookmarks.size();
+        if (!success)
         {
             ++folderErrors;
-            if (ui.BookmarkListStatus.empty()) ui.BookmarkListStatus = error;
-            continue;
+            timing.Error = error;
+            if (result.Status.empty()) result.Status = error;
         }
-        for (auto &bookmark : folderBookmarks)
+        else
         {
-            DemoBookmarkListEntry item;
-            item.DemoFile = std::move(bookmark.DemoFile);
-            item.SourceRoot = root;
-            item.Label = std::move(bookmark.Label);
-            item.RecordedAt = std::move(bookmark.RecordedAt);
-            item.Tick = bookmark.Tick;
-            item.MasterLineIndex = bookmark.MasterLineIndex;
-            item.JsonEventIndex = bookmark.JsonEventIndex;
-            ui.BookmarkResults.emplace_back(std::move(item));
+            for (auto &bookmark : folderBookmarks)
+            {
+                DemoBookmarkListEntry item;
+                item.DemoFile = std::move(bookmark.DemoFile);
+                item.SourceRoot = root;
+                item.Label = std::move(bookmark.Label);
+                item.RecordedAt = std::move(bookmark.RecordedAt);
+                item.Tick = bookmark.Tick;
+                item.MasterLineIndex = bookmark.MasterLineIndex;
+                item.JsonEventIndex = bookmark.JsonEventIndex;
+                item.SearchKey = lower(item.Label + " " + item.DemoFile.filename().u8string() + " " +
+                    item.SourceRoot.u8string() + " " + item.RecordedAt + " " +
+                    std::to_string(item.Tick));
+                result.Results.emplace_back(std::move(item));
+            }
         }
+        result.RootTimings.emplace_back(std::move(timing));
     }
 
-    std::stable_sort(ui.BookmarkResults.begin(), ui.BookmarkResults.end(),
+    std::stable_sort(result.Results.begin(), result.Results.end(),
         [](const DemoBookmarkListEntry &a, const DemoBookmarkListEntry &b) {
             if (a.RecordedAt != b.RecordedAt) return a.RecordedAt > b.RecordedAt;
             if (a.SourceRoot != b.SourceRoot) return a.SourceRoot < b.SourceRoot;
@@ -821,29 +842,118 @@ static void RefreshDemoBookmarkList(DemoLibraryUiState &ui,
             return a.Tick < b.Tick;
         });
 
-    ui.SelectedBookmarkResult = -1;
-    for (std::size_t i = 0; i < ui.BookmarkResults.size(); ++i)
+    std::string status = std::to_string(result.Results.size()) + " bookmarks loaded from " +
+        std::to_string(roots.size()) + " source folder(s).";
+    if (folderErrors)
+        status += " " + std::to_string(folderErrors) + " folder(s) could not be read.";
+    result.Status = status;
+    return result;
+}
+
+static void StartDemoBookmarkListRefresh(DemoLibraryUiState &ui,
+    const std::vector<std::filesystem::path> &roots)
+{
+    if (ui.BookmarkWorker.valid())
+        return;
+    std::vector<std::filesystem::path> scanRoots;
+    if (!ui.BookmarkSourceRoot.empty())
     {
-        const auto &item = ui.BookmarkResults[i];
-        if (item.DemoFile == selectedFile && item.Tick == selectedTick &&
-            item.Label == selectedLabel && item.RecordedAt == selectedRecordedAt &&
-            item.JsonEventIndex == selectedJsonEventIndex)
+        if (std::find(roots.begin(), roots.end(), ui.BookmarkSourceRoot) != roots.end())
+            scanRoots.push_back(ui.BookmarkSourceRoot);
+    }
+    else
+        scanRoots = roots;
+
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    ui.BookmarkCancel = cancel;
+    ui.BookmarkRunningGeneration = ui.BookmarkRequestGeneration;
+    const auto requestGeneration = ui.BookmarkRunningGeneration;
+    ui.BookmarkListStatus = "Scanning native bookmarks in the selected source folder(s)...";
+    try
+    {
+        ui.BookmarkWorker = std::async(std::launch::async,
+            [scanRoots = std::move(scanRoots), cancel, requestGeneration]() {
+                return BuildDemoBookmarkList(scanRoots, cancel, requestGeneration);
+            });
+    }
+    catch (const std::exception &error)
+    {
+        ui.BookmarkCancel.reset();
+        ui.BookmarkListStatus = std::string("Could not start the bookmark scan: ") + error.what();
+    }
+    catch (...)
+    {
+        ui.BookmarkCancel.reset();
+        ui.BookmarkListStatus = "Could not start the bookmark scan.";
+    }
+}
+
+static void RequestDemoBookmarkListRefresh(DemoLibraryUiState &ui)
+{
+    ++ui.BookmarkRequestGeneration;
+    ui.BookmarkListDirty = true;
+    if (ui.BookmarkCancel)
+        ui.BookmarkCancel->store(true);
+}
+
+static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
+    const std::vector<std::filesystem::path> &roots)
+{
+    if (ui.BookmarkWorker.valid() &&
+        ui.BookmarkWorker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        DemoBookmarkScanResult result;
+        try
         {
-            ui.SelectedBookmarkResult = static_cast<int>(i);
-            break;
+            result = ui.BookmarkWorker.get();
+        }
+        catch (const std::exception &error)
+        {
+            ui.BookmarkListStatus = std::string("Bookmark scan failed: ") + error.what();
+            ui.BookmarkListDirty = true;
+        }
+        catch (...)
+        {
+            ui.BookmarkListStatus = "Bookmark scan failed unexpectedly.";
+            ui.BookmarkListDirty = true;
+        }
+        ui.BookmarkCancel.reset();
+        if (result.RequestGeneration == ui.BookmarkRequestGeneration &&
+            (!ui.BookmarkCancel || !ui.BookmarkCancel->load()))
+        {
+            const auto selectedFile = ui.BookmarkDemoFile;
+            const int selectedTick = ui.BookmarkSelectedTick;
+            const auto selectedLabel = ui.BookmarkSelectedLabel;
+            const auto selectedRecordedAt = ui.BookmarkSelectedRecordedAt;
+            const auto selectedJsonEventIndex = ui.BookmarkSelectedJsonEventIndex;
+            ui.BookmarkResults = std::move(result.Results);
+            ui.BookmarkRootTimings = std::move(result.RootTimings);
+            ui.BookmarkListStatus = std::move(result.Status);
+            ui.SelectedBookmarkResult = -1;
+            for (std::size_t i = 0; i < ui.BookmarkResults.size(); ++i)
+            {
+                const auto &item = ui.BookmarkResults[i];
+                if (item.DemoFile == selectedFile && item.Tick == selectedTick &&
+                    item.Label == selectedLabel && item.RecordedAt == selectedRecordedAt &&
+                    item.JsonEventIndex == selectedJsonEventIndex)
+                {
+                    ui.SelectedBookmarkResult = static_cast<int>(i);
+                    break;
+                }
+            }
+            ui.BookmarkListLoaded = true;
+            ui.BookmarkListDirty = false;
+            ++ui.BookmarkResultsGeneration;
+            ui.BookmarkFilterGeneration = 0;
+        }
+        else
+        {
+            ui.BookmarkListDirty = true;
         }
     }
-    ui.BookmarkListLoaded = true;
-    ui.BookmarkListDirty = false;
-    if (folderErrors)
-    {
-        const auto suffix = std::to_string(folderErrors) +
-            " source folder(s) could not be read; see the first error above.";
-        if (!ui.BookmarkListStatus.empty()) ui.BookmarkListStatus += " ";
-        ui.BookmarkListStatus += suffix;
-    }
-    if (ui.BookmarkListStatus.empty())
-        ui.BookmarkListStatus = std::to_string(ui.BookmarkResults.size()) + " bookmarks loaded from configured source folders.";
+
+    if (ui.BookmarkListDirty && !ui.BookmarkWorker.valid())
+        StartDemoBookmarkListRefresh(ui, roots);
 }
 
 static std::string DemoBookmarkSearchLower(std::string value)
