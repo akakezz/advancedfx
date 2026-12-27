@@ -3423,6 +3423,32 @@ static void DrawDemoLibrarySelectedEventInspector(const TEvent &event)
     }
 }
 
+static bool BookmarkDemoMatchesPlayback(const DemoLibraryOverlayContext &context,
+    const std::filesystem::path &bookmarkFile)
+{
+    if (!TimelineMatchesDemo(context) || context.Sequencer.PlaybackFile.empty() || bookmarkFile.empty())
+        return false;
+
+    // Cache the bookmark-vs-playback canonical path comparison until either
+    // selected file changes. Combined with TimelineMatchesDemo's own cached
+    // playback/index identity, this keeps the bookmark tab off the filesystem
+    // on steady-state frames.
+    static std::filesystem::path lastPlaybackPath, lastBookmarkPath;
+    static bool identityResolved = false, identityMatches = false;
+    if (!identityResolved || lastPlaybackPath != context.Sequencer.PlaybackFile ||
+        lastBookmarkPath != bookmarkFile)
+    {
+        std::error_code playbackError, bookmarkError;
+        const auto playback = std::filesystem::weakly_canonical(context.Sequencer.PlaybackFile, playbackError);
+        const auto bookmark = std::filesystem::weakly_canonical(bookmarkFile, bookmarkError);
+        identityMatches = !playbackError && !bookmarkError && playback == bookmark;
+        lastPlaybackPath = context.Sequencer.PlaybackFile;
+        lastBookmarkPath = bookmarkFile;
+        identityResolved = true;
+    }
+    return identityMatches;
+}
+
 void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
 {
     ApplyDemoLibraryOverlaySettings(context);
@@ -4804,18 +4830,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 ui.BookmarkSelectionPending = false;
             }
             int suggestedBookmarkTick = ui.BookmarkSelectedTick >= 0 ? ui.BookmarkSelectedTick : 0;
-            if (TimelineMatchesDemo(context))
-            {
-                std::error_code playbackError, bookmarkError;
-                const auto playback = std::filesystem::weakly_canonical(context.Sequencer.PlaybackFile, playbackError);
-                const auto bookmarkFile = std::filesystem::weakly_canonical(ui.BookmarkDemoFile, bookmarkError);
-                if (!playbackError && !bookmarkError && playback == bookmarkFile)
-                    GetCurrentDemoTick(suggestedBookmarkTick);
-            }
+            const bool bookmarkPlaybackMatches = BookmarkDemoMatchesPlayback(context, ui.BookmarkDemoFile);
+            if (bookmarkPlaybackMatches)
+                GetCurrentDemoTick(suggestedBookmarkTick);
             ImGui::Separator();
             TextSecondary("Selected demo: %s", ui.BookmarkDemoFile.u8string().c_str());
             DrawDemoBookmarkEditor(context, ui.BookmarkDemoFile, "Edit selected demo bookmarks", suggestedBookmarkTick,
-                                   TimelineMatchesDemo(context), true);
+                                   bookmarkPlaybackMatches, true);
 
             const DemoBookmarkListEntry *selectedBookmarkForQuickAdd = nullptr;
             if (ui.SelectedBookmarkResult >= 0 &&
