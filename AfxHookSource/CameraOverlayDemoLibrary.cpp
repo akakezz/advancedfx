@@ -254,6 +254,10 @@ struct DemoCollectionsUiState
     std::uint64_t RelinkReferenceId = 0;
     std::vector<advancedfx::DemoCollections::Collection> CollectionsCache;
     bool CollectionsLoaded = false;
+    bool CollectionsSourceIndexDirty = true;
+    std::uint64_t CollectionsSourceIndexLibraryGeneration = 0;
+    std::map<std::uint64_t, std::vector<std::filesystem::path>> CollectionsSourceRoots;
+    std::vector<std::filesystem::path> CollectionsSourceFilterOptions;
     std::string Status;
 };
 static DemoCollectionsUiState g_DemoCollectionsUi;
@@ -2220,6 +2224,7 @@ static bool AddDemoCollectionReference(std::uint64_t collectionId,
     ui.SelectedReferenceId = referenceId;
     ui.EditReferenceId = 0;
     ui.CollectionsLoaded = false;
+    ui.CollectionsSourceIndexDirty = true;
     ui.Status = alreadyPresent ? "That demo/moment is already in this collection." : "Added the reference to the collection.";
     return true;
 }
@@ -2249,6 +2254,7 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
             ui.Status.clear();
             EnsureDemoCollections();
             ui.CollectionsLoaded = false;
+    ui.CollectionsSourceIndexDirty = true;
         }
         return;
     }
@@ -2256,6 +2262,7 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
     {
         ui.CollectionsCache = g_DemoCollections.Collections();
         ui.CollectionsLoaded = true;
+        ui.CollectionsSourceIndexDirty = true;
     }
     const auto &collections = ui.CollectionsCache;
     const auto selected = std::find_if(collections.begin(), collections.end(), [&](const auto &collection) {
@@ -2328,6 +2335,7 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
                 ui.SelectedCollectionId = collectionId;
                 ui.CollectionsCache = g_DemoCollections.Collections();
                 ui.CollectionsLoaded = true;
+                ui.CollectionsSourceIndexDirty = true;
                 quickCollectionName[0] = 0;
                 AddDemoCollectionReference(collectionId, file, sourceRoot,
                     advancedfx::DemoCollections::ReferenceKind::Moment, origin,
@@ -2457,6 +2465,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             ui.Status.clear();
             EnsureDemoCollections();
             ui.CollectionsLoaded = false;
+    ui.CollectionsSourceIndexDirty = true;
         }
         return;
     }
@@ -2470,14 +2479,18 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     {
         ui.CollectionsCache = g_DemoCollections.Collections();
         ui.CollectionsLoaded = true;
+        ui.CollectionsSourceIndexDirty = true;
     }
     auto &collections = ui.CollectionsCache;
     static const std::string mixedCollectionFilter = "@mixed";
     static const std::string unassignedCollectionFilter = "@unassigned";
-    std::map<std::uint64_t, std::vector<std::filesystem::path>> collectionSourceRoots;
-    std::vector<std::filesystem::path> sourceFilterOptions;
+    auto &collectionSourceRoots = ui.CollectionsSourceRoots;
+    auto &sourceFilterOptions = ui.CollectionsSourceFilterOptions;
     auto sourcePathKey = [](const std::filesystem::path &path) {
-        std::string key = DemoBookmarkEditorKey(path);
+        // These keys are used for UI grouping, not file identity. A lexical
+        // normalized key avoids another filesystem lookup for every reference
+        // on every Collections-tab frame.
+        std::string key = path.lexically_normal().u8string();
 #ifdef _WIN32
         std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) {
             return static_cast<char>(std::tolower(c));
@@ -2523,7 +2536,14 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             return sourcePathKey(a) < sourcePathKey(b);
         });
     };
-    rebuildCollectionSourceIndex();
+    const auto librarySnapshotGeneration = g_DemoLibraryUi.LibrarySnapshotGeneration;
+    if (ui.CollectionsSourceIndexDirty ||
+        ui.CollectionsSourceIndexLibraryGeneration != librarySnapshotGeneration)
+    {
+        rebuildCollectionSourceIndex();
+        ui.CollectionsSourceIndexDirty = false;
+        ui.CollectionsSourceIndexLibraryGeneration = librarySnapshotGeneration;
+    }
     auto rootsForCollection = [&](const advancedfx::DemoCollections::Collection &collection)
         -> const std::vector<std::filesystem::path> & {
         static const std::vector<std::filesystem::path> empty;
@@ -2718,6 +2738,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     {
         ui.CollectionsCache = g_DemoCollections.Collections();
         ui.CollectionsLoaded = true;
+        ui.CollectionsSourceIndexDirty = true;
         ui.EditCollectionId = 0;
         ui.EditReferenceId = 0;
         ui.Status = "Collection list refreshed.";
@@ -2998,6 +3019,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     {
         collections = g_DemoCollections.Collections();
         ui.CollectionsLoaded = true;
+        ui.CollectionsSourceIndexDirty = true;
         rebuildCollectionSourceIndex();
         const auto selectedRoots = collectionSourceRoots.find(ui.SelectedCollectionId);
         if (!ui.SourceFilter.empty() && selectedRoots != collectionSourceRoots.end())
@@ -3118,6 +3140,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                                 ui.SelectedReferenceId = reference.Id;
                                 ui.EditReferenceId = 0;
                                 ui.CollectionsLoaded = false;
+    ui.CollectionsSourceIndexDirty = true;
                                 ui.Status = "Reference rating saved.";
                             }
                             else ui.Status = error;
@@ -3266,6 +3289,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                 if (g_DemoCollections.UpdateReference(selectedCollection->Id, edited, &error))
                 {
                     ui.CollectionsLoaded = false;
+    ui.CollectionsSourceIndexDirty = true;
                     ui.Status = "Reference details saved.";
                 }
                 else ui.Status = error;
@@ -3291,6 +3315,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                 std::string error;
                 if (!g_DemoCollections.MoveReference(selectedCollection->Id, selectedReference->Id, -1, &error)) ui.Status = error;
                 else ui.CollectionsLoaded = false;
+    ui.CollectionsSourceIndexDirty = true;
             }
             ImGui::SameLine();
             if (ImGui::SmallButton("Move down"))
@@ -3298,6 +3323,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
                 std::string error;
                 if (!g_DemoCollections.MoveReference(selectedCollection->Id, selectedReference->Id, 1, &error)) ui.Status = error;
                 else ui.CollectionsLoaded = false;
+    ui.CollectionsSourceIndexDirty = true;
             }
             ImGui::SameLine();
             if (ImGui::SmallButton("Remove reference...")) ImGui::OpenPopup("Remove collection reference");
@@ -3343,6 +3369,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             ui.Status = "Source demo relinked. The moment tick/range, title, notes, and rating were retained.";
             ui.EditReferenceId = 0;
             ui.CollectionsLoaded = false;
+    ui.CollectionsSourceIndexDirty = true;
         }
         else ui.Status = error;
         relinkDemoDialog.ClearSelected();
