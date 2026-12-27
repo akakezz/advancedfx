@@ -990,6 +990,164 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
         StartDemoBookmarkListRefresh(ui, roots);
 }
 
+static bool PollDemoLibrarySearchCatalog(DemoLibraryUiState &ui,
+    advancedfx::DemoLibrary::Library &library, const std::filesystem::path &scope)
+{
+    const auto generation = library.CatalogGeneration();
+    if (ui.SearchCatalogPendingScope != scope || ui.SearchCatalogPendingVersion != generation)
+    {
+        ++ui.SearchCatalogRequestGeneration;
+        ui.SearchCatalogPendingScope = scope;
+        ui.SearchCatalogPendingVersion = generation;
+        ui.SearchCatalogReadyGeneration = 0;
+        ui.SearchCatalogStatus = "Loading event types and search suggestions...";
+    }
+
+    if (ui.SearchCatalogWorker.valid() &&
+        ui.SearchCatalogWorker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        DemoLibrarySearchCatalogResult result;
+        try { result = ui.SearchCatalogWorker.get(); }
+        catch (const std::exception &error) { ui.SearchCatalogStatus = std::string("Search catalogue failed: ") + error.what(); }
+        catch (...) { ui.SearchCatalogStatus = "Search catalogue failed unexpectedly."; }
+        if (result.Error.empty() &&
+            result.RequestGeneration == ui.SearchCatalogRequestGeneration &&
+            result.Scope == ui.SearchCatalogPendingScope &&
+            result.CatalogGeneration == ui.SearchCatalogPendingVersion &&
+            result.CatalogGeneration == library.CatalogGeneration())
+        {
+            ui.SearchEventCatalog = std::move(result.Events);
+            ui.SearchAutocompleteCatalog = std::move(result.Suggestions);
+            ui.SearchCatalogReadyScope = result.Scope;
+            ui.SearchCatalogReadyVersion = result.CatalogGeneration;
+            ui.SearchCatalogReadyGeneration = result.RequestGeneration;
+            ui.SearchCatalogStatus.clear();
+        }
+        else if (!result.Error.empty() && result.RequestGeneration == ui.SearchCatalogRequestGeneration)
+            ui.SearchCatalogStatus = result.Error;
+    }
+
+    if (!ui.SearchCatalogWorker.valid() &&
+        (ui.SearchCatalogReadyGeneration != ui.SearchCatalogRequestGeneration ||
+         ui.SearchCatalogReadyScope != ui.SearchCatalogPendingScope ||
+         ui.SearchCatalogReadyVersion != ui.SearchCatalogPendingVersion))
+    {
+        const auto request = ui.SearchCatalogRequestGeneration;
+        const auto requestedScope = ui.SearchCatalogPendingScope;
+        const auto requestedVersion = ui.SearchCatalogPendingVersion;
+        ui.SearchCatalogStatus = "Loading event types and search suggestions...";
+        try
+        {
+            ui.SearchCatalogWorker = std::async(std::launch::async,
+                [&library, request, requestedScope, requestedVersion]() {
+                    DemoLibrarySearchCatalogResult result;
+                    result.Scope = requestedScope;
+                    result.RequestGeneration = request;
+                    result.CatalogGeneration = requestedVersion;
+                    try
+                    {
+                        result.Events = library.EventCatalog(requestedScope);
+                        result.Suggestions = library.AutocompleteCatalog(requestedScope);
+                    }
+                    catch (const std::exception &error)
+                    {
+                        result.Error = std::string("Search catalogue failed: ") + error.what();
+                    }
+                    catch (...)
+                    {
+                        result.Error = "Search catalogue failed unexpectedly.";
+                    }
+                    return result;
+                });
+        }
+        catch (const std::exception &error)
+        {
+            ui.SearchCatalogStatus = std::string("Could not start search catalogue loading: ") + error.what();
+        }
+        catch (...)
+        {
+            ui.SearchCatalogStatus = "Could not start search catalogue loading.";
+        }
+    }
+    return ui.SearchCatalogReadyGeneration == ui.SearchCatalogRequestGeneration &&
+        ui.SearchCatalogReadyScope == scope &&
+        ui.SearchCatalogReadyVersion == generation;
+}
+
+static bool PollDemoLibraryDiagnostics(DemoLibraryUiState &ui,
+    advancedfx::DemoLibrary::Library &library)
+{
+    const auto generation = library.CatalogGeneration();
+    if (ui.DiagnosticsPendingVersion != generation)
+    {
+        ++ui.DiagnosticsRequestGeneration;
+        ui.DiagnosticsPendingVersion = generation;
+        ui.DiagnosticsReadyGeneration = 0;
+        ui.DiagnosticsStatus = "Loading network reconstruction diagnostics...";
+    }
+    if (ui.DiagnosticsWorker.valid() &&
+        ui.DiagnosticsWorker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        DemoLibraryDiagnosticsResult result;
+        try { result = ui.DiagnosticsWorker.get(); }
+        catch (const std::exception &error) { ui.DiagnosticsStatus = std::string("Diagnostics failed: ") + error.what(); }
+        catch (...) { ui.DiagnosticsStatus = "Diagnostics failed unexpectedly."; }
+        if (result.Error.empty() &&
+            result.RequestGeneration == ui.DiagnosticsRequestGeneration &&
+            result.CatalogGeneration == ui.DiagnosticsPendingVersion &&
+            result.CatalogGeneration == library.CatalogGeneration())
+        {
+            ui.DiagnosticsSummary = std::move(result.Summary);
+            ui.DiagnosticsEventCatalog = std::move(result.Events);
+            ui.DiagnosticsReadyGeneration = result.RequestGeneration;
+            ui.DiagnosticsReadyVersion = result.CatalogGeneration;
+            ui.DiagnosticsStatus.clear();
+        }
+        else if (!result.Error.empty() && result.RequestGeneration == ui.DiagnosticsRequestGeneration)
+            ui.DiagnosticsStatus = result.Error;
+    }
+    if (!ui.DiagnosticsWorker.valid() &&
+        (ui.DiagnosticsReadyGeneration != ui.DiagnosticsRequestGeneration ||
+         ui.DiagnosticsReadyVersion != ui.DiagnosticsPendingVersion))
+    {
+        const auto request = ui.DiagnosticsRequestGeneration;
+        const auto requestedVersion = ui.DiagnosticsPendingVersion;
+        ui.DiagnosticsStatus = "Loading network reconstruction diagnostics...";
+        try
+        {
+            ui.DiagnosticsWorker = std::async(std::launch::async, [&library, request, requestedVersion]() {
+                DemoLibraryDiagnosticsResult result;
+                result.RequestGeneration = request;
+                result.CatalogGeneration = requestedVersion;
+                try
+                {
+                    result.Summary = library.NetworkDiagnostics();
+                    result.Events = library.EventCatalog();
+                }
+                catch (const std::exception &error)
+                {
+                    result.Error = std::string("Diagnostics failed: ") + error.what();
+                }
+                catch (...)
+                {
+                    result.Error = "Diagnostics failed unexpectedly.";
+                }
+                return result;
+            });
+        }
+        catch (const std::exception &error)
+        {
+            ui.DiagnosticsStatus = std::string("Could not start diagnostics loading: ") + error.what();
+        }
+        catch (...)
+        {
+            ui.DiagnosticsStatus = "Could not start diagnostics loading.";
+        }
+    }
+    return ui.DiagnosticsReadyGeneration == ui.DiagnosticsRequestGeneration &&
+        ui.DiagnosticsReadyVersion == generation;
+}
+
 static std::string DemoBookmarkSearchLower(std::string value)
 {
     for (auto &c : value)
