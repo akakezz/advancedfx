@@ -9033,7 +9033,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 			const bool choose = ImGui::NeoTimelineSpan(
 				begin, end, link.Enabled ? IM_COL32(150, 105, 198, 210) : IM_COL32(95, 95, 95, 150),
 				definition == definitions.end() ? "Missing modifier" : definition->Name.c_str(),
-				&hovered, true, selectedSpan, -1, false, activeSpanId);
+				&hovered, true, selectedSpan, -1, false, true, activeSpanId);
 			ImGui::PushID(("camera_clip_modifier_context_" + std::to_string(spanId)).c_str());
 			if (!contextOpened && hovered && ImGui::IsMouseClicked(1))
 			{
