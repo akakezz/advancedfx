@@ -419,6 +419,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         DemoLibrary::Library library;
         library.Initialize(cacheDirectory);
         library.SetIndexOptions(options);
+        WaitForRefresh(library);
         std::string error;
         Check(library.AddFolder(sourceDirectory, &error),
               "A demo source folder can be added to the persistent library manifest");
@@ -652,9 +653,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         auto incompatibleOptions = options;
         incompatibleOptions.IncludeRoutineDamage = !incompatibleOptions.IncludeRoutineDamage;
         library.SetIndexOptions(incompatibleOptions);
+        WaitForRefresh(library);
         Check(!library.LoadCached(demo, loaded),
               "A cache generated with a different indexing profile is not reused");
         library.SetIndexOptions(options);
+        WaitForRefresh(library);
         Check(library.LoadCached(demo, loaded),
               "Restoring the original indexing profile makes its compatible cache available again");
 
