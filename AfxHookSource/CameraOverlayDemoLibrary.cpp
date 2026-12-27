@@ -991,11 +991,7 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
             ++ui.BookmarkResultsGeneration;
             ui.BookmarkFilterGeneration = 0;
         }
-        else
-        {
-            ui.BookmarkListDirty = true;
         }
-    }
 
     if (ui.BookmarkListDirty && !ui.BookmarkWorker.valid() && !ui.BookmarkRetryBlocked)
         StartDemoBookmarkListRefresh(ui, roots);
@@ -1011,6 +1007,10 @@ static bool PollDemoLibrarySearchCatalog(DemoLibraryUiState &ui,
         ui.SearchCatalogPendingScope = scope;
         ui.SearchCatalogPendingVersion = generation;
         ui.SearchCatalogReadyGeneration = 0;
+        ui.SearchCatalogReadyVersion = 0;
+        ui.SearchCatalogReadyScope.clear();
+        ui.SearchEventCatalog.clear();
+        ui.SearchAutocompleteCatalog = {};
         ui.SearchCatalogStatus = "Loading event types and search suggestions...";
     }
 
@@ -1105,6 +1105,9 @@ static bool PollDemoLibraryDiagnostics(DemoLibraryUiState &ui,
         ++ui.DiagnosticsRequestGeneration;
         ui.DiagnosticsPendingVersion = generation;
         ui.DiagnosticsReadyGeneration = 0;
+        ui.DiagnosticsReadyVersion = 0;
+        ui.DiagnosticsSummary = {};
+        ui.DiagnosticsEventCatalog.clear();
         ui.DiagnosticsStatus = "Loading network reconstruction diagnostics...";
     }
     if (ui.DiagnosticsWorker.valid() &&
