@@ -3131,6 +3131,12 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     {
         ImGui::SameLine();
         ImGui::TextDisabled("Scanning demo folders...");
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Cancel folder scan"))
+        {
+            library.Cancel();
+            ui.SearchStatus = "Folder scan cancellation requested. The worker will stop at a safe point; completed catalogue data remains available.";
+        }
     }
     else if (!library.RefreshError().empty())
     {
