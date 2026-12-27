@@ -72,7 +72,7 @@ void WriteText(const std::filesystem::path &path, const std::string &text)
         throw std::runtime_error("Could not write test fixture: " + path.u8string());
 }
 
-void WaitForRefresh(DemoLibrary::Library &library)
+void WaitForRefresh(advancedfx::DemoLibrary::Library &library)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (library.IsRefreshing() && std::chrono::steady_clock::now() < deadline)
