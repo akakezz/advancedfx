@@ -85,6 +85,24 @@ bool MirvCam_RemoveSequenceModifier(std::uint64_t id){auto it=std::find_if(adjus
 bool MirvCam_EditClip(CameraClip &c){if(!c.ValidTransition())return false;for(auto &other:cameras)if(other.Id!=c.Id&&std::abs(other.Time-c.Time)<1e-9)return false;
  if(c.Id==none){static std::uint64_t id=20;c.Id=id++;cameras.push_back(c);}else{for(auto &other:cameras)if(other.Id==c.Id)other=c;}std::sort(cameras.begin(),cameras.end(),[](auto&a,auto&b){return a.Time<b.Time;});return true;}
 bool MirvCam_RemoveClip(std::uint64_t id){auto it=std::find_if(cameras.begin(),cameras.end(),[&](const auto&c){return c.Id==id;});if(it==cameras.end())return false;cameras.erase(it);return true;}
+bool MirvCam_EditSequenceModifiers(const std::vector<SequenceModifierClip> &edits){
+ if(edits.empty())return false;auto candidate=adjustments;
+ for(const auto &edit:edits){if(!edit.Valid())return false;auto found=std::find_if(candidate.begin(),candidate.end(),[&](const auto &item){return item.Id==edit.Id;});if(found==candidate.end())return false;*found=edit;}
+ for(std::size_t i=0;i<candidate.size();++i)for(std::size_t j=i+1;j<candidate.size();++j)if(candidate[i].Overlaps(candidate[j]))return false;
+ std::sort(candidate.begin(),candidate.end(),SequenceModifierClip::Less);adjustments.swap(candidate);return true;
+}
+bool MirvCam_EditClips(const std::vector<CameraClip> &edits){
+ if(edits.empty())return false;auto candidate=cameras;
+ for(const auto &edit:edits){if(!edit.ValidTransition())return false;auto found=std::find_if(candidate.begin(),candidate.end(),[&](const auto &item){return item.Id==edit.Id;});if(found==candidate.end())return false;*found=edit;}
+ std::sort(candidate.begin(),candidate.end(),[](const auto&a,const auto&b){return a.Time<b.Time;});
+ for(std::size_t i=1;i<candidate.size();++i)if(std::abs(candidate[i-1].Time-candidate[i].Time)<1e-9)return false;
+ cameras.swap(candidate);return true;
+}
+bool MirvCam_RemoveClips(const std::vector<std::uint64_t> &ids){
+ if(ids.empty())return false;auto candidate=cameras;
+ for(auto id:ids){auto found=std::find_if(candidate.begin(),candidate.end(),[&](const auto &item){return item.Id==id;});if(found==candidate.end())return false;candidate.erase(found);}
+ cameras.swap(candidate);return true;
+}
 '''
 tests = r'''
 int main(){
