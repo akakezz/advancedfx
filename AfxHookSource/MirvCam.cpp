@@ -2438,6 +2438,40 @@ bool MirvCam_EditClips(const std::vector<advancedfx::CameraClip> &edits)
 	return true;
 }
 
+bool MirvCam_RemoveClips(const std::vector<std::uint64_t> &ids)
+{
+	if (ids.empty()) return false;
+	std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
+	auto candidate = g_CameraClips;
+	std::vector<std::uint64_t> uniqueIds;
+	uniqueIds.reserve(ids.size());
+	for (const auto id : ids)
+	{
+		if (id == ~std::uint64_t(0) ||
+			std::find(uniqueIds.begin(), uniqueIds.end(), id) != uniqueIds.end())
+			return false;
+		uniqueIds.push_back(id);
+	}
+	const auto oldSize = candidate.size();
+	candidate.erase(std::remove_if(candidate.begin(), candidate.end(), [&](const auto &clip) {
+		return std::find(uniqueIds.begin(), uniqueIds.end(), clip.Id) != uniqueIds.end();
+	}), candidate.end());
+	if (candidate.size() == oldSize || oldSize - candidate.size() != uniqueIds.size())
+		return false;
+	CameraEditTransaction history;
+	g_CameraClips = std::move(candidate);
+	++g_CameraCaptureRevision;
+	if (g_CameraClips.empty())
+	{
+		MirvCam_EnableSequence(false);
+		if (g_SequenceModifiers.empty())
+		{
+			g_SequenceDemo.clear();
+			g_SequenceLevel = -1;
+		}
+	}
+	return true;
+}
 std::vector<advancedfx::SequenceModifierClip> MirvCam_SequenceModifiers()
 {
  std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
