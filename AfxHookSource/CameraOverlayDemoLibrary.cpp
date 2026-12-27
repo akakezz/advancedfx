@@ -2535,6 +2535,8 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
         std::sort(sourceFilterOptions.begin(), sourceFilterOptions.end(), [&](const auto &a, const auto &b) {
             return sourcePathKey(a) < sourcePathKey(b);
         });
+        ui.CollectionsSourceIndexDirty = false;
+        ui.CollectionsSourceIndexLibraryGeneration = g_DemoLibraryUi.LibrarySnapshotGeneration;
     };
     const auto librarySnapshotGeneration = g_DemoLibraryUi.LibrarySnapshotGeneration;
     if (ui.CollectionsSourceIndexDirty ||
