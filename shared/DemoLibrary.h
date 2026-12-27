@@ -167,6 +167,7 @@ public:
     std::size_t DeleteCachesForEnabledDemos(std::size_t *failed = nullptr);
 
     bool StartIndexing();
+    // Cancels the active indexing batch and/or catalogue discovery worker.
     void Cancel();
     void Poll();
     bool IsBusy() const;
