@@ -875,6 +875,22 @@ bool clickWidgetAtRightEdge(const char *label){
  return clicked;
 }
 void button(const char*l){buttonKey(l,l);}
+void clickSpanSelection(std::uint64_t selectionId,bool ctrl=false,bool shift=false,bool right=false){
+ auto found=spanSelectionBounds.find(selectionId);
+ if(found==spanSelectionBounds.end())throw std::runtime_error("Missing selectable span rectangle for ID "+std::to_string(selectionId));
+ ImGui::SetWindowFocus("HLAE Sequencer");frame();
+ found=spanSelectionBounds.find(selectionId);
+ if(found==spanSelectionBounds.end())throw std::runtime_error("Selectable span disappeared after Sequencer focus");
+ const Rect target=found->second;
+ const ImVec2 point((target.Min.x+target.Max.x)*0.5f,(target.Min.y+target.Max.y)*0.5f);
+ if(ctrl)ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl,true);
+ if(shift)ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift,true);
+ if(right){frame(point,false);frame(point,false,0,false,true);frame();}
+ else{frame(point,false);frame(point,true);frame(point,false);frame();}
+ if(ctrl)ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl,false);
+ if(shift)ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift,false);
+ frame();
+}
 void groupDisclosure(const char*l,bool&open){
   auto found=widgets.find(l);
   if(found==widgets.end())throw std::runtime_error(std::string("Missing Neo Sequencer disclosure: ")+l);
