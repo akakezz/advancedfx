@@ -105,6 +105,25 @@ struct DemoBookmarkScanResult
     std::uint64_t RequestGeneration = 0;
 };
 
+struct DemoLibrarySearchCatalogResult
+{
+    std::filesystem::path Scope;
+    std::uint64_t RequestGeneration = 0;
+    std::uint64_t CatalogGeneration = 0;
+    std::vector<advancedfx::DemoTimeline::EventTypeInfo> Events;
+    advancedfx::DemoLibrary::SuggestionCatalog Suggestions;
+    std::string Error;
+};
+
+struct DemoLibraryDiagnosticsResult
+{
+    std::uint64_t RequestGeneration = 0;
+    std::uint64_t CatalogGeneration = 0;
+    advancedfx::DemoLibrary::NetworkDiagnosticsSummary Summary;
+    std::vector<advancedfx::DemoTimeline::EventTypeInfo> Events;
+    std::string Error;
+};
+
 struct DemoLibraryUiState
 {
     char Query[256] = {};
@@ -139,6 +158,21 @@ struct DemoLibraryUiState
     advancedfx::DemoTimeline::IndexOptions IndexConfig;
     bool IndexConfigLoaded = false;
     std::string SearchStatus;
+    std::future<DemoLibrarySearchCatalogResult> SearchCatalogWorker;
+    std::uint64_t SearchCatalogRequestGeneration = 0;
+    std::uint64_t SearchCatalogReadyGeneration = 0;
+    std::uint64_t SearchCatalogReadyVersion = 0;
+    std::filesystem::path SearchCatalogReadyScope;
+    std::vector<advancedfx::DemoTimeline::EventTypeInfo> SearchEventCatalog;
+    advancedfx::DemoLibrary::SuggestionCatalog SearchAutocompleteCatalog;
+    std::string SearchCatalogStatus;
+    std::future<DemoLibraryDiagnosticsResult> DiagnosticsWorker;
+    std::uint64_t DiagnosticsRequestGeneration = 0;
+    std::uint64_t DiagnosticsReadyGeneration = 0;
+    std::uint64_t DiagnosticsReadyVersion = 0;
+    advancedfx::DemoLibrary::NetworkDiagnosticsSummary DiagnosticsSummary;
+    std::vector<advancedfx::DemoTimeline::EventTypeInfo> DiagnosticsEventCatalog;
+    std::string DiagnosticsStatus;
     bool PendingSeek = false;
     std::filesystem::path PendingFile;
     int PendingTick = 0;
