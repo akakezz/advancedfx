@@ -119,7 +119,7 @@ For an effect that should affect the combined camera output, open **Editor → R
 
 An adjustment clip has its own start and end ticks, influence, fade-in and fade-out settings, and modifier track. Tracks are numbered separately; higher-numbered tracks are applied later. Because sequence adjustments operate on the evaluated output, they can affect the composition across camera cuts and transitions rather than belonging to just one shot.
 
-You can select multiple adjustment clips in the Sequencer. Right-click one of the selected clips and choose **Enable selected** or **Disable selected** to apply the change to the whole selection. Right-clicking a clip outside the current selection selects only that clip, so the batch action does not unexpectedly include unrelated clips.
+Use **Ctrl-click** or **Shift-click** to select multiple adjustment clips in the Sequencer. Right-click one of the selected clips and choose **Enable selected** or **Disable selected** to apply the change to the whole selection. Right-clicking a clip outside the current selection selects only that clip, so the batch action does not unexpectedly include unrelated clips.
 
 ## 7. Schedule commands with Command markers
 
