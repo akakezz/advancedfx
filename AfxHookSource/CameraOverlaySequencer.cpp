@@ -177,10 +177,22 @@ bool TimelineMatchesDemo(const DemoLibraryOverlayContext &context)
 	bool samePlaybackFile = false;
 	if (!state.PlaybackFile.empty())
 	{
-		std::error_code playbackError, indexError;
-		const auto playback = std::filesystem::weakly_canonical(state.PlaybackFile, playbackError);
-		const auto indexed = std::filesystem::weakly_canonical(index.File, indexError);
-		if (playbackError || indexError || playback != indexed)
+		// Canonicalizing a path can touch a slow or network-backed filesystem.
+		// The active playback/index paths are stable for a demo session, so do
+		// that I/O only when either raw path changes, not on every overlay frame.
+		static std::filesystem::path lastPlaybackPath, lastIndexPath;
+		static bool identityResolved = false, identityMatches = false;
+		if (!identityResolved || lastPlaybackPath != state.PlaybackFile || lastIndexPath != index.File)
+		{
+			std::error_code playbackError, indexError;
+			const auto playback = std::filesystem::weakly_canonical(state.PlaybackFile, playbackError);
+			const auto indexed = std::filesystem::weakly_canonical(index.File, indexError);
+			identityMatches = !playbackError && !indexError && playback == indexed;
+			lastPlaybackPath = state.PlaybackFile;
+			lastIndexPath = index.File;
+			identityResolved = true;
+		}
+		if (!identityMatches)
 			return false;
 		samePlaybackFile = true;
 	}
