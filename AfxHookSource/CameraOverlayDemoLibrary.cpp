@@ -1035,7 +1035,12 @@ static bool PollDemoLibrarySearchCatalog(DemoLibraryUiState &ui,
             ui.SearchCatalogStatus.clear();
         }
         else if (!result.Error.empty() && result.RequestGeneration == ui.SearchCatalogRequestGeneration)
+        {
             ui.SearchCatalogStatus = result.Error;
+            ui.SearchCatalogReadyScope = result.Scope;
+            ui.SearchCatalogReadyVersion = result.CatalogGeneration;
+            ui.SearchCatalogReadyGeneration = result.RequestGeneration;
+        }
     }
 
     if (!ui.SearchCatalogWorker.valid() &&
@@ -1074,10 +1079,16 @@ static bool PollDemoLibrarySearchCatalog(DemoLibraryUiState &ui,
         catch (const std::exception &error)
         {
             ui.SearchCatalogStatus = std::string("Could not start search catalogue loading: ") + error.what();
+            ui.SearchCatalogReadyScope = requestedScope;
+            ui.SearchCatalogReadyVersion = requestedVersion;
+            ui.SearchCatalogReadyGeneration = request;
         }
         catch (...)
         {
             ui.SearchCatalogStatus = "Could not start search catalogue loading.";
+            ui.SearchCatalogReadyScope = requestedScope;
+            ui.SearchCatalogReadyVersion = requestedVersion;
+            ui.SearchCatalogReadyGeneration = request;
         }
     }
     return ui.SearchCatalogReadyGeneration == ui.SearchCatalogRequestGeneration &&
@@ -1115,7 +1126,11 @@ static bool PollDemoLibraryDiagnostics(DemoLibraryUiState &ui,
             ui.DiagnosticsStatus.clear();
         }
         else if (!result.Error.empty() && result.RequestGeneration == ui.DiagnosticsRequestGeneration)
+        {
             ui.DiagnosticsStatus = result.Error;
+            ui.DiagnosticsReadyVersion = result.CatalogGeneration;
+            ui.DiagnosticsReadyGeneration = result.RequestGeneration;
+        }
     }
     if (!ui.DiagnosticsWorker.valid() &&
         (ui.DiagnosticsReadyGeneration != ui.DiagnosticsRequestGeneration ||
@@ -1149,10 +1164,14 @@ static bool PollDemoLibraryDiagnostics(DemoLibraryUiState &ui,
         catch (const std::exception &error)
         {
             ui.DiagnosticsStatus = std::string("Could not start diagnostics loading: ") + error.what();
+            ui.DiagnosticsReadyVersion = requestedVersion;
+            ui.DiagnosticsReadyGeneration = request;
         }
         catch (...)
         {
             ui.DiagnosticsStatus = "Could not start diagnostics loading.";
+            ui.DiagnosticsReadyVersion = requestedVersion;
+            ui.DiagnosticsReadyGeneration = request;
         }
     }
     return ui.DiagnosticsReadyGeneration == ui.DiagnosticsRequestGeneration &&
