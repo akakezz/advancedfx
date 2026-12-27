@@ -1163,17 +1163,17 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   clickSpanSelection(aid);
   check(ImGui::TestIsNeoTimelineSpanSelected(aid),"Plain-clicking an adjustment clip retains its selection after EndNeoSequencer");
   clickSpanSelection(bid,true);
-  check(ImGui::NeoIsTimelineSpanSelected(aid)&&ImGui::NeoIsTimelineSpanSelected(bid),
+  check(ImGui::TestIsNeoTimelineSpanSelected(aid)&&ImGui::TestIsNeoTimelineSpanSelected(bid),
         "Ctrl-click adds another adjustment clip to the real Sequencer selection");
   clickSpanSelection(aid);
-  check(ImGui::NeoIsTimelineSpanSelected(aid)&&ImGui::NeoIsTimelineSpanSelected(bid),
+  check(ImGui::TestIsNeoTimelineSpanSelected(aid)&&ImGui::TestIsNeoTimelineSpanSelected(bid),
         "Plain-clicking a selected adjustment member preserves the group");
   clickSpanSelection(bid,true);
-  check(ImGui::NeoIsTimelineSpanSelected(aid)&&!ImGui::NeoIsTimelineSpanSelected(bid),
+  check(ImGui::TestIsNeoTimelineSpanSelected(aid)&&!ImGui::TestIsNeoTimelineSpanSelected(bid),
         "Ctrl-click toggles an adjustment member out of the selection");
   clickSpanSelection(bid,true);clickSpanSelection(cid,false,true);
-  check(ImGui::NeoIsTimelineSpanSelected(aid)&&ImGui::NeoIsTimelineSpanSelected(bid)&&
-        ImGui::NeoIsTimelineSpanSelected(cid),"Shift-click extends adjustment selection without losing prior members");
+  check(ImGui::TestIsNeoTimelineSpanSelected(aid)&&ImGui::TestIsNeoTimelineSpanSelected(bid)&&
+        ImGui::TestIsNeoTimelineSpanSelected(cid),"Shift-click extends adjustment selection without losing prior members");
   clickSpanSelection(aid,false,false,true);
   check(ImGui::IsPopupOpen("Clip options",ImGuiPopupFlags_AnyPopupId),
         "Right-clicking a selected adjustment opens its context menu");
@@ -1260,10 +1260,10 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   const auto effectA=CameraClipModifierSpanSelectionId(testCameraClips[0].Id,0),effectB=CameraClipModifierSpanSelectionId(testCameraClips[0].Id,1);
   check(spanSelectionBounds.count(effectA)&&spanSelectionBounds.count(effectB),"Nested camera-clip effects register real selectable span IDs");
   boxSelectSpans({effectA,effectB});
-  check(ImGui::NeoIsTimelineSpanSelected(effectA)&&ImGui::NeoIsTimelineSpanSelected(effectB),"Marquee selection selects nested camera-clip effects across their rows");
-  clickSpanSelection(effectA);check(ImGui::NeoIsTimelineSpanSelected(effectA),"Plain-click selects a nested camera-clip effect span");
-  clickSpanSelection(effectB,true);check(ImGui::NeoIsTimelineSpanSelected(effectA)&&ImGui::NeoIsTimelineSpanSelected(effectB),"Ctrl-click adds a second nested camera-clip effect span");
-  clickSpanSelection(effectA);check(ImGui::NeoIsTimelineSpanSelected(effectA)&&ImGui::NeoIsTimelineSpanSelected(effectB),"Plain-click preserves a nested effect selection group");
+  check(ImGui::TestIsNeoTimelineSpanSelected(effectA)&&ImGui::TestIsNeoTimelineSpanSelected(effectB),"Marquee selection selects nested camera-clip effects across their rows");
+  clickSpanSelection(effectA);check(ImGui::TestIsNeoTimelineSpanSelected(effectA),"Plain-click selects a nested camera-clip effect span");
+  clickSpanSelection(effectB,true);check(ImGui::TestIsNeoTimelineSpanSelected(effectA)&&ImGui::TestIsNeoTimelineSpanSelected(effectB),"Ctrl-click adds a second nested camera-clip effect span");
+  clickSpanSelection(effectA);check(ImGui::TestIsNeoTimelineSpanSelected(effectA)&&ImGui::TestIsNeoTimelineSpanSelected(effectB),"Plain-click preserves a nested effect selection group");
   clickSpanSelection(effectA,false,false,true);check(ImGui::IsPopupOpen("Clip effect options",ImGuiPopupFlags_AnyPopupId),"Right-click opens nested effect group actions");
   button("Disable selected effects");check(!testCameraClips[0].Modifiers[0].Enabled&&!testCameraClips[0].Modifiers[1].Enabled,"Disable selected effects updates every linked instance");
   clickSpanSelection(effectA,false,false,true);button("Enable selected effects");check(testCameraClips[0].Modifiers[0].Enabled&&testCameraClips[0].Modifiers[1].Enabled,"Enable selected effects restores every linked instance");
@@ -1853,9 +1853,9 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
   check(testCameraClips.front().Time>beforeClipDrag,"Dragging a camera source block moves its start time");check(widgets.count("Position easing")&&widgets.count("Rotation easing")&&widgets.count("FOV easing"),"Camera clip editor exposes independent transition easing");
   auto secondCameraClip=testCameraClips.front();secondCameraClip.Id=1;secondCameraClip.Time=testCameraClips.front().Time+0.5;secondCameraClip.Blend=0;secondCameraClip.TransitionOffset=0;testCameraClips.push_back(secondCameraClip);g_SelectedCameraClip=~std::uint64_t(0);frame();frame();
   const std::uint64_t cameraA=std::uint64_t(0)^(std::uint64_t(1)<<63),cameraB=std::uint64_t(1)^(std::uint64_t(1)<<63);
-  clickSpanSelection(cameraA);check(ImGui::NeoIsTimelineSpanSelected(cameraA),"Plain-click selects a camera source clip");
-  clickSpanSelection(cameraB,true);check(ImGui::NeoIsTimelineSpanSelected(cameraA)&&ImGui::NeoIsTimelineSpanSelected(cameraB),"Ctrl-click adds a camera source clip to the group");
-  clickSpanSelection(cameraA);check(ImGui::NeoIsTimelineSpanSelected(cameraA)&&ImGui::NeoIsTimelineSpanSelected(cameraB),"Plain-clicking a selected camera source preserves the group");
+  clickSpanSelection(cameraA);check(ImGui::TestIsNeoTimelineSpanSelected(cameraA),"Plain-click selects a camera source clip");
+  clickSpanSelection(cameraB,true);check(ImGui::TestIsNeoTimelineSpanSelected(cameraA)&&ImGui::TestIsNeoTimelineSpanSelected(cameraB),"Ctrl-click adds a camera source clip to the group");
+  clickSpanSelection(cameraA);check(ImGui::TestIsNeoTimelineSpanSelected(cameraA)&&ImGui::TestIsNeoTimelineSpanSelected(cameraB),"Plain-clicking a selected camera source preserves the group");
   const double cameraTime0=testCameraClips[0].Time,cameraTime1=testCameraClips[1].Time;
   auto cameraBounds=spanSelectionBounds.at(cameraA);const ImVec2 cameraGroupDragPoint((cameraBounds.Min.x+cameraBounds.Max.x)*.5f,(cameraBounds.Min.y+cameraBounds.Max.y)*.5f);
   frame(cameraGroupDragPoint,false);frame(cameraGroupDragPoint,true);frame({cameraGroupDragPoint.x+25,cameraGroupDragPoint.y},true);frame({cameraGroupDragPoint.x+25,cameraGroupDragPoint.y},false);frame();
