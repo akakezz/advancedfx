@@ -84,6 +84,25 @@ struct DemoBookmarkListEntry
     int Tick = 0;
     std::size_t MasterLineIndex = static_cast<std::size_t>(-1);
     std::size_t JsonEventIndex = static_cast<std::size_t>(-1);
+    // Pre-normalized once when the folder scan completes; avoids rebuilding
+    // and lowercasing the full row text on every Bookmark-tab frame.
+    std::string SearchKey;
+};
+
+struct DemoBookmarkRootScanTiming
+{
+    std::filesystem::path Root;
+    std::uint64_t ElapsedMilliseconds = 0;
+    std::size_t BookmarkCount = 0;
+    std::string Error;
+};
+
+struct DemoBookmarkScanResult
+{
+    std::vector<DemoBookmarkListEntry> Results;
+    std::vector<DemoBookmarkRootScanTiming> RootTimings;
+    std::string Status;
+    std::uint64_t RequestGeneration = 0;
 };
 
 struct DemoLibraryUiState
@@ -129,6 +148,16 @@ struct DemoLibraryUiState
     std::filesystem::path PendingCacheDeleteFolder;
     std::filesystem::path BookmarkDemoFile;
     std::vector<DemoBookmarkListEntry> BookmarkResults;
+    std::future<DemoBookmarkScanResult> BookmarkWorker;
+    std::shared_ptr<std::atomic_bool> BookmarkCancel;
+    std::uint64_t BookmarkRequestGeneration = 0;
+    std::uint64_t BookmarkRunningGeneration = 0;
+    std::uint64_t BookmarkResultsGeneration = 0;
+    std::vector<DemoBookmarkRootScanTiming> BookmarkRootTimings;
+    std::vector<std::size_t> VisibleBookmarkResults;
+    std::string BookmarkFilterQuery;
+    std::filesystem::path BookmarkFilterRoot;
+    std::uint64_t BookmarkFilterGeneration = 0;
     char BookmarkQuery[192] = {};
     std::filesystem::path BookmarkSourceRoot;
     int SelectedBookmarkResult = -1;
