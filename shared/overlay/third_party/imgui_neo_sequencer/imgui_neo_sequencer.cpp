@@ -99,6 +99,10 @@ namespace ImGui
         ImVector<int32_t> DraggingSelectionStart; // Contains start values of all selection elements
         bool DraggingEnabled = true;
         bool SelectionEnabled = true;
+        // A selectable timeline span already processed this frame's click.
+        // Prevent processSelection from reinterpreting it as the start of a
+        // marquee and clearing SpanSelection at EndNeoSequencer.
+        bool SpanClickHandledThisFrame = false;
         bool IsSelectionRightClicked = false;
 
         //Last keyframe data
@@ -888,6 +892,12 @@ namespace ImGui
     {
         context.DeleteDataDirty = false;
 
+        if (context.SpanClickHandledThisFrame)
+        {
+            context.SpanClickHandledThisFrame = false;
+            return;
+        }
+
         if (context.StartDragging)
         {
             context.StateOfSelection = SelectionState::Dragging;
@@ -1128,6 +1138,7 @@ namespace ImGui
 
         auto& context = sequencerData[id];
         context.Id = id;
+        context.SpanClickHandledThisFrame = false;
 
         auto realSize = ImFloor(size);
         if (realSize.x <= 0.0f)
@@ -1720,16 +1731,19 @@ namespace ImGui
                 {
                     if (found == context.SpanSelection.end()) context.SpanSelection.push_back(selectionId);
                 }
-                else
+                else if (found == context.SpanSelection.end())
                 {
                     context.SpanSelection.clear();
                     context.Selection.clear();
                     context.SelectionData.clear();
                     context.SpanSelection.push_back(selectionId);
                 }
+                // Plain-clicking a member of the existing group must preserve
+                // the group, just as the keyframe selection path does.
                 context.StateOfSelection = SelectionState::Idle;
                 context.SelectionMouseStart = ImVec2(0, 0);
                 context.StartDragging = false;
+                context.SpanClickHandledThisFrame = true;
             }
             selected = selected || std::find(context.SpanSelection.begin(), context.SpanSelection.end(),
                 selectionId) != context.SpanSelection.end();
