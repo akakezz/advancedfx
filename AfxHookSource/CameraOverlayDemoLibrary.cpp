@@ -955,12 +955,14 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
         catch (const std::exception &error)
         {
             ui.BookmarkListStatus = std::string("Bookmark scan failed: ") + error.what();
-            ui.BookmarkListDirty = true;
+            ui.BookmarkListDirty = false;
+            ui.BookmarkRetryBlocked = true;
         }
         catch (...)
         {
             ui.BookmarkListStatus = "Bookmark scan failed unexpectedly.";
-            ui.BookmarkListDirty = true;
+            ui.BookmarkListDirty = false;
+            ui.BookmarkRetryBlocked = true;
         }
         const bool cancelled = ui.BookmarkCancel && ui.BookmarkCancel->load();
         ui.BookmarkCancel.reset();
