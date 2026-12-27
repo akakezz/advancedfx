@@ -3050,7 +3050,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     static bool initialScanStarted = false;
     library.Poll();
     if (!initialScanStarted && !library.IsBusy())
-        initialScanStarted = library.StartRefresh();
+        initialScanStarted = library.StartRefresh() || !library.RefreshError().empty();
     auto &ui = g_DemoLibraryUi;
     const bool searchWorkerActive = ui.SearchWorker.valid() &&
         ui.SearchWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
@@ -3160,7 +3160,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         else
         {
             ResetDemoLibrarySearchResults();
-            ui.SearchStatus = "Folder added. Its demos are being discovered in the background; run the search again after the scan completes.";
+            ui.SearchStatus = error.empty()
+                ? "Folder added. Its demos are being discovered in the background; run the search again after the scan completes."
+                : error;
         }
         folderDialog.ClearSelected();
     }
@@ -3283,7 +3285,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     if (library.RemoveFolder(root, &error))
                     {
                         ResetDemoLibrarySearchResults();
-                        ui.SearchStatus = "Folder removed from the library. Existing cache files were left untouched.";
+                        ui.SearchStatus = error.empty()
+                            ? "Folder removed from the library. Existing cache files were left untouched."
+                            : error;
                     }
                     else ui.SearchStatus = error;
                 }
