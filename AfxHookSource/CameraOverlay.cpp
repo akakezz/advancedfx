@@ -8409,8 +8409,75 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
  static advancedfx::SequenceModifierClip original, pending;
  static int mouseStart = 0, edge = -1;
  static bool dragging = false, duplicating = false;
+ static std::vector<advancedfx::SequenceModifierClip> groupOriginal, groupPending;
+ static int groupMouseStart = 0;
+ static bool groupDragging = false;
  int mouseTick = 0;
  const bool haveMouse = ImGui::GetNeoSequencerMouseFrame(&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+ if (groupDragging)
+ {
+  bool valid = !g_LockKeyTimes && !ImGui::IsKeyPressed(ImGuiKey_Escape);
+  for (const auto &item : groupOriginal)
+  {
+   auto found = std::find_if(clips.begin(), clips.end(), [&](const auto &candidate) { return candidate.Id == item.Id; });
+   valid = valid && found != clips.end() && *found == item;
+  }
+  if (!valid || (!ImGui::IsMouseDown(0) && !ImGui::IsMouseReleased(0)))
+  {
+   groupDragging = false;
+   groupOriginal.clear();
+   groupPending.clear();
+  }
+  else if (haveMouse && ImGui::IsMouseDown(0))
+  {
+   groupPending = groupOriginal;
+   const int deltaTicks = mouseTick - groupMouseStart;
+   if (deltaTicks != 0 && !groupOriginal.empty())
+   {
+    double anchorDemo = 0.0;
+    if (!CinematicClock(groupOriginal.front().Begin, true, anchorDemo, SceneCachePreviewActive()))
+     valid = false;
+    else
+    {
+     double targetDemo = (std::max)(0.0, anchorDemo + deltaTicks * SceneTickInterval());
+     targetDemo = SnapClipDemoTime(targetDemo, visibleStart, visibleEnd, false, groupOriginal.front().Id);
+     const double deltaDemo = targetDemo - anchorDemo;
+     for (auto &item : groupPending)
+     {
+      double beginDemo = 0.0, endDemo = 0.0;
+      if (!CinematicClock(item.Begin, true, beginDemo, SceneCachePreviewActive()) ||
+          !CinematicClock(item.End, true, endDemo, SceneCachePreviewActive()) ||
+          beginDemo + deltaDemo < 0.0 ||
+          !CinematicClock(beginDemo + deltaDemo, false, item.Begin, SceneCachePreviewActive()) ||
+          !CinematicClock(endDemo + deltaDemo, false, item.End, SceneCachePreviewActive()))
+      {
+       valid = false;
+       break;
+      }
+     }
+    }
+    if (valid)
+    {
+     for (const auto &item : groupPending)
+     {
+      auto found = std::find_if(clips.begin(), clips.end(), [&](const auto &candidate) { return candidate.Id == item.Id; });
+      if (found != clips.end()) *found = item;
+     }
+    }
+    else
+     groupPending = groupOriginal;
+   }
+   ImGui::NeoCancelSelection();
+  }
+  else if (ImGui::IsMouseReleased(0))
+  {
+   if (groupPending != groupOriginal && !MirvCam_EditSequenceModifiers(groupPending))
+    g_DocumentStatus = "Group move rejected: the selected adjustments would overlap or exceed the valid demo range.";
+   groupDragging = false;
+   groupOriginal.clear();
+   groupPending.clear();
+  }
+ }
  if (dragging)
  {
   auto found = std::find_if(clips.begin(), clips.end(), [&](const auto &c){return c.Id == original.Id;});
@@ -8524,15 +8591,13 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
      if (!selectedClips.empty()) {
       auto setSelectedEnabled = [&](bool enabled) {
        std::size_t changed = 0, failed = 0;
-       for (auto candidate : selectedClips) {
+       for (auto &candidate : selectedClips) {
         if (candidate.Enabled == enabled) continue;
         candidate.Enabled = enabled;
-        if (MirvCam_EditSequenceModifier(candidate, nullptr)) ++changed;
-        else ++failed;
+        ++changed;
        }
-       if (failed)
-        g_DocumentStatus = std::to_string(changed) + " adjustment(s) updated; " +
-         std::to_string(failed) + " could not be changed.";
+       if (!MirvCam_EditSequenceModifiers(selectedClips))
+        g_DocumentStatus = "The selected adjustments could not be updated atomically; their previous states were retained.";
        else
         g_DocumentStatus = std::to_string(changed) + (enabled
          ? " adjustment(s) enabled." : " adjustment(s) disabled.");
@@ -8554,18 +8619,39 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
     if (g_SelectedSequenceModifier == clip.Id)
      g_SelectedSequenceModifier = ~std::uint64_t(0);
    }
-   if (!ghost && !dragging && (choose || ((hovered || inHovered || outHovered) && ImGui::IsMouseClicked(0))) && haveMouse &&
+   if (!ghost && !dragging && !groupDragging &&
+       (choose || ((hovered || inHovered || outHovered) && ImGui::IsMouseClicked(0))) && haveMouse &&
        (ImGui::NeoIsTimelineSpanSelected(spanSelectionId) || editingFadeHandle))
    {
     SelectSequenceModifier(clip);
     if (!g_LockKeyTimes && !ImGui::GetIO().KeyShift && (!ImGui::GetIO().KeyAlt || selected))
     {
-     original = pending = clip; dragging = true; mouseStart = mouseTick; edge = -1;
      duplicating = selected && ImGui::GetIO().KeyAlt;
+     edge = -1;
      const int threshold = (std::max)(1, (visibleEnd - visibleStart) / 150);
      if (!duplicating)
       edge = PickClipModifierEdge(mouseTick, begin, end, in, out, threshold, editFades, inHovered, outHovered);
-     if (editFades && edge < 0) dragging = false;
+     std::vector<advancedfx::SequenceModifierClip> selectedGroup;
+     if (!duplicating && edge < 0 && !editFades)
+     {
+      for (const auto &candidate : clips)
+       if (ImGui::NeoIsTimelineSpanSelected(candidate.Id ^ (std::uint64_t(1) << 62)))
+        selectedGroup.push_back(candidate);
+     }
+     if (selectedGroup.size() > 1)
+     {
+      groupOriginal = selectedGroup;
+      groupPending = selectedGroup;
+      groupMouseStart = mouseTick;
+      groupDragging = true;
+     }
+     else
+     {
+      original = pending = clip;
+      dragging = !(editFades && edge < 0);
+      mouseStart = mouseTick;
+      if (editFades && edge < 0) dragging = false;
+     }
      ImGui::NeoCancelSelection();
     }
    }
