@@ -451,6 +451,13 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(std::count_if(discovered.begin(), discovered.end(),
               [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(nestedDemo); }) == 1,
               "Overlapping source roots do not duplicate a demo in the library listing");
+        const auto beforeFolderSelection = library.CatalogGeneration();
+        library.SetFolderIndexEnabled(sourceDirectory, true);
+        Check(library.CatalogGeneration() > beforeFolderSelection,
+              "Changing a folder's indexing selection invalidates cached catalogue snapshots");
+        // Apply an explicit per-demo exclusion after the folder-wide enable-all
+        // operation. The individual choice must remain disabled across refresh
+        // and restart, while the other demos in the folder stay enabled.
         const auto beforeEntrySelection = library.CatalogGeneration();
         library.SetEntryIndexEnabled(demo, false);
         Check(library.CatalogGeneration() > beforeEntrySelection,
@@ -458,10 +465,6 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         advancedfx::DemoLibrary::Entry selectedEntry;
         Check(library.FindEntry(demo, selectedEntry) && !selectedEntry.IndexEnabled,
               "The single-entry lookup observes updated indexing selection without copying the full catalogue");
-        const auto beforeFolderSelection = library.CatalogGeneration();
-        library.SetFolderIndexEnabled(sourceDirectory, true);
-        Check(library.CatalogGeneration() > beforeFolderSelection,
-              "Changing a folder's indexing selection invalidates cached catalogue snapshots");
         const bool saved = library.SaveCached(original, &error);
         Check(saved, ("A valid synthetic timeline index can be written to the persistent cache: " + error).c_str());
         DemoTimeline::Index loaded;
