@@ -9118,7 +9118,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 				}
 				if (dragIndices.size() > 1)
 				{
-					double minimumBegin = 0.0;
+					double minimumBegin = dragOriginal.Modifiers[dragIndices.front()].Begin;
 					for (const auto index : dragIndices)
 						minimumBegin = (std::min)(minimumBegin, dragOriginal.Modifiers[index].Begin);
 					delta = (std::max)(delta, -minimumBegin);
