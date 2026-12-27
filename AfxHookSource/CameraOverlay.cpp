@@ -9070,6 +9070,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 					if (MirvCam_EditClip(edit))
 					{
 						*selected = edit;
+						if (unlink) ImGui::NeoClearTimelineSpanSelection();
 						g_DocumentStatus = unlink
 							? std::to_string(selectedIndices.size()) + " camera-clip effect(s) unlinked."
 							: std::to_string(selectedIndices.size()) + (enabled
