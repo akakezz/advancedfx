@@ -1219,6 +1219,25 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   button(clipEntryLabel.c_str());
   check(g_OverlayPaths.editorInspectorContext==3,"Selecting the camera clip in Resources restores the Clip Inspector context");
   button("Link modifier");button("Shake");check(testCameraClips[0].Modifiers.size()==1,"Recreating and applying after deletion restores a clip link");
+  // Nested camera-clip effect instances get the same real selection semantics.
+  auto secondEffectDefinition=testModifiers.front();secondEffectDefinition.Id=777;secondEffectDefinition.Name="Shake B";testModifiers.push_back(secondEffectDefinition);
+  auto secondEffectLink=testCameraClips[0].Modifiers.front();secondEffectLink.Id=777;const double effectDuration=secondEffectLink.End-secondEffectLink.Begin;secondEffectLink.Begin+=0.5;secondEffectLink.End=secondEffectLink.Begin+effectDuration;secondEffectLink.FadeIn=secondEffectLink.FadeOut=0;testCameraClips[0].Modifiers.push_back(secondEffectLink);
+  frame();frame();
+  const auto effectA=CameraClipModifierSpanSelectionId(testCameraClips[0].Id,0),effectB=CameraClipModifierSpanSelectionId(testCameraClips[0].Id,1);
+  clickSpanSelection(effectA);check(ImGui::NeoIsTimelineSpanSelected(effectA),"Plain-click selects a nested camera-clip effect span");
+  clickSpanSelection(effectB,true);check(ImGui::NeoIsTimelineSpanSelected(effectA)&&ImGui::NeoIsTimelineSpanSelected(effectB),"Ctrl-click adds a second nested camera-clip effect span");
+  clickSpanSelection(effectA);check(ImGui::NeoIsTimelineSpanSelected(effectA)&&ImGui::NeoIsTimelineSpanSelected(effectB),"Plain-click preserves a nested effect selection group");
+  clickSpanSelection(effectA,false,false,true);check(ImGui::IsPopupOpen("Clip effect options",ImGuiPopupFlags_AnyPopupId),"Right-click opens nested effect group actions");
+  button("Disable selected effects");check(!testCameraClips[0].Modifiers[0].Enabled&&!testCameraClips[0].Modifiers[1].Enabled,"Disable selected effects updates every linked instance");
+  clickSpanSelection(effectA,false,false,true);button("Enable selected effects");check(testCameraClips[0].Modifiers[0].Enabled&&testCameraClips[0].Modifiers[1].Enabled,"Enable selected effects restores every linked instance");
+  const auto originalEffect0=testCameraClips[0].Modifiers[0],originalEffect1=testCameraClips[0].Modifiers[1];
+  auto effectBounds=spanSelectionBounds.at(effectA);const ImVec2 effectDragPoint((effectBounds.Min.x+effectBounds.Max.x)*.5f,(effectBounds.Min.y+effectBounds.Max.y)*.5f);
+  frame(effectDragPoint,false);frame(effectDragPoint,true);frame({effectDragPoint.x+25,effectDragPoint.y},true);frame({effectDragPoint.x+25,effectDragPoint.y},false);frame();
+  check(testCameraClips[0].Modifiers[0].Begin>originalEffect0.Begin&&testCameraClips[0].Modifiers[1].Begin>originalEffect1.Begin,"Dragging one nested effect moves every selected effect");
+  check(std::abs((testCameraClips[0].Modifiers[0].Begin-originalEffect0.Begin)-(testCameraClips[0].Modifiers[1].Begin-originalEffect1.Begin))<1e-6,"Nested effect group move preserves relative offsets");
+  check(std::abs((testCameraClips[0].Modifiers[0].End-testCameraClips[0].Modifiers[0].Begin)-(originalEffect0.End-originalEffect0.Begin))<1e-6&&std::abs((testCameraClips[0].Modifiers[1].End-testCameraClips[0].Modifiers[1].Begin)-(originalEffect1.End-originalEffect1.Begin))<1e-6,"Nested effect group move preserves durations");
+  clickSpanSelection(effectA,false,false,true);button("Unlink selected effects");check(testCameraClips[0].Modifiers.empty(),"Unlink selected effects removes all selected nested instances in one parent edit");
+  testModifiers.erase(std::remove_if(testModifiers.begin(),testModifiers.end(),[](const auto &m){return m.Id==777;}),testModifiers.end());
  testCameraClips.clear();g_SelectedCameraClip=~std::uint64_t(0);g_FocusCameraClipsResources=false;g_ShowSequencer=clipSequencerWasVisible;frame();
  // Clearing a selected clip does not implicitly restore the camera Inspector
  // context. Return through the actual editor and Inspector tabs before the
