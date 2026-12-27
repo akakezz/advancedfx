@@ -665,6 +665,18 @@ std::vector<Entry> Library::Entries() const
     return m_Entries;
 }
 
+bool Library::FindEntry(const std::filesystem::path &file, Entry &entry) const
+{
+    const auto key = CacheStorage::PathKey(file);
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto found = std::find_if(m_Entries.begin(), m_Entries.end(), [&](const Entry &candidate) {
+        return CacheStorage::PathKey(candidate.File) == key;
+    });
+    if (found == m_Entries.end()) return false;
+    entry = *found;
+    return true;
+}
+
 
 
 bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out) const
