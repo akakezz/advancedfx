@@ -3523,20 +3523,6 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         folderDialog.ClearSelected();
     }
 
-    std::string bookmarkRootSignature;
-    for (const auto &root : roots)
-    {
-        bookmarkRootSignature += DemoBookmarkEditorKey(root);
-        bookmarkRootSignature.push_back('\n');
-    }
-    if (ui.BookmarkRootSignature != bookmarkRootSignature)
-    {
-        ui.BookmarkRootSignature = std::move(bookmarkRootSignature);
-        ui.BookmarkListDirty = true;
-        if (!ui.BookmarkSourceRoot.empty() &&
-            std::find(roots.begin(), roots.end(), ui.BookmarkSourceRoot) == roots.end())
-            ui.BookmarkSourceRoot.clear();
-    }
     const auto indexedCount = std::count_if(entries.begin(), entries.end(), [](const auto &entry) {
         return entry.State == advancedfx::DemoLibrary::EntryState::Indexed;
     });
@@ -3727,8 +3713,12 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     DrawDemoLibraryHint("Summarizes network-state reconstruction across indexed demos: parsing availability, derived observations, and optional property-coverage diagnostics.");
     if (networkDiagnosticsOpen)
     {
-        const auto networkDiagnostics = library.NetworkDiagnostics();
-        const auto diagnosticEventCatalog = library.EventCatalog();
+        if (!PollDemoLibraryDiagnostics(ui, library))
+            TextSecondary("%s", ui.DiagnosticsStatus.empty() ? "Loading diagnostics..." : ui.DiagnosticsStatus.c_str());
+        else
+        {
+        const auto &networkDiagnostics = ui.DiagnosticsSummary;
+        const auto &diagnosticEventCatalog = ui.DiagnosticsEventCatalog;
         if (networkDiagnostics.IndexedDemos == 0)
             TextSecondary("No indexed demos are available for network-state diagnostics.");
         else
@@ -3803,6 +3793,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     TextSecondary("%s: %u changes", property.Name.c_str(), property.ChangeCount);
                 ImGui::TreePop();
             }
+        }
         }
     }
 
@@ -3980,12 +3971,16 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     else
         TextSecondary("Search is restricted to demos assigned to this exact source folder; similarly named folders are excluded.");
 
-    const auto eventCatalog = library.EventCatalog(ui.SearchSourceRoot);
+    const bool searchCatalogReady = PollDemoLibrarySearchCatalog(ui, library, ui.SearchSourceRoot);
+    if (!searchCatalogReady)
+        TextSecondary("%s", ui.SearchCatalogStatus.empty()
+            ? "Loading event types and search suggestions..." : ui.SearchCatalogStatus.c_str());
+    const auto &eventCatalog = ui.SearchEventCatalog;
     std::vector<advancedfx::DemoTimeline::EventTypeInfo> cachedEventCatalog;
     cachedEventCatalog.reserve(eventCatalog.size());
     for (const auto &item : eventCatalog)
         if (item.Count > 0) cachedEventCatalog.push_back(item);
-    const auto autocompleteCatalog = library.AutocompleteCatalog(ui.SearchSourceRoot);
+    const auto &autocompleteCatalog = ui.SearchAutocompleteCatalog;
     std::vector<std::string> allSuggestions;
     for (const auto &item : cachedEventCatalog) allSuggestions.push_back(item.Name);
     allSuggestions.insert(allSuggestions.end(), autocompleteCatalog.Players.begin(), autocompleteCatalog.Players.end());
