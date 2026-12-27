@@ -168,6 +168,7 @@ struct DemoLibraryUiState
     std::filesystem::path SearchCatalogReadyScope;
     std::vector<advancedfx::DemoTimeline::EventTypeInfo> SearchEventCatalog;
     advancedfx::DemoLibrary::SuggestionCatalog SearchAutocompleteCatalog;
+    std::vector<std::string> SearchSuggestionValues;
     std::string SearchCatalogStatus;
     std::future<DemoLibraryDiagnosticsResult> DiagnosticsWorker;
     std::uint64_t DiagnosticsRequestGeneration = 0;
@@ -1011,6 +1012,7 @@ static bool PollDemoLibrarySearchCatalog(DemoLibraryUiState &ui,
         ui.SearchCatalogReadyScope.clear();
         ui.SearchEventCatalog.clear();
         ui.SearchAutocompleteCatalog = {};
+        ui.SearchSuggestionValues.clear();
         ui.SearchCatalogStatus = "Loading event types and search suggestions...";
     }
 
@@ -1028,7 +1030,20 @@ static bool PollDemoLibrarySearchCatalog(DemoLibraryUiState &ui,
             result.CatalogGeneration == library.CatalogGeneration())
         {
             ui.SearchEventCatalog = std::move(result.Events);
+            ui.SearchEventCatalog.erase(std::remove_if(ui.SearchEventCatalog.begin(), ui.SearchEventCatalog.end(),
+                [](const auto &item) { return item.Count == 0; }), ui.SearchEventCatalog.end());
             ui.SearchAutocompleteCatalog = std::move(result.Suggestions);
+            ui.SearchSuggestionValues.clear();
+            ui.SearchSuggestionValues.reserve(ui.SearchEventCatalog.size() +
+                ui.SearchAutocompleteCatalog.Players.size() + ui.SearchAutocompleteCatalog.Weapons.size() +
+                ui.SearchAutocompleteCatalog.Conditions.size() + ui.SearchAutocompleteCatalog.Maps.size() +
+                ui.SearchAutocompleteCatalog.Demos.size());
+            for (const auto &item : ui.SearchEventCatalog) ui.SearchSuggestionValues.push_back(item.Name);
+            ui.SearchSuggestionValues.insert(ui.SearchSuggestionValues.end(), ui.SearchAutocompleteCatalog.Players.begin(), ui.SearchAutocompleteCatalog.Players.end());
+            ui.SearchSuggestionValues.insert(ui.SearchSuggestionValues.end(), ui.SearchAutocompleteCatalog.Weapons.begin(), ui.SearchAutocompleteCatalog.Weapons.end());
+            ui.SearchSuggestionValues.insert(ui.SearchSuggestionValues.end(), ui.SearchAutocompleteCatalog.Conditions.begin(), ui.SearchAutocompleteCatalog.Conditions.end());
+            ui.SearchSuggestionValues.insert(ui.SearchSuggestionValues.end(), ui.SearchAutocompleteCatalog.Maps.begin(), ui.SearchAutocompleteCatalog.Maps.end());
+            ui.SearchSuggestionValues.insert(ui.SearchSuggestionValues.end(), ui.SearchAutocompleteCatalog.Demos.begin(), ui.SearchAutocompleteCatalog.Demos.end());
             ui.SearchCatalogReadyScope = result.Scope;
             ui.SearchCatalogReadyVersion = result.CatalogGeneration;
             ui.SearchCatalogReadyGeneration = result.RequestGeneration;
@@ -3978,19 +3993,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (!searchCatalogReady)
         TextSecondary("%s", ui.SearchCatalogStatus.empty()
             ? "Loading event types and search suggestions..." : ui.SearchCatalogStatus.c_str());
-    const auto &eventCatalog = ui.SearchEventCatalog;
-    std::vector<advancedfx::DemoTimeline::EventTypeInfo> cachedEventCatalog;
-    cachedEventCatalog.reserve(eventCatalog.size());
-    for (const auto &item : eventCatalog)
-        if (item.Count > 0) cachedEventCatalog.push_back(item);
+    const auto &cachedEventCatalog = ui.SearchEventCatalog;
     const auto &autocompleteCatalog = ui.SearchAutocompleteCatalog;
-    std::vector<std::string> allSuggestions;
-    for (const auto &item : cachedEventCatalog) allSuggestions.push_back(item.Name);
-    allSuggestions.insert(allSuggestions.end(), autocompleteCatalog.Players.begin(), autocompleteCatalog.Players.end());
-    allSuggestions.insert(allSuggestions.end(), autocompleteCatalog.Weapons.begin(), autocompleteCatalog.Weapons.end());
-    allSuggestions.insert(allSuggestions.end(), autocompleteCatalog.Conditions.begin(), autocompleteCatalog.Conditions.end());
-    allSuggestions.insert(allSuggestions.end(), autocompleteCatalog.Maps.begin(), autocompleteCatalog.Maps.end());
-    allSuggestions.insert(allSuggestions.end(), autocompleteCatalog.Demos.begin(), autocompleteCatalog.Demos.end());
+    const auto &allSuggestions = ui.SearchSuggestionValues;
     DemoLibraryStringAutocomplete("##demo_library_query", ui.Query, sizeof(ui.Query), allSuggestions,
                                   "demo_library_query_suggestions");
     if (DrawDemoLibraryAccentHeader(context, "Advanced filters", demoLibraryAccent,
