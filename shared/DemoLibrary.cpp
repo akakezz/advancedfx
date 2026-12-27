@@ -577,6 +577,9 @@ void Library::Cancel()
     auto cancel = m_Cancel;
     if (cancel)
         cancel->store(true);
+    auto refreshCancel = m_RefreshCancel;
+    if (refreshCancel)
+        refreshCancel->store(true);
 }
 
 void Library::Poll()
