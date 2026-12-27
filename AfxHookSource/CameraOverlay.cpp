@@ -8422,6 +8422,7 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
  static bool dragging = false, duplicating = false;
  static std::vector<advancedfx::SequenceModifierClip> groupOriginal, groupPending;
  static int groupMouseStart = 0;
+ static int groupDragEdge = -1; // -1 move, 0 resize start, 1 resize end
  static bool groupDragging = false;
  int mouseTick = 0;
  const bool haveMouse = ImGui::GetNeoSequencerMouseFrame(&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
@@ -8436,6 +8437,7 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
   if (!valid || (!ImGui::IsMouseDown(0) && !ImGui::IsMouseReleased(0)))
   {
    groupDragging = false;
+   groupDragEdge = -1;
    groupOriginal.clear();
    groupPending.clear();
   }
@@ -8445,36 +8447,72 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
    const int deltaTicks = mouseTick - groupMouseStart;
    if (deltaTicks != 0 && !groupOriginal.empty())
    {
+    const auto anchorTime = groupDragEdge == 1 ? groupOriginal.front().End : groupOriginal.front().Begin;
     double anchorDemo = 0.0;
-    if (!CinematicClock(groupOriginal.front().Begin, true, anchorDemo, SceneCachePreviewActive()))
+    if (!CinematicClock(anchorTime, true, anchorDemo, SceneCachePreviewActive()))
      valid = false;
     else
     {
+     const double minimumDuration = (std::max)(SceneTickInterval(), 1.0e-9);
      double targetDemo = (std::max)(0.0, anchorDemo + deltaTicks * SceneTickInterval());
      std::vector<std::uint64_t> ignoredIds;
      ignoredIds.reserve(groupOriginal.size());
-     double earliestDemo = anchorDemo;
+     double minDelta = -1.0e100, maxDelta = 1.0e100;
      for (const auto &item : groupOriginal)
      {
       ignoredIds.push_back(item.Id);
-      double beginDemo = 0.0;
-      if (!CinematicClock(item.Begin, true, beginDemo, SceneCachePreviewActive())) valid = false;
-      else earliestDemo = (std::min)(earliestDemo, beginDemo);
-     }
-     targetDemo = SnapClipDemoTime(targetDemo, visibleStart, visibleEnd, false, groupOriginal.front().Id, nullptr, &ignoredIds);
-     double deltaDemo = targetDemo - anchorDemo;
-     deltaDemo = (std::max)(deltaDemo, -earliestDemo);
-     for (auto &item : groupPending)
-     {
       double beginDemo = 0.0, endDemo = 0.0;
       if (!CinematicClock(item.Begin, true, beginDemo, SceneCachePreviewActive()) ||
-          !CinematicClock(item.End, true, endDemo, SceneCachePreviewActive()) ||
-          beginDemo + deltaDemo < 0.0 ||
-          !CinematicClock(beginDemo + deltaDemo, false, item.Begin, SceneCachePreviewActive()) ||
-          !CinematicClock(endDemo + deltaDemo, false, item.End, SceneCachePreviewActive()))
+          !CinematicClock(item.End, true, endDemo, SceneCachePreviewActive()))
       {
        valid = false;
        break;
+      }
+      if (groupDragEdge == 0)
+      {
+       minDelta = (std::max)(minDelta, -beginDemo);
+       maxDelta = (std::min)(maxDelta, endDemo - beginDemo - minimumDuration);
+      }
+      else if (groupDragEdge == 1)
+       minDelta = (std::max)(minDelta, beginDemo + minimumDuration - endDemo);
+      else
+       minDelta = (std::max)(minDelta, -beginDemo);
+     }
+     targetDemo = SnapClipDemoTime(targetDemo, visibleStart, visibleEnd, false,
+      groupOriginal.front().Id, nullptr, &ignoredIds);
+     if (minDelta > maxDelta)
+      valid = false;
+     else
+     {
+      const double clampedDelta = std::clamp(targetDemo - anchorDemo, minDelta, maxDelta);
+      for (auto &item : groupPending)
+      {
+       double beginDemo = 0.0, endDemo = 0.0;
+       if (!CinematicClock(item.Begin, true, beginDemo, SceneCachePreviewActive()) ||
+           !CinematicClock(item.End, true, endDemo, SceneCachePreviewActive()))
+       {
+        valid = false;
+        break;
+       }
+       if (groupDragEdge == 0)
+        beginDemo += clampedDelta;
+       else if (groupDragEdge == 1)
+        endDemo += clampedDelta;
+       else
+       {
+        beginDemo += clampedDelta;
+        endDemo += clampedDelta;
+       }
+       if (beginDemo < 0.0 || endDemo - beginDemo < minimumDuration - 1.0e-9 ||
+           !CinematicClock(beginDemo, false, item.Begin, SceneCachePreviewActive()) ||
+           !CinematicClock(endDemo, false, item.End, SceneCachePreviewActive()))
+       {
+        valid = false;
+        break;
+       }
+       const double duration = item.End - item.Begin;
+       item.FadeIn = std::clamp(item.FadeIn, 0.0, duration);
+       item.FadeOut = std::clamp(item.FadeOut, 0.0, duration);
       }
      }
     }
@@ -8487,15 +8525,25 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
      }
     }
     else
+    {
      groupPending = groupOriginal;
+     for (const auto &item : groupOriginal)
+     {
+      auto found = std::find_if(clips.begin(), clips.end(), [&](const auto &candidate) { return candidate.Id == item.Id; });
+      if (found != clips.end()) *found = item;
+     }
+    }
    }
    ImGui::NeoCancelSelection();
   }
   else if (ImGui::IsMouseReleased(0))
   {
    if (groupPending != groupOriginal && !MirvCam_EditSequenceModifiers(groupPending))
-    g_DocumentStatus = "Group move rejected: the selected adjustments would overlap or exceed the valid demo range.";
+    g_DocumentStatus = groupDragEdge < 0
+     ? "Group move rejected: the selected adjustments would overlap or exceed the valid demo range."
+     : "Group resize rejected: every selected adjustment must retain a positive duration and valid demo range.";
    groupDragging = false;
+   groupDragEdge = -1;
    groupOriginal.clear();
    groupPending.clear();
   }
@@ -8654,7 +8702,7 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
      if (!duplicating)
       edge = PickClipModifierEdge(mouseTick, begin, end, in, out, threshold, editFades, inHovered, outHovered);
      std::vector<advancedfx::SequenceModifierClip> selectedGroup;
-     if (!duplicating && edge < 0 && !editFades)
+     if (!duplicating && edge <= 1 && !editFades)
      {
       for (const auto &candidate : clips)
        if (ImGui::NeoIsTimelineSpanSelected(candidate.Id ^ (std::uint64_t(1) << 62)))
@@ -8665,10 +8713,12 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
       groupOriginal = selectedGroup;
       groupPending = selectedGroup;
       groupMouseStart = mouseTick;
+      groupDragEdge = edge;
       groupDragging = true;
      }
      else
      {
+      groupDragEdge = -1;
       original = pending = clip;
       dragging = !(editFades && edge < 0);
       mouseStart = mouseTick;
