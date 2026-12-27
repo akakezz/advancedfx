@@ -430,6 +430,14 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(library.StartRefresh(),
               "A catalogue refresh can be started without blocking the caller");
         WaitForRefresh(library);
+        Check(library.StartRefresh(),
+              "A second catalogue refresh can be started after the first completes");
+        library.Cancel();
+        WaitForRefresh(library);
+        auto afterCancellation = library.Entries();
+        Check(std::any_of(afterCancellation.begin(), afterCancellation.end(),
+            [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); }),
+            "Cancelling a catalogue refresh preserves the last published catalogue");
         auto discovered = library.Entries();
         auto discoveredDemo = std::find_if(discovered.begin(), discovered.end(),
             [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); });
