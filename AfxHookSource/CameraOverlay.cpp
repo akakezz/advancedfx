@@ -9037,6 +9037,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 					ImGui::NeoClearTimelineSpanSelection();
 					ImGui::NeoSetTimelineSpanSelected(spanId, true);
 				}
+				ImGui::NeoCancelSelection();
 				ImGui::OpenPopup("Clip effect options");
 			}
 			if (ImGui::BeginPopup("Clip effect options"))
