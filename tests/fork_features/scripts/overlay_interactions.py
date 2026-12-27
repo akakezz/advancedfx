@@ -1195,6 +1195,19 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
         std::abs((testAdjustments[1].End-testAdjustments[1].Begin)-(oldB.End-oldB.Begin))<1e-6&&
         std::abs((testAdjustments[2].End-testAdjustments[2].Begin)-(oldC.End-oldC.Begin))<1e-6,
         "Group movement preserves every adjustment duration");
+   const auto beforeResizeA=testAdjustments[0],beforeResizeB=testAdjustments[1],beforeResizeC=testAdjustments[2];
+   frame();bounds=spanSelectionBounds.at(aid);
+   const ImVec2 resizePoint(bounds.Max.x-1.0f,(bounds.Min.y+bounds.Max.y)*0.5f);
+   frame(resizePoint,false);frame(resizePoint,true);frame({resizePoint.x+25,resizePoint.y},true);frame({resizePoint.x+25,resizePoint.y},false);frame();
+   const double resizeDeltaA=testAdjustments[0].End-beforeResizeA.End;
+   const double resizeDeltaB=testAdjustments[1].End-beforeResizeB.End;
+   const double resizeDeltaC=testAdjustments[2].End-beforeResizeC.End;
+   check(resizeDeltaA>0&&std::abs(resizeDeltaA-resizeDeltaB)<1e-6&&std::abs(resizeDeltaB-resizeDeltaC)<1e-6,
+         "Dragging one selected adjustment right edge resizes every selected clip by the same amount");
+   check(std::abs(testAdjustments[0].Begin-beforeResizeA.Begin)<1e-6&&
+         std::abs(testAdjustments[1].Begin-beforeResizeB.Begin)<1e-6&&
+         std::abs(testAdjustments[2].Begin-beforeResizeC.Begin)<1e-6,
+         "Group right-edge resize preserves every selected adjustment start");
   testAdjustments.clear();g_SelectedSequenceModifier=~std::uint64_t(0);g_ShowSequencer=false;frame();
  }
  advancedfx::CameraClip modifierClip;modifierClip.Id=0;modifierClip.Target=0;modifierClip.Time=g_MirvTime.GetTime();testCameraClips={modifierClip};g_SelectedCameraClip=0;
@@ -1260,6 +1273,17 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   check(testCameraClips[0].Modifiers[0].Begin>originalEffect0.Begin&&testCameraClips[0].Modifiers[1].Begin>originalEffect1.Begin,"Dragging one nested effect moves every selected effect");
   check(std::abs((testCameraClips[0].Modifiers[0].Begin-originalEffect0.Begin)-(testCameraClips[0].Modifiers[1].Begin-originalEffect1.Begin))<1e-6,"Nested effect group move preserves relative offsets");
   check(std::abs((testCameraClips[0].Modifiers[0].End-testCameraClips[0].Modifiers[0].Begin)-(originalEffect0.End-originalEffect0.Begin))<1e-6&&std::abs((testCameraClips[0].Modifiers[1].End-testCameraClips[0].Modifiers[1].Begin)-(originalEffect1.End-originalEffect1.Begin))<1e-6,"Nested effect group move preserves durations");
+   const auto beforeEffectResize0=testCameraClips[0].Modifiers[0],beforeEffectResize1=testCameraClips[0].Modifiers[1];
+   frame();effectBounds=spanSelectionBounds.at(effectA);
+   const ImVec2 effectResizePoint(effectBounds.Max.x-1.0f,(effectBounds.Min.y+effectBounds.Max.y)*0.5f);
+   frame(effectResizePoint,false);frame(effectResizePoint,true);frame({effectResizePoint.x+25,effectResizePoint.y},true);frame({effectResizePoint.x+25,effectResizePoint.y},false);frame();
+   const double effectResizeDelta0=testCameraClips[0].Modifiers[0].End-beforeEffectResize0.End;
+   const double effectResizeDelta1=testCameraClips[0].Modifiers[1].End-beforeEffectResize1.End;
+   check(effectResizeDelta0>0&&std::abs(effectResizeDelta0-effectResizeDelta1)<1e-6,
+         "Dragging one selected nested effect right edge resizes all selected effect instances equally");
+   check(std::abs(testCameraClips[0].Modifiers[0].Begin-beforeEffectResize0.Begin)<1e-6&&
+         std::abs(testCameraClips[0].Modifiers[1].Begin-beforeEffectResize1.Begin)<1e-6,
+         "Nested effect group right-edge resize preserves all selected starts");
   clickSpanSelection(effectA,false,false,true);button("Unlink selected effects");check(testCameraClips[0].Modifiers.empty(),"Unlink selected effects removes all selected nested instances in one parent edit");
   testModifiers.erase(std::remove_if(testModifiers.begin(),testModifiers.end(),[](const auto &m){return m.Id==777;}),testModifiers.end());
  testCameraClips.clear();g_SelectedCameraClip=~std::uint64_t(0);g_FocusCameraClipsResources=false;g_ShowSequencer=clipSequencerWasVisible;frame();
