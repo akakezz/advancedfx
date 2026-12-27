@@ -13033,10 +13033,15 @@ bool wavAudio = Recording::WavAudioEnabled();
 					const auto &grid = advancedfx::TimelineTimebase();
 					if (grid.Mode == 2 && grid.Snap && !ImGui::GetIO().KeyShift)
 						startDemo = grid.SnapTime(startDemo);
+					if (!std::isfinite(startDemo) || startDemo < 0.0 ||
+						startDemo / interval > double(INT_MAX))
+					{
+						g_DocumentStatus = "The snapped camera-clip start is outside the supported demo range.";
+						return;
+					}
 					advancedfx::CameraClip clip;
 					clip.Campath = campath;
 					clip.Target = target;
-					clip.FreezeOutgoing = true;
 					if (!CinematicClock(startDemo, false, clip.Time, sceneSnapshot.Preview) ||
 						!MirvCam_EditClip(clip))
 					{
@@ -13048,6 +13053,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 					g_SelectedSequenceModifier = ~std::uint64_t(0);
 					g_FocusCameraClipsResources = true;
 					g_SequencerTracks[2] = 1;
+					g_SequencerSourcesOpen = true;
 					g_SequencerSequenceOpen = true;
 					g_SequencerNeedsRefresh = true;
 					SetEditorInspectorContext(3);
@@ -13066,7 +13072,9 @@ bool wavAudio = Recording::WavAudioEnabled();
 						if (!campaths.GetPath(i))
 							continue;
 						foundPath = true;
-						const std::string name = campaths.GetName(i);
+						std::string name = campaths.GetName(i);
+						if (name.empty())
+							name = "Campath " + std::to_string(i + 1);
 						ImGui::PushID(("new_clip_campath_" + std::to_string(campaths.GetId(i))).c_str());
 						if (ImGui::MenuItem(name.c_str()))
 							createClip(true, campaths.GetId(i), name);
@@ -13082,9 +13090,11 @@ bool wavAudio = Recording::WavAudioEnabled();
 						TextSecondary("No cameras are available.");
 					for (const auto &camera : cameras)
 					{
+						const std::string name = camera.Name.empty()
+							? "Camera " + std::to_string(camera.Id) : camera.Name;
 						ImGui::PushID(("new_clip_camera_" + std::to_string(camera.Id)).c_str());
-						if (ImGui::MenuItem(camera.Name.c_str()))
-							createClip(false, camera.Id, camera.Name);
+						if (ImGui::MenuItem(name.c_str()))
+							createClip(false, camera.Id, name);
 						ImGui::PopID();
 					}
 					ImGui::EndMenu();
