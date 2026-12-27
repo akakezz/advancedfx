@@ -1808,6 +1808,16 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
   clickSpanSelection(cameraA);check(ImGui::NeoIsTimelineSpanSelected(cameraA),"Plain-click selects a camera source clip");
   clickSpanSelection(cameraB,true);check(ImGui::NeoIsTimelineSpanSelected(cameraA)&&ImGui::NeoIsTimelineSpanSelected(cameraB),"Ctrl-click adds a camera source clip to the group");
   clickSpanSelection(cameraA);check(ImGui::NeoIsTimelineSpanSelected(cameraA)&&ImGui::NeoIsTimelineSpanSelected(cameraB),"Plain-clicking a selected camera source preserves the group");
+  const double cameraTime0=testCameraClips[0].Time,cameraTime1=testCameraClips[1].Time;
+  auto cameraBounds=spanSelectionBounds.at(cameraA);const ImVec2 cameraGroupDragPoint((cameraBounds.Min.x+cameraBounds.Max.x)*.5f,(cameraBounds.Min.y+cameraBounds.Max.y)*.5f);
+  frame(cameraGroupDragPoint,false);frame(cameraGroupDragPoint,true);frame({cameraGroupDragPoint.x+25,cameraGroupDragPoint.y},true);frame({cameraGroupDragPoint.x+25,cameraGroupDragPoint.y},false);frame();
+  const auto movedCamera0=std::find_if(testCameraClips.begin(),testCameraClips.end(),[](const auto &clip){return clip.Id==0;});
+  const auto movedCamera1=std::find_if(testCameraClips.begin(),testCameraClips.end(),[](const auto &clip){return clip.Id==1;});
+  check(movedCamera0!=testCameraClips.end()&&movedCamera1!=testCameraClips.end()&&movedCamera0->Time>cameraTime0&&movedCamera1->Time>cameraTime1,
+        "Dragging one selected camera source moves the entire camera-clip group");
+  check(movedCamera0!=testCameraClips.end()&&movedCamera1!=testCameraClips.end()&&
+        std::abs((movedCamera0->Time-cameraTime0)-(movedCamera1->Time-cameraTime1))<1e-6,
+        "Group-moving camera sources preserves their relative timing offsets");
   clickSpanSelection(cameraA,false,false,true);check(ImGui::IsPopupOpen("Clip options",ImGuiPopupFlags_AnyPopupId),"Right-clicking a selected camera source opens group actions");
   button("Delete selected camera clips (2)");
   check(testCameraClips.empty(),"Delete selected camera clips removes the complete selected group in one operation");
