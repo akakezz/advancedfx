@@ -9166,13 +9166,13 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 				const int edge = PickClipModifierEdge(mouse, begin, end, in, out, threshold,
 					editFades, inHovered, outHovered);
 				std::vector<std::size_t> indices;
-				if (edge < 0 && !editFades)
+				if (edge <= 1 && !editFades)
 				{
 					for (std::size_t j = 0; j < selected->Modifiers.size(); ++j)
 						if (ImGui::NeoIsTimelineSpanSelected(CameraClipModifierSpanSelectionId(selected->Id, j)))
 							indices.push_back(j);
 				}
-				if (indices.size() <= 1 || edge >= 0 || editFades)
+				if (indices.size() <= 1 || edge > 1 || editFades)
 				{
 					indices.clear();
 					indices.push_back(i);
@@ -9180,7 +9180,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 				dragClip = dragOriginal = *selected;
 				dragIndices = std::move(indices);
 				dragIndex = i;
-				dragEdge = dragIndices.size() > 1 ? -1 : edge;
+				dragEdge = edge;
 				dragMouse = mouse;
 				dragging = selected->Id;
 				ImGui::NeoCancelSelection();
@@ -9194,7 +9194,7 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 				{
 					const auto anchorIndex = dragIndices.front();
 					const auto &anchorLink = dragOriginal.Modifiers[anchorIndex];
-					const double base = dragOriginal.Time + anchorLink.Begin;
+					const double base = dragOriginal.Time + (dragEdge == 1 ? anchorLink.End : anchorLink.Begin);
 					double demoTime = 0.0, client = 0.0;
 					const std::vector<std::uint64_t> ignoredCameraIds{selected->Id};
 					if (CinematicClock(base, true, demoTime, SceneCachePreviewActive()) &&
@@ -9204,17 +9204,40 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 				}
 				if (dragIndices.size() > 1)
 				{
-					double minimumBegin = dragOriginal.Modifiers[dragIndices.front()].Begin;
+					double minDelta = -1.0e100, maxDelta = 1.0e100;
 					for (const auto index : dragIndices)
-						minimumBegin = (std::min)(minimumBegin, dragOriginal.Modifiers[index].Begin);
-					delta = (std::max)(delta, -minimumBegin);
+					{
+						const auto &original = dragOriginal.Modifiers[index];
+						if (dragEdge == 0)
+						{
+							minDelta = (std::max)(minDelta, -original.Begin);
+							maxDelta = (std::min)(maxDelta, original.End - original.Begin - interval);
+						}
+						else if (dragEdge == 1)
+							minDelta = (std::max)(minDelta, original.Begin + interval - original.End);
+						else
+							minDelta = (std::max)(minDelta, -original.Begin);
+					}
+					if (minDelta > maxDelta)
+						delta = 0.0;
+					else
+						delta = std::clamp(delta, minDelta, maxDelta);
 					for (const auto index : dragIndices)
 					{
 						auto &moved = dragClip.Modifiers[index];
 						const auto &original = dragOriginal.Modifiers[index];
 						moved = original;
-						moved.Begin = original.Begin + delta;
-						moved.End = original.End + delta;
+						if (dragEdge == 0)
+							moved.Begin = original.Begin + delta;
+						else if (dragEdge == 1)
+							moved.End = original.End + delta;
+						else
+						{
+							moved.Begin = original.Begin + delta;
+							moved.End = original.End + delta;
+						}
+						moved.FadeIn = (std::min)(moved.FadeIn, moved.End - moved.Begin);
+						moved.FadeOut = (std::min)(moved.FadeOut, moved.End - moved.Begin);
 					}
 				}
 				else
