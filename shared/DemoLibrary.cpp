@@ -28,8 +28,12 @@ const char *StateName(EntryState state)
 Library::~Library()
 {
     Cancel();
+    if (m_RefreshCancel)
+        m_RefreshCancel->store(true);
     if (m_Worker.valid())
         m_Worker.wait();
+    if (m_RefreshWorker.valid())
+        m_RefreshWorker.wait();
 }
 
 bool Library::AddFolder(const std::filesystem::path &folder, std::string *errorText)
@@ -56,7 +60,8 @@ bool Library::AddFolder(const std::filesystem::path &folder, std::string *errorT
             m_Roots.push_back(root);
     }
     SaveManifest();
-    Refresh();
+    if (!StartRefresh() && errorText)
+        *errorText = "Folder added, but the catalogue scan could not be started. Use Refresh folders to retry.";
     return true;
 }
 
@@ -83,20 +88,24 @@ bool Library::RemoveFolder(const std::filesystem::path &folder, std::string *err
         return false;
     }
     SaveManifest();
-    Refresh();
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        // Entries that are still found through another configured root remain
-        // in the refreshed list. Remove only the now-untracked missing entries.
+        // Drop entries whose most-specific provenance was removed. Any files
+        // still reachable through another configured root will be rediscovered
+        // and reinserted by the background refresh.
         m_Entries.erase(std::remove_if(m_Entries.begin(), m_Entries.end(), [&](const Entry &entry) {
-            return CacheStorage::PathKey(entry.SourceRoot) == key && entry.State == EntryState::Missing;
+            return CacheStorage::PathKey(entry.SourceRoot) == key;
         }), m_Entries.end());
     }
+    if (!StartRefresh() && errorText)
+        *errorText = "Folder removed, but the catalogue scan could not be started. Use Refresh folders to retry.";
     return true;
 }
 
 void Library::SetEntryIndexEnabled(const std::filesystem::path &file, bool enabled)
 {
+    if (IsBusy())
+        return;
     const auto key = CacheStorage::PathKey(file);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
@@ -114,6 +123,8 @@ void Library::SetEntryIndexEnabled(const std::filesystem::path &file, bool enabl
 
 void Library::SetFolderIndexEnabled(const std::filesystem::path &folder, bool enabled)
 {
+    if (IsBusy())
+        return;
     const auto key = CacheStorage::PathKey(folder);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
@@ -240,18 +251,87 @@ std::size_t Library::DeleteCachesForEnabledDemos(std::size_t *failed)
 
 void Library::Refresh()
 {
+    Poll();
     if (IsBusy())
         return;
-    const auto roots = Roots();
-    const auto optionsFingerprint = GetIndexOptions().Fingerprint();
-    std::unordered_set<std::string> disabledFiles;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
+        m_RefreshError.clear();
+    }
+    try
+    {
+        RefreshImpl(nullptr);
+    }
+    catch (const std::exception &error)
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_RefreshError = error.what();
+    }
+    catch (...)
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_RefreshError = "Unexpected error while refreshing the demo catalogue.";
+    }
+}
+
+bool Library::StartRefresh()
+{
+    Poll();
+    if (IsBusy())
+        return false;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_RefreshError.clear();
+    }
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    m_RefreshCancel = cancel;
+    try
+    {
+        m_RefreshWorker = std::async(std::launch::async, [this, cancel]() {
+            try
+            {
+                RefreshImpl(cancel);
+            }
+            catch (const std::exception &error)
+            {
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                m_RefreshError = error.what();
+            }
+            catch (...)
+            {
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                m_RefreshError = "Unexpected error while refreshing the demo catalogue.";
+            }
+        });
+    }
+    catch (...)
+    {
+        m_RefreshCancel.reset();
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_RefreshError = "Could not start the Demo Library catalogue scan.";
+        return false;
+    }
+    return true;
+}
+
+void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
+{
+    std::vector<std::filesystem::path> roots;
+    std::unordered_set<std::string> disabledFiles;
+    std::filesystem::path cacheDirectory;
+    std::uint64_t optionsFingerprint = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        roots = m_Roots;
         disabledFiles = m_DisabledIndexFiles;
+        cacheDirectory = m_CacheDirectory;
+        optionsFingerprint = m_IndexOptions.Fingerprint();
     }
     std::map<std::string, Entry> discovered;
     for (const auto &root : roots)
     {
+        if (cancel && cancel->load())
+            return;
         std::error_code error;
         if (!std::filesystem::is_directory(root, error) || error)
             continue;
@@ -259,6 +339,8 @@ void Library::Refresh()
             root, std::filesystem::directory_options::skip_permission_denied, error), end;
         for (; it != end; it.increment(error))
         {
+            if (cancel && cancel->load())
+                return;
             if (error)
             {
                 error.clear();
@@ -281,7 +363,7 @@ void Library::Refresh()
                 entry.Size = std::filesystem::file_size(entry.File);
                 entry.Modified = CacheStorage::ModifiedTime(entry.File);
                 CacheStorage::CacheHeader header;
-                const auto cacheFile = CacheStorage::CacheFile(m_CacheDirectory, entry.File);
+                const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, entry.File);
                 if (CacheStorage::ReadCacheFile(cacheFile, entry.File, nullptr, &header, optionsFingerprint))
                 {
                     entry.State = EntryState::Indexed;
@@ -292,7 +374,7 @@ void Library::Refresh()
                 }
                 else
                 {
-                    entry.State = std::filesystem::exists(CacheStorage::CacheFile(m_CacheDirectory, entry.File))
+                    entry.State = std::filesystem::exists(CacheStorage::CacheFile(cacheDirectory, entry.File))
                                       ? EntryState::Stale : EntryState::Discovered;
                 }
             }
@@ -308,6 +390,9 @@ void Library::Refresh()
                 discovered[entryKey] = std::move(entry);
         }
     }
+
+    if (cancel && cancel->load())
+        return;
 
     std::lock_guard<std::mutex> lock(m_Mutex);
     ++m_CatalogGeneration;
@@ -338,11 +423,14 @@ void Library::Refresh()
 bool Library::StartIndexing()
 {
     Poll();
+    if (IsBusy())
+        return false;
     std::vector<std::filesystem::path> files;
     DemoTimeline::IndexOptions options;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        if (m_Worker.valid())
+        if (m_Worker.valid() || (m_RefreshWorker.valid() &&
+            m_RefreshWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready))
             return false;
         for (const auto &entry : m_Entries)
             if (entry.IndexEnabled && (entry.State == EntryState::Discovered ||
@@ -497,11 +585,44 @@ void Library::Poll()
         try { m_Worker.get(); }
         catch (...) {}
     }
+    if (m_RefreshWorker.valid() &&
+        m_RefreshWorker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        try { m_RefreshWorker.get(); }
+        catch (const std::exception &error)
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            m_RefreshError = error.what();
+        }
+        catch (...)
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            m_RefreshError = "Unexpected error while finishing the Demo Library catalogue scan.";
+        }
+        m_RefreshCancel.reset();
+    }
+}
+
+bool Library::IsIndexing() const
+{
+    return m_Worker.valid() && m_Worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+}
+
+bool Library::IsRefreshing() const
+{
+    return m_RefreshWorker.valid() &&
+        m_RefreshWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
 }
 
 bool Library::IsBusy() const
 {
-    return m_Worker.valid() && m_Worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    return IsIndexing() || IsRefreshing();
+}
+
+std::string Library::RefreshError() const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_RefreshError;
 }
 
 float Library::Progress() const
