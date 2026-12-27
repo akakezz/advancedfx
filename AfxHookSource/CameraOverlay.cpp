@@ -13041,6 +13041,8 @@ bool wavAudio = Recording::WavAudioEnabled();
 					advancedfx::CameraClip clip;
 					clip.Campath = campath;
 					clip.Target = target;
+					// Match the editor default used by the existing camera-clip creation flow.
+					clip.FreezeOutgoing = true;
 					if (!CinematicClock(startDemo, false, clip.Time, sceneSnapshot.Preview) ||
 						!MirvCam_EditClip(clip))
 					{
