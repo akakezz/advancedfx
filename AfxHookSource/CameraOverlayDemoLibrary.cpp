@@ -4593,6 +4593,34 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         DrawDemoLibraryAccentLabel("BOOKMARK BROWSER", bookmarkAccent,
             "Native bookmarks across configured source folders");
         PollDemoBookmarkListRefresh(ui, roots);
+        if (ui.BookmarkWorker.valid())
+        {
+            TextSecondary("Scanning bookmark files in the background. Existing results remain available until the new scan completes.");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Cancel bookmark scan"))
+            {
+                if (ui.BookmarkCancel) ui.BookmarkCancel->store(true);
+                ++ui.BookmarkRequestGeneration;
+                ui.BookmarkListDirty = false;
+                ui.BookmarkListStatus = "Bookmark scan cancellation requested.";
+            }
+        }
+        else if (!ui.BookmarkListStatus.empty())
+            TextSecondary("%s", ui.BookmarkListStatus.c_str());
+        if (ui.BookmarkRetryBlocked && !ui.BookmarkWorker.valid() && ImGui::SmallButton("Retry bookmark scan"))
+            RequestDemoBookmarkListRefresh(ui);
+        if (!ui.BookmarkRootTimings.empty() &&
+            ImGui::CollapsingHeader("Source-folder scan timings"))
+        {
+            for (const auto &timing : ui.BookmarkRootTimings)
+            {
+                ImGui::Text("%s | %zu bookmarks | %llu ms",
+                    timing.Root.u8string().c_str(), timing.BookmarkCount,
+                    static_cast<unsigned long long>(timing.ElapsedMilliseconds));
+                if (!timing.Error.empty() && ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", timing.Error.c_str());
+            }
+        }
 
         ImGui::SetNextItemWidth(230.0f);
         if (ImGui::BeginCombo("Bookmark source folder", ui.BookmarkSourceRoot.empty()
@@ -4630,23 +4658,25 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ui.BookmarkQuery, sizeof(ui.BookmarkQuery));
 
         const auto query = DemoBookmarkSearchLower(ui.BookmarkQuery);
-        std::vector<std::size_t> visibleBookmarks;
-        visibleBookmarks.reserve(ui.BookmarkResults.size());
-        for (std::size_t i = 0; i < ui.BookmarkResults.size(); ++i)
+        if (ui.BookmarkFilterGeneration != ui.BookmarkResultsGeneration ||
+            ui.BookmarkFilterQuery != query || ui.BookmarkFilterRoot != ui.BookmarkSourceRoot)
         {
-            const auto &bookmark = ui.BookmarkResults[i];
-            if (!ui.BookmarkSourceRoot.empty() && bookmark.SourceRoot != ui.BookmarkSourceRoot)
-                continue;
-            if (!query.empty())
+            ui.VisibleBookmarkResults.clear();
+            ui.VisibleBookmarkResults.reserve(ui.BookmarkResults.size());
+            for (std::size_t i = 0; i < ui.BookmarkResults.size(); ++i)
             {
-                const std::string haystack = DemoBookmarkSearchLower(
-                    bookmark.Label + " " + bookmark.DemoFile.filename().u8string() + " " +
-                    bookmark.SourceRoot.u8string() + " " + bookmark.RecordedAt + " " +
-                    std::to_string(bookmark.Tick));
-                if (haystack.find(query) == std::string::npos) continue;
+                const auto &bookmark = ui.BookmarkResults[i];
+                if (!ui.BookmarkSourceRoot.empty() && bookmark.SourceRoot != ui.BookmarkSourceRoot)
+                    continue;
+                if (!query.empty() && bookmark.SearchKey.find(query) == std::string::npos)
+                    continue;
+                ui.VisibleBookmarkResults.push_back(i);
             }
-            visibleBookmarks.push_back(i);
+            ui.BookmarkFilterQuery = query;
+            ui.BookmarkFilterRoot = ui.BookmarkSourceRoot;
+            ui.BookmarkFilterGeneration = ui.BookmarkResultsGeneration;
         }
+        const auto &visibleBookmarks = ui.VisibleBookmarkResults;
         TextSecondary("%zu matching bookmarks | %zu total", visibleBookmarks.size(), ui.BookmarkResults.size());
         ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.25f, 0.19f, 0.09f, 0.48f));
         ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.34f, 0.25f, 0.11f, 0.62f));
