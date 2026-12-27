@@ -13,6 +13,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 // These storage tests do not exercise network parsing. Keep the two optional
@@ -69,6 +70,19 @@ void WriteText(const std::filesystem::path &path, const std::string &text)
     std::ofstream stream(path, std::ios::binary | std::ios::trunc);
     if (!stream || !(stream << text))
         throw std::runtime_error("Could not write test fixture: " + path.u8string());
+}
+
+void WaitForRefresh(DemoLibrary::Library &library)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (library.IsRefreshing() && std::chrono::steady_clock::now() < deadline)
+    {
+        library.Poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    library.Poll();
+    Check(!library.IsRefreshing(), "The asynchronous Demo Library refresh completes before its deadline");
+    Check(library.RefreshError().empty(), "The asynchronous Demo Library refresh reports no error");
 }
 
 std::string ReadText(const std::filesystem::path &path)
@@ -408,9 +422,13 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         std::string error;
         Check(library.AddFolder(sourceDirectory, &error),
               "A demo source folder can be added to the persistent library manifest");
+        WaitForRefresh(library);
         Check(library.AddFolder(nestedSourceDirectory, &error),
               "A nested game folder can be registered as an independent source root");
-        library.Refresh();
+        WaitForRefresh(library);
+        Check(library.StartRefresh(),
+              "A catalogue refresh can be started without blocking the caller");
+        WaitForRefresh(library);
         auto discovered = library.Entries();
         auto discoveredDemo = std::find_if(discovered.begin(), discovered.end(),
             [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); });
