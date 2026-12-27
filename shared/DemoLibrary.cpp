@@ -110,14 +110,26 @@ void Library::SetEntryIndexEnabled(const std::filesystem::path &file, bool enabl
     const auto key = CacheStorage::PathKey(file);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        if (enabled) m_DisabledIndexFiles.erase(key);
-        else m_DisabledIndexFiles.insert(key);
+        bool changed = false;
+        const auto disabled = m_DisabledIndexFiles.find(key);
+        const bool wasEnabled = disabled == m_DisabledIndexFiles.end();
+        if (wasEnabled != enabled)
+        {
+            if (enabled) m_DisabledIndexFiles.erase(key);
+            else m_DisabledIndexFiles.insert(key);
+            changed = true;
+        }
         for (auto &entry : m_Entries)
             if (CacheStorage::PathKey(entry.File) == key)
             {
-                entry.IndexEnabled = enabled;
+                if (entry.IndexEnabled != enabled)
+                {
+                    entry.IndexEnabled = enabled;
+                    changed = true;
+                }
                 break;
             }
+        if (changed) ++m_CatalogGeneration;
     }
     SaveIndexSelection();
 }
@@ -129,14 +141,26 @@ void Library::SetFolderIndexEnabled(const std::filesystem::path &folder, bool en
     const auto key = CacheStorage::PathKey(folder);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
+        bool changed = false;
         for (auto &entry : m_Entries)
             if (CacheStorage::PathKey(entry.SourceRoot) == key)
             {
                 const auto fileKey = CacheStorage::PathKey(entry.File);
-                if (enabled) m_DisabledIndexFiles.erase(fileKey);
-                else m_DisabledIndexFiles.insert(fileKey);
-                entry.IndexEnabled = enabled;
+                const auto disabled = m_DisabledIndexFiles.find(fileKey);
+                const bool wasEnabled = disabled == m_DisabledIndexFiles.end();
+                if (wasEnabled != enabled)
+                {
+                    if (enabled) m_DisabledIndexFiles.erase(fileKey);
+                    else m_DisabledIndexFiles.insert(fileKey);
+                    changed = true;
+                }
+                if (entry.IndexEnabled != enabled)
+                {
+                    entry.IndexEnabled = enabled;
+                    changed = true;
+                }
             }
+        if (changed) ++m_CatalogGeneration;
     }
     SaveIndexSelection();
 }
