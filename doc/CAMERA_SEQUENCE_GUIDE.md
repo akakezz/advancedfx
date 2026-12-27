@@ -45,15 +45,13 @@ Attached and aimed cameras need their target entity to be available. When using 
 
 ## 3. Build the sequence with camera clips
 
-Open **Editor → Resources → Camera clips**. This is where you add the edit points that assemble your shots.
+Open the **Sequencer** and move its playhead to the demo tick where the shot should begin.
 
-To add the opening shot:
+1. Click **Add camera clip** in the Sequencer toolbar.
+2. Open **Campaths** or **Cameras** and choose the exact source you want.
+3. HLAE inserts the new clip at the current playhead, selects it, shows the Camera Sources track and opens its Inspector.
 
-1. Move the Sequencer playhead to the demo tick where the shot should begin.
-2. Click **New camera clip at playhead**.
-3. Check the **Start tick** shown for the new clip.
-4. Choose a **Camera clip source**. Select the campath or saved camera you prepared.
-5. Click **Add camera clip**.
+The source is always chosen explicitly; the action does not silently substitute the active camera or the source from another clip. The **Editor → Resources → Camera clips** list remains available for browsing and selecting existing clips. You no longer need to navigate there and then perform a separate insertion step.
 
 Move the playhead to a later tick and repeat the process to add the next shot. Each new camera clip creates another edit point in the sequence.
 
@@ -120,6 +118,8 @@ For an effect that should affect the combined camera output, open **Editor → R
 4. Select the new modifier clip to edit it in **HLAE Inspector → Adjustment**.
 
 An adjustment clip has its own start and end ticks, influence, fade-in and fade-out settings, and modifier track. Tracks are numbered separately; higher-numbered tracks are applied later. Because sequence adjustments operate on the evaluated output, they can affect the composition across camera cuts and transitions rather than belonging to just one shot.
+
+You can select multiple adjustment clips in the Sequencer. Right-click one of the selected clips and choose **Enable selected** or **Disable selected** to apply the change to the whole selection. Right-clicking a clip outside the current selection selects only that clip, so the batch action does not unexpectedly include unrelated clips.
 
 ## 7. Schedule commands with Command markers
 
