@@ -142,8 +142,8 @@ struct NetworkDiagnosticsSummary
     std::vector<DemoTimeline::EntityPropertyStat> UnmappedProperties;
 };
 
-// A persistent collection of demo event indexes. Directory scanning and indexing are
-// independent of the currently playing demo; only one indexing worker runs at a time.
+// A persistent collection of demo event indexes. Catalogue discovery and event indexing
+// are separate background operations, serialized against each other by the owning UI thread.
 class Library
 {
 public:
