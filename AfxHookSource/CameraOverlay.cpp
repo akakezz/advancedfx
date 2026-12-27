@@ -8537,9 +8537,9 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
         g_DocumentStatus = std::to_string(changed) + (enabled
          ? " adjustment(s) enabled." : " adjustment(s) disabled.");
       };
-      if (ImGui::MenuItem("Enable selected") && anyDisabled)
+      if (anyDisabled && ImGui::MenuItem("Enable selected"))
        setSelectedEnabled(true);
-      if (ImGui::MenuItem("Disable selected") && anyEnabled)
+      if (anyEnabled && ImGui::MenuItem("Disable selected"))
        setSelectedEnabled(false);
      }
      if (ImGui::MenuItem("Delete adjustment") && MirvCam_RemoveSequenceModifier(clip.Id)) g_SelectedSequenceModifier = ~std::uint64_t(0);
