@@ -103,6 +103,7 @@ struct DemoBookmarkScanResult
     std::vector<DemoBookmarkRootScanTiming> RootTimings;
     std::string Status;
     std::uint64_t RequestGeneration = 0;
+    bool Completed = false;
 };
 
 struct DemoLibrarySearchCatalogResult
@@ -205,6 +206,7 @@ struct DemoLibraryUiState
     bool BookmarkSelectionPending = false;
     bool BookmarkListLoaded = false;
     bool BookmarkListDirty = true;
+    bool BookmarkRetryBlocked = false;
     std::string BookmarkRootSignature;
     std::string BookmarkListStatus;
     bool PendingDeleteEnabledCaches = false;
@@ -884,6 +886,7 @@ static DemoBookmarkScanResult BuildDemoBookmarkList(
     if (folderErrors)
         status += " " + std::to_string(folderErrors) + " folder(s) could not be read.";
     result.Status = status;
+    result.Completed = !(cancel && cancel->load());
     return result;
 }
 
@@ -903,6 +906,7 @@ static void StartDemoBookmarkListRefresh(DemoLibraryUiState &ui,
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
     ui.BookmarkCancel = cancel;
+    ui.BookmarkRetryBlocked = false;
     ui.BookmarkRunningGeneration = ui.BookmarkRequestGeneration;
     const auto requestGeneration = ui.BookmarkRunningGeneration;
     ui.BookmarkListStatus = "Scanning native bookmarks in the selected source folder(s)...";
@@ -916,11 +920,13 @@ static void StartDemoBookmarkListRefresh(DemoLibraryUiState &ui,
     catch (const std::exception &error)
     {
         ui.BookmarkCancel.reset();
+        ui.BookmarkRetryBlocked = true;
         ui.BookmarkListStatus = std::string("Could not start the bookmark scan: ") + error.what();
     }
     catch (...)
     {
         ui.BookmarkCancel.reset();
+        ui.BookmarkRetryBlocked = true;
         ui.BookmarkListStatus = "Could not start the bookmark scan.";
     }
 }
@@ -929,6 +935,7 @@ static void RequestDemoBookmarkListRefresh(DemoLibraryUiState &ui)
 {
     ++ui.BookmarkRequestGeneration;
     ui.BookmarkListDirty = true;
+    ui.BookmarkRetryBlocked = false;
     if (ui.BookmarkCancel)
         ui.BookmarkCancel->store(true);
 }
@@ -954,9 +961,10 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
             ui.BookmarkListStatus = "Bookmark scan failed unexpectedly.";
             ui.BookmarkListDirty = true;
         }
+        const bool cancelled = ui.BookmarkCancel && ui.BookmarkCancel->load();
         ui.BookmarkCancel.reset();
-        if (result.RequestGeneration == ui.BookmarkRequestGeneration &&
-            (!ui.BookmarkCancel || !ui.BookmarkCancel->load()))
+        if (result.Completed && !cancelled &&
+            result.RequestGeneration == ui.BookmarkRequestGeneration)
         {
             const auto selectedFile = ui.BookmarkDemoFile;
             const int selectedTick = ui.BookmarkSelectedTick;
@@ -989,7 +997,7 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
         }
     }
 
-    if (ui.BookmarkListDirty && !ui.BookmarkWorker.valid())
+    if (ui.BookmarkListDirty && !ui.BookmarkWorker.valid() && !ui.BookmarkRetryBlocked)
         StartDemoBookmarkListRefresh(ui, roots);
 }
 
