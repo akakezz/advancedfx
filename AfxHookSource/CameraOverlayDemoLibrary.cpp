@@ -162,6 +162,8 @@ struct DemoLibraryUiState
     std::uint64_t SearchCatalogRequestGeneration = 0;
     std::uint64_t SearchCatalogReadyGeneration = 0;
     std::uint64_t SearchCatalogReadyVersion = 0;
+    std::uint64_t SearchCatalogPendingVersion = 0;
+    std::filesystem::path SearchCatalogPendingScope;
     std::filesystem::path SearchCatalogReadyScope;
     std::vector<advancedfx::DemoTimeline::EventTypeInfo> SearchEventCatalog;
     advancedfx::DemoLibrary::SuggestionCatalog SearchAutocompleteCatalog;
@@ -170,6 +172,7 @@ struct DemoLibraryUiState
     std::uint64_t DiagnosticsRequestGeneration = 0;
     std::uint64_t DiagnosticsReadyGeneration = 0;
     std::uint64_t DiagnosticsReadyVersion = 0;
+    std::uint64_t DiagnosticsPendingVersion = 0;
     advancedfx::DemoLibrary::NetworkDiagnosticsSummary DiagnosticsSummary;
     std::vector<advancedfx::DemoTimeline::EventTypeInfo> DiagnosticsEventCatalog;
     std::string DiagnosticsStatus;
