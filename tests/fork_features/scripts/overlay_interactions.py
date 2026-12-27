@@ -1130,6 +1130,52 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
  {g_SelectedModifierDefinition=testModifiers.front().Id;
  const bool sequencerWasVisible=g_ShowSequencer;g_ShowSequencer=true;frame();frame();
  button("Editor");button("Adjustments");button("Add modifier clip at playhead");check(testAdjustments.size()==1&&testCameraClips.empty()&&g_SelectedSequenceModifier==testAdjustments.front().Id&&g_OverlayPaths.editorInspectorContext==4,"Adjustment creation routes its selected clip into the shared Inspector");button("Adjustment enabled");check(!testAdjustments.front().Enabled,"Adjustment mute applies immediately");button("Adjustment enabled");check(testAdjustments.front().Enabled,"Adjustment can be re-enabled immediately");button("Duplicate adjustment at playhead");check(testAdjustments.size()==2&&testAdjustments[0].Track!=testAdjustments[1].Track,"Overlapping adjustment duplication picks another track");button("Remove adjustment");check(testAdjustments.size()==1,"Adjustment removal does not delete its effect");testAdjustments.clear();g_SelectedSequenceModifier=~std::uint64_t(0);g_FocusCameraClipsResources=false;g_FocusModifierLibrary=false;g_ShowSequencer=sequencerWasVisible;frame();}
+ // Exercise multi-select from actual NeoTimelineSpan mouse clicks, not pre-populated selection IDs.
+ {
+  advancedfx::SequenceModifierClip a,b,c;
+  a.Id=501;a.Definition=testModifiers.front().Id;a.Track=0;a.Begin=10.0;a.End=10.2;a.Enabled=true;
+  b=a;b.Id=502;b.Begin=10.5;b.End=10.7;
+  c=a;c.Id=503;c.Begin=11.0;c.End=11.2;
+  testAdjustments={a,b,c};g_SelectedSequenceModifier=~std::uint64_t(0);
+  const auto aid=a.Id^(std::uint64_t(1)<<62),bid=b.Id^(std::uint64_t(1)<<62),cid=c.Id^(std::uint64_t(1)<<62);
+  g_ShowSequencer=true;g_LockKeyTimes=false;frame();frame();
+  clickSpanSelection(aid);
+  check(ImGui::NeoIsTimelineSpanSelected(aid),"Plain-clicking an adjustment clip retains its selection after EndNeoSequencer");
+  clickSpanSelection(bid,true);
+  check(ImGui::NeoIsTimelineSpanSelected(aid)&&ImGui::NeoIsTimelineSpanSelected(bid),
+        "Ctrl-click adds another adjustment clip to the real Sequencer selection");
+  clickSpanSelection(aid);
+  check(ImGui::NeoIsTimelineSpanSelected(aid)&&ImGui::NeoIsTimelineSpanSelected(bid),
+        "Plain-clicking a selected adjustment member preserves the group");
+  clickSpanSelection(bid,true);
+  check(ImGui::NeoIsTimelineSpanSelected(aid)&&!ImGui::NeoIsTimelineSpanSelected(bid),
+        "Ctrl-click toggles an adjustment member out of the selection");
+  clickSpanSelection(bid,true);clickSpanSelection(cid,false,true);
+  check(ImGui::NeoIsTimelineSpanSelected(aid)&&ImGui::NeoIsTimelineSpanSelected(bid)&&
+        ImGui::NeoIsTimelineSpanSelected(cid),"Shift-click extends adjustment selection without losing prior members");
+  clickSpanSelection(aid,false,false,true);
+  check(ImGui::IsPopupOpen("Clip options",ImGuiPopupFlags_AnyPopupId),
+        "Right-clicking a selected adjustment opens its context menu");
+  button("Disable selected");
+  check(std::none_of(testAdjustments.begin(),testAdjustments.end(),[](const auto &item){return item.Enabled;}),
+        "Disable selected applies to every real selected adjustment clip atomically");
+  clickSpanSelection(aid,false,false,true);button("Enable selected");
+  check(std::all_of(testAdjustments.begin(),testAdjustments.end(),[](const auto &item){return item.Enabled;}),
+        "Enable selected restores every selected adjustment clip atomically");
+  const auto oldA=testAdjustments[0],oldB=testAdjustments[1],oldC=testAdjustments[2];
+  auto bounds=spanSelectionBounds.at(aid);const ImVec2 dragPoint((bounds.Min.x+bounds.Max.x)*.5f,(bounds.Min.y+bounds.Max.y)*.5f);
+  frame(dragPoint,false);frame(dragPoint,true);frame({dragPoint.x+25,dragPoint.y},true);frame({dragPoint.x+25,dragPoint.y},false);frame();
+  check(testAdjustments[0].Begin>oldA.Begin&&testAdjustments[1].Begin>oldB.Begin&&testAdjustments[2].Begin>oldC.Begin,
+        "Dragging one selected adjustment moves the entire group");
+  check(std::abs((testAdjustments[0].Begin-oldA.Begin)-(testAdjustments[1].Begin-oldB.Begin))<1e-6&&
+        std::abs((testAdjustments[1].Begin-oldB.Begin)-(testAdjustments[2].Begin-oldC.Begin))<1e-6,
+        "Group-moved adjustments retain their relative timing offsets");
+  check(std::abs((testAdjustments[0].End-testAdjustments[0].Begin)-(oldA.End-oldA.Begin))<1e-6&&
+        std::abs((testAdjustments[1].End-testAdjustments[1].Begin)-(oldB.End-oldB.Begin))<1e-6&&
+        std::abs((testAdjustments[2].End-testAdjustments[2].Begin)-(oldC.End-oldC.Begin))<1e-6,
+        "Group movement preserves every adjustment duration");
+  testAdjustments.clear();g_SelectedSequenceModifier=~std::uint64_t(0);g_ShowSequencer=false;frame();
+ }
  advancedfx::CameraClip modifierClip;modifierClip.Id=0;modifierClip.Target=0;modifierClip.Time=g_MirvTime.GetTime();testCameraClips={modifierClip};g_SelectedCameraClip=0;
  // Exercise clip editing through the Resources clip manager and shared Inspector.
  const bool clipSequencerWasVisible=g_ShowSequencer;
