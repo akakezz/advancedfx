@@ -451,10 +451,14 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(std::count_if(discovered.begin(), discovered.end(),
               [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(nestedDemo); }) == 1,
               "Overlapping source roots do not duplicate a demo in the library listing");
-        const auto beforeFolderSelection = library.CatalogGeneration();
-        library.SetFolderIndexEnabled(sourceDirectory, true);
-        Check(library.CatalogGeneration() > beforeFolderSelection,
+        const auto beforeFolderDisable = library.CatalogGeneration();
+        library.SetFolderIndexEnabled(sourceDirectory, false);
+        Check(library.CatalogGeneration() > beforeFolderDisable,
               "Changing a folder's indexing selection invalidates cached catalogue snapshots");
+        const auto beforeFolderEnable = library.CatalogGeneration();
+        library.SetFolderIndexEnabled(sourceDirectory, true);
+        Check(library.CatalogGeneration() > beforeFolderEnable,
+              "Re-enabling a folder's indexing selection invalidates cached catalogue snapshots");
         // Apply an explicit per-demo exclusion after the folder-wide enable-all
         // operation. The individual choice must remain disabled across refresh
         // and restart, while the other demos in the folder stay enabled.
