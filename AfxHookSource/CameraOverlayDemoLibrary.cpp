@@ -3198,24 +3198,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ui.IndexConfig = library.GetIndexOptions();
         ui.IndexConfigLoaded = true;
     }
-    const auto searchRoots = library.Roots();
-    if (!ui.SearchSourceRoot.empty() &&
-        std::find(searchRoots.begin(), searchRoots.end(), ui.SearchSourceRoot) == searchRoots.end())
-    {
-        ui.SearchSourceRoot.clear();
-        ResetDemoLibrarySearchResults();
-        ui.SearchStatus = "The selected search folder is no longer registered. Search scope reset to all folders.";
-    }
-    // Diagnostics remain library-wide; interactive search catalogs are scoped
-    // separately after the user selects a source root below.
-    const auto diagnosticEventCatalog = library.EventCatalog();
-    const auto entries = library.Entries();
-    const auto roots = library.Roots();
     const ImVec4 demoLibraryAccent(0.40f, 0.69f, 0.91f, 1.0f);
     const ImVec4 bookmarkAccent(0.91f, 0.71f, 0.39f, 1.0f);
     if (!BeginSubTabBar("##demo_library_sections")) return;
     if (ImGui::BeginTabItem("Library"))
     {
+    const auto entries = library.Entries();
+    const auto roots = library.Roots();
 
     static ImGui::FileBrowser folderDialog(ImGuiFileBrowserFlags_CloseOnEsc |
                                            ImGuiFileBrowserFlags_EditPathString |
@@ -3509,7 +3498,6 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ImGui::EndPopup();
         }
     }
-    const auto networkDiagnostics = library.NetworkDiagnostics();
     const bool networkDiagnosticsOpen = DrawDemoLibraryAccentHeader(
         context, "Network reconstruction diagnostics", demoLibraryAccent,
         context.OverlayPaths.demoLibrary.NetworkDiagnosticsOpen);
@@ -3517,6 +3505,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     DrawDemoLibraryHint("Summarizes network-state reconstruction across indexed demos: parsing availability, derived observations, and optional property-coverage diagnostics.");
     if (networkDiagnosticsOpen)
     {
+        const auto networkDiagnostics = library.NetworkDiagnostics();
+        const auto diagnosticEventCatalog = library.EventCatalog();
         if (networkDiagnostics.IndexedDemos == 0)
             TextSecondary("No indexed demos are available for network-state diagnostics.");
         else
@@ -3710,6 +3700,14 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     }
     if (ImGui::BeginTabItem("Event search"))
     {
+    const auto searchRoots = library.Roots();
+    if (!ui.SearchSourceRoot.empty() &&
+        std::find(searchRoots.begin(), searchRoots.end(), ui.SearchSourceRoot) == searchRoots.end())
+    {
+        ui.SearchSourceRoot.clear();
+        ResetDemoLibrarySearchResults();
+        ui.SearchStatus = "The selected search folder is no longer registered. Search scope reset to all folders.";
+    }
     DrawDemoLibraryAccentLabel("EVENT SEARCH", demoLibraryAccent,
         "Query completed indexes and browse recorded event types");
     if (!ImGui::BeginTable("##demo_event_search_layout", 2,
@@ -4154,7 +4152,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                             ActivateDemoSearchResult(context, true);
                     }
                     ImGui::NextColumn();
-                    const auto sourceFolder = DemoLibraryUniqueSourceFolderLabel(result.SourceRoot, roots);
+                    const auto sourceFolder = DemoLibraryUniqueSourceFolderLabel(result.SourceRoot, searchRoots);
                     TextSecondary("%s", sourceFolder.empty() ? result.SourceRoot.u8string().c_str() : sourceFolder.c_str());
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", result.SourceRoot.u8string().c_str());
                     ImGui::NextColumn();
@@ -4357,13 +4355,27 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     }
     if (ImGui::BeginTabItem("Bookmarks"))
     {
+    const auto roots = library.Roots();
+    std::string bookmarkRootSignature;
+    for (const auto &root : roots)
+    {
+        bookmarkRootSignature += DemoBookmarkEditorKey(root);
+        bookmarkRootSignature.push_back('\n');
+    }
+    if (ui.BookmarkRootSignature != bookmarkRootSignature)
+    {
+        ui.BookmarkRootSignature = std::move(bookmarkRootSignature);
+        RequestDemoBookmarkListRefresh(ui);
+        if (!ui.BookmarkSourceRoot.empty() &&
+            std::find(roots.begin(), roots.end(), ui.BookmarkSourceRoot) == roots.end())
+            ui.BookmarkSourceRoot.clear();
+    }
     if (DrawDemoLibraryAccentHeader(context, "Demo bookmarks", bookmarkAccent,
             context.OverlayPaths.demoLibrary.BookmarksOpen))
     {
         DrawDemoLibraryAccentLabel("BOOKMARK BROWSER", bookmarkAccent,
             "Native bookmarks across configured source folders");
-        if (!ui.BookmarkListLoaded || ui.BookmarkListDirty)
-            RefreshDemoBookmarkList(ui, roots);
+        PollDemoBookmarkListRefresh(ui, roots);
 
         ImGui::SetNextItemWidth(230.0f);
         if (ImGui::BeginCombo("Bookmark source folder", ui.BookmarkSourceRoot.empty()
@@ -4374,6 +4386,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             {
                 ui.BookmarkSourceRoot.clear();
                 ui.SelectedBookmarkResult = -1;
+                RequestDemoBookmarkListRefresh(ui);
             }
             for (const auto &root : roots)
             {
@@ -4383,6 +4396,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 {
                     ui.BookmarkSourceRoot = root;
                     ui.SelectedBookmarkResult = -1;
+                    RequestDemoBookmarkListRefresh(ui);
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", root.u8string().c_str());
                 ImGui::PopID();
@@ -4392,8 +4406,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::SameLine();
         if (ImGui::Button("Refresh bookmarks"))
         {
-            ui.BookmarkListDirty = true;
-            RefreshDemoBookmarkList(ui, roots);
+            RequestDemoBookmarkListRefresh(ui);
         }
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputTextWithHint("##bookmark_query", "Search bookmark label, demo name, folder or tick...",
@@ -4562,12 +4575,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             if (selectedBookmarkForQuickAdd)
             {
                 std::string bookmarkMap;
-                for (const auto &entry : entries)
-                    if (DemoBookmarkEditorKey(entry.File) == DemoBookmarkEditorKey(selectedBookmarkForQuickAdd->DemoFile))
-                    {
-                        bookmarkMap = entry.Map;
-                        break;
-                    }
+                advancedfx::DemoLibrary::Entry bookmarkEntry;
+                if (library.FindEntry(selectedBookmarkForQuickAdd->DemoFile, bookmarkEntry))
+                    bookmarkMap = bookmarkEntry.Map;
                 DrawDemoCollectionQuickAdd("bookmark",
                     selectedBookmarkForQuickAdd->DemoFile, selectedBookmarkForQuickAdd->SourceRoot,
                     selectedBookmarkForQuickAdd->Tick, selectedBookmarkForQuickAdd->Label,
@@ -4582,6 +4592,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     }
     if (ImGui::BeginTabItem("Collections"))
     {
+    const auto roots = library.Roots();
+    const auto entries = library.Entries();
     const advancedfx::DemoLibrary::SearchResult *selectedSearchResult =
         ui.SelectedResult >= 0 && static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size()
             ? &ui.Results[static_cast<std::size_t>(ui.SelectedResult)] : nullptr;
