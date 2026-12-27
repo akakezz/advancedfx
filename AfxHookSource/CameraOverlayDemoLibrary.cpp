@@ -4691,19 +4691,6 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             TextSecondary("%s", ui.BookmarkListStatus.c_str());
         if (ui.BookmarkRetryBlocked && !ui.BookmarkWorker.valid() && ImGui::SmallButton("Retry bookmark scan"))
             RequestDemoBookmarkListRefresh(ui);
-        if (!ui.BookmarkRootTimings.empty() &&
-            ImGui::CollapsingHeader("Source-folder scan timings"))
-        {
-            for (const auto &timing : ui.BookmarkRootTimings)
-            {
-                ImGui::Text("%s | %zu bookmarks | %llu ms",
-                    timing.Root.u8string().c_str(), timing.BookmarkCount,
-                    static_cast<unsigned long long>(timing.ElapsedMilliseconds));
-                if (!timing.Error.empty() && ImGui::IsItemHovered())
-                    ImGui::SetTooltip("%s", timing.Error.c_str());
-            }
-        }
-
         ImGui::SetNextItemWidth(230.0f);
         if (ImGui::BeginCombo("Bookmark source folder", ui.BookmarkSourceRoot.empty()
                 ? "All source folders"
