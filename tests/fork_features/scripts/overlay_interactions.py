@@ -416,7 +416,7 @@ ImGuiWindow *findWindowByNameSuffix(const char *suffix){
 bool trackInvisible(const char*l,const ImVec2&s,ImGuiButtonFlags f=0){bool b=ImGui::InvisibleButton(l,s,f);trackItem(l,b);return b;}
 std::map<int,int> sequencerLabels;std::map<int,ImVec2> sequencerKeyPoints;void TestRecordNeoLabel(int tick,int index,ImVec2 point){sequencerLabels[tick]=index;sequencerKeyPoints[tick]=point;}
 int tooltipSpanTick=-1;void TestRecordSpanTooltip(int tick){tooltipSpanTick=tick;}
-namespace ImGui{void TestSetNeoView(float zoom,int offset);ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
+namespace ImGui{void TestSetNeoView(float zoom,int offset);bool TestIsNeoTimelineSpanSelected(std::uint64_t id);ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
 int seqEnd=0,viewStart=0,viewEnd=0,timelineSelected=0;Rect seqRect,graphRect;
 struct Span{int Begin,End;ImU32 Color;std::string Caption;std::uint64_t SelectionId;};std::vector<Span> spans;
 std::map<std::string,ImVec2> spanPoints;std::map<std::string,Rect> spanBounds;std::map<std::uint64_t,Rect> spanSelectionBounds;std::map<int,ImVec2> playerSamplePoints;
@@ -1161,7 +1161,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   const auto aid=a.Id^(std::uint64_t(1)<<62),bid=b.Id^(std::uint64_t(1)<<62),cid=c.Id^(std::uint64_t(1)<<62);
   g_ShowSequencer=true;g_LockKeyTimes=false;frame();frame();
   clickSpanSelection(aid);
-  check(ImGui::NeoIsTimelineSpanSelected(aid),"Plain-clicking an adjustment clip retains its selection after EndNeoSequencer");
+  check(ImGui::TestIsNeoTimelineSpanSelected(aid),"Plain-clicking an adjustment clip retains its selection after EndNeoSequencer");
   clickSpanSelection(bid,true);
   check(ImGui::NeoIsTimelineSpanSelected(aid)&&ImGui::NeoIsTimelineSpanSelected(bid),
         "Ctrl-click adds another adjustment clip to the real Sequencer selection");
@@ -2573,6 +2573,7 @@ neo=(root/'shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cp
 neo='struct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);')
 neo+='\nnamespace ImGui{void TestSetNeoView(float zoom,int offset){for(auto &entry:sequencerData){entry.second.Zoom=zoom;entry.second.OffsetFrame=offset;}}}\n'
 neo += '\nnamespace ImGui{ImVec2 TestNeoPlayheadPoint(double tick){auto&c=sequencerData.at(currentSequencer);return getCurrentFrameBB(tick,c).GetCenter();}double TestNeoDisplayFrame(){return sequencerData.at(currentSequencer).DisplayFrame;}}\n'
+neo += '\nnamespace ImGui{bool TestIsNeoTimelineSpanSelected(std::uint64_t id){auto found=sequencerData.find(currentSequencer);if(found==sequencerData.end())return false;const auto &selection=found->second.SpanSelection;return id&&std::find(selection.begin(),selection.end(),id)!=selection.end();}}\n'
 neo_file=out/'neo_labels_test.cpp';neo_file.write_text(neo)
 module_test_source=out/'CameraOverlayDemoLibrary_test.cpp';module_test_source.write_text(module_source)
 recording_module_test_source=out/'CameraOverlayRecording_test.cpp';recording_module_test_source.write_text(recording_module_source)
