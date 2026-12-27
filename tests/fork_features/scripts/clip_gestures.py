@@ -118,7 +118,7 @@ int main(){
  assert(std::abs(adjustments[0].Begin-(100+grid.SnapTime(1.41)))<1e-9&&std::abs(adjustments[0].End-adjustments[0].Begin-2)<1e-9);
  // Batch context actions retain a multi-selection instead of collapsing to the clicked clip.
  auto b=a;b.Id=2;b.Begin=104;b.End=106;adjustments={a,b};g_SelectedSequenceModifier=1;
- const aid=a.Id^(std::uint64_t(1)<<62),bid=b.Id^(std::uint64_t(1)<<62);
+ const std::uint64_t aid=a.Id^(std::uint64_t(1)<<62),bid=b.Id^(std::uint64_t(1)<<62);
  spanSelection={aid,bid};popup.clear();menu.clear();
  frame(false,180,false,false,false,false,false,false,false,true);
  assert(spanSelection.size()==2&&NeoIsTimelineSpanSelected(aid)&&NeoIsTimelineSpanSelected(bid));
