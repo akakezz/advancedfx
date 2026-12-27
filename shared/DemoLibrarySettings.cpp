@@ -263,7 +263,7 @@ void Library::SetIndexOptions(const DemoTimeline::IndexOptions &options)
         m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
     }
     SaveIndexOptions();
-    Refresh();
+    StartRefresh();
 }
 
 } // namespace DemoLibrary
