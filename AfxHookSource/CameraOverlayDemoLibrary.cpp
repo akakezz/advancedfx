@@ -4239,7 +4239,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         std::uint64_t categoryEventCount = 0;
         std::uint64_t categoryObservedCount = 0;
         std::uint64_t categoryDescriptorDemoCount = 0;
-        for (const auto &item : eventCatalog)
+        for (const auto &item : cachedEventCatalog)
             if (static_cast<int>(item.Kind) == browseCategory)
             {
                 available.push_back(&item);
