@@ -8685,6 +8685,9 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 	static advancedfx::CameraClip originalMove, pendingMove;
 	static int moveMouse = 0;
  static bool duplicateMove = false;
+ static std::vector<advancedfx::CameraClip> groupMoveOriginal, groupMovePending;
+ static int groupMoveMouse = 0;
+ static bool groupMoving = false;
 	// Envelope editing is independent of dragging the underlying source block.
 	static std::uint64_t movingEnvelope = ~std::uint64_t(0);
 	static advancedfx::CameraClip originalEnvelope, pendingEnvelope;
@@ -8692,6 +8695,69 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 	int mouseTick = 0;
 	const bool haveMouseTick =
 		ImGui::GetNeoSequencerMouseFrame(&mouseTick, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+	if (groupMoving)
+	{
+		bool valid = !g_LockKeyTimes && !ImGui::IsKeyPressed(ImGuiKey_Escape);
+		for (const auto &item : groupMoveOriginal)
+		{
+			auto found = std::find_if(clips.begin(), clips.end(), [&](const auto &candidate) { return candidate.Id == item.Id; });
+			valid = valid && found != clips.end() && *found == item;
+		}
+		if (!valid || (!ImGui::IsMouseDown(0) && !ImGui::IsMouseReleased(0)))
+		{
+			groupMoving = false;
+			groupMoveOriginal.clear();
+			groupMovePending.clear();
+		}
+		else if (haveMouseTick && ImGui::IsMouseDown(0))
+		{
+			groupMovePending = groupMoveOriginal;
+			const int deltaTicks = mouseTick - groupMoveMouse;
+			if (deltaTicks != 0 && !groupMoveOriginal.empty())
+			{
+				double anchorDemo = 0.0;
+				if (!CinematicClock(groupMoveOriginal.front().Time, true, anchorDemo, SceneCachePreviewActive()))
+					valid = false;
+				else
+				{
+					double targetDemo = (std::max)(0.0, anchorDemo + deltaTicks * SceneTickInterval());
+					targetDemo = SnapClipDemoTime(targetDemo, visibleStart, visibleEnd, true, groupMoveOriginal.front().Id);
+					const double deltaDemo = targetDemo - anchorDemo;
+					for (auto &item : groupMovePending)
+					{
+						double currentDemo = 0.0;
+						if (!CinematicClock(item.Time, true, currentDemo, SceneCachePreviewActive()) ||
+							currentDemo + deltaDemo < 0.0 ||
+							!CinematicClock(currentDemo + deltaDemo, false, item.Time, SceneCachePreviewActive()))
+						{
+							valid = false;
+							break;
+						}
+					}
+				}
+				if (valid)
+				{
+					for (const auto &item : groupMovePending)
+					{
+						auto found = std::find_if(clips.begin(), clips.end(), [&](const auto &candidate) { return candidate.Id == item.Id; });
+						if (found != clips.end()) *found = item;
+					}
+					std::stable_sort(clips.begin(), clips.end(), [](const auto &a, const auto &b) { return a.Time < b.Time; });
+				}
+				else
+					groupMovePending = groupMoveOriginal;
+			}
+			ImGui::NeoCancelSelection();
+		}
+		else if (ImGui::IsMouseReleased(0))
+		{
+			if (groupMovePending != groupMoveOriginal && !MirvCam_EditClips(groupMovePending))
+				g_DocumentStatus = "Group camera move rejected: the selected clips would violate edit-point or transition order.";
+			groupMoving = false;
+			groupMoveOriginal.clear();
+			groupMovePending.clear();
+		}
+	}
 	if (moving != ~std::uint64_t(0))
 	{
 		auto found = std::find_if(clips.begin(), clips.end(), [&](const auto &c) { return c.Id == moving; });
@@ -8778,13 +8844,31 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
    ImGui::PushID(("camera_context_" + std::to_string(clip.Id)).c_str());
    if (!contextOpened && hovered && ImGui::IsMouseClicked(1)) {
     contextOpened = true;
+    if (!ImGui::NeoIsTimelineSpanSelected(spanSelectionId)) {
+     ImGui::NeoClearTimelineSpanSelection();
+     ImGui::NeoSetTimelineSpanSelected(spanSelectionId, true);
+    }
     g_SelectedCameraClip = clip.Id; g_SelectedSequenceModifier = ~std::uint64_t(0); g_FocusCameraClipsResources = true;
     ImGui::NeoCancelSelection(); ImGui::OpenPopup("Clip options");
    }
    if (ImGui::BeginPopup("Clip options")) {
     if (ImGui::MenuItem("Edit start")) g_ClipInspectorFocus = ClipInspectorFocus::CameraStart;
     if (ImGui::MenuItem("Edit transition duration")) g_ClipInspectorFocus = ClipInspectorFocus::CameraTransition;
-    if (ImGui::MenuItem("Delete camera clip") && MirvCam_RemoveClip(clip.Id)) g_SelectedCameraClip = ~std::uint64_t(0);
+    std::vector<std::uint64_t> selectedClipIds;
+    for (const auto &candidate : clips)
+     if (ImGui::NeoIsTimelineSpanSelected(candidate.Id ^ (std::uint64_t(1) << 63)))
+      selectedClipIds.push_back(candidate.Id);
+    if (selectedClipIds.size() > 1) {
+     const std::string action = "Delete selected camera clips (" + std::to_string(selectedClipIds.size()) + ")";
+     if (ImGui::MenuItem(action.c_str()) && MirvCam_RemoveClips(selectedClipIds)) {
+      if (std::find(selectedClipIds.begin(), selectedClipIds.end(), g_SelectedCameraClip) != selectedClipIds.end())
+       g_SelectedCameraClip = ~std::uint64_t(0);
+      ImGui::NeoClearTimelineSpanSelection();
+     }
+    } else if (ImGui::MenuItem("Delete camera clip") && MirvCam_RemoveClip(clip.Id)) {
+     g_SelectedCameraClip = ~std::uint64_t(0);
+     ImGui::NeoClearTimelineSpanSelection();
+    }
     ImGui::EndPopup();
    }
    ImGui::PopID();
@@ -8801,10 +8885,28 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 			g_FocusCameraClipsResources = true;
 			if (haveMouseTick && !g_LockKeyTimes && !ImGui::GetIO().KeyShift && (!ImGui::GetIO().KeyCtrl || ImGui::GetIO().KeyAlt) && (!ImGui::GetIO().KeyAlt || selected))
 			{
-				moving = clip.Id;
-				originalMove = pendingMove = clip;
-    duplicateMove = selected && ImGui::GetIO().KeyAlt;
-				moveMouse = mouseTick;
+    const bool selectedNow = ImGui::NeoIsTimelineSpanSelected(spanSelectionId);
+    duplicateMove = selectedNow && ImGui::GetIO().KeyAlt;
+    std::vector<advancedfx::CameraClip> selectedGroup;
+    if (!duplicateMove && !ImGui::GetIO().KeyAlt)
+    {
+     for (const auto &candidate : clips)
+      if (ImGui::NeoIsTimelineSpanSelected(candidate.Id ^ (std::uint64_t(1) << 63)))
+       selectedGroup.push_back(candidate);
+    }
+    if (selectedGroup.size() > 1)
+    {
+     groupMoveOriginal = selectedGroup;
+     groupMovePending = selectedGroup;
+     groupMoveMouse = mouseTick;
+     groupMoving = true;
+    }
+    else
+    {
+     moving = clip.Id;
+     originalMove = pendingMove = clip;
+     moveMouse = mouseTick;
+    }
 				ImGui::NeoCancelSelection();
 			}
 		}
