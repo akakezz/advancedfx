@@ -8365,7 +8365,8 @@ static int PickClipModifierEdge(int mouse, int begin, int end, int in, int out,
  return result;
 }
 // Snap in demo time, not client time: cached demo coverage may have a different offset.
-static double SnapClipDemoTime(double dest, int visibleStart, int visibleEnd, bool camera, std::uint64_t id)
+static double SnapClipDemoTime(double dest, int visibleStart, int visibleEnd, bool camera, std::uint64_t id,
+ const std::vector<std::uint64_t> *ignoredClipIds = nullptr)
 {
  if (ImGui::GetIO().KeyShift) return dest;
  const auto &grid = advancedfx::TimelineTimebase();
@@ -8381,9 +8382,13 @@ static double SnapClipDemoTime(double dest, int visibleStart, int visibleEnd, bo
   double demo = 0;
   if (CinematicClock(client, true, demo, SceneCachePreviewActive())) consider(demo);
  };
+ auto ignored = [&](std::uint64_t candidateId) {
+  return ignoredClipIds && std::find(ignoredClipIds->begin(), ignoredClipIds->end(), candidateId) != ignoredClipIds->end();
+ };
  for (const auto &marker : g_CommandSystem.GetTickMarkers()) consider(marker.Tick * interval);
- if (!camera) for (const auto &clip : MirvCam_Clips()) considerClient(clip.Time);
- for (const auto &clip : MirvCam_SequenceModifiers()) if (camera || clip.Id != id) {
+ if (!camera) for (const auto &clip : MirvCam_Clips())
+  if (!ignored(clip.Id)) considerClient(clip.Time);
+ for (const auto &clip : MirvCam_SequenceModifiers()) if ((camera || clip.Id != id) && !ignored(clip.Id)) {
   considerClient(clip.Begin); considerClient(clip.End);
  }
  return result;
@@ -8440,8 +8445,19 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
     else
     {
      double targetDemo = (std::max)(0.0, anchorDemo + deltaTicks * SceneTickInterval());
-     targetDemo = SnapClipDemoTime(targetDemo, visibleStart, visibleEnd, false, groupOriginal.front().Id);
-     const double deltaDemo = targetDemo - anchorDemo;
+     std::vector<std::uint64_t> ignoredIds;
+     ignoredIds.reserve(groupOriginal.size());
+     double earliestDemo = anchorDemo;
+     for (const auto &item : groupOriginal)
+     {
+      ignoredIds.push_back(item.Id);
+      double beginDemo = 0.0;
+      if (!CinematicClock(item.Begin, true, beginDemo, SceneCachePreviewActive())) valid = false;
+      else earliestDemo = (std::min)(earliestDemo, beginDemo);
+     }
+     targetDemo = SnapClipDemoTime(targetDemo, visibleStart, visibleEnd, false, groupOriginal.front().Id, &ignoredIds);
+     double deltaDemo = targetDemo - anchorDemo;
+     deltaDemo = (std::max)(deltaDemo, -earliestDemo);
      for (auto &item : groupPending)
      {
       double beginDemo = 0.0, endDemo = 0.0;
@@ -8732,8 +8748,19 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 				else
 				{
 					double targetDemo = (std::max)(0.0, anchorDemo + deltaTicks * SceneTickInterval());
-					targetDemo = SnapClipDemoTime(targetDemo, visibleStart, visibleEnd, true, groupMoveOriginal.front().Id);
-					const double deltaDemo = targetDemo - anchorDemo;
+					std::vector<std::uint64_t> ignoredIds;
+					ignoredIds.reserve(groupMoveOriginal.size());
+					double earliestDemo = anchorDemo;
+					for (const auto &item : groupMoveOriginal)
+					{
+						ignoredIds.push_back(item.Id);
+						double currentDemo = 0.0;
+						if (!CinematicClock(item.Time, true, currentDemo, SceneCachePreviewActive())) valid = false;
+						else earliestDemo = (std::min)(earliestDemo, currentDemo);
+					}
+					targetDemo = SnapClipDemoTime(targetDemo, visibleStart, visibleEnd, true, groupMoveOriginal.front().Id, &ignoredIds);
+					double deltaDemo = targetDemo - anchorDemo;
+					deltaDemo = (std::max)(deltaDemo, -earliestDemo);
 					for (auto &item : groupMovePending)
 					{
 						double currentDemo = 0.0;
@@ -9111,9 +9138,10 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 					const auto &anchorLink = dragOriginal.Modifiers[anchorIndex];
 					const double base = dragOriginal.Time + anchorLink.Begin;
 					double demoTime = 0.0, client = 0.0;
+					const std::vector<std::uint64_t> ignoredCameraIds{selected->Id};
 					if (CinematicClock(base, true, demoTime, SceneCachePreviewActive()) &&
 						CinematicClock(SnapClipDemoTime(demoTime + delta, visibleStart, visibleEnd,
-							false, selected->Id), false, client, SceneCachePreviewActive()))
+							false, selected->Id, &ignoredCameraIds), false, client, SceneCachePreviewActive()))
 						delta = client - base;
 				}
 				if (dragIndices.size() > 1)
