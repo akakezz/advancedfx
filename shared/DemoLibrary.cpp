@@ -129,7 +129,11 @@ void Library::SetEntryIndexEnabled(const std::filesystem::path &file, bool enabl
                 }
                 break;
             }
-        if (changed) ++m_CatalogGeneration;
+        if (changed)
+        {
+            ++m_CatalogGeneration;
+            m_NetworkDiagnosticsDirty = true;
+        }
     }
     SaveIndexSelection();
 }
@@ -160,7 +164,11 @@ void Library::SetFolderIndexEnabled(const std::filesystem::path &folder, bool en
                     changed = true;
                 }
             }
-        if (changed) ++m_CatalogGeneration;
+        if (changed)
+        {
+            ++m_CatalogGeneration;
+            m_NetworkDiagnosticsDirty = true;
+        }
     }
     SaveIndexSelection();
 }
