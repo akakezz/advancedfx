@@ -181,6 +181,7 @@ public:
 
     std::vector<std::filesystem::path> Roots() const;
     std::vector<Entry> Entries() const;
+    bool FindEntry(const std::filesystem::path &file, Entry &entry) const;
     std::vector<SearchResult> Search(const std::string &query, std::size_t limit = 2000);
     std::vector<SearchResult> Search(const SearchFilters &filters, std::size_t limit = 2000);
     SearchBatch SearchNext(const SearchFilters &filters, const SearchCursor &cursor, std::size_t limit = 2000);
