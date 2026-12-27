@@ -2386,6 +2386,58 @@ bool MirvCam_EditClipLive(advancedfx::CameraClip &clip, std::uint64_t *gesture)
 	return true;
 }
 bool MirvCam_EditClip(advancedfx::CameraClip &clip) { return MirvCam_EditClipLive(clip, nullptr); }
+
+bool MirvCam_EditClips(const std::vector<advancedfx::CameraClip> &edits)
+{
+	if (edits.empty()) return false;
+	std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
+	SyncRigLevel();
+	if ((!g_SequenceDemo.empty() && g_SequenceDemo != g_CameraDemoKey) ||
+		((!g_CameraClips.empty() || !g_SequenceModifiers.empty()) &&
+		 g_SequenceDemo.empty() && g_SequenceLevel != g_LevelInitCount))
+		return false;
+
+	auto candidate = g_CameraClips;
+	std::vector<std::uint64_t> ids;
+	ids.reserve(edits.size());
+	for (const auto &clip : edits)
+	{
+		if (clip.Id == ~std::uint64_t(0) || !clip.ValidTransition() ||
+			!ValidClipModifiers(clip.Modifiers) ||
+			std::find(ids.begin(), ids.end(), clip.Id) != ids.end())
+			return false;
+		ids.push_back(clip.Id);
+		if (clip.Campath)
+		{
+			auto &paths = g_Hook_VClient_RenderView.m_CamPaths;
+			bool present = false;
+			for (size_t i = 0; i < paths.GetCount(); ++i)
+				present |= paths.GetId(i) == clip.Target;
+			if (!present) return false;
+		}
+		else if (FindRig(std::to_string(clip.Target)) == g_CameraRigs.end())
+			return false;
+		auto found = std::find_if(candidate.begin(), candidate.end(),
+			[&](const auto &item) { return item.Id == clip.Id; });
+		if (found == candidate.end()) return false;
+		*found = clip;
+	}
+	std::sort(candidate.begin(), candidate.end(),
+		[](const auto &a, const auto &b) { return a.Time < b.Time; });
+	for (size_t i = 1; i < candidate.size(); ++i)
+		if (candidate[i].Time - candidate[i - 1].Time < 1e-9 ||
+			candidate[i].TransitionStart() - candidate[i - 1].TransitionStart() < 1e-9)
+			return false;
+	if (candidate.size() == g_CameraClips.size() &&
+		std::equal(candidate.begin(), candidate.end(), g_CameraClips.begin()))
+		return true;
+
+	CameraEditTransaction history;
+	g_CameraClips = std::move(candidate);
+	++g_CameraCaptureRevision;
+	return true;
+}
+
 std::vector<advancedfx::SequenceModifierClip> MirvCam_SequenceModifiers()
 {
  std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
@@ -2410,6 +2462,41 @@ bool MirvCam_EditSequenceModifier(advancedfx::SequenceModifierClip &clip, std::u
  if (add) {clip.Id = g_NextSequenceModifierId++; g_SequenceModifiers.push_back(clip);}
  else *found = clip;
  std::sort(g_SequenceModifiers.begin(), g_SequenceModifiers.end(), advancedfx::SequenceModifierClip::Less);
+ ++g_CameraCaptureRevision;
+ return true;
+}
+bool MirvCam_EditSequenceModifiers(const std::vector<advancedfx::SequenceModifierClip> &edits)
+{
+ if (edits.empty()) return false;
+ std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
+ SyncRigLevel();
+ if ((!g_SequenceDemo.empty() && g_SequenceDemo != g_CameraDemoKey) ||
+  ((!g_CameraClips.empty() || !g_SequenceModifiers.empty()) &&
+   g_SequenceDemo.empty() && g_SequenceLevel != g_LevelInitCount)) return false;
+
+ auto candidate = g_SequenceModifiers;
+ std::vector<std::uint64_t> ids;
+ ids.reserve(edits.size());
+ for (const auto &clip : edits)
+ {
+  if (clip.Id == ~std::uint64_t(0) || !clip.Valid() ||
+   std::none_of(g_CameraModifiers.begin(), g_CameraModifiers.end(),
+    [&](const auto &definition) { return definition.Id == clip.Definition; }) ||
+   std::find(ids.begin(), ids.end(), clip.Id) != ids.end()) return false;
+  ids.push_back(clip.Id);
+  auto found = std::find_if(candidate.begin(), candidate.end(),
+   [&](const auto &item) { return item.Id == clip.Id; });
+  if (found == candidate.end()) return false;
+  *found = clip;
+ }
+ for (size_t i = 0; i < candidate.size(); ++i)
+  for (size_t j = i + 1; j < candidate.size(); ++j)
+   if (candidate[i].Overlaps(candidate[j])) return false;
+ std::sort(candidate.begin(), candidate.end(), advancedfx::SequenceModifierClip::Less);
+ if (candidate.size() == g_SequenceModifiers.size() &&
+  std::equal(candidate.begin(), candidate.end(), g_SequenceModifiers.begin())) return true;
+ CameraEditTransaction history;
+ g_SequenceModifiers = std::move(candidate);
  ++g_CameraCaptureRevision;
  return true;
 }
