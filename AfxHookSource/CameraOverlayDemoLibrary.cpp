@@ -170,6 +170,9 @@ struct DemoLibraryUiState
     advancedfx::DemoLibrary::SuggestionCatalog SearchAutocompleteCatalog;
     std::vector<std::string> SearchSuggestionValues;
     std::string SearchCatalogStatus;
+    std::uint64_t LibrarySnapshotGeneration = 0;
+    std::vector<std::filesystem::path> LibrarySnapshotRoots;
+    std::vector<advancedfx::DemoLibrary::Entry> LibrarySnapshotEntries;
     std::future<DemoLibraryDiagnosticsResult> DiagnosticsWorker;
     std::uint64_t DiagnosticsRequestGeneration = 0;
     std::uint64_t DiagnosticsReadyGeneration = 0;
@@ -3423,6 +3426,19 @@ static void DrawDemoLibrarySelectedEventInspector(const TEvent &event)
     }
 }
 
+static void RefreshDemoLibraryUiSnapshot(DemoLibraryUiState &ui,
+    advancedfx::DemoLibrary::Library &library)
+{
+    const auto generation = library.CatalogGeneration();
+    if (ui.LibrarySnapshotGeneration == generation)
+        return;
+    // Roots and entries can be large. Copy them only when the catalogue or
+    // per-entry indexing selection changes, not on every rendered frame.
+    ui.LibrarySnapshotRoots = library.Roots();
+    ui.LibrarySnapshotEntries = library.Entries();
+    ui.LibrarySnapshotGeneration = generation;
+}
+
 static bool BookmarkDemoMatchesPlayback(const DemoLibraryOverlayContext &context,
     const std::filesystem::path &bookmarkFile)
 {
@@ -3471,8 +3487,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (!BeginSubTabBar("##demo_library_sections")) return;
     if (ImGui::BeginTabItem("Library"))
     {
-    const auto entries = library.Entries();
-    const auto roots = library.Roots();
+    RefreshDemoLibraryUiSnapshot(ui, library);
+    const auto &entries = ui.LibrarySnapshotEntries;
+    const auto &roots = ui.LibrarySnapshotRoots;
 
     static ImGui::FileBrowser folderDialog(ImGuiFileBrowserFlags_CloseOnEsc |
                                            ImGuiFileBrowserFlags_EditPathString |
@@ -4870,8 +4887,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     }
     if (ImGui::BeginTabItem("Collections"))
     {
-    const auto roots = library.Roots();
-    const auto entries = library.Entries();
+    RefreshDemoLibraryUiSnapshot(ui, library);
+    const auto &roots = ui.LibrarySnapshotRoots;
+    const auto &entries = ui.LibrarySnapshotEntries;
     const advancedfx::DemoLibrary::SearchResult *selectedSearchResult =
         ui.SelectedResult >= 0 && static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size()
             ? &ui.Results[static_cast<std::size_t>(ui.SelectedResult)] : nullptr;
