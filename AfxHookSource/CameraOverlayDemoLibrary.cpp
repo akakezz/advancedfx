@@ -3047,13 +3047,10 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     ApplyDemoLibraryOverlaySettings(context);
     EnsureDemoLibrary();
     auto &library = GetDemoLibrary();
-    static bool initialScanComplete = false;
-    if (!initialScanComplete)
-    {
-        library.Refresh();
-        initialScanComplete = true;
-    }
+    static bool initialScanStarted = false;
     library.Poll();
+    if (!initialScanStarted && !library.IsBusy())
+        initialScanStarted = library.StartRefresh();
     auto &ui = g_DemoLibraryUi;
     const bool searchWorkerActive = ui.SearchWorker.valid() &&
         ui.SearchWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
@@ -3098,9 +3095,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
     if (ImGui::Button("Refresh folders"))
     {
-        library.Refresh();
-        ResetDemoLibrarySearchResults();
-        ui.SearchStatus = "Library refreshed. Run the search again for the updated index list.";
+        if (library.StartRefresh())
+        {
+            ResetDemoLibrarySearchResults();
+            ui.SearchStatus = "Scanning configured demo folders. The overlay remains available while the catalogue is refreshed.";
+        }
+        else
+            ui.SearchStatus = "The library is already busy; wait for the current operation to finish before refreshing.";
     }
     ImGui::SameLine();
     if (ImGui::Button("Index enabled pending demos"))
@@ -3126,7 +3127,21 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         else
             g_DemoLibraryUi.SearchStatus = "Opened cache folder: " + cachePath.u8string();
     }
-    if (library.IsBusy())
+    if (library.IsRefreshing())
+    {
+        ImGui::SameLine();
+        ImGui::TextDisabled("Scanning demo folders...");
+    }
+    else if (!library.RefreshError().empty())
+    {
+        ImGui::TextWrapped("Demo Library refresh failed: %s", library.RefreshError().c_str());
+        if (!library.IsBusy() && ImGui::SmallButton("Retry folder scan"))
+        {
+            if (library.StartRefresh())
+                ui.SearchStatus = "Retrying the Demo Library folder scan.";
+        }
+    }
+    if (library.IsIndexing())
     {
         ImGui::SameLine();
         if (ImGui::Button("Cancel batch"))
@@ -3145,7 +3160,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         else
         {
             ResetDemoLibrarySearchResults();
-            ui.SearchStatus = "Folder added and scanned recursively. Run the search again to include it.";
+            ui.SearchStatus = "Folder added. Its demos are being discovered in the background; run the search again after the scan completes.";
         }
         folderDialog.ClearSelected();
     }
