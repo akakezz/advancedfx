@@ -12983,6 +12983,117 @@ bool wavAudio = Recording::WavAudioEnabled();
 				ImGui::EndPopup();
 			}
 			ImGui::SameLine();
+			if (ImGui::SmallButton("Add camera clip"))
+				ImGui::OpenPopup("add_camera_clip_source");
+			if (ImGui::BeginPopup("add_camera_clip_source"))
+			{
+				double currentDemo = 0.0;
+				bool haveMapping = GetCurrentDemoTime(currentDemo);
+				const auto sceneSnapshot = GetSceneCacheTimelineSnapshot();
+				if (sceneSnapshot.Preview)
+				{
+					currentDemo = sceneSnapshot.Cursor;
+					haveMapping = sceneSnapshot.HasFrames;
+				}
+				const double interval = SceneTickInterval();
+				haveMapping = haveMapping && std::isfinite(interval) && interval > 0.0;
+				double playheadDemo = double(s_seqFrame) * interval;
+				if (sceneSnapshot.Preview)
+					playheadDemo = sceneSnapshot.Cursor;
+				else if (MirvCam_SequencePreviewActive())
+				{
+					double mapped = 0.0;
+					if (CinematicClock(MirvCam_SequencePreviewTime(), true, mapped, false))
+						playheadDemo = mapped;
+					else
+						haveMapping = false;
+				}
+				else if (MirvCampathPreview_IsActive())
+				{
+					double mapped = 0.0;
+					if (CinematicClock(MirvCampathPreview_GetTime() +
+						g_Hook_VClient_RenderView.m_CamPath.GetOffset(), true, mapped, false))
+						playheadDemo = mapped;
+					else
+						haveMapping = false;
+				}
+				if (!haveMapping)
+					TextSecondary("A demo or cached-scene clock is required to create a camera clip.");
+				else
+					TextSecondary("Choose the exact source for a new clip at the current Sequencer playhead.");
+				auto createClip = [&](bool campath, std::uint64_t target, const std::string &sourceName)
+				{
+					if (!haveMapping || !std::isfinite(playheadDemo) || playheadDemo < 0.0 ||
+						playheadDemo / interval > double(INT_MAX))
+					{
+						g_DocumentStatus = "The Sequencer playhead cannot be mapped to a valid demo tick.";
+						return;
+					}
+					double startDemo = playheadDemo;
+					const auto &grid = advancedfx::TimelineTimebase();
+					if (grid.Mode == 2 && grid.Snap && !ImGui::GetIO().KeyShift)
+						startDemo = grid.SnapTime(startDemo);
+					advancedfx::CameraClip clip;
+					clip.Campath = campath;
+					clip.Target = target;
+					clip.FreezeOutgoing = true;
+					if (!CinematicClock(startDemo, false, clip.Time, sceneSnapshot.Preview) ||
+						!MirvCam_EditClip(clip))
+					{
+						g_DocumentStatus = "Could not create a camera clip from " + sourceName +
+							". Check the demo session and neighboring clip transitions.";
+						return;
+					}
+					g_SelectedCameraClip = clip.Id;
+					g_SelectedSequenceModifier = ~std::uint64_t(0);
+					g_FocusCameraClipsResources = true;
+					g_SequencerTracks[2] = 1;
+					g_SequencerSequenceOpen = true;
+					g_SequencerNeedsRefresh = true;
+					SetEditorInspectorContext(3);
+					g_DocumentStatus = "Camera clip created from " + sourceName + " at the Sequencer playhead.";
+					ImGui::CloseCurrentPopup();
+				};
+				auto &campaths = g_Hook_VClient_RenderView.m_CamPaths;
+				const auto cameras = MirvCam_Cameras(false);
+				if (!haveMapping)
+					ImGui::BeginDisabled();
+				if (ImGui::BeginMenu("Campaths"))
+				{
+					bool foundPath = false;
+					for (size_t i = 0; i < campaths.GetCount(); ++i)
+					{
+						if (!campaths.GetPath(i))
+							continue;
+						foundPath = true;
+						const std::string name = campaths.GetName(i);
+						ImGui::PushID(("new_clip_campath_" + std::to_string(campaths.GetId(i))).c_str());
+						if (ImGui::MenuItem(name.c_str()))
+							createClip(true, campaths.GetId(i), name);
+						ImGui::PopID();
+					}
+					if (!foundPath)
+						TextSecondary("No campaths are available.");
+					ImGui::EndMenu();
+				}
+				if (ImGui::BeginMenu("Cameras"))
+				{
+					if (cameras.empty())
+						TextSecondary("No cameras are available.");
+					for (const auto &camera : cameras)
+					{
+						ImGui::PushID(("new_clip_camera_" + std::to_string(camera.Id)).c_str());
+						if (ImGui::MenuItem(camera.Name.c_str()))
+							createClip(false, camera.Id, camera.Name);
+						ImGui::PopID();
+					}
+					ImGui::EndMenu();
+				}
+				if (!haveMapping)
+					ImGui::EndDisabled();
+				ImGui::EndPopup();
+			}
+			ImGui::SameLine();
 			ImGui::SetNextItemWidth(125);
 			const char *pathModes[] = {"Active path", "Selected paths", "All paths"};
 			if (ImGui::Combo("##sequencer_path_mode", &g_SequencerPathMode, pathModes, 3))
