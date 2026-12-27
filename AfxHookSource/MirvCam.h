@@ -140,6 +140,7 @@ bool MirvCam_EditClip(advancedfx::CameraClip &clip);
 bool MirvCam_EditClipLive(advancedfx::CameraClip &clip, std::uint64_t *gesture);
 // Atomically replace a set of existing clips as one validated history action.
 bool MirvCam_EditClips(const std::vector<advancedfx::CameraClip> &clips);
+bool MirvCam_RemoveClips(const std::vector<std::uint64_t> &ids);
 std::vector<advancedfx::SequenceModifierClip> MirvCam_SequenceModifiers();
 bool MirvCam_EditSequenceModifier(advancedfx::SequenceModifierClip &clip, std::uint64_t *gesture);
 bool MirvCam_EditSequenceModifiers(const std::vector<advancedfx::SequenceModifierClip> &clips);
