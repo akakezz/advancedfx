@@ -427,30 +427,60 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
     if (cancel && cancel->load())
         return;
 
-    std::lock_guard<std::mutex> lock(m_Mutex);
-    ++m_CatalogGeneration;
-    m_NetworkDiagnosticsDirty = true;
-    m_SearchSessionIndex.reset();
-    m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
-    for (auto &old : m_Entries)
-        if (!discovered.count(CacheStorage::PathKey(old.File)))
-        {
-            old.State = EntryState::Missing;
-            old.Error.clear();
-        }
-    for (auto &item : discovered)
+    // Catalogue discovery may involve thousands of recursive filesystem
+    // entries. Prepare the merged, path-keyed snapshot outside m_Mutex so UI
+    // readers never wait for weakly_canonical() or an O(n^2) vector merge.
+    // If a concurrent catalogue mutation occurs, take a fresh snapshot and
+    // rebuild rather than publishing over newer state.
+    for (;;)
     {
-        auto found = std::find_if(m_Entries.begin(), m_Entries.end(), [&](const Entry &entry) {
-            return CacheStorage::PathKey(entry.File) == item.first;
-        });
-        if (found == m_Entries.end())
-            m_Entries.push_back(std::move(item.second));
-        else
-            *found = std::move(item.second);
+        std::vector<Entry> previousEntries;
+        std::unordered_set<std::string> disabledFiles;
+        std::uint64_t expectedGeneration = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            previousEntries = m_Entries;
+            disabledFiles = m_DisabledIndexFiles;
+            expectedGeneration = m_CatalogGeneration;
+        }
+
+        std::map<std::string, Entry> merged;
+        for (auto &old : previousEntries)
+        {
+            const auto key = CacheStorage::PathKey(old.File);
+            if (discovered.find(key) == discovered.end())
+            {
+                old.State = EntryState::Missing;
+                old.Error.clear();
+            }
+            merged.emplace(key, std::move(old));
+        }
+
+        for (const auto &item : discovered)
+        {
+            Entry entry = item.second;
+            entry.IndexEnabled = disabledFiles.count(item.first) == 0;
+            merged[item.first] = std::move(entry);
+        }
+
+        std::vector<Entry> publishedEntries;
+        publishedEntries.reserve(merged.size());
+        for (auto &item : merged)
+            publishedEntries.emplace_back(std::move(item.second));
+
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            if (m_CatalogGeneration != expectedGeneration)
+                continue;
+
+            m_Entries.swap(publishedEntries);
+            ++m_CatalogGeneration;
+            m_NetworkDiagnosticsDirty = true;
+            m_SearchSessionIndex.reset();
+            m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+        }
+        break;
     }
-    std::sort(m_Entries.begin(), m_Entries.end(), [](const Entry &a, const Entry &b) {
-        return CacheStorage::PathKey(a.File) < CacheStorage::PathKey(b.File);
-    });
 }
 
 bool Library::StartIndexing()
