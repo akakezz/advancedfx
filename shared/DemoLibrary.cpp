@@ -665,6 +665,12 @@ std::vector<Entry> Library::Entries() const
     return m_Entries;
 }
 
+std::uint64_t Library::CatalogGeneration() const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_CatalogGeneration;
+}
+
 bool Library::FindEntry(const std::filesystem::path &file, Entry &entry) const
 {
     const auto key = CacheStorage::PathKey(file);
