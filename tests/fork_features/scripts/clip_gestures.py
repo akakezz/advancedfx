@@ -116,7 +116,22 @@ int main(){
  io.KeyShift=false;assert(std::abs(SnapClipDemoTime(2.46,0,1800,false,1)-2.46675)<1e-9);
  frame(false,180,true,true);frame(false,221,true);frame(false,221,false,false,true);
  assert(std::abs(adjustments[0].Begin-(100+grid.SnapTime(1.41)))<1e-9&&std::abs(adjustments[0].End-adjustments[0].Begin-2)<1e-9);
- adjustments={a};g_SelectedSequenceModifier=1;grid={};
+ // Batch context actions retain a multi-selection instead of collapsing to the clicked clip.
+ auto b=a;b.Id=2;b.Begin=104;b.End=106;adjustments={a,b};g_SelectedSequenceModifier=1;
+ const aid=a.Id^(std::uint64_t(1)<<62),bid=b.Id^(std::uint64_t(1)<<62);
+ spanSelection={aid,bid};popup.clear();menu.clear();
+ frame(false,180,false,false,false,false,false,false,false,true);
+ assert(spanSelection.size()==2&&NeoIsTimelineSpanSelected(aid)&&NeoIsTimelineSpanSelected(bid));
+ menu="Disable selected";frame(false,180);
+ assert(!adjustments[0].Enabled&&!adjustments[1].Enabled&&spanSelection.size()==2);
+ frame(false,180,false,false,false,false,false,false,false,true);
+ menu="Enable selected";frame(false,180);
+ assert(adjustments[0].Enabled&&adjustments[1].Enabled&&spanSelection.size()==2);
+ // Right-clicking an unselected clip makes it the only selected item.
+ spanSelection={aid};popup.clear();menu.clear();
+ frame(false,420,false,false,false,false,false,false,false,true);
+ assert(spanSelection.size()==1&&NeoIsTimelineSpanSelected(bid)&&!NeoIsTimelineSpanSelected(aid));
+ adjustments={a};spanSelection.clear();popup.clear();menu.clear();g_SelectedSequenceModifier=1;grid={};
  frame(false,180,false,false,false,false,false,false,false,true);assert(g_SelectedSequenceModifier==1&&!popup.empty());menu="Edit duration / end";frame(false,180);assert(g_ClipInspectorFocus==ClipInspectorFocus::AdjustmentEnd);FocusClipField(ClipInspectorFocus::AdjustmentEnd);assert(focusCount==1&&g_ClipInspectorFocus==ClipInspectorFocus::None);
  frame(false,180,false,false,false,false,false,false,false,true);menu="Disable effect";frame(false,180);assert(!adjustments[0].Enabled);frame(false,180,false,false,false,false,false,false,false,true);menu="Delete adjustment";frame(false,180);assert(adjustments.empty());
  CameraClip c;c.Id=1;c.Time=101;c.Target=5;c.Blend=.5;cameras={c};g_SelectedCameraClip=1;g_CommandSystem.markers.clear();
