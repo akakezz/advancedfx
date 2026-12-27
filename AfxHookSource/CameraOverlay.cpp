@@ -13002,7 +13002,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 				else if (MirvCam_SequencePreviewActive())
 				{
 					double mapped = 0.0;
-					if (CinematicClock(MirvCam_SequencePreviewTime(), true, mapped, false))
+					if (CinematicClock(MirvCam_SequencePreviewTime(), true, mapped, SceneCachePreviewActive()))
 						playheadDemo = mapped;
 					else
 						haveMapping = false;
@@ -13011,7 +13011,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 				{
 					double mapped = 0.0;
 					if (CinematicClock(MirvCampathPreview_GetTime() +
-						g_Hook_VClient_RenderView.m_CamPath.GetOffset(), true, mapped, false))
+						g_Hook_VClient_RenderView.m_CamPath.GetOffset(), true, mapped, SceneCachePreviewActive()))
 						playheadDemo = mapped;
 					else
 						haveMapping = false;
