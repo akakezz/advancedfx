@@ -7589,6 +7589,37 @@ static void DrawSharedCameraClipInspectorContents()
 	}
 	auto clips = MirvCam_Clips();
 	auto found = std::find_if(clips.begin(), clips.end(), [](const auto &c) { return c.Id == g_SelectedCameraClip; });
+	// Reload the shared Inspector draft when selection changes. Without this
+	// synchronization, an unrelated edit on the newly selected clip can write
+	// the previous clip's camera source/target back into the project.
+	if (found != clips.end() && mapping &&
+		(loaded != g_SelectedCameraClip || found->Time != loadedValue.Time ||
+		 found->Blend != loadedValue.Blend || found->BlendCurve != loadedValue.BlendCurve ||
+		 found->TransitionOffset != loadedValue.TransitionOffset ||
+		 found->RotationCurve != loadedValue.RotationCurve || found->FovCurve != loadedValue.FovCurve ||
+		 found->FreezeOutgoing != loadedValue.FreezeOutgoing || found->CurvedPath != loadedValue.CurvedPath ||
+		 found->HandleOut != loadedValue.HandleOut || found->HandleIn != loadedValue.HandleIn ||
+		 found->Target != loadedValue.Target || found->Campath != loadedValue.Campath))
+	{
+		loadedValue = *found;
+		loaded = g_SelectedCameraClip;
+		musicalDraftDemo = -1.;
+		gesture = 0;
+		double clipDemo = 0;
+		CinematicClock(found->Time, true, clipDemo, SceneCachePreviewActive());
+		tick = loadedTick = (std::max)(0, int(llround(clipDemo / interval)));
+		blend = found->Blend;
+		transitionOffset = found->TransitionOffset;
+		blendCurve = found->BlendCurve;
+		rotationCurve = found->RotationCurve;
+		fovCurve = found->FovCurve;
+		freezeOutgoing = found->FreezeOutgoing;
+		curvedPath = found->CurvedPath;
+		handleOut = found->HandleOut;
+		handleIn = found->HandleIn;
+		campath = found->Campath;
+		target = found->Target;
+	}
 	if (found == clips.end()) TextSecondary("Choose a camera clip from the Sequencer list, or create one at the playhead.");
 	ImGui::BeginChild("##shared_camera_clip_inspector", ImVec2(0, 0), false);
 	ImGui::SeparatorText("Edit point");
@@ -8465,11 +8496,53 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
    DrawClipModifierFades(begin, end, in, out, nullptr, nullptr, false);
    if (!ghost) {
     ImGui::PushID(("adjustment_context_" + std::to_string(clip.Id)).c_str());
-    if (!contextOpened && hovered && ImGui::IsMouseClicked(1)) { contextOpened = true; SelectSequenceModifier(clip); ImGui::NeoCancelSelection(); ImGui::OpenPopup("Clip options"); }
+    if (!contextOpened && hovered && ImGui::IsMouseClicked(1)) {
+     contextOpened = true;
+     // Keep a group selection when right-clicking one of its members. An
+     // unselected clip becomes the sole target of the context menu.
+     if (!ImGui::NeoIsTimelineSpanSelected(spanSelectionId)) {
+      ImGui::NeoClearTimelineSpanSelection();
+      ImGui::NeoSetTimelineSpanSelected(spanSelectionId, true);
+     }
+     SelectSequenceModifier(clip);
+     ImGui::NeoCancelSelection();
+     ImGui::OpenPopup("Clip options");
+    }
     if (ImGui::BeginPopup("Clip options")) {
      if (ImGui::MenuItem("Edit start")) g_ClipInspectorFocus = ClipInspectorFocus::AdjustmentStart;
      if (ImGui::MenuItem("Edit duration / end")) g_ClipInspectorFocus = ClipInspectorFocus::AdjustmentEnd;
      if (ImGui::MenuItem(clip.Enabled ? "Disable effect" : "Enable effect")) { auto edit = clip; edit.Enabled = !edit.Enabled; MirvCam_EditSequenceModifier(edit, nullptr); }
+     std::vector<advancedfx::SequenceModifierClip> selectedClips;
+     bool anyEnabled = false, anyDisabled = false;
+     for (const auto &candidate : clips) {
+      const std::uint64_t candidateSelectionId = candidate.Id ^ (std::uint64_t(1) << 62);
+      if (!ImGui::NeoIsTimelineSpanSelected(candidateSelectionId)) continue;
+      selectedClips.push_back(candidate);
+      anyEnabled |= candidate.Enabled;
+      anyDisabled |= !candidate.Enabled;
+     }
+     if (!selectedClips.empty()) {
+      ImGui::Separator();
+      auto setSelectedEnabled = [&](bool enabled) {
+       std::size_t changed = 0, failed = 0;
+       for (auto candidate : selectedClips) {
+        if (candidate.Enabled == enabled) continue;
+        candidate.Enabled = enabled;
+        if (MirvCam_EditSequenceModifier(candidate, nullptr)) ++changed;
+        else ++failed;
+       }
+       if (failed)
+        g_DocumentStatus = std::to_string(changed) + " adjustment(s) updated; " +
+         std::to_string(failed) + " could not be changed.";
+       else
+        g_DocumentStatus = std::to_string(changed) + (enabled
+         ? " adjustment(s) enabled." : " adjustment(s) disabled.");
+      };
+      if (ImGui::MenuItem("Enable selected", nullptr, false, anyDisabled))
+       setSelectedEnabled(true);
+      if (ImGui::MenuItem("Disable selected", nullptr, false, anyEnabled))
+       setSelectedEnabled(false);
+     }
      if (ImGui::MenuItem("Delete adjustment") && MirvCam_RemoveSequenceModifier(clip.Id)) g_SelectedSequenceModifier = ~std::uint64_t(0);
      ImGui::EndPopup();
     }
