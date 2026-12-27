@@ -155,7 +155,10 @@ public:
     void Initialize(const std::filesystem::path &cacheDirectory);
     bool AddFolder(const std::filesystem::path &folder, std::string *error = nullptr);
     bool RemoveFolder(const std::filesystem::path &folder, std::string *error = nullptr);
+    // Refresh() is retained for synchronous callers/tests. UI callers should
+    // use StartRefresh() so recursive filesystem discovery never blocks rendering.
     void Refresh();
+    bool StartRefresh();
     void SetEntryIndexEnabled(const std::filesystem::path &file, bool enabled);
     void SetFolderIndexEnabled(const std::filesystem::path &folder, bool enabled);
     bool DeleteCacheForFile(const std::filesystem::path &file, std::string *error = nullptr);
@@ -167,6 +170,9 @@ public:
     void Cancel();
     void Poll();
     bool IsBusy() const;
+    bool IsIndexing() const;
+    bool IsRefreshing() const;
+    std::string RefreshError() const;
     float Progress() const;
     std::string CurrentFile() const;
     std::size_t CompletedCount() const;
@@ -203,6 +209,7 @@ private:
                     const std::shared_ptr<std::atomic_bool> &cancel,
                     const std::shared_ptr<std::atomic<float>> &progress,
                     const DemoTimeline::IndexOptions &options);
+    void RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel);
 
     mutable std::mutex m_Mutex;
     std::filesystem::path m_CacheDirectory;
@@ -231,6 +238,12 @@ private:
     std::string m_CurrentFile;
     std::size_t m_Completed = 0;
     std::size_t m_Total = 0;
+
+    // Catalogue discovery is independent of demo event indexing. The worker
+    // scans immutable root/options snapshots and publishes under m_Mutex.
+    std::future<void> m_RefreshWorker;
+    std::shared_ptr<std::atomic_bool> m_RefreshCancel;
+    std::string m_RefreshError;
 };
 
 const char *StateName(EntryState state);
