@@ -8660,6 +8660,17 @@ static void DrawSequenceModifierTracks(const std::function<int(double)> &tick, i
  }
  g_AdjustmentDuplicateDrag = dragging && duplicating;
 }
+static std::uint64_t CameraClipModifierSpanSelectionId(std::uint64_t clipId, std::size_t index)
+{
+	std::uint64_t value = clipId ^ (std::uint64_t(index) + 0x9e3779b97f4a7c15ull +
+		(clipId << 6) + (clipId >> 2));
+	value ^= value >> 30;
+	value *= 0xbf58476d1ce4e5b9ull;
+	value ^= value >> 27;
+	value *= 0x94d049bb133111ebull;
+	value ^= value >> 31;
+	return (value & 0x1fffffffffffffffull) | (std::uint64_t(1) << 61);
+}
 static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visibleStart, int visibleEnd, bool &contextOpened)
 {
 	const bool wasOpen = g_SequencerSourcesOpen;
@@ -8948,103 +8959,214 @@ static void DrawCameraClipTrack(const std::function<int(double)> &tick, int visi
 	if (!childrenOpen)
 		return;
 	static advancedfx::CameraClip dragClip, dragOriginal;
-	static size_t dragIndex = 0;
+	static std::vector<std::size_t> dragIndices;
+	static std::size_t dragIndex = 0;
 	static int dragEdge = -1, dragMouse = 0;
 	static std::uint64_t dragging = ~std::uint64_t(0);
-	auto selected =
-		std::find_if(clips.begin(), clips.end(), [](const auto &c) { return c.Id == g_SelectedCameraClip; });
+	auto selected = std::find_if(clips.begin(), clips.end(),
+		[](const auto &c) { return c.Id == g_SelectedCameraClip; });
 	// An interrupted drag must not overwrite a later edit, undo, deletion or selection change.
 	if (dragging != ~std::uint64_t(0) &&
 		(selected == clips.end() || !(*selected == dragOriginal) || ImGui::IsKeyPressed(ImGuiKey_Escape) ||
 		 (!ImGui::IsMouseDown(0) && !ImGui::IsMouseReleased(0))))
+	{
 		dragging = ~std::uint64_t(0);
+		dragIndices.clear();
+	}
 	if (selected != clips.end())
 	{
 		auto definitions = MirvCam_Modifiers();
-		for (size_t i = 0; i < selected->Modifiers.size(); ++i)
+		for (std::size_t i = 0; i < selected->Modifiers.size(); ++i)
 		{
 			auto source = dragging == selected->Id ? dragClip : *selected;
-			if (i >= source.Modifiers.size())
-				break;
+			if (i >= source.Modifiers.size()) break;
 			auto &link = source.Modifiers[i];
-			auto definition = std::find_if(definitions.begin(), definitions.end(),
-										   [&](const auto &m) { return m.Id == link.Id; });
-			std::string label =
+			const auto definition = std::find_if(definitions.begin(), definitions.end(),
+				[&](const auto &m) { return m.Id == link.Id; });
+			const std::string label =
 				(definition == definitions.end() ? std::string("Missing modifier") : definition->Name) +
 				"##clip_modifier_" + std::to_string(i);
 			if (!ImGui::BeginNeoTimelineEx(label.c_str(), nullptr, ImGuiNeoTimelineFlags_None))
 				continue;
-			int begin = tick(source.Time + link.Begin), end = tick(source.Time + link.End);
-			int in = tick(source.Time + link.Begin + link.FadeIn),
-				out = tick(source.Time + link.End - link.FadeOut);
-			bool hovered = false;
-			ImGui::NeoTimelineSpan(
-				begin, end, link.Enabled ? IM_COL32(150, 105, 198, 210) : IM_COL32(95, 95, 95, 150),
-				definition == definitions.end() ? "Missing modifier" : definition->Name.c_str(), &hovered,
-				true);
-			bool inHovered = false, outHovered = false;
+			const int begin = tick(source.Time + link.Begin), end = tick(source.Time + link.End);
+			const int in = tick(source.Time + link.Begin + link.FadeIn);
+			const int out = tick(source.Time + link.End - link.FadeOut);
+			bool hovered = false, inHovered = false, outHovered = false;
 			const bool editFades = !g_LockKeyTimes && ImGui::GetIO().KeyCtrl && !ImGui::GetIO().KeyAlt;
 			DrawClipModifierFades(begin, end, in, out, &inHovered, &outHovered, editFades);
-			ImGui::FrameIndexType mouse;
-			const bool haveMouse = ImGui::GetNeoSequencerMouseFrame(&mouse, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
-			if ((hovered || inHovered || outHovered) && haveMouse && !g_LockKeyTimes &&
-				dragging == ~std::uint64_t(0) && ImGui::IsMouseClicked(0))
+			const std::uint64_t spanId = CameraClipModifierSpanSelectionId(selected->Id, i);
+			const bool selectedSpan = ImGui::NeoIsTimelineSpanSelected(spanId);
+			const std::uint64_t activeSpanId = editFades && (inHovered || outHovered) ? 0 : spanId;
+			const bool choose = ImGui::NeoTimelineSpan(
+				begin, end, link.Enabled ? IM_COL32(150, 105, 198, 210) : IM_COL32(95, 95, 95, 150),
+				definition == definitions.end() ? "Missing modifier" : definition->Name.c_str(),
+				&hovered, true, selectedSpan, -1, false, activeSpanId);
+			ImGui::PushID(("camera_clip_modifier_context_" + std::to_string(spanId)).c_str());
+			if (!contextOpened && hovered && ImGui::IsMouseClicked(1))
 			{
-				dragClip = dragOriginal = *selected;
-				dragging = selected->Id;
-				dragIndex = i;
-				dragMouse = mouse;
-				const int threshold = (std::max)(1, (visibleEnd - visibleStart) / 150);
-				dragEdge = PickClipModifierEdge(mouse, begin, end, in, out, threshold, editFades, inHovered, outHovered);
-				// Preserve direct dragging of existing, non-coincident legacy fade handles.
-				if (!editFades)
+				contextOpened = true;
+				if (!ImGui::NeoIsTimelineSpanSelected(spanId))
 				{
-					const int fadeEdge = PickClipModifierEdge(mouse, begin, end, in, out, threshold, true, false, false);
-					const int edges[] = {begin, end, in, out};
-					if (fadeEdge >= 0 && (dragEdge < 0 || std::abs(mouse - edges[fadeEdge]) < std::abs(mouse - edges[dragEdge])))
-						dragEdge = fadeEdge;
+					ImGui::NeoClearTimelineSpanSelection();
+					ImGui::NeoSetTimelineSpanSelected(spanId, true);
 				}
-				if (editFades && dragEdge < 0) dragging = ~std::uint64_t(0);
-				ImGui::NeoCancelSelection();
+				ImGui::OpenPopup("Clip effect options");
 			}
-			if (dragging == selected->Id && dragIndex == i && haveMouse && ImGui::IsMouseDown(0))
+			if (ImGui::BeginPopup("Clip effect options"))
 			{
-				auto &m = dragClip.Modifiers[i];
-				const auto &original = dragOriginal.Modifiers[i];
-				double delta = (mouse - dragMouse) * SceneTickInterval();
-                if (delta != 0 && !ImGui::GetIO().KeyShift) {
-                    const double relative = dragEdge == 1 ? original.End : dragEdge == 2 ? original.Begin + original.FadeIn : dragEdge == 3 ? original.End - original.FadeOut : original.Begin;
-                    double demoTime, client;
-                    const double base = dragOriginal.Time + relative;
-                    if (CinematicClock(base,true,demoTime,SceneCachePreviewActive()) && CinematicClock(advancedfx::TimelineTimebase().SnapTime(demoTime+delta),false,client,SceneCachePreviewActive())) delta=client-base;
-                }
-				m = original;
-				if (dragEdge == 0)
-					m.Begin = std::clamp(original.Begin + delta, 0.0,
-										 original.End -
-											 (std::min)(SceneTickInterval(), original.End - original.Begin));
-				else if (dragEdge == 1)
-					m.End = (std::max)(original.Begin + SceneTickInterval(), original.End + delta);
-				else if (dragEdge == 2)
-					m.FadeIn = std::clamp(original.FadeIn + delta, 0.0, m.End - m.Begin);
-				else if (dragEdge == 3)
-					m.FadeOut = std::clamp(original.FadeOut - delta, 0.0, m.End - m.Begin);
+				std::vector<std::size_t> selectedIndices;
+				bool anyEnabled = false, anyDisabled = false;
+				for (std::size_t j = 0; j < selected->Modifiers.size(); ++j)
+				{
+					if (!ImGui::NeoIsTimelineSpanSelected(CameraClipModifierSpanSelectionId(selected->Id, j)))
+						continue;
+					selectedIndices.push_back(j);
+					anyEnabled |= selected->Modifiers[j].Enabled;
+					anyDisabled |= !selected->Modifiers[j].Enabled;
+				}
+				if (selectedIndices.empty()) selectedIndices.push_back(i);
+				auto editSelected = [&](bool enabled, bool unlink)
+				{
+					auto edit = *selected;
+					if (unlink)
+					{
+						std::sort(selectedIndices.begin(), selectedIndices.end(), std::greater<std::size_t>());
+						for (const auto index : selectedIndices)
+							if (index < edit.Modifiers.size())
+								edit.Modifiers.erase(edit.Modifiers.begin() + index);
+					}
+					else
+						for (const auto index : selectedIndices)
+							if (index < edit.Modifiers.size())
+								edit.Modifiers[index].Enabled = enabled;
+					if (MirvCam_EditClip(edit))
+					{
+						*selected = edit;
+						g_DocumentStatus = unlink
+							? std::to_string(selectedIndices.size()) + " camera-clip effect(s) unlinked."
+							: std::to_string(selectedIndices.size()) + (enabled
+								? " camera-clip effect(s) enabled." : " camera-clip effect(s) disabled.");
+					}
+					else
+						g_DocumentStatus = "The selected camera-clip effects could not be updated atomically.";
+				};
+				if (selectedIndices.size() > 1)
+				{
+					if (anyDisabled && ImGui::MenuItem("Enable selected effects"))
+						editSelected(true, false);
+					if (anyEnabled && ImGui::MenuItem("Disable selected effects"))
+						editSelected(false, false);
+					if (ImGui::MenuItem("Unlink selected effects"))
+						editSelected(false, true);
+				}
 				else
 				{
-					m.Begin = (std::max)(0.0, original.Begin + delta);
-					m.End = m.Begin + original.End - original.Begin;
+					if (ImGui::MenuItem(link.Enabled ? "Disable effect" : "Enable effect"))
+						editSelected(!link.Enabled, false);
+					if (ImGui::MenuItem("Unlink"))
+						editSelected(false, true);
 				}
-				m.FadeIn = (std::min)(m.FadeIn, m.End - m.Begin);
-				m.FadeOut = (std::min)(m.FadeOut, m.End - m.Begin);
+				ImGui::EndPopup();
+			}
+			ImGui::PopID();
+
+			ImGui::FrameIndexType mouse = 0;
+			const bool haveMouse = ImGui::GetNeoSequencerMouseFrame(
+				&mouse, ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+			if ((hovered || inHovered || outHovered) && haveMouse && !g_LockKeyTimes &&
+				dragging == ~std::uint64_t(0) && ImGui::IsMouseClicked(0) &&
+				(choose || inHovered || outHovered))
+			{
+				const int threshold = (std::max)(1, (visibleEnd - visibleStart) / 150);
+				const int edge = PickClipModifierEdge(mouse, begin, end, in, out, threshold,
+					editFades, inHovered, outHovered);
+				std::vector<std::size_t> indices;
+				if (edge < 0 && !editFades)
+				{
+					for (std::size_t j = 0; j < selected->Modifiers.size(); ++j)
+						if (ImGui::NeoIsTimelineSpanSelected(CameraClipModifierSpanSelectionId(selected->Id, j)))
+							indices.push_back(j);
+				}
+				if (indices.size() <= 1 || edge >= 0 || editFades)
+				{
+					indices.clear();
+					indices.push_back(i);
+				}
+				dragClip = dragOriginal = *selected;
+				dragIndices = std::move(indices);
+				dragIndex = i;
+				dragEdge = dragIndices.size() > 1 ? -1 : edge;
+				dragMouse = mouse;
+				dragging = selected->Id;
 				ImGui::NeoCancelSelection();
+			}
+			if (dragging == selected->Id && haveMouse && ImGui::IsMouseDown(0) &&
+				std::find(dragIndices.begin(), dragIndices.end(), i) != dragIndices.end())
+			{
+				const double interval = SceneTickInterval();
+				double delta = (mouse - dragMouse) * interval;
+				if (delta != 0 && !ImGui::GetIO().KeyShift && !dragIndices.empty())
+				{
+					const auto anchorIndex = dragIndices.front();
+					const auto &anchorLink = dragOriginal.Modifiers[anchorIndex];
+					const double base = dragOriginal.Time + anchorLink.Begin;
+					double demoTime = 0.0, client = 0.0;
+					if (CinematicClock(base, true, demoTime, SceneCachePreviewActive()) &&
+						CinematicClock(SnapClipDemoTime(demoTime + delta, visibleStart, visibleEnd,
+							false, selected->Id), false, client, SceneCachePreviewActive()))
+						delta = client - base;
+				}
+				if (dragIndices.size() > 1)
+				{
+					double minimumBegin = 0.0;
+					for (const auto index : dragIndices)
+						minimumBegin = (std::min)(minimumBegin, dragOriginal.Modifiers[index].Begin);
+					delta = (std::max)(delta, -minimumBegin);
+					for (const auto index : dragIndices)
+					{
+						auto &moved = dragClip.Modifiers[index];
+						const auto &original = dragOriginal.Modifiers[index];
+						moved = original;
+						moved.Begin = original.Begin + delta;
+						moved.End = original.End + delta;
+					}
+				}
+				else
+				{
+					auto &moved = dragClip.Modifiers[i];
+					const auto &original = dragOriginal.Modifiers[i];
+					moved = original;
+					if (dragEdge == 0)
+						moved.Begin = std::clamp(original.Begin + delta, 0.0,
+							original.End - (std::min)(interval, original.End - original.Begin));
+					else if (dragEdge == 1)
+						moved.End = (std::max)(original.Begin + interval, original.End + delta);
+					else if (dragEdge == 2)
+						moved.FadeIn = std::clamp(original.FadeIn + delta, 0.0, moved.End - moved.Begin);
+					else if (dragEdge == 3)
+						moved.FadeOut = std::clamp(original.FadeOut - delta, 0.0, moved.End - moved.Begin);
+					else
+					{
+						moved.Begin = (std::max)(0.0, original.Begin + delta);
+						moved.End = moved.Begin + original.End - original.Begin;
+					}
+					moved.FadeIn = (std::min)(moved.FadeIn, moved.End - moved.Begin);
+					moved.FadeOut = (std::min)(moved.FadeOut, moved.End - moved.Begin);
+				}
 			}
 			ImGui::EndNeoTimeLine();
 		}
 		if (dragging != ~std::uint64_t(0) && !ImGui::IsMouseDown(0))
 		{
-			if (dragging == selected->Id && !(dragClip == dragOriginal) && !MirvCam_EditClip(dragClip))
-				g_DocumentStatus = "Modifier timing edit rejected; previous values retained.";
+			if (dragging == selected->Id && !(dragClip == dragOriginal))
+			{
+				if (MirvCam_EditClip(dragClip))
+					*selected = dragClip;
+				else
+					g_DocumentStatus = "Camera-clip effect timing edit rejected; previous values retained.";
+			}
 			dragging = ~std::uint64_t(0);
+			dragIndices.clear();
 		}
 	}
 	ImGui::EndNeoGroup();
