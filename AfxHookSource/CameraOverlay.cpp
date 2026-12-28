@@ -10956,7 +10956,7 @@ static void DrawDemoFixesPanel()
 				DrawOverlayHint("Uses roaming observer mode instead of entering the local freeze-cam state, so the FreezeCam_Only mixer is not selected. Other demo audio stays on the normal mix. Enable this before the player dies.");
 				ImGui::Spacing();
 				TextSecondary("Camera-only player-condition overlay handling is automatic in TF2/TF2C POV demos.");
-				DrawOverlayHint("Recognized condition materials (burning, invulnerability, Jarate, bleed, stealth, gas and phase) are hidden only while HLAE overrides the camera. Map env_screenoverlay, underwater rendering, the HUD and separate screen-space effects are preserved.");
+				DrawOverlayHint("Recognized condition materials (burning, invulnerability, Jarate, bleed, stealth, gas and phase) are hidden only while HLAE overrides the camera. Other map env_screenoverlay materials, underwater rendering, the HUD and separate screen-space effects are left untouched.");
 
 				bool sniperPov = g_DemoSniperPov;
 				if (ImGui::Checkbox("Sniper scoped world-model fix", &sniperPov))
