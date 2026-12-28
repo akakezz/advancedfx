@@ -168,6 +168,7 @@ void MirvPovSpectate_FrameEnd()
 bool MirvPovSpectate_SetPlayer(int index)
 {
  MirvPovSpectate_FrameEnd();
+ if (index == 0) Tf2SniperPov_ResetEntityDiscovery();
  if (index == 0) {
   g_PovSpectateUser = 0;
   g_PovThirdPerson = false;
@@ -200,6 +201,7 @@ int MirvPovSpectate_Player()
 const char *MirvPovSpectate_Status() { return g_PovSpectateStatus.load(); }
 // Implemented in Tf2SniperPov.inl; install the shared ShouldDraw hook independently of mirv_pov spectate.
 void Tf2SniperPov_InstallEntityHooks();
+void Tf2SniperPov_ResetEntityDiscovery();
 
 void MirvPovSpectate_FrameBegin()
 {
