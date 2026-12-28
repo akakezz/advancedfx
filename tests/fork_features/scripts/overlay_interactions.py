@@ -2618,7 +2618,7 @@ test=test.replace('void frame(',mode_preamble+mode_constants+mode_math+mode_clas
 test=test.replace('int main(){try{',collision_tests+'\nint main(){try{CollisionTests();AttachedFollowTests();AttachmentModeTest::Run();',1)
 
 neo=(root/'shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp').read_text()
-neo='struct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int); extern void TestRecordNeoSpanBounds(std::uint64_t,ImVec2,ImVec2); extern void TestRecordNeoSpanHover(std::uint64_t,bool);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);')
+neo='#include <cstdint>\nstruct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int); extern void TestRecordNeoSpanBounds(std::uint64_t,ImVec2,ImVec2); extern void TestRecordNeoSpanHover(std::uint64_t,bool);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);')
 span_bounds_marker = '''        // Timeline selection owns an active ID while a button is held. Span markers'''
 span_bounds_trace = '''        if (selectionId) TestRecordNeoSpanBounds(selectionId, bounds.Min, bounds.Max);\n        // Timeline selection owns an active ID while a button is held. Span markers'''
 if span_bounds_marker not in neo:
