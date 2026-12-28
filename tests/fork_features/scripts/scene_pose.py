@@ -663,7 +663,7 @@ bool MirvCam_EditMotion(std::uint64_t,const advancedfx::CameraMotion&);
 bool MirvCam_SelectedCameraAction(const char*);
 bool MirvCam_CameraAction(const char*,std::uint64_t);
 
-struct Engine{bool Playing=true;bool IsPlayingDemo(){return Playing;}bool IsInGame(){return true;}bool IsDrawingLoadingImage(){return false;}}engine;Engine*g_VEngineClient=&engine;
+struct Engine{bool Playing=true,Skipping=false;bool IsPlayingDemo(){return Playing;}bool IsSkippingDemo(){return Skipping;}bool IsInGame(){return true;}bool IsDrawingLoadingImage(){return false;}}engine;
 struct PathKeys{size_t Count=2;bool Enabled=true;bool Enabled_get(){return Enabled;}size_t GetSize(){return Count;}};
 struct FixturePathValue{double X=0,Y=0,Z=0;Afx::Math::Quaternion R{1,0,0,0};double Fov=80;};
 struct PlaybackPath{bool Enabled=false,Hold=true;double Offset=0,Base=0;bool Evaluable=true;bool CanEval(){return Evaluable;}std::uint64_t GetGeometryRevision(){return 0;}double GetOffset(){return Offset;}bool GetHold(){return Hold;}double GetLowerBound(){return 0;}double GetUpperBound(){return 1000;}FixturePathValue Eval(double time){FixturePathValue v;v.X=Base+time;return v;}};

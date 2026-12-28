@@ -2150,6 +2150,7 @@ static double g_ExportFps = 120;
 static bool g_OverlayPreferencesReady = false;
 static bool g_NoStaticPropFade = false;
 static bool g_DemoMute = false, g_DemoDeathcam = false, g_DemoSmooth = false;
+static bool g_DemoSniperPov = true;
 static double g_DemoInterpolation = .1;
 static auto g_DemoFixAttempt = std::chrono::steady_clock::time_point{};
 static OverlayPathsSettings g_OverlayPaths;
@@ -2162,7 +2163,7 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	for (bool value : {g_ScenePlayerModels, g_SceneProjectiles, g_SceneWeapons, g_SceneCosmetics,
 	                   g_SceneRagdolls, g_SceneGibs, g_SceneBuildings, g_SceneProps, g_SceneSmoothAnimation,
 	                   g_SceneDrawModels.load(), g_ShowProjectWindow, g_ShowSettingsWindow, g_ShowSequencer, g_ShowCameraControl,
-	                   g_ShowCurveEditor, g_ShowEditorInspector, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_NoStaticPropFade, g_DemoSmooth})
+	                   g_ShowCurveEditor, g_ShowEditorInspector, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_DemoSniperPov, g_NoStaticPropFade, g_DemoSmooth})
 	{
 		if (value)
 			bits |= 1ull << bit;
@@ -2260,6 +2261,8 @@ void RememberDemoFixPreference(DemoFixPreference setting, double value)
 		g_NoStaticPropFade = value != 0;
 	else if (setting == DemoFixPreference::Deathcam)
 		g_DemoDeathcam = value != 0;
+	else if (setting == DemoFixPreference::SniperPov)
+		g_DemoSniperPov = value != 0;
 	else
 	{
 		g_DemoSmooth = value >= .001 && value <= 1 && std::isfinite(value);
@@ -2292,6 +2295,8 @@ void PreferencesFrame()
 	MirvFix_ArmRecorderSoundMute(g_DemoMute);
 	if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
 		MirvFix_SetPovDeathcam(true);
+	if (g_DemoSniperPov != MirvFix_GetSniperPov())
+		MirvFix_SetSniperPov(g_DemoSniperPov);
 	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() || g_VEngineClient->IsDrawingLoadingImage())
 		return;
 	if (g_DemoMute && !g_VEngineClient->IsHLTV() && !MirvFix_GetRecorderSoundMute())
@@ -2707,6 +2712,8 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		option = &g_NoStaticPropFade;
 	if (key == "FixDeathcam")
 		option = &g_DemoDeathcam;
+	if (key == "FixSniperPov")
+		option = &g_DemoSniperPov;
 	if (key == "FixSmoothMovement")
 		option = &g_DemoSmooth;
 	if (option)
@@ -2941,6 +2948,7 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("FixRecorderMute=%d\n", int(g_DemoMute));
 	out_buf->appendf("FixNoStaticPropFade=%d\n", int(g_NoStaticPropFade));
 	out_buf->appendf("FixDeathcam=%d\n", int(g_DemoDeathcam));
+	out_buf->appendf("FixSniperPov=%d\n", int(g_DemoSniperPov));
 	out_buf->appendf("FixSmoothMovement=%d\n", int(g_DemoSmooth));
 	out_buf->appendf("CacheBudgetMiB=%zu\nFixInterpolationSeconds=%.6f\n\n", SceneCacheBudgetBytes() / 1048576,
 	                 g_DemoInterpolation);
@@ -10946,6 +10954,16 @@ static void DrawDemoFixesPanel()
 					TextSecondary("Saved; waiting for the TF2/TF2C client hooks.");
 				TextSecondary("Prevents POV death/freeze-camera effects from taking over the HLAE view.");
 				DrawOverlayHint("Also prevents selecting the freeze-cam sound mixer. Enable this before the player dies.");
+
+				bool sniperPov = g_DemoSniperPov;
+				if (ImGui::Checkbox("Sniper scoped world-model fix", &sniperPov))
+				{
+					RememberDemoFixPreference(DemoFixPreference::SniperPov, sniperPov);
+					MirvFix_SetSniperPov(sniperPov);
+				}
+				TextSecondary("TF2/TF2C demos only; keeps the recorded Sniper world model and owned wearables visible while scoped.");
+				DrawOverlayHint("Temporarily clears only the zoom condition while Source evaluates the recorded local player and owned wearables for drawing, then restores it. Live gameplay and HLTV are unaffected. The preference is saved for later compatible demos.");
+
 				if (MirvFix_StaticPropFadeSupported())
 				{
 					bool enabled = g_NoStaticPropFade;

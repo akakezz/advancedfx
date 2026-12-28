@@ -19,6 +19,7 @@ enum class DemoFixPreference
 {
 	RecorderMute,
 	Deathcam,
+	SniperPov,
 	NoStaticPropFade,
 	PlayerInterpolation
 };

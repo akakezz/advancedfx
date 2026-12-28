@@ -195,6 +195,8 @@ size_t MirvFix_PlayerAngleTraceRows();
 void MirvFix_PlayerAngleTraceFrame(int stage);
 bool MirvFix_PlayerAngleTraceSave(const wchar_t *file);
 bool MirvFix_GetPovDeathcam();
+bool MirvFix_GetSniperPov();
+bool MirvFix_SetSniperPov(bool enabled);
 bool MirvFix_StaticPropFadeSupported();
 bool MirvFix_GetNoStaticPropFade();
 bool MirvFix_SetNoStaticPropFade(bool enabled);

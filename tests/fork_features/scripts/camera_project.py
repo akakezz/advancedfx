@@ -91,6 +91,49 @@ int main(){
   assert(std::abs(evaluate(.6)-121)<1e-7);
   assert(std::abs(evaluate(.4)-22)<1e-7);
   assert(std::abs(evaluate(.6)-121)<1e-7);
+  // Entering a frozen transition without rendering its start must still freeze
+  // the outgoing source at TransitionStart, not at the requested scrub time.
+  {
+   const auto originalSource=g_CameraClips[0];
+   const auto originalTransition=g_CameraClips[1];
+   auto outgoingPath=originalSource;
+   outgoingPath.Campath=true;
+   outgoingPath.Target=g_Hook_VClient_RenderView.m_CamPaths.GetId(0);
+   g_CameraClips[0]=outgoingPath;
+   auto frozenTransition=originalTransition;frozenTransition.FreezeOutgoing=true;
+   g_CameraClips[1]=frozenTransition;
+   const double boundary=frozenTransition.TransitionStart();
+   const bool oldPreview=g_RigPreview;
+   const auto oldCameraSource=g_CameraSource;
+   g_RigPreview=true;g_CameraSource=CameraSource::Sequence;
+   g_SequenceFrozenPoses.clear();g_SequencePreviousPose={};
+   g_SequencePreviousTime=-std::numeric_limits<double>::infinity();
+   g_CameraEvaluationTime=boundary+.1;
+   assert(EvaluateSequence(boundary+.1,p));
+   assert(g_SequenceFrozenPoses.count(frozenTransition.Id));
+   assert(std::abs(g_SequenceFrozenPoses.at(frozenTransition.Id).Pose.Position[0]-boundary)<1e-7);
+   // A forward demo seek can skip over the transition start. It must use the
+   // same boundary pose as a preview entered directly inside the blend.
+   g_RigPreview=false;g_CameraSource=CameraSource::Sequence;
+   g_SequenceFrozenPoses.clear();g_SequencePreviousPose={};
+   g_SequencePreviousTime=-std::numeric_limits<double>::infinity();
+   g_CameraEvaluationTime=boundary-.4;
+   assert(EvaluateSequence(boundary-.4,p));
+   g_VEngineClient->Skipping=true;
+   g_CameraEvaluationTime=boundary+.1;
+   assert(EvaluateSequence(boundary+.1,p));
+   g_VEngineClient->Skipping=false;
+   assert(g_SequenceFrozenPoses.count(frozenTransition.Id));
+   assert(std::abs(g_SequenceFrozenPoses.at(frozenTransition.Id).Pose.Position[0]-boundary)<1e-7);
+   // Scrubbing backward and forward afterwards preserves the captured boundary.
+   g_CameraEvaluationTime=boundary-.1;assert(EvaluateSequence(boundary-.1,p));
+   g_CameraEvaluationTime=boundary+.1;assert(EvaluateSequence(boundary+.1,p));
+   assert(std::abs(g_SequenceFrozenPoses.at(frozenTransition.Id).Pose.Position[0]-boundary)<1e-7);
+   g_RigPreview=oldPreview;g_CameraSource=oldCameraSource;
+   g_CameraClips[0]=originalSource;g_CameraClips[1]=originalTransition;
+   g_SequenceFrozenPoses.clear();g_SequencePreviousPose={};
+   g_SequencePreviousTime=-std::numeric_limits<double>::infinity();
+  }
   // Scrubbing backward must not accumulate effects; moving the camera cut must not move either adjustment.
   auto moved=transition;moved.Time=.55;assert(MirvCam_EditClip(moved));assert(MirvCam_SequenceModifiers()[0]==a);assert(MirvCam_EditClip(transition));
   // Adjacent clips share a track. A disabled clip does no work; fades affect only their own instance.

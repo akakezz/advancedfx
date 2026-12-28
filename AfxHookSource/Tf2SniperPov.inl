@@ -39,6 +39,8 @@ struct Tf2SniperHookEntry
 
 std::array<Tf2SniperHookEntry, kTf2SniperMaxHookedVtables> g_Tf2SniperHooks;
 std::atomic<bool> g_Tf2SniperHookCapacityWarning{false};
+std::atomic<bool> g_Tf2SniperPovEnabled{true};
+std::atomic<bool> g_Tf2SniperPovRefresh{false};
 std::set<std::pair<std::uintptr_t, unsigned>> g_Tf2SniperDirtiedRenderables;
 bool g_Tf2SniperWasDemoPlayback = false;
 
@@ -255,7 +257,7 @@ bool __fastcall Tf2SniperShouldDrawHook(void *self, void *edx)
     if (!original)
         return false;
 
-    if (PovSpectatePlayback())
+    if (g_Tf2SniperPovEnabled.load(std::memory_order_acquire) && PovSpectatePlayback())
     {
         const unsigned roles = entry->Roles.load(std::memory_order_relaxed);
         auto *tools = CClientToolsTf2::Instance();
@@ -352,6 +354,19 @@ bool Tf2SniperInstallRenderableHook(void *entity, void *renderable, unsigned rol
 }
 } // namespace
 
+bool Tf2SniperPov_GetEnabled()
+{
+    return g_Tf2SniperPovEnabled.load(std::memory_order_acquire);
+}
+
+bool Tf2SniperPov_SetEnabled(bool enabled)
+{
+    const bool previous = g_Tf2SniperPovEnabled.exchange(enabled, std::memory_order_acq_rel);
+    if (previous != enabled)
+        g_Tf2SniperPovRefresh.store(true, std::memory_order_release);
+    return true;
+}
+
 // Called from FRAME_RENDER_START. The engine-provided renderable and receive
 // table interfaces are inspected at runtime, so ordinary client updates that
 // move code or change unrelated layouts do not invalidate this fix.
@@ -367,6 +382,8 @@ void Tf2SniperPov_InstallEntityHooks()
         return;
     }
     g_Tf2SniperWasDemoPlayback = true;
+    if (g_Tf2SniperPovRefresh.exchange(false, std::memory_order_acq_rel))
+        g_Tf2SniperDirtiedRenderables.clear();
 
     auto *tools = CClientToolsTf2::Instance();
     auto *clientTools = tools ? tools->GetClientTools() : nullptr;

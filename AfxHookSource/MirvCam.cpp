@@ -1361,27 +1361,46 @@ std::uint64_t g_SequenceFrozenRevision = ~std::uint64_t(0);
 std::uint64_t g_SequenceFrozenEditRevision = ~std::uint64_t(0);
 std::string g_SequenceFrozenDemo;
 
-bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose);
-bool SequenceOutgoingAtStart(size_t index, double start, advancedfx::CameraPose &out)
+bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose,
+							   bool forceBoundarySample = false);
+bool SequenceOutgoingAtStart(size_t index, double start, advancedfx::CameraPose &out,
+							  bool allowLiveFallback = false, bool forceBoundarySample = false)
 {
 	advancedfx::SceneCache::Frame frame;
-	if (!AfxHookSource::CameraOverlay::SampleCameraScene(start, frame))
-		return false; // Never resurrect the subject from an unrelated historical frame.
+	const bool haveHistoricalFrame = AfxHookSource::CameraOverlay::SampleCameraScene(start, frame);
+	if (!haveHistoricalFrame && !allowLiveFallback)
+		return false; // Cached/baked evaluation must never substitute an unrelated live frame.
+
 	const auto oldFrame = g_BakeFrame;
 	const bool oldBaking = g_BakingCamera;
+	const bool oldInspecting = g_InspectingSequence;
 	const double oldTime = g_CameraEvaluationTime;
 	const std::string oldFailure = g_CameraFailureReason;
-	g_BakeFrame = std::make_shared<const advancedfx::SceneCache::Frame>(std::move(frame));
-	g_BakingCamera = true;
+	if (haveHistoricalFrame)
+	{
+		g_BakeFrame = std::make_shared<const advancedfx::SceneCache::Frame>(std::move(frame));
+		g_BakingCamera = true;
+	}
+	else
+	{
+		// Deterministic sources such as campaths can be evaluated exactly at
+		// the boundary. Attached sources use their current entity pose as the
+		// live fallback when no historical Scene Cache sample is available.
+		g_BakeFrame.reset();
+		g_BakingCamera = false;
+		g_InspectingSequence = true;
+	}
 	g_CameraEvaluationTime = start;
-	const bool valid = EvaluateSequenceComposite(start, index, out);
+	const bool valid = EvaluateSequenceComposite(start, index, out, forceBoundarySample);
 	g_CameraEvaluationTime = oldTime;
+	g_InspectingSequence = oldInspecting;
 	g_BakingCamera = oldBaking;
 	g_BakeFrame = oldFrame;
 	g_CameraFailureReason = oldFailure;
 	return valid;
 }
-bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose)
+bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose,
+							   bool forceBoundarySample)
 {
 	if (!limit)
 		return false;
@@ -1426,10 +1445,19 @@ bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose
 					outgoing = frozen->second.Pose;
 					haveOutgoing = true;
 				}
+				else if (forceBoundarySample)
+				{
+					// A seek may enter the transition without rendering its start.
+					// Evaluate the outgoing composite at the boundary before blending.
+					haveOutgoing = SequenceOutgoingAtStart(i, start, outgoing, true, true);
+					if (haveOutgoing)
+						g_SequenceFrozenPoses[clip.Id] = {start, outgoing};
+				}
 				else
 				{
-					// Live engine entities cannot be sampled in the past. Release
-					// the last actually displayed composite at the boundary.
+					// During continuous playback, release the last actually displayed
+					// composite as the transition boundary is crossed.
+					haveOutgoing = false;
 					if (g_SequencePreviousTime < start && g_SequencePreviousPose.Valid())
 					{
 						outgoing = g_SequencePreviousPose;
@@ -1482,8 +1510,11 @@ bool EvaluateSequence(double time, advancedfx::CameraPose &pose)
 		g_SequenceFrozenRevision != g_CameraCaptureRevision ||
 		g_SequenceFrozenEditRevision != g_TransitionGuideEditRevision ||
 		g_SequenceFrozenDemo != g_CameraDemoKey;
+	const bool firstSample = !std::isfinite(g_SequencePreviousTime);
 	const bool rewound = time + 1e-6 < g_SequencePreviousTime;
-	if (!cached && (frozenSourceChanged || rewound))
+	const bool demoSkipping = g_VEngineClient && g_VEngineClient->IsSkippingDemo();
+	const bool discontinuous = firstSample || rewound || demoSkipping;
+	if (!cached && (frozenSourceChanged || discontinuous))
 	{
 		// A backwards seek invalidates the chronological "previous sample", but
 		// not a boundary pose already captured for this unchanged demo/project.
@@ -1499,7 +1530,9 @@ bool EvaluateSequence(double time, advancedfx::CameraPose &pose)
 		g_SequencePreviousPose = {};
 		g_SequencePreviousTime = -std::numeric_limits<double>::infinity();
 	}
-	if (!EvaluateSequenceComposite(time, g_CameraClips.size(), pose))
+	const bool forceBoundarySample = !cached &&
+		(discontinuous || MirvCam_SequencePreviewActive());
+	if (!EvaluateSequenceComposite(time, g_CameraClips.size(), pose, forceBoundarySample))
 		return false;
 	const advancedfx::CameraClip *displayed = &g_CameraClips.front();
 	for (size_t i = 1; i < g_CameraClips.size(); ++i)
