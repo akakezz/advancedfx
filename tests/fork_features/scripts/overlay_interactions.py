@@ -921,6 +921,9 @@ void clickSpanSelection(std::uint64_t selectionId,bool ctrl=false,bool shift=fal
 void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
  if(selectionIds.empty())throw std::runtime_error("Box selection requires at least one span");
  ImGui::SetWindowFocus("HLAE Sequencer");frame();
+ // Sequencer child layout settles one frame after focus; collect hit bounds
+ // only after that frame so the marquee uses the coordinates of the gesture frame.
+ frame();
  float minX=FLT_MAX,minY=FLT_MAX,maxX=-FLT_MAX,maxY=-FLT_MAX;
  for(const auto id:selectionIds){
   auto found=spanHitSelectionBounds.find(id);
