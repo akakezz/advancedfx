@@ -926,10 +926,11 @@ void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
   if(found==spanHitSelectionBounds.end())throw std::runtime_error("Missing Neo hit-test bounds for box-select span ID "+std::to_string(id));
   minX=std::min(minX,found->second.Min.x);minY=std::min(minY,found->second.Min.y);
   maxX=std::max(maxX,found->second.Max.x);maxY=std::max(maxY,found->second.Max.y);
+  std::cerr << "[MARQUEE SOURCE BOUNDS] id=" << id << " rect=" << found->second.Min.x << "," << found->second.Min.y << ".." << found->second.Max.x << "," << found->second.Max.y << "\\n";
  }
  auto *childWindow=findWindowByNameSuffix("demo_seq_child_wrapper");
  if(!childWindow)throw std::runtime_error("Sequencer child window missing during box-selection test");
- const auto &clip=childWindow->ClipRect;
+ const ImRect clip=childWindow->ClipRect;
  // Begin the marquee from the available space above/right of the spans, then
  // drag across them. Use the actual child viewport rather than the full outer
  // Sequencer window: input outside this child never reaches processSelection.
@@ -954,7 +955,9 @@ void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
  frame(finish,true);
  if(!ImGui::TestNeoIsSelecting())
   throw std::runtime_error("Moving inside the Sequencer child viewport prematurely ended marquee selection");
+ for(const auto id:selectionIds)std::cerr << "[MARQUEE DURING DRAG] id=" << id << " selected=" << ImGui::TestIsNeoTimelineSpanSelected(id) << " selecting=" << ImGui::TestNeoIsSelecting() << " start=" << start.x << "," << start.y << " finish=" << finish.x << "," << finish.y << "\\n";
  frame(finish,false);frame();
+ for(const auto id:selectionIds)std::cerr << "[MARQUEE AFTER RELEASE] id=" << id << " selected=" << ImGui::TestIsNeoTimelineSpanSelected(id) << " selecting=" << ImGui::TestNeoIsSelecting() << "\\n";
 }
 
 void groupDisclosure(const char*l,bool&open){
