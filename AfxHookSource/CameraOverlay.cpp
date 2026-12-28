@@ -13847,7 +13847,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 					syncSelection =
 						syncSelection && !ImGui::NeoIsSelecting() && !ImGui::NeoIsDraggingSelection();
 					if (syncSelection)
-						ImGui::NeoClearSelection();
+						ImGui::NeoClearKeyframeSelection();
 					if (g_SequencerNeedsRefresh)
 					{
 						rebuild_cache();

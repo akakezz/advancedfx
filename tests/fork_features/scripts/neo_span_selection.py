@@ -93,6 +93,8 @@ static constexpr std::uint64_t EffectC = 103;
 static std::int32_t g_CurrentFrame = 0;
 static std::int32_t g_StartFrame = 0;
 static std::int32_t g_EndFrame = 100;
+static bool g_ClearKeyframeSelectionNextFrame = false;
+static bool g_ClearAllSelectionNextFrame = false;
 
 static void Require(bool condition, const std::string &message) {
     if (!condition) throw std::runtime_error(message);
@@ -142,6 +144,14 @@ static void Frame(ImVec2 mouse, bool down, bool ctrl = false, bool shift = false
                 nullptr, true, false, -1, false, true, EffectC
             );
             ImGui::EndNeoTimeLine();
+        }
+        if (g_ClearKeyframeSelectionNextFrame) {
+            ImGui::NeoClearKeyframeSelection();
+            g_ClearKeyframeSelectionNextFrame = false;
+        }
+        if (g_ClearAllSelectionNextFrame) {
+            ImGui::NeoClearSelection();
+            g_ClearAllSelectionNextFrame = false;
         }
         ImGui::EndNeoSequencer();
     }
@@ -266,7 +276,25 @@ int main() {
                 ImGui::TestSpanSelected(EffectC),
             "Ctrl-marquee must toggle an already-selected span off.");
 
-        std::cout << "Neo Sequencer marquee semantics passed: cross-row selection, Shift-add, Ctrl-toggle.\n";
+        // A campath cache refresh must discard keyframe selection without
+        // discarding the independent timeline clip selection.
+        const ImVec2 noMouse(-100.0f, -100.0f);
+        g_ClearKeyframeSelectionNextFrame = true;
+        Frame(noMouse, false);
+        Require(!ImGui::TestSpanSelected(EffectA) &&
+                ImGui::TestSpanSelected(EffectB) &&
+                ImGui::TestSpanSelected(EffectC),
+            "Keyframe-only selection clearing must preserve timeline span selections.");
+
+        // Keep the original API contract: the full clear still clears both.
+        g_ClearAllSelectionNextFrame = true;
+        Frame(noMouse, false);
+        Require(!ImGui::TestSpanSelected(EffectA) &&
+                !ImGui::TestSpanSelected(EffectB) &&
+                !ImGui::TestSpanSelected(EffectC),
+            "Full selection clearing must still clear timeline span selections.");
+
+        std::cout << "Neo Sequencer selection semantics passed: cross-row marquee, modifier selection, and independent keyframe/clip clearing.\n";
     } catch (const std::exception &error) {
         std::cerr << "Neo Sequencer marquee test failed: " << error.what() << "\n";
         ImGui::DestroyContext(context);

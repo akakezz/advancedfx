@@ -161,6 +161,7 @@ namespace ImGui {
     // DON'T delete keyframes while dragging, internal buffer will get corrupted
     // Order for deletion is generally:
     // CanDelete? -> DataSize? -> GetData() -> Delete your data -> ClearSelection()
+    IMGUI_API void NeoClearKeyframeSelection(); // Clears keyframes, preserving independent timeline span selection.
     IMGUI_API void NeoClearSelection(); // Clears selection
     IMGUI_API bool NeoIsSelecting(); // Are we currently selecting?
     IMGUI_API bool NeoHasSelection(); // Is anything selected?

@@ -1855,6 +1855,15 @@ namespace ImGui
         return context.IsLastKeyframeRightClicked;
     }
 
+    void NeoClearKeyframeSelection()
+    {
+        IM_ASSERT(inSequencer && "Not in active sequencer!");
+        auto& context = sequencerData[currentSequencer];
+
+        context.Selection.resize(0);
+        context.SelectionData.resize(0);
+    }
+
     void NeoClearSelection()
     {
         IM_ASSERT(inSequencer && "Not in active sequencer!");
