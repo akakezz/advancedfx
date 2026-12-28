@@ -129,6 +129,12 @@ add_executable(tf2_sniper_pov_tests native/tf2_sniper_pov.cpp)
 target_include_directories(tf2_sniper_pov_tests PRIVATE ../..)
 add_test(NAME tf2_sniper_pov_conditions COMMAND tf2_sniper_pov_tests)
 
+# POV deathcam and player-overlay policy is kept portable so its demo/HLTV/player
+# scope can be regression-tested independently from the engine-facing hooks.
+add_executable(tf2_pov_fix_tests native/tf2_pov_fixes.cpp)
+target_include_directories(tf2_pov_fix_tests PRIVATE ../..)
+add_test(NAME tf2_pov_demo_fixes COMMAND tf2_pov_fix_tests)
+
 # Pure campath demo-seek progression used by the engine-facing MirvCommands adapter.
 add_executable(demo_seek_state_tests
     native/demo_seek_state.cpp
