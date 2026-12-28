@@ -223,6 +223,9 @@ bool Tf2SniperShouldDrawHook(void *self
 #endif
 )
 {
+#ifndef _WIN64
+    (void)edx;
+#endif
     void **vtable = self ? *reinterpret_cast<void ***>(self) : nullptr;
     Tf2SniperHookEntry *entry = Tf2SniperFindHook(vtable);
     const auto original = entry ? entry->Original.load(std::memory_order_acquire) : nullptr;
