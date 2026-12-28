@@ -3629,6 +3629,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         std::string error;
         if (library.RelinkFolder(oldRoot, newRoot, &error))
         {
+            EnsureDemoCollections();
             std::string collectionError;
             const bool collectionsRelinked =
                 g_DemoCollections.RelinkSourceRoot(oldRoot, newRoot, &collectionError);
@@ -3644,11 +3645,11 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             RequestDemoBookmarkListRefresh(ui);
             ui.CollectionsLoaded = false;
             ui.CollectionsSourceIndexDirty = true;
-            ui.Status = collectionsRelinked
+            g_DemoCollectionsUi.Status = collectionsRelinked
                 ? "Source folder relinked. Matching indexes were retained; changed or missing demos may need re-indexing. Collections and bookmarks are refreshing."
                 : "Source folder relinked, but collection references were left unchanged because their update failed: " +
                     collectionError + " Use each affected collection's Locate / relink source action to repair it.";
-            ui.SearchStatus = ui.Status;
+            ui.SearchStatus = g_DemoCollectionsUi.Status;
         }
         else
             ui.SearchStatus = error;
