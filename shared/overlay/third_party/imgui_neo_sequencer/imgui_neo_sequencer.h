@@ -150,6 +150,8 @@ namespace ImGui {
     IMGUI_API bool NeoIsTimelineSpanSelected(std::uint64_t id);
     IMGUI_API void NeoSetTimelineSpanSelected(std::uint64_t id, bool selected);
     IMGUI_API void NeoClearTimelineSpanSelection();
+    // Query after EndNeoSequencer: true when a plain click in empty timeline space cleared spans.
+    IMGUI_API bool NeoWasSelectionClearedByBackgroundClick();
     IMGUI_API void NeoCancelSelection();
 
     IMGUI_API bool IsNeoKeyframeHovered();
