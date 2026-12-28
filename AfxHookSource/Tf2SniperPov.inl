@@ -39,7 +39,10 @@ struct Tf2SniperHookEntry
 
 std::array<Tf2SniperHookEntry, kTf2SniperMaxHookedVtables> g_Tf2SniperHooks;
 std::atomic<bool> g_Tf2SniperHookCapacityWarning{false};
-std::set<std::pair<void *, unsigned>> g_Tf2SniperDirtiedRenderables;
+std::set<std::pair<std::uintptr_t, unsigned>> g_Tf2SniperDirtiedRenderables;
+bool g_Tf2SniperWasDemoPlayback = false;
+
+void Tf2SniperMarkRenderableDirty(SOURCESDK::TF2::IClientTools *clientTools, void *renderable);
 
 void Tf2SniperMarkRenderableDirtyOnce(
     SOURCESDK::TF2::IClientTools *clientTools, void *entity, void *renderable)
@@ -48,7 +51,7 @@ void Tf2SniperMarkRenderableDirtyOnce(
         return;
 
     const unsigned handle = Mirv_Tf2_EntityHandle(entity);
-    if (g_Tf2SniperDirtiedRenderables.emplace(renderable, handle).second)
+    if (g_Tf2SniperDirtiedRenderables.emplace(reinterpret_cast<std::uintptr_t>(renderable), handle).second)
         Tf2SniperMarkRenderableDirty(clientTools, renderable);
 }
 
@@ -355,7 +358,15 @@ bool Tf2SniperInstallRenderableHook(void *entity, void *renderable, unsigned rol
 void Tf2SniperPov_InstallEntityHooks()
 {
     if (!PovSpectatePlayback())
+    {
+        if (g_Tf2SniperWasDemoPlayback)
+        {
+            g_Tf2SniperDirtiedRenderables.clear();
+            g_Tf2SniperWasDemoPlayback = false;
+        }
         return;
+    }
+    g_Tf2SniperWasDemoPlayback = true;
 
     auto *tools = CClientToolsTf2::Instance();
     auto *clientTools = tools ? tools->GetClientTools() : nullptr;
