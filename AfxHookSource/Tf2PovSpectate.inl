@@ -198,9 +198,13 @@ int MirvPovSpectate_Player()
  return g_PovSpectateUser ? Mirv_Tf2_FindCameraTarget(std::uint64_t(g_PovSpectateUser), {}) : 0;
 }
 const char *MirvPovSpectate_Status() { return g_PovSpectateStatus.load(); }
+// Implemented in Tf2SniperPov.inl; install the shared ShouldDraw hook independently of mirv_pov spectate.
+void Tf2SniperPov_InstallEntityHooks();
+
 void MirvPovSpectate_FrameBegin()
 {
  MirvPovSpectate_FrameEnd();
+ if (PovSpectatePlayback()) Tf2SniperPov_InstallEntityHooks();
  if (!g_PovSpectateUser) return;
  if (!PovSpectatePlayback()) { MirvPovSpectate_SetPlayer(0); return; }
  PovGuardRecorderCamera(true);
