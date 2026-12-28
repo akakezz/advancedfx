@@ -1159,7 +1159,14 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   c=a;c.Id=503;c.Begin=11.0;c.End=11.2;
   testAdjustments={a,b,c};g_SelectedSequenceModifier=~std::uint64_t(0);
   const auto aid=a.Id^(std::uint64_t(1)<<62),bid=b.Id^(std::uint64_t(1)<<62),cid=c.Id^(std::uint64_t(1)<<62);
-  g_ShowSequencer=true;g_LockKeyTimes=false;frame();frame();
+  g_ShowSequencer=true;g_LockKeyTimes=false;
+  // Fit the synthetic clips away from the demo-wide default view. At the default
+  // zoom these 0.2-second spans are narrower than the six-pixel fade-handle hit
+  // regions, so a Ctrl-click at the body center is intercepted as a fade edit.
+  ImGui::TestSetNeoView(100,650);frame();frame();
+  const auto spanWidth=[&](std::uint64_t id){const auto &bounds=spanSelectionBounds.at(id);return bounds.Max.x-bounds.Min.x;};
+  check(spanWidth(aid)>16.0f&&spanWidth(bid)>16.0f&&spanWidth(cid)>16.0f,
+        "Adjustment selection fixtures leave a distinct clip body between fade-handle hit regions");
   clickSpanSelection(aid);
   check(ImGui::TestIsNeoTimelineSpanSelected(aid),"Plain-clicking an adjustment clip retains its selection after EndNeoSequencer");
   clickSpanSelection(bid,true);
