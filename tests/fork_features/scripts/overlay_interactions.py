@@ -23,6 +23,10 @@ s=s.replace(
  "const double clampedDelta = std::clamp(targetDemo - anchorDemo, minDelta, maxDelta);",
  "const double clampedDelta = std::clamp(targetDemo - anchorDemo, minDelta, maxDelta);\n      std::fprintf(stderr, \"[ADJUSTMENT GROUP DELTA] anchor=%.9f target=%.9f min=%.9f max=%.9f clamped=%.9f\\n\", anchorDemo, targetDemo, minDelta, maxDelta, clampedDelta);",
  1)
+s=s.replace(
+ "label.c_str(), &hovered, true, selected || ghost, -1, false, !ghost, interactiveSelectionId);",
+ "label.c_str(), &hovered, true, selected || ghost, -1, false, !ghost, interactiveSelectionId);\n   if (clip.Id >= 501 && clip.Id <= 503 && ImGui::IsMouseClicked(0)) std::fprintf(stderr, \"[ADJUSTMENT SPAN CLICK] id=%llu begin=%d end=%d choose=%d hovered=%d haveMouse=%d mouseTick=%d inspector=%llu selectedBefore=%d selectedSpan=%d mouse=%.1f,%.1f\\n\", (unsigned long long)clip.Id, begin, end, choose, hovered, haveMouse, mouseTick, (unsigned long long)g_SelectedSequenceModifier, selected, ImGui::NeoIsTimelineSpanSelected(spanSelectionId), ImGui::GetIO().MousePos.x, ImGui::GetIO().MousePos.y);",
+ 1)
 
 # Append the actual Demo Library implementation source to the generated test TU.
 # Production compiles it independently; the headless harness instruments its ImGui calls.
@@ -1217,9 +1221,14 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
         std::abs((testAdjustments[1].End-testAdjustments[1].Begin)-(oldB.End-oldB.Begin))<1e-6&&
         std::abs((testAdjustments[2].End-testAdjustments[2].Begin)-(oldC.End-oldC.Begin))<1e-6,
         "Group movement preserves every adjustment duration");
+   check(ImGui::TestIsNeoTimelineSpanSelected(aid)&&ImGui::TestIsNeoTimelineSpanSelected(bid)&&ImGui::TestIsNeoTimelineSpanSelected(cid),
+         "Group selection remains available after moving the selected adjustments");
    const auto beforeResizeA=testAdjustments[0],beforeResizeB=testAdjustments[1],beforeResizeC=testAdjustments[2];
    frame();bounds=spanSelectionBounds.at(aid);
    const ImVec2 resizePoint(bounds.Max.x-1.0f,(bounds.Min.y+bounds.Max.y)*0.5f);
+   std::cerr << "[ADJUSTMENT RESIZE INPUT] bounds=" << bounds.Min.x << "," << bounds.Min.y << ".." << bounds.Max.x << "," << bounds.Max.y
+     << " point=" << resizePoint.x << "," << resizePoint.y << " view=" << viewStart << ".." << viewEnd
+     << " widths=" << (spanSelectionBounds.at(aid).Max.x-spanSelectionBounds.at(aid).Min.x) << "\\n";
    frame(resizePoint,false);frame(resizePoint,true);frame({resizePoint.x+25,resizePoint.y},true);frame({resizePoint.x+25,resizePoint.y},false);frame();
    const double resizeDeltaA=testAdjustments[0].End-beforeResizeA.End;
    const double resizeDeltaB=testAdjustments[1].End-beforeResizeB.End;
