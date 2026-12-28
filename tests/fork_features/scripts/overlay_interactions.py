@@ -86,6 +86,11 @@ const char*MirvFix_RecorderSoundStatus(){return "Unavailable in UI harness";}
 void MirvFix_RecorderSoundUpdate(){}
 // Existing static-prop fade controls need a fixture in the headless overlay test.
 bool testNoStaticPropFade=false;
+// The production UI reads the persistent Sniper POV setting through MirvFix.
+// Keep the headless fixture independent of the engine-side implementation.
+bool testSniperPov=false;
+bool MirvFix_GetSniperPov(){return testSniperPov;}
+bool MirvFix_SetSniperPov(bool enabled){testSniperPov=enabled;return true;}
 bool MirvFix_StaticPropFadeSupported(){return true;}
 bool MirvFix_GetNoStaticPropFade(){return testNoStaticPropFade;}
 bool MirvFix_SetNoStaticPropFade(bool b){testNoStaticPropFade=b;return true;}
