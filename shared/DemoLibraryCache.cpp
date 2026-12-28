@@ -576,6 +576,151 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
     return true;
 }
 
+
+bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
+                     const std::filesystem::path &newCacheFile,
+                     const std::filesystem::path &oldSource,
+                     const std::filesystem::path &newSource,
+                     std::uint64_t expectedOptionsFingerprint,
+                     std::string *failureReason)
+{
+    std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
+    if (failureReason) failureReason->clear();
+    auto fail = [&](const std::string &message) {
+        if (failureReason) *failureReason = message;
+        return false;
+    };
+
+    if (PathKey(oldSource) == PathKey(newSource))
+        return true;
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(newSource, error) || error)
+        return fail("The moved demo is missing or cannot be inspected.");
+    const auto newSize = std::filesystem::file_size(newSource, error);
+    if (error)
+        return fail("The moved demo's size could not be read.");
+    std::int64_t newModified = 0;
+    try
+    {
+        newModified = ModifiedTime(newSource);
+    }
+    catch (...)
+    {
+        return fail("The moved demo's modification time could not be read.");
+    }
+
+    const auto oldBytes = std::filesystem::file_size(oldCacheFile, error);
+    if (error || oldBytes > MaxCacheBytes)
+        return fail("The previous cache file is unavailable or exceeds the cache safety limit.");
+
+    std::ifstream input(oldCacheFile, std::ios::binary);
+    if (!input)
+        return fail("The previous cache file could not be opened.");
+
+    // Read the small identity prefix separately so the source path can be replaced
+    // without decoding or rewriting the (potentially large) indexed event payload.
+    char magic[sizeof(CacheMagic)]{};
+    std::uint32_t version = 0;
+    std::uint64_t sourceSize = 0, optionsFingerprint = 0;
+    std::int64_t sourceModified = 0;
+    std::string storedSource;
+    if (!input.read(magic, sizeof(magic)) || std::memcmp(magic, CacheMagic, sizeof(magic)) ||
+        !ReadValue(input, version) || version < LegacyCacheVersion || version > CacheVersion ||
+        !ReadValue(input, sourceSize) || !ReadValue(input, sourceModified) ||
+        !ReadValue(input, optionsFingerprint) || !ReadString(input, storedSource))
+        return fail("The previous cache header is invalid.");
+
+    const auto payloadOffset = input.tellg();
+    if (payloadOffset < std::streampos(0))
+        return fail("The previous cache header position is invalid.");
+
+    CacheHeader header;
+    input.clear();
+    input.seekg(0);
+    if (!input || !ReadHeader(input, header, false))
+        return fail("The previous cache metadata failed validation.");
+    if (PathKey(std::filesystem::u8path(header.SourcePath)) != PathKey(oldSource))
+        return fail("The previous cache belongs to a different source path.");
+    if (expectedOptionsFingerprint && header.OptionsFingerprint != expectedOptionsFingerprint)
+        return fail("The previous cache was built with different indexing options.");
+    if (newSize != header.SourceSize || newModified != header.SourceModified)
+        return fail("The moved demo's size or modification time changed; its cache will need re-indexing.");
+
+    // A destination cache may already exist if the destination was previously
+    // indexed. Never replace it with an unverified cache from another source.
+    error.clear();
+    if (std::filesystem::exists(newCacheFile, error) && !error)
+        return fail("A cache already exists for the destination path; it was left untouched.");
+    if (error)
+        return fail("The destination cache path could not be inspected: " + error.message());
+
+    error.clear();
+    std::filesystem::create_directories(newCacheFile.parent_path(), error);
+    if (error)
+        return fail("Could not create the destination cache directory: " + error.message());
+
+    auto temporary = newCacheFile;
+    temporary += ".relink.tmp";
+    error.clear();
+    std::filesystem::remove(temporary, error);
+    error.clear();
+
+    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+    if (!output)
+        return fail("Could not create a temporary destination cache.");
+
+    input.clear();
+    input.seekg(0);
+    const bool prefixRead = input.read(magic, sizeof(magic)).good() &&
+        ReadValue(input, version) && ReadValue(input, sourceSize) &&
+        ReadValue(input, sourceModified) && ReadValue(input, optionsFingerprint);
+    bool ok = prefixRead;
+    if (ok)
+    {
+        output.write(magic, sizeof(magic));
+        ok = WriteValue(output, version) && WriteValue(output, sourceSize) &&
+            WriteValue(output, sourceModified) && WriteValue(output, optionsFingerprint) &&
+            WriteString(output, PathText(Canonical(newSource)));
+    }
+    input.clear();
+    input.seekg(payloadOffset);
+    if (!input)
+        ok = false;
+
+    std::array<char, 64 * 1024> buffer{};
+    while (ok && input)
+    {
+        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto count = input.gcount();
+        if (count > 0)
+            output.write(buffer.data(), count);
+        if (!output)
+            ok = false;
+    }
+    if (!input.eof())
+        ok = false;
+    output.flush();
+    ok = ok && bool(output);
+    output.close();
+    ok = ok && bool(output);
+    if (!ok)
+    {
+        std::error_code removeError;
+        std::filesystem::remove(temporary, removeError);
+        return fail("Copying the cached event payload failed; the original cache was preserved.");
+    }
+
+    error.clear();
+    std::filesystem::rename(temporary, newCacheFile, error);
+    if (error)
+    {
+        std::error_code removeError;
+        std::filesystem::remove(temporary, removeError);
+        return fail("Could not install the rekeyed cache: " + error.message());
+    }
+    return true;
+}
+
 bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
                     std::string *failureReason)
 {
