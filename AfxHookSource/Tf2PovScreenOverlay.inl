@@ -1,6 +1,7 @@
 // Hide only recognized local player-condition materials while an HLAE camera
 // override is active. Map overlays, underwater rendering, screen-space effects,
 // the world, and the HUD keep their native paths.
+#include <cstddef>
 #include <shared/Tf2PovFixes.h>
 
 namespace
