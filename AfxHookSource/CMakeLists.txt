@@ -190,6 +190,7 @@ target_sources(AfxHookSource PRIVATE
     Tf2Flex.h
     Tf2Flex.cpp
     Tf2PovSpectate.inl
+    Tf2SniperPov.inl
     AfxStreams.h
     CampathDrawer.cpp
     CampathDrawer.h
