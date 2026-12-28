@@ -962,10 +962,14 @@ void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
   throw std::runtime_error(detail.str());
  }
  const ImVec2 finish(finishX,finishY);
+ std::cerr << "[MARQUEE PRIMED] start=" << start.x << "," << start.y << " finish=" << finish.x << "," << finish.y << " clip=" << clip.Min.x << "," << clip.Min.y << ".." << clip.Max.x << "," << clip.Max.y << "\\n";
+ for(const auto id:selectionIds){const auto &r=spanHitSelectionBounds.at(id);std::cerr << "[MARQUEE PRIMED BOUNDS] id=" << id << " rect=" << r.Min.x << "," << r.Min.y << ".." << r.Max.x << "," << r.Max.y << "\\n";}
  frame(start,true);
  if(!ImGui::TestNeoIsSelecting())
   throw std::runtime_error("Pressing inside the Sequencer child viewport did not start marquee selection");
  frame(finish,true);
+ for(const auto &trace:neoMarqueeTrace)std::cerr << "[MARQUEE FRAME TRACE] id=" << trace.Id << " span=" << trace.SpanMin.x << "," << trace.SpanMin.y << ".." << trace.SpanMax.x << "," << trace.SpanMax.y << " box=" << trace.MarqueeMin.x << "," << trace.MarqueeMin.y << ".." << trace.MarqueeMax.x << "," << trace.MarqueeMax.y << " overlaps=" << trace.Overlaps << " ctrl=" << trace.Ctrl << " shift=" << trace.Shift << " selectedAfter=" << trace.SelectedAfter << " count=" << trace.SelectionCount << "\\n";
+ for(const auto id:selectionIds){auto it=spanHitSelectionBounds.find(id);std::cerr << "[MARQUEE FRAME BOUNDS] id=" << id << " selected=" << ImGui::TestIsNeoTimelineSpanSelected(id);if(it!=spanHitSelectionBounds.end())std::cerr << " rect=" << it->second.Min.x << "," << it->second.Min.y << ".." << it->second.Max.x << "," << it->second.Max.y;std::cerr << "\\n";}
  if(!ImGui::TestNeoIsSelecting())
   throw std::runtime_error("Moving inside the Sequencer child viewport prematurely ended marquee selection");
  frame(finish,false);frame();
