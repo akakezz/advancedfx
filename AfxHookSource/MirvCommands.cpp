@@ -5021,6 +5021,7 @@ bool MirvFix_SetPlayerInterpolation(double seconds)
 }
 void MirvFix_Update()
 {
+	Tf2PovScreenOverlayUpdate();
 	// FRAME_START also runs when there is no rendered world. Release audio
 	// ownership here; query/mute after network updates at FRAME_RENDER_START.
 	if (g_Tf2RecorderSoundMute && (!g_VEngineClient || !g_VEngineClient->IsDrawingLoadingImage()) &&
@@ -5135,16 +5136,20 @@ unsigned int g_Tf2DeathcamBlocked = 0;
 
 void Tf2FixObserverMode(const Tf2FixProxyData *data, void *object, void *out)
 {
-	// TF2 shareddefs.h and inspected TF2C x64 client: deathcam=1, freezecam=2, POI=6, roaming=7.
+	// Keep the fix limited to local TF2/TF2C POV deathcam/freezecam transitions.
+	const bool supportedGame =
+		g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified;
+	const bool localPlayer =
+		g_VEngineClient && data && data->ObjectId > 0 &&
+		data->ObjectId == g_VEngineClient->GetLocalPlayer();
 	if (g_Tf2PovDeathcam && data && data->Prop && data->Prop->Name &&
 	    !std::strcmp(data->Prop->Name, "m_iObserverMode") &&
-	    (g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified) &&
-	    g_VEngineClient && g_VEngineClient->IsPlayingDemo() && !g_VEngineClient->IsHLTV() &&
-	    data->ObjectId > 0 && data->ObjectId == g_VEngineClient->GetLocalPlayer() &&
-	    (data->Value.Int == 1 || data->Value.Int == 2))
+	    advancedfx::Tf2PovFixes::ShouldSuppressDeathcam(
+		    supportedGame, g_VEngineClient && g_VEngineClient->IsPlayingDemo(),
+		    g_VEngineClient && g_VEngineClient->IsHLTV(), localPlayer, data->Value.Int))
 	{
 		auto replacement = *data;
-		replacement.Value.Int = 7;
+		replacement.Value.Int = advancedfx::Tf2PovFixes::RoamingObserverMode;
 		++g_Tf2DeathcamBlocked;
 		g_Tf2ObserverProxy(&replacement, object, out);
 		return;
@@ -5299,6 +5304,7 @@ void MirvFix_InitializeTf2Client(void *client)
 {
 	g_ScenePlayerFields.clear();
 	g_Tf2FixClient = client;
+	Tf2PovScreenOverlayInstall();
 }
 bool MirvFix_GetPovDeathcam()
 {
@@ -5368,6 +5374,7 @@ bool MirvFix_SetPovDeathcam(bool enabled)
 
 #include "Tf2PovSpectate.inl"
 #include "Tf2SniperPov.inl"
+#include "Tf2PovScreenOverlay.inl"
 
 bool MirvFix_GetSniperPov()
 {
