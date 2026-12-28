@@ -30,7 +30,7 @@ bool g_Tf2ScreenOverlaySuppressed = false;
 bool g_Tf2ScreenOverlayHookInstalled = false;
 const char *g_Tf2ScreenOverlayStatus = "Not initialized.";
 
-bool Tf2PovScreenOverlayShouldSuppress()
+bool Tf2PovScreenOverlayShouldSuppress(IMaterial *material)
 {
 	const bool supportedGame =
 		g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified;
@@ -38,8 +38,11 @@ bool Tf2PovScreenOverlayShouldSuppress()
 		!g_VEngineClient->IsDrawingLoadingImage();
 	const bool hltv = g_VEngineClient && g_VEngineClient->IsHLTV();
 	const bool localPlayer = g_VEngineClient && g_VEngineClient->GetLocalPlayer() > 0;
+	const bool playerConditionOverlay = advancedfx::Tf2PovFixes::IsPlayerConditionOverlayMaterial(
+		material ? material->GetName() : nullptr);
 	return advancedfx::Tf2PovFixes::ShouldSuppressScreenOverlay(
-		supportedGame, playingDemo, hltv, localPlayer, g_Hook_VClient_RenderView.HasCameraOverride());
+		supportedGame, playingDemo, hltv, localPlayer,
+		g_Hook_VClient_RenderView.HasCameraOverride(), playerConditionOverlay);
 }
 
 void Tf2PovScreenOverlayStoreMaterial(IMaterial *material)
@@ -81,7 +84,93 @@ void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, IMateri
 		return;
 	Tf2PovScreenOverlayCapture(self);
 	Tf2PovScreenOverlayStoreMaterial(material);
-	const bool suppress = Tf2PovScreenOverlayShouldSuppress();
+	// Hide only the local player's condition screen-overlay material while an
+// HLAE camera override is active. Script overlays, underwater rendering,
+// screen-space effects, the world, and the HUD keep their native paths.
+#include <materialsystem/imaterial.h>
+#include <shared/Tf2PovFixes.h>
+
+namespace
+{
+constexpr std::size_t kTf2ViewRenderSetScreenOverlaySlot = 20;
+constexpr std::size_t kTf2ViewRenderGetScreenOverlaySlot = 21;
+
+#ifdef _WIN64
+using Tf2ViewRenderSetScreenOverlay = void (*)(void *, IMaterial *);
+using Tf2ViewRenderGetScreenOverlay = IMaterial *(*)(void *);
+void Tf2ViewRenderSetScreenOverlayHook(void *self, IMaterial *material);
+IMaterial *Tf2ViewRenderGetScreenOverlayHook(void *self);
+#else
+using Tf2ViewRenderSetScreenOverlay = void(__thiscall *)(void *, IMaterial *);
+using Tf2ViewRenderGetScreenOverlay = IMaterial *(__thiscall *)(void *);
+void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, IMaterial *material);
+IMaterial *__fastcall Tf2ViewRenderGetScreenOverlayHook(void *self, void *edx);
+#endif
+
+Tf2ViewRenderSetScreenOverlay g_Tf2ViewRenderSetScreenOverlay = nullptr;
+Tf2ViewRenderGetScreenOverlay g_Tf2ViewRenderGetScreenOverlay = nullptr;
+void *g_Tf2ViewRenderInstance = nullptr;
+IMaterial *g_Tf2LogicalScreenOverlayMaterial = nullptr;
+bool g_Tf2ScreenOverlayInitialized = false;
+bool g_Tf2ScreenOverlaySuppressed = false;
+bool g_Tf2ScreenOverlayHookInstalled = false;
+const char *g_Tf2ScreenOverlayStatus = "Not initialized.";
+
+bool Tf2PovScreenOverlayShouldSuppress(IMaterial *material)
+{
+	const bool supportedGame =
+		g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified;
+	const bool playingDemo = g_VEngineClient && g_VEngineClient->IsPlayingDemo() &&
+		!g_VEngineClient->IsDrawingLoadingImage();
+	const bool hltv = g_VEngineClient && g_VEngineClient->IsHLTV();
+	const bool localPlayer = g_VEngineClient && g_VEngineClient->GetLocalPlayer() > 0;
+	const bool playerConditionOverlay = advancedfx::Tf2PovFixes::IsPlayerConditionOverlayMaterial(
+		material ? material->GetName() : nullptr);
+	return advancedfx::Tf2PovFixes::ShouldSuppressScreenOverlay(
+		supportedGame, playingDemo, hltv, localPlayer,
+		g_Hook_VClient_RenderView.HasCameraOverride(), playerConditionOverlay);
+}
+
+void Tf2PovScreenOverlayStoreMaterial(IMaterial *material)
+{
+	if (material == g_Tf2LogicalScreenOverlayMaterial)
+		return;
+	if (material)
+		material->IncrementReferenceCount();
+	IMaterial *previous = g_Tf2LogicalScreenOverlayMaterial;
+	g_Tf2LogicalScreenOverlayMaterial = material;
+	if (previous)
+		previous->DecrementReferenceCount();
+}
+
+void Tf2PovScreenOverlayCapture(void *self)
+{
+	if (!self || (self == g_Tf2ViewRenderInstance && g_Tf2ScreenOverlayInitialized))
+		return;
+	if (g_Tf2LogicalScreenOverlayMaterial)
+		g_Tf2LogicalScreenOverlayMaterial->DecrementReferenceCount();
+	g_Tf2LogicalScreenOverlayMaterial = nullptr;
+	g_Tf2ViewRenderInstance = self;
+	g_Tf2ScreenOverlayInitialized = false;
+	g_Tf2ScreenOverlaySuppressed = false;
+
+	IMaterial *current = g_Tf2ViewRenderGetScreenOverlay
+		? g_Tf2ViewRenderGetScreenOverlay(self) : nullptr;
+	Tf2PovScreenOverlayStoreMaterial(current);
+	g_Tf2ScreenOverlayInitialized = true;
+}
+
+#ifdef _WIN64
+void Tf2ViewRenderSetScreenOverlayHook(void *self, IMaterial *material)
+#else
+void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, IMaterial *material)
+#endif
+{
+	if (!g_Tf2ViewRenderSetScreenOverlay)
+		return;
+	Tf2PovScreenOverlayCapture(self);
+	Tf2PovScreenOverlayStoreMaterial(material);
+	
 	g_Tf2ScreenOverlaySuppressed = suppress;
 	g_Tf2ViewRenderSetScreenOverlay(self, suppress ? nullptr : material);
 }
@@ -180,7 +269,7 @@ void Tf2PovScreenOverlayInstall()
 
 	g_Tf2ScreenOverlayHookInstalled = true;
 	g_Tf2ScreenOverlayStatus =
-		"Installed; local-player condition overlays are hidden only while an HLAE POV camera override is active.";
+		"Installed; recognized local-player condition materials are hidden only while an HLAE POV camera override is active.";
 }
 
 void Tf2PovScreenOverlayUpdate()
@@ -189,7 +278,7 @@ void Tf2PovScreenOverlayUpdate()
 		!g_Tf2ScreenOverlayInitialized)
 		return;
 
-	const bool suppress = Tf2PovScreenOverlayShouldSuppress();
+	const bool suppress = Tf2PovScreenOverlayShouldSuppress(g_Tf2LogicalScreenOverlayMaterial);
 	if (suppress == g_Tf2ScreenOverlaySuppressed)
 		return;
 
