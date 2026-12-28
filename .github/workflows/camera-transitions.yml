@@ -19,6 +19,7 @@ on:
       - 'AfxHookSource/RecordingResolution.inl'
       - 'AfxHookSource/Tf2RenderPass.inl'
       - 'AfxHookSource/Tf2PovSpectate.inl'
+      - 'AfxHookSource/Tf2PovScreenOverlay.inl'
       - 'AfxHookSource/AfxStreams.h'
       - 'AfxHookSource/d3d9Hooks.cpp'
       - 'shared/GpuCaptureFifo.h'
@@ -70,6 +71,8 @@ on:
       - 'tests/fork_features/native/demo_playback_clock.cpp'
       - 'tests/fork_features/native/demo_entity_state.cpp'
       - 'shared/DemoLibraryInternal.h'
+      - 'shared/Tf2PovFixes.h'
+      - 'tests/fork_features/native/tf2_pov_fixes.cpp'
       - 'shared/DemoLibraryCache.cpp'
       - 'shared/DemoLibraryCache.h'
       - 'AfxHookSource/CameraOverlay.h'
@@ -161,7 +164,7 @@ jobs:
       - name: Build native targets and run the complete cinematic CTest suite
         run: |
           cmake -S tests/fork_features -B /tmp/hlae-fork-feature-tests -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/hlae-fork-feature-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests tf2_sniper_pov_tests camera_motion_tests campath_visualization_tests --parallel 2
+          cmake --build /tmp/hlae-fork-feature-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests tf2_sniper_pov_tests tf2_pov_fix_tests camera_motion_tests campath_visualization_tests --parallel 2
           ctest --test-dir /tmp/hlae-fork-feature-tests --output-on-failure
       - name: Check overlay source extraction helpers
         run: python3 tests/fork_features/scripts/overlay_source_extract_checks.py
