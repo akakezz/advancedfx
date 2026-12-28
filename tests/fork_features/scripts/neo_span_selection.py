@@ -63,6 +63,7 @@ harness = r"""
 #include "imgui_internal.h"
 #include "imgui_neo_sequencer.h"
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
