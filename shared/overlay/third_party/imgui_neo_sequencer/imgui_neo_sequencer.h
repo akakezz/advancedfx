@@ -150,6 +150,8 @@ namespace ImGui {
     IMGUI_API bool NeoIsTimelineSpanSelected(std::uint64_t id);
     IMGUI_API void NeoSetTimelineSpanSelected(std::uint64_t id, bool selected);
     IMGUI_API void NeoClearTimelineSpanSelection();
+    // Query after EndNeoSequencer: true when a plain click in empty timeline space cleared spans.
+    IMGUI_API bool NeoWasSelectionClearedByBackgroundClick();
     IMGUI_API void NeoCancelSelection();
 
     IMGUI_API bool IsNeoKeyframeHovered();
@@ -161,6 +163,7 @@ namespace ImGui {
     // DON'T delete keyframes while dragging, internal buffer will get corrupted
     // Order for deletion is generally:
     // CanDelete? -> DataSize? -> GetData() -> Delete your data -> ClearSelection()
+    IMGUI_API void NeoClearKeyframeSelection(); // Clears keyframes, preserving independent timeline span selection.
     IMGUI_API void NeoClearSelection(); // Clears selection
     IMGUI_API bool NeoIsSelecting(); // Are we currently selecting?
     IMGUI_API bool NeoHasSelection(); // Is anything selected?

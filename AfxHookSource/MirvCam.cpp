@@ -1358,29 +1358,49 @@ std::map<std::uint64_t, FrozenSequencePose> g_SequenceFrozenPoses;
 advancedfx::CameraPose g_SequencePreviousPose;
 double g_SequencePreviousTime = -std::numeric_limits<double>::infinity();
 std::uint64_t g_SequenceFrozenRevision = ~std::uint64_t(0);
+std::uint64_t g_SequenceFrozenEditRevision = ~std::uint64_t(0);
 std::string g_SequenceFrozenDemo;
 
-bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose);
-bool SequenceOutgoingAtStart(size_t index, double start, advancedfx::CameraPose &out)
+bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose,
+							   bool forceBoundarySample = false);
+bool SequenceOutgoingAtStart(size_t index, double start, advancedfx::CameraPose &out,
+							  bool allowLiveFallback = false, bool forceBoundarySample = false)
 {
 	advancedfx::SceneCache::Frame frame;
-	if (!AfxHookSource::CameraOverlay::SampleCameraScene(start, frame))
-		return false; // Never resurrect the subject from an unrelated historical frame.
+	const bool haveHistoricalFrame = AfxHookSource::CameraOverlay::SampleCameraScene(start, frame);
+	if (!haveHistoricalFrame && !allowLiveFallback)
+		return false; // Cached/baked evaluation must never substitute an unrelated live frame.
+
 	const auto oldFrame = g_BakeFrame;
 	const bool oldBaking = g_BakingCamera;
+	const bool oldInspecting = g_InspectingSequence;
 	const double oldTime = g_CameraEvaluationTime;
 	const std::string oldFailure = g_CameraFailureReason;
-	g_BakeFrame = std::make_shared<const advancedfx::SceneCache::Frame>(std::move(frame));
-	g_BakingCamera = true;
+	if (haveHistoricalFrame)
+	{
+		g_BakeFrame = std::make_shared<const advancedfx::SceneCache::Frame>(std::move(frame));
+		g_BakingCamera = true;
+	}
+	else
+	{
+		// Deterministic sources such as campaths can be evaluated exactly at
+		// the boundary. Attached sources use their current entity pose as the
+		// live fallback when no historical Scene Cache sample is available.
+		g_BakeFrame.reset();
+		g_BakingCamera = false;
+		g_InspectingSequence = true;
+	}
 	g_CameraEvaluationTime = start;
-	const bool valid = EvaluateSequenceComposite(start, index, out);
+	const bool valid = EvaluateSequenceComposite(start, index, out, forceBoundarySample);
 	g_CameraEvaluationTime = oldTime;
+	g_InspectingSequence = oldInspecting;
 	g_BakingCamera = oldBaking;
 	g_BakeFrame = oldFrame;
 	g_CameraFailureReason = oldFailure;
 	return valid;
 }
-bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose)
+bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose,
+							   bool forceBoundarySample)
 {
 	if (!limit)
 		return false;
@@ -1425,10 +1445,19 @@ bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose
 					outgoing = frozen->second.Pose;
 					haveOutgoing = true;
 				}
+				else if (forceBoundarySample)
+				{
+					// A seek may enter the transition without rendering its start.
+					// Evaluate the outgoing composite at the boundary before blending.
+					haveOutgoing = SequenceOutgoingAtStart(i, start, outgoing, true, true);
+					if (haveOutgoing)
+						g_SequenceFrozenPoses[clip.Id] = {start, outgoing};
+				}
 				else
 				{
-					// Live engine entities cannot be sampled in the past. Release
-					// the last actually displayed composite at the boundary.
+					// During continuous playback, release the last actually displayed
+					// composite as the transition boundary is crossed.
+					haveOutgoing = false;
 					if (g_SequencePreviousTime < start && g_SequencePreviousPose.Valid())
 					{
 						outgoing = g_SequencePreviousPose;
@@ -1477,16 +1506,33 @@ bool EvaluateSequence(double time, advancedfx::CameraPose &pose)
 	if (g_CameraClips.empty())
 		return false;
 	const bool cached = g_BakingCamera || AfxHookSource::CameraOverlay::SceneCachePreviewActive();
-	if (!cached && (g_SequenceFrozenRevision != g_CameraCaptureRevision ||
-		g_SequenceFrozenDemo != g_CameraDemoKey || time + 1e-6 < g_SequencePreviousTime))
+	const bool frozenSourceChanged =
+		g_SequenceFrozenRevision != g_CameraCaptureRevision ||
+		g_SequenceFrozenEditRevision != g_TransitionGuideEditRevision ||
+		g_SequenceFrozenDemo != g_CameraDemoKey;
+	const bool firstSample = !std::isfinite(g_SequencePreviousTime);
+	const bool rewound = time + 1e-6 < g_SequencePreviousTime;
+	const bool demoSkipping = g_VEngineClient && g_VEngineClient->IsSkippingDemo();
+	const bool discontinuous = firstSample || rewound || demoSkipping;
+	if (!cached && (frozenSourceChanged || discontinuous))
 	{
-		g_SequenceFrozenPoses.clear();
+		// A backwards seek invalidates the chronological "previous sample", but
+		// not a boundary pose already captured for this unchanged demo/project.
+		// Retaining that pose lets a live Freeze outgoing transition be evaluated
+		// again when scrubbing backwards into it. Source/capture edits still clear it.
+		if (frozenSourceChanged)
+		{
+			g_SequenceFrozenPoses.clear();
+			g_SequenceFrozenRevision = g_CameraCaptureRevision;
+			g_SequenceFrozenEditRevision = g_TransitionGuideEditRevision;
+			g_SequenceFrozenDemo = g_CameraDemoKey;
+		}
 		g_SequencePreviousPose = {};
 		g_SequencePreviousTime = -std::numeric_limits<double>::infinity();
-		g_SequenceFrozenRevision = g_CameraCaptureRevision;
-		g_SequenceFrozenDemo = g_CameraDemoKey;
 	}
-	if (!EvaluateSequenceComposite(time, g_CameraClips.size(), pose))
+	const bool forceBoundarySample = !cached &&
+		(discontinuous || MirvCam_SequencePreviewActive());
+	if (!EvaluateSequenceComposite(time, g_CameraClips.size(), pose, forceBoundarySample))
 		return false;
 	const advancedfx::CameraClip *displayed = &g_CameraClips.front();
 	for (size_t i = 1; i < g_CameraClips.size(); ++i)
@@ -1587,11 +1633,25 @@ std::vector<advancedfx::CameraGuideLine> TransitionGuideLinesInternal(std::uint6
 			}
 			g_BakeFrame = std::make_shared<const advancedfx::SceneCache::Frame>(std::move(frame));
 		}
+		// The first sample is the transition boundary. For a frozen outgoing
+		// transition, preserve that exact pre-transition composite: the guide
+		// sampler intentionally starts with an empty frozen-pose cache and has
+		// no chronological viewport sample to release.
+		if (i == 0)
+		{
+			advancedfx::CameraPose outgoing;
+			if (!EvaluateSequenceComposite(start, index, outgoing, true))
+			{
+				complete = false;
+				break;
+			}
+			if (clip.FreezeOutgoing)
+				g_SequenceFrozenPoses[clip.Id] = {start, outgoing};
+		}
 		// The incoming target and outgoing composite both need to exist;
 		// otherwise a stale base camera can masquerade as the trajectory.
 		advancedfx::CameraPose target;
-		if ((i == 0 && !EvaluateSequenceComposite(start, index, target)) ||
-			!EvaluateClipSource(clip, time, target) ||
+		if (!EvaluateClipSource(clip, time, target) ||
 			!EvaluateSequenceComposite(time, index + 1, samples[i]) || !samples[i].Valid())
 		{
 			complete = false;
@@ -2386,6 +2446,92 @@ bool MirvCam_EditClipLive(advancedfx::CameraClip &clip, std::uint64_t *gesture)
 	return true;
 }
 bool MirvCam_EditClip(advancedfx::CameraClip &clip) { return MirvCam_EditClipLive(clip, nullptr); }
+
+bool MirvCam_EditClips(const std::vector<advancedfx::CameraClip> &edits)
+{
+	if (edits.empty()) return false;
+	std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
+	SyncRigLevel();
+	if ((!g_SequenceDemo.empty() && g_SequenceDemo != g_CameraDemoKey) ||
+		((!g_CameraClips.empty() || !g_SequenceModifiers.empty()) &&
+		 g_SequenceDemo.empty() && g_SequenceLevel != g_LevelInitCount))
+		return false;
+
+	auto candidate = g_CameraClips;
+	std::vector<std::uint64_t> ids;
+	ids.reserve(edits.size());
+	for (const auto &clip : edits)
+	{
+		if (clip.Id == ~std::uint64_t(0) || !clip.ValidTransition() ||
+			!ValidClipModifiers(clip.Modifiers) ||
+			std::find(ids.begin(), ids.end(), clip.Id) != ids.end())
+			return false;
+		ids.push_back(clip.Id);
+		if (clip.Campath)
+		{
+			auto &paths = g_Hook_VClient_RenderView.m_CamPaths;
+			bool present = false;
+			for (size_t i = 0; i < paths.GetCount(); ++i)
+				present |= paths.GetId(i) == clip.Target;
+			if (!present) return false;
+		}
+		else if (FindRig(std::to_string(clip.Target)) == g_CameraRigs.end())
+			return false;
+		auto found = std::find_if(candidate.begin(), candidate.end(),
+			[&](const auto &item) { return item.Id == clip.Id; });
+		if (found == candidate.end()) return false;
+		*found = clip;
+	}
+	std::sort(candidate.begin(), candidate.end(),
+		[](const auto &a, const auto &b) { return a.Time < b.Time; });
+	for (size_t i = 1; i < candidate.size(); ++i)
+		if (candidate[i].Time - candidate[i - 1].Time < 1e-9 ||
+			candidate[i].TransitionStart() - candidate[i - 1].TransitionStart() < 1e-9)
+			return false;
+	if (candidate.size() == g_CameraClips.size() &&
+		std::equal(candidate.begin(), candidate.end(), g_CameraClips.begin()))
+		return true;
+
+	CameraEditTransaction history;
+	g_CameraClips = std::move(candidate);
+	++g_CameraCaptureRevision;
+	return true;
+}
+
+bool MirvCam_RemoveClips(const std::vector<std::uint64_t> &ids)
+{
+	if (ids.empty()) return false;
+	std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
+	auto candidate = g_CameraClips;
+	std::vector<std::uint64_t> uniqueIds;
+	uniqueIds.reserve(ids.size());
+	for (const auto id : ids)
+	{
+		if (id == ~std::uint64_t(0) ||
+			std::find(uniqueIds.begin(), uniqueIds.end(), id) != uniqueIds.end())
+			return false;
+		uniqueIds.push_back(id);
+	}
+	const auto oldSize = candidate.size();
+	candidate.erase(std::remove_if(candidate.begin(), candidate.end(), [&](const auto &clip) {
+		return std::find(uniqueIds.begin(), uniqueIds.end(), clip.Id) != uniqueIds.end();
+	}), candidate.end());
+	if (candidate.size() == oldSize || oldSize - candidate.size() != uniqueIds.size())
+		return false;
+	CameraEditTransaction history;
+	g_CameraClips = std::move(candidate);
+	++g_CameraCaptureRevision;
+	if (g_CameraClips.empty())
+	{
+		MirvCam_EnableSequence(false);
+		if (g_SequenceModifiers.empty())
+		{
+			g_SequenceDemo.clear();
+			g_SequenceLevel = -1;
+		}
+	}
+	return true;
+}
 std::vector<advancedfx::SequenceModifierClip> MirvCam_SequenceModifiers()
 {
  std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
@@ -2410,6 +2556,41 @@ bool MirvCam_EditSequenceModifier(advancedfx::SequenceModifierClip &clip, std::u
  if (add) {clip.Id = g_NextSequenceModifierId++; g_SequenceModifiers.push_back(clip);}
  else *found = clip;
  std::sort(g_SequenceModifiers.begin(), g_SequenceModifiers.end(), advancedfx::SequenceModifierClip::Less);
+ ++g_CameraCaptureRevision;
+ return true;
+}
+bool MirvCam_EditSequenceModifiers(const std::vector<advancedfx::SequenceModifierClip> &edits)
+{
+ if (edits.empty()) return false;
+ std::lock_guard<std::recursive_mutex> lock(g_CameraMutex);
+ SyncRigLevel();
+ if ((!g_SequenceDemo.empty() && g_SequenceDemo != g_CameraDemoKey) ||
+  ((!g_CameraClips.empty() || !g_SequenceModifiers.empty()) &&
+   g_SequenceDemo.empty() && g_SequenceLevel != g_LevelInitCount)) return false;
+
+ auto candidate = g_SequenceModifiers;
+ std::vector<std::uint64_t> ids;
+ ids.reserve(edits.size());
+ for (const auto &clip : edits)
+ {
+  if (clip.Id == ~std::uint64_t(0) || !clip.Valid() ||
+   std::none_of(g_CameraModifiers.begin(), g_CameraModifiers.end(),
+    [&](const auto &definition) { return definition.Id == clip.Definition; }) ||
+   std::find(ids.begin(), ids.end(), clip.Id) != ids.end()) return false;
+  ids.push_back(clip.Id);
+  auto found = std::find_if(candidate.begin(), candidate.end(),
+   [&](const auto &item) { return item.Id == clip.Id; });
+  if (found == candidate.end()) return false;
+  *found = clip;
+ }
+ for (size_t i = 0; i < candidate.size(); ++i)
+  for (size_t j = i + 1; j < candidate.size(); ++j)
+   if (candidate[i].Overlaps(candidate[j])) return false;
+ std::sort(candidate.begin(), candidate.end(), advancedfx::SequenceModifierClip::Less);
+ if (candidate.size() == g_SequenceModifiers.size() &&
+  std::equal(candidate.begin(), candidate.end(), g_SequenceModifiers.begin())) return true;
+ CameraEditTransaction history;
+ g_SequenceModifiers = std::move(candidate);
  ++g_CameraCaptureRevision;
  return true;
 }

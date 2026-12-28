@@ -85,6 +85,24 @@ bool MirvCam_RemoveSequenceModifier(std::uint64_t id){auto it=std::find_if(adjus
 bool MirvCam_EditClip(CameraClip &c){if(!c.ValidTransition())return false;for(auto &other:cameras)if(other.Id!=c.Id&&std::abs(other.Time-c.Time)<1e-9)return false;
  if(c.Id==none){static std::uint64_t id=20;c.Id=id++;cameras.push_back(c);}else{for(auto &other:cameras)if(other.Id==c.Id)other=c;}std::sort(cameras.begin(),cameras.end(),[](auto&a,auto&b){return a.Time<b.Time;});return true;}
 bool MirvCam_RemoveClip(std::uint64_t id){auto it=std::find_if(cameras.begin(),cameras.end(),[&](const auto&c){return c.Id==id;});if(it==cameras.end())return false;cameras.erase(it);return true;}
+bool MirvCam_EditSequenceModifiers(const std::vector<SequenceModifierClip> &edits){
+ if(edits.empty())return false;auto candidate=adjustments;
+ for(const auto &edit:edits){if(!edit.Valid())return false;auto found=std::find_if(candidate.begin(),candidate.end(),[&](const auto &item){return item.Id==edit.Id;});if(found==candidate.end())return false;*found=edit;}
+ for(std::size_t i=0;i<candidate.size();++i)for(std::size_t j=i+1;j<candidate.size();++j)if(candidate[i].Overlaps(candidate[j]))return false;
+ std::sort(candidate.begin(),candidate.end(),SequenceModifierClip::Less);adjustments.swap(candidate);return true;
+}
+bool MirvCam_EditClips(const std::vector<CameraClip> &edits){
+ if(edits.empty())return false;auto candidate=cameras;
+ for(const auto &edit:edits){if(!edit.ValidTransition())return false;auto found=std::find_if(candidate.begin(),candidate.end(),[&](const auto &item){return item.Id==edit.Id;});if(found==candidate.end())return false;*found=edit;}
+ std::sort(candidate.begin(),candidate.end(),[](const auto&a,const auto&b){return a.Time<b.Time;});
+ for(std::size_t i=1;i<candidate.size();++i)if(std::abs(candidate[i-1].Time-candidate[i].Time)<1e-9)return false;
+ cameras.swap(candidate);return true;
+}
+bool MirvCam_RemoveClips(const std::vector<std::uint64_t> &ids){
+ if(ids.empty())return false;auto candidate=cameras;
+ for(auto id:ids){auto found=std::find_if(candidate.begin(),candidate.end(),[&](const auto &item){return item.Id==id;});if(found==candidate.end())return false;candidate.erase(found);}
+ cameras.swap(candidate);return true;
+}
 '''
 tests = r'''
 int main(){
@@ -116,7 +134,22 @@ int main(){
  io.KeyShift=false;assert(std::abs(SnapClipDemoTime(2.46,0,1800,false,1)-2.46675)<1e-9);
  frame(false,180,true,true);frame(false,221,true);frame(false,221,false,false,true);
  assert(std::abs(adjustments[0].Begin-(100+grid.SnapTime(1.41)))<1e-9&&std::abs(adjustments[0].End-adjustments[0].Begin-2)<1e-9);
- adjustments={a};g_SelectedSequenceModifier=1;grid={};
+ // Batch context actions retain a multi-selection instead of collapsing to the clicked clip.
+ auto b=a;b.Id=2;b.Begin=104;b.End=106;adjustments={a,b};g_SelectedSequenceModifier=1;
+ const std::uint64_t aid=a.Id^(std::uint64_t(1)<<62),bid=b.Id^(std::uint64_t(1)<<62);
+ spanSelection={aid,bid};popup.clear();menu.clear();
+ frame(false,180,false,false,false,false,false,false,false,true);
+ assert(spanSelection.size()==2&&NeoIsTimelineSpanSelected(aid)&&NeoIsTimelineSpanSelected(bid));
+ menu="Disable selected";frame(false,180);
+ assert(!adjustments[0].Enabled&&!adjustments[1].Enabled&&spanSelection.size()==2);
+ frame(false,180,false,false,false,false,false,false,false,true);
+ menu="Enable selected";frame(false,180);
+ assert(adjustments[0].Enabled&&adjustments[1].Enabled&&spanSelection.size()==2);
+ // Right-clicking an unselected clip makes it the only selected item.
+ spanSelection={aid};popup.clear();menu.clear();
+ frame(false,420,false,false,false,false,false,false,false,true);
+ assert(spanSelection.size()==1&&NeoIsTimelineSpanSelected(bid)&&!NeoIsTimelineSpanSelected(aid));
+ adjustments={a};spanSelection.clear();popup.clear();menu.clear();g_SelectedSequenceModifier=1;grid={};
  frame(false,180,false,false,false,false,false,false,false,true);assert(g_SelectedSequenceModifier==1&&!popup.empty());menu="Edit duration / end";frame(false,180);assert(g_ClipInspectorFocus==ClipInspectorFocus::AdjustmentEnd);FocusClipField(ClipInspectorFocus::AdjustmentEnd);assert(focusCount==1&&g_ClipInspectorFocus==ClipInspectorFocus::None);
  frame(false,180,false,false,false,false,false,false,false,true);menu="Disable effect";frame(false,180);assert(!adjustments[0].Enabled);frame(false,180,false,false,false,false,false,false,false,true);menu="Delete adjustment";frame(false,180);assert(adjustments.empty());
  CameraClip c;c.Id=1;c.Time=101;c.Target=5;c.Blend=.5;cameras={c};g_SelectedCameraClip=1;g_CommandSystem.markers.clear();

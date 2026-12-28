@@ -124,6 +124,14 @@ static void TableSanity() {
     CHECK(Find(tf2c.is64, tf2c.timestamp + 1, tf2c.imageSize) == nullptr);
     CHECK(Find(!tf2c.is64, tf2c.timestamp, tf2c.imageSize) == nullptr);
     CHECK(FindByImageSize(tf2c.is64, tf2c.imageSize) == nullptr);
+
+    // TF2C 3.1.0 has a distinct image size, so it is a unique fallback
+    // candidate; the full exact-byte and runtime-object checks still gate patching.
+    const Build &tf2c310 = detail::kX64_TF2C_3_1_0;
+    CHECK(Find(tf2c310.is64, tf2c310.timestamp, tf2c310.imageSize) == &tf2c310);
+    CHECK(Find(tf2c310.is64, tf2c310.timestamp + 1, tf2c310.imageSize) == nullptr);
+    CHECK(Find(!tf2c310.is64, tf2c310.timestamp, tf2c310.imageSize) == nullptr);
+    CHECK(FindByImageSize(tf2c310.is64, tf2c310.imageSize) == &tf2c310);
 }
 
 // Table values that are not read back from a byte window must still agree with the code

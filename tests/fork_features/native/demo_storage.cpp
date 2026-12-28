@@ -13,6 +13,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 // These storage tests do not exercise network parsing. Keep the two optional
@@ -69,6 +70,19 @@ void WriteText(const std::filesystem::path &path, const std::string &text)
     std::ofstream stream(path, std::ios::binary | std::ios::trunc);
     if (!stream || !(stream << text))
         throw std::runtime_error("Could not write test fixture: " + path.u8string());
+}
+
+void WaitForRefresh(advancedfx::DemoLibrary::Library &library)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (library.IsRefreshing() && std::chrono::steady_clock::now() < deadline)
+    {
+        library.Poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    library.Poll();
+    Check(!library.IsRefreshing(), "The asynchronous Demo Library refresh completes before its deadline");
+    Check(library.RefreshError().empty(), "The asynchronous Demo Library refresh reports no error");
 }
 
 std::string ReadText(const std::filesystem::path &path)
@@ -405,12 +419,25 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         DemoLibrary::Library library;
         library.Initialize(cacheDirectory);
         library.SetIndexOptions(options);
+        WaitForRefresh(library);
         std::string error;
         Check(library.AddFolder(sourceDirectory, &error),
               "A demo source folder can be added to the persistent library manifest");
+        WaitForRefresh(library);
         Check(library.AddFolder(nestedSourceDirectory, &error),
               "A nested game folder can be registered as an independent source root");
-        library.Refresh();
+        WaitForRefresh(library);
+        Check(library.StartRefresh(),
+              "A catalogue refresh can be started without blocking the caller");
+        WaitForRefresh(library);
+        Check(library.StartRefresh(),
+              "A second catalogue refresh can be started after the first completes");
+        library.Cancel();
+        WaitForRefresh(library);
+        auto afterCancellation = library.Entries();
+        Check(std::any_of(afterCancellation.begin(), afterCancellation.end(),
+            [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); }),
+            "Cancelling a catalogue refresh preserves the last published catalogue");
         auto discovered = library.Entries();
         auto discoveredDemo = std::find_if(discovered.begin(), discovered.end(),
             [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(demo); });
@@ -424,7 +451,24 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(std::count_if(discovered.begin(), discovered.end(),
               [&](const DemoLibrary::Entry &entry) { return entry.File == std::filesystem::weakly_canonical(nestedDemo); }) == 1,
               "Overlapping source roots do not duplicate a demo in the library listing");
+        const auto beforeFolderDisable = library.CatalogGeneration();
+        library.SetFolderIndexEnabled(sourceDirectory, false);
+        Check(library.CatalogGeneration() > beforeFolderDisable,
+              "Changing a folder's indexing selection invalidates cached catalogue snapshots");
+        const auto beforeFolderEnable = library.CatalogGeneration();
+        library.SetFolderIndexEnabled(sourceDirectory, true);
+        Check(library.CatalogGeneration() > beforeFolderEnable,
+              "Re-enabling a folder's indexing selection invalidates cached catalogue snapshots");
+        // Apply an explicit per-demo exclusion after the folder-wide enable-all
+        // operation. The individual choice must remain disabled across refresh
+        // and restart, while the other demos in the folder stay enabled.
+        const auto beforeEntrySelection = library.CatalogGeneration();
         library.SetEntryIndexEnabled(demo, false);
+        Check(library.CatalogGeneration() > beforeEntrySelection,
+              "Changing one demo's indexing selection invalidates cached catalogue snapshots");
+        advancedfx::DemoLibrary::Entry selectedEntry;
+        Check(library.FindEntry(demo, selectedEntry) && !selectedEntry.IndexEnabled,
+              "The single-entry lookup observes updated indexing selection without copying the full catalogue");
         const bool saved = library.SaveCached(original, &error);
         Check(saved, ("A valid synthetic timeline index can be written to the persistent cache: " + error).c_str());
         DemoTimeline::Index loaded;
@@ -634,9 +678,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         auto incompatibleOptions = options;
         incompatibleOptions.IncludeRoutineDamage = !incompatibleOptions.IncludeRoutineDamage;
         library.SetIndexOptions(incompatibleOptions);
+        WaitForRefresh(library);
         Check(!library.LoadCached(demo, loaded),
               "A cache generated with a different indexing profile is not reused");
         library.SetIndexOptions(options);
+        WaitForRefresh(library);
         Check(library.LoadCached(demo, loaded),
               "Restoring the original indexing profile makes its compatible cache available again");
 

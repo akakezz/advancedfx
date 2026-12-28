@@ -99,6 +99,11 @@ namespace ImGui
         ImVector<int32_t> DraggingSelectionStart; // Contains start values of all selection elements
         bool DraggingEnabled = true;
         bool SelectionEnabled = true;
+        // A selectable timeline item already handled this frame's click.
+        // Prevent processSelection from treating an item click as a blank-area
+        // marquee and clearing the independent span selection.
+        bool SelectionItemClickHandledThisFrame = false;
+        bool BackgroundSelectionClearedThisFrame = false;
         bool IsSelectionRightClicked = false;
 
         //Last keyframe data
@@ -553,6 +558,7 @@ namespace ImGui
         // moves every selected keyframe together. Shift adds; Ctrl toggles.
         if (context.SelectionEnabled && hovered && IsMouseClicked(ImGuiMouseButton_Left))
         {
+            context.SelectionItemClickHandledThisFrame = true;
             const ImGuiID timelineId = context.TimelineStack.back();
             const bool add = IsKeyDown(style.ModAddKey);
             const bool remove = IsKeyDown(style.ModRemoveKey);
@@ -572,7 +578,6 @@ namespace ImGui
                 {
                     context.Selection.clear();
                     context.SelectionData.clear();
-                    context.SpanSelection.clear();
                 }
                 context.Selection.push_back(id);
                 addKeyframeToDeleteData(*frame, context, timelineId);
@@ -896,6 +901,12 @@ namespace ImGui
             return;
         }
 
+        if (context.SelectionItemClickHandledThisFrame)
+        {
+            context.SelectionItemClickHandledThisFrame = false;
+            return;
+        }
+
         const auto windowWorkRect = GetCurrentWindow()->ClipRect;
 
         const auto sequencerWorkRect = ImRect{
@@ -915,7 +926,10 @@ namespace ImGui
 
                     context.SelectionMouseStart = GetMousePos();
                     if (!IsKeyDown(style.ModAddKey) && !IsKeyDown(style.ModRemoveKey))
+                    {
                         context.SpanSelection.clear();
+                        context.BackgroundSelectionClearedThisFrame = true;
+                    }
                     context.StateOfSelection = SelectionState::Selecting;
                     break;
                 }
@@ -1128,6 +1142,8 @@ namespace ImGui
 
         auto& context = sequencerData[id];
         context.Id = id;
+        context.SelectionItemClickHandledThisFrame = false;
+        context.BackgroundSelectionClearedThisFrame = false;
 
         auto realSize = ImFloor(size);
         if (realSize.x <= 0.0f)
@@ -1720,16 +1736,19 @@ namespace ImGui
                 {
                     if (found == context.SpanSelection.end()) context.SpanSelection.push_back(selectionId);
                 }
-                else
+                else if (found == context.SpanSelection.end())
                 {
                     context.SpanSelection.clear();
                     context.Selection.clear();
                     context.SelectionData.clear();
                     context.SpanSelection.push_back(selectionId);
                 }
+                // Plain-clicking a member of the existing group must preserve
+                // the group, just as the keyframe selection path does.
                 context.StateOfSelection = SelectionState::Idle;
                 context.SelectionMouseStart = ImVec2(0, 0);
                 context.StartDragging = false;
+                context.SelectionItemClickHandledThisFrame = true;
             }
             selected = selected || std::find(context.SpanSelection.begin(), context.SpanSelection.end(),
                 selectionId) != context.SpanSelection.end();
@@ -1841,6 +1860,15 @@ namespace ImGui
         return context.IsLastKeyframeRightClicked;
     }
 
+    void NeoClearKeyframeSelection()
+    {
+        IM_ASSERT(inSequencer && "Not in active sequencer!");
+        auto& context = sequencerData[currentSequencer];
+
+        context.Selection.resize(0);
+        context.SelectionData.resize(0);
+    }
+
     void NeoClearSelection()
     {
         IM_ASSERT(inSequencer && "Not in active sequencer!");
@@ -1872,6 +1900,12 @@ namespace ImGui
     {
         IM_ASSERT(inSequencer && "Not in active sequencer!");
         sequencerData[currentSequencer].SpanSelection.clear();
+    }
+
+    bool NeoWasSelectionClearedByBackgroundClick()
+    {
+        const auto found = sequencerData.find(currentSequencer);
+        return found != sequencerData.end() && found->second.BackgroundSelectionClearedThisFrame;
     }
 
     bool NeoIsSelecting()

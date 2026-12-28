@@ -6,7 +6,7 @@ The feature controls actual demo playback, not Scene Cache. Cached speed/reverse
 
 Load a supported TF2 or TF2C demo and run `mirv_timescale 0.5` before starting a take (or tick Recording > Global demo playback speed > Enable global demo playback speed and pitch, then use `mirv_timescale <speed>`). Keep capture FPS, host_framerate and output stream FPS at the intended rate, e.g. 60. The command does not resume or seek the demo. Change numerical scale during a take; `mirv_timescale 1` returns to normal speed. `mirv_timescale 0` requests native freeze, not historical reverse. `mirv_timescale status` reports feature and actual demo scale. `mirv_timescale off` restores stock native branches and normal speed, outside recording. Work-range playback preserves a positive global demo speed. Queue mode is untouched.
 
-TF2 and TF2C use the same runtime implementation with separate engine-build profiles. TF2C support currently covers only the latest tested x64 build (PE timestamp `0x6b170455`, image size `0x802000`); older TF2C builds and TF2C x86 are not included. Its signature scan found the fixed-frame timing block at a `+0x30` shift while the mixer and audio-clock code retained the TF2 RVAs. Build-dependent relative operands are masked, then checked against the expected globals and object layout at runtime. The ordinary demo player and audio-system vtables are also verified before anything is patched. Unknown or ambiguous builds are rejected rather than guessed.
+TF2 and TF2C use the same runtime implementation with separate engine-build profiles. TF2C x64 support now includes the user-supplied 3.1.0 engine build and the latest tested x64 build (PE timestamp `0x6b170455`, image size `0x802000`). TF2C x86 and other unprofiled TF2C builds remain unsupported. The 3.1.0 profile uses exact instruction windows from its own engine.dll; the latest profile retains its verified masked cross-build signatures. Every profile verifies code bytes, branch sites, referenced globals, demo-player vtable methods, and audio-clock vtable methods before anything is patched. Unknown or ambiguous builds are rejected rather than guessed.
 
 ## Runtime signature scan (TF2C)
 
@@ -20,24 +20,25 @@ The feature is an opt-in executable patch and only runs on recognized engine bui
 
 | Build | engine.dll SHA-256 | PE timestamp | Image size | Status |
 | --- | --- | --- | --- | --- |
+| TF2C x64, 3.1.0 | `c572211356cbdb65ee5dee61a731ac45fe63343f38b5edaa7dc6063025861182` | `0x6936ff81` | `0x820000` | Exact profile and native image verification; user in-game tested on 2026-12-28 |
 | TF2C x64, latest tested | not recorded | `0x6b170455` | `0x802000` | in-game tested by user on Dec 20 2026; DLL hash not recorded |
 | TF2 x64, Dec 15 2026 update | `bbe98b3b31e1777eaca7b1a32c32dfa2198f6d80e701f2962524498501f504e9` | `0x6b219323` | `0x802000` | in-game tested by user on Dec 20 2026; runtime DLL identity not recorded with test |
 | TF2 x64, Nov 2026 update | `385eac2b2795735ee8c0b45e11f5ca69bca3ec71840c180de525db5d72bb6fd8` | `0x6b0495b3` | `0x822000` | derived from the DLL, no in-game run yet |
 | TF2 x86, Nov 2026 update | `fa53e6992f7eea0930fdd0c8a0b6d1171143e9480bb21d7dec6fd1f845f52d50` | `0x6b0495b6` | `0x6d2000` | derived from the DLL, no in-game run yet |
 | TF2 x64, Jun 2026 build | `4802a74ce0abb1175851d00e37fc88609085a96238aa52ac0eb224ae4a08ec80` | `0x6ac41507` | `0x822000` | carried over unchanged from the scene-cache branch, not re-verified |
 
-The November x64 build was compared with the June x64 one: every byte window matches the old build apart from RIP-relative displacements, so each site is the same instruction as before. The x86 sites were found independently by matching the same code shape (same virtual slots, same call sequence). All addresses below are RVAs. The December x64 TF2 entry was derived independently from the supplied DLL: all ten timing/mixer windows and three audio-clock windows match at their recorded RVAs, and the active demo/audio vtable links resolve to the checked getter and setter functions. On Dec 20 2026 the user reported successful in-game operation in both TF2 and TF2C. The runtime PE identities were not captured with that report, so retain the profile-specific test caveat shown in the table.
+The November x64 build was compared with the June x64 one: every byte window matches the old build apart from RIP-relative displacements, so each site is the same instruction as before. The x86 sites were found independently by matching the same code shape (same virtual slots, same call sequence). All addresses below are RVAs. The December x64 TF2 entry was derived independently from its supplied DLL: all ten timing/mixer windows and three audio-clock windows match at their recorded RVAs, and the active demo/audio vtable links resolve to the checked getter and setter functions. The TF2C 3.1.0 profile was independently located in the supplied engine.dll: all ten timing/mixer windows and three audio-clock windows were located, the active-player pointer resolved to a `CDemoPlayer` vtable with the expected scale and playing methods, and the audio-system cell resolved to a `CEngineSoundServices` vtable with the expected clock getter/setter. The user subsequently confirmed successful in-game global-timescale behavior on this exact TF2C x64 3.1.0 build on 2026-12-28.
 
-| | x64 Dec 15 2026 | x64 Nov 2026 | x86 Nov 2026 |
-| --- | --- | --- | --- |
-| Fixed-frame JNE (`0f 85 rel32`, stock rel32 -> 0) | `0x1a4061` (`0x10c`) | `0x1a231d` (`0x10c`) | `0x1815c1` (`0x15c`) |
-| Mixer JNE (`75 rel8`, stock rel8 -> 0) | `0x41594` (`9`) | `0x40c94` (`9`) | `0x66982` (`0x14`) |
-| Active demo player global / Replay player global | `0x523e88` / `0x47d1d0` | `0x524f08` / `0x47e210` | `0x4682d4` / `0x3cf8f4` |
-| Ordinary demo vtable, scale getter (+`0x60` / +`0x30`), playing flag | `0x369838`, `0x73f80` (float +`0x5b8`), byte +`0x5b0` via `0x74a80` | `0x36a7a8`, `0x73450` (float +`0x5b8`), byte +`0x5b0` via `0x73f40` | `0x2f36bc`, `0x8ec80` (float +`0x598`), byte +`0x590` via `0x8f720` |
-| host_framerate ConVar pointer, float offset | `0x7558c8`, +`0x54` | `0x756948`, +`0x54` | `0x6388cc`, +`0x2c` |
-| Channel pitch multiply / restore (channel +`0xbc` on x64, +`0xb4` on x86) | `0x41707` / `0x41819` | `0x40e07` / `0x40f19` | `0x66ad5` / `0x66b13` |
-| Audio system cell, vtable, getter (slot 6), setter (slot 7) | `0x461010`, `0x35e030`, `0x18fa0`, `0x18f40` | `0x462010`, `0x35f030`, `0x18f70`, `0x18f10` | `0x3bb010`, `0x2ea1ac`, `0x47ad0`, `0x47a90` |
-| Movie flag, setter call return address | `0x471aa0`, `0x1a4210` | `0x472aa0`, `0x1a24c4` | `0x3c75b8`, `0x181707` |
+| | TF2C x64 3.1.0 | x64 Dec 15 2026 | x64 Nov 2026 | x86 Nov 2026 |
+| --- | --- | --- | --- | --- |
+| Fixed-frame JNE (`0f 85 rel32`, stock rel32 -> 0) | `0x1a01bd` (`0x10c`) | `0x1a4061` (`0x10c`) | `0x1a231d` (`0x10c`) | `0x1815c1` (`0x15c`) |
+| Mixer JNE (`75 rel8`, stock rel8 -> 0) | `0x3f934` (`9`) | `0x41594` (`9`) | `0x40c94` (`9`) | `0x66982` (`0x14`) |
+| Active demo player global / Replay player global | `0x522e38` / `0x47c210` | `0x523e88` / `0x47d1d0` | `0x524f08` / `0x47e210` | `0x4682d4` / `0x3cf8f4` |
+| Ordinary demo vtable, scale getter (+`0x60` / +`0x30`), playing flag | `0x368748`, `0x71f40` (float +`0x5b8`), byte +`0x5b0` via `0x72a30` | `0x369838`, `0x73f80` (float +`0x5b8`), byte +`0x5b0` via `0x74a80` | `0x36a7a8`, `0x73450` (float +`0x5b8`), byte +`0x5b0` via `0x73f40` | `0x2f36bc`, `0x8ec80` (float +`0x598`), byte +`0x590` via `0x8f720` |
+| host_framerate ConVar pointer, float offset | `0x754af8`, +`0x54` | `0x7558c8`, +`0x54` | `0x756948`, +`0x54` | `0x6388cc`, +`0x2c` |
+| Channel pitch multiply / restore (channel +`0xbc` on x64, +`0xb4` on x86) | `0x3faa7` / `0x3fbb9` | `0x41707` / `0x41819` | `0x40e07` / `0x40f19` | `0x66ad5` / `0x66b13` |
+| Audio system cell, vtable, getter (slot 6), setter (slot 7) | `0x460010`, `0x35d030`, `0x18f10`, `0x18eb0` | `0x461010`, `0x35e030`, `0x18fa0`, `0x18f40` | `0x462010`, `0x35f030`, `0x18f70`, `0x18f10` | `0x3bb010`, `0x2ea1ac`, `0x47ad0`, `0x47a90` |
+| Movie flag, setter call return address | `0x470aa0`, `0x1a0364` | `0x471aa0`, `0x1a4210` | `0x472aa0`, `0x1a24c4` | `0x3c75b8`, `0x181707` |
 
 ## What it does and why
 

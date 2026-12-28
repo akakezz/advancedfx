@@ -80,8 +80,62 @@ int main(){
   // The previous composite must stay unadjusted at a frozen transition boundary.
   assert(std::abs(g_SequencePreviousPose.Position[0]-1)<1e-7);
   assert(std::abs(evaluate(.6)-121)<1e-7);assert(std::abs(evaluate(.8)-220)<1e-7);assert(std::abs(evaluate(.9)-100)<1e-7);
+  // A live frozen boundary pose remains valid across backwards scrubs while the
+  // demo, camera sources and transition definitions are unchanged.
+  const auto frozenBoundary = g_SequenceFrozenPoses.at(transition.Id);
+  assert(std::abs(evaluate(.3)-22)<1e-7);
+  assert(g_SequenceFrozenPoses.count(transition.Id));
+  assert(g_SequenceFrozenPoses.at(transition.Id).Start == frozenBoundary.Start);
+  assert(std::abs(g_SequenceFrozenPoses.at(transition.Id).Pose.Position[0] -
+                  frozenBoundary.Pose.Position[0]) < 1e-9);
+  assert(std::abs(evaluate(.6)-121)<1e-7);
+  assert(std::abs(evaluate(.4)-22)<1e-7);
+  assert(std::abs(evaluate(.6)-121)<1e-7);
+  // Entering a frozen transition without rendering its start must still freeze
+  // the outgoing source at TransitionStart, not at the requested scrub time.
+  {
+   const auto originalSource=g_CameraClips[0];
+   const auto originalTransition=g_CameraClips[1];
+   auto outgoingPath=originalSource;
+   outgoingPath.Campath=true;
+   outgoingPath.Target=g_Hook_VClient_RenderView.m_CamPaths.GetId(0);
+   g_CameraClips[0]=outgoingPath;
+   auto frozenTransition=originalTransition;frozenTransition.FreezeOutgoing=true;
+   g_CameraClips[1]=frozenTransition;
+   const double boundary=frozenTransition.TransitionStart();
+   const bool oldPreview=g_RigPreview;
+   const auto oldCameraSource=g_CameraSource;
+   g_RigPreview=true;g_CameraSource=CameraSource::Sequence;
+   g_SequenceFrozenPoses.clear();g_SequencePreviousPose={};
+   g_SequencePreviousTime=-std::numeric_limits<double>::infinity();
+   g_CameraEvaluationTime=boundary+.1;
+   assert(EvaluateSequence(boundary+.1,p));
+   assert(g_SequenceFrozenPoses.count(frozenTransition.Id));
+   assert(std::abs(g_SequenceFrozenPoses.at(frozenTransition.Id).Pose.Position[0]-boundary)<1e-7);
+   // A forward demo seek can skip over the transition start. It must use the
+   // same boundary pose as a preview entered directly inside the blend.
+   g_RigPreview=false;g_CameraSource=CameraSource::Sequence;
+   g_SequenceFrozenPoses.clear();g_SequencePreviousPose={};
+   g_SequencePreviousTime=-std::numeric_limits<double>::infinity();
+   g_CameraEvaluationTime=boundary-.4;
+   assert(EvaluateSequence(boundary-.4,p));
+   g_VEngineClient->Skipping=true;
+   g_CameraEvaluationTime=boundary+.1;
+   assert(EvaluateSequence(boundary+.1,p));
+   g_VEngineClient->Skipping=false;
+   assert(g_SequenceFrozenPoses.count(frozenTransition.Id));
+   assert(std::abs(g_SequenceFrozenPoses.at(frozenTransition.Id).Pose.Position[0]-boundary)<1e-7);
+   // Scrubbing backward and forward afterwards preserves the captured boundary.
+   g_CameraEvaluationTime=boundary-.1;assert(EvaluateSequence(boundary-.1,p));
+   g_CameraEvaluationTime=boundary+.1;assert(EvaluateSequence(boundary+.1,p));
+   assert(std::abs(g_SequenceFrozenPoses.at(frozenTransition.Id).Pose.Position[0]-boundary)<1e-7);
+   g_RigPreview=oldPreview;g_CameraSource=oldCameraSource;
+   g_CameraClips[0]=originalSource;g_CameraClips[1]=originalTransition;
+   g_SequenceFrozenPoses.clear();g_SequencePreviousPose={};
+   g_SequencePreviousTime=-std::numeric_limits<double>::infinity();
+  }
   // Scrubbing backward must not accumulate effects; moving the camera cut must not move either adjustment.
-  assert(std::abs(evaluate(.3)-22)<1e-7);auto moved=transition;moved.Time=.55;assert(MirvCam_EditClip(moved));assert(MirvCam_SequenceModifiers()[0]==a);assert(MirvCam_EditClip(transition));
+  auto moved=transition;moved.Time=.55;assert(MirvCam_EditClip(moved));assert(MirvCam_SequenceModifiers()[0]==a);assert(MirvCam_EditClip(transition));
   // Adjacent clips share a track. A disabled clip does no work; fades affect only their own instance.
   auto adjacent=a;adjacent.Id=~std::uint64_t(0);adjacent.Begin=.9;adjacent.End=1.1;adjacent.Enabled=false;assert(MirvCam_EditSequenceModifier(adjacent,nullptr));assert(std::abs(evaluate(1)-100)<1e-7);
   auto faded=a;faded.FadeIn=.2;assert(MirvCam_EditSequenceModifier(faded,nullptr));assert(std::abs(evaluate(.3)-12)<1e-7);
@@ -160,8 +214,41 @@ int main(){
  const auto originalRigState=g_CameraRigs.at("B").LastWorld;
  const auto originalPreviousTime=g_SequencePreviousTime;
  const auto originalPreviousPose=g_SequencePreviousPose;
+ // Independently calculate the expected frozen release pose at the transition
+ // boundary, using the same isolated evaluator state as the guide sampler.
+ const auto guideRigsBefore=g_CameraRigs;
+ for(auto &entry:g_CameraRigs) entry.second=CloneCameraDefinition(entry.second);
+ const auto guideFrozenBefore=g_SequenceFrozenPoses;
+ const auto guidePreviousPoseBefore=g_SequencePreviousPose;
+ const auto guidePreviousTimeBefore=g_SequencePreviousTime;
+ const bool guideInspectingBefore=g_InspectingSequence,guideBakingBefore=g_BakingCamera;
+ const auto guideFrameBefore=g_BakeFrame;
+ const double guideTimeBefore=g_CameraEvaluationTime;
+ const int guideEvaluationFrameBefore=g_CameraEvaluationFrame;
+ const auto guideFailureBefore=g_CameraFailureReason;
+ g_SequenceFrozenPoses.clear();g_SequencePreviousPose={};
+ g_SequencePreviousTime=-std::numeric_limits<double>::infinity();
+ g_InspectingSequence=true;g_BakingCamera=false;g_BakeFrame.reset();
+ g_CameraEvaluationFrame=-1;g_CameraEvaluationTime=p.TransitionStart();
+ const auto guideClipIt=std::find_if(g_CameraClips.begin(),g_CameraClips.end(),
+  [&](const auto &clip){return clip.Id==p.Id;});
+ assert(guideClipIt!=g_CameraClips.end());
+ const size_t guideClipIndex=size_t(guideClipIt-g_CameraClips.begin());
+ advancedfx::CameraPose expectedGuideStart;
+ assert(EvaluateSequenceComposite(p.TransitionStart(),guideClipIndex,expectedGuideStart,true));
+ assert(ApplySequenceModifiers(p.TransitionStart(),expectedGuideStart));
+ g_CameraRigs=guideRigsBefore;
+ g_SequenceFrozenPoses=guideFrozenBefore;
+ g_SequencePreviousPose=guidePreviousPoseBefore;
+ g_SequencePreviousTime=guidePreviousTimeBefore;
+ g_InspectingSequence=guideInspectingBefore;g_BakingCamera=guideBakingBefore;
+ g_BakeFrame=guideFrameBefore;g_CameraEvaluationTime=guideTimeBefore;
+ g_CameraEvaluationFrame=guideEvaluationFrameBefore;g_CameraFailureReason=guideFailureBefore;
  const auto dashes=MirvCam_TransitionGuideLines(p.Id);
  assert(dashes.size()==12);
+ // Freeze outgoing must start at the actual outgoing composite, not (0,0,0).
+ for(int axis=0;axis<3;++axis)
+  assert(std::abs(dashes.front().A[axis]-expectedGuideStart.Position[axis])<1e-7);
  // The last visible dash must reach the actual moving source at envelope end.
  advancedfx::CameraPose endpoint;
  assert(EvaluateClipSource(p,p.TransitionStart()+p.Blend,endpoint));

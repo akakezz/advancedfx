@@ -13,7 +13,9 @@ Before searching, you need to add the folders containing your demos to the libra
 3. Click **Add demo folder...** and select the folder containing your TF2 demos.
 4. The library will scan that folder and its subfolders for `.dem` files.
 
-Once scanned, your demos appear under **Source folders and cache management**. Expand a source folder to see its demos.
+Folder discovery runs in the background, including the first scan when you open the Library tab and later scans started by **Refresh folders**. The overlay remains usable while HLAE searches the configured folders and their subfolders for `.dem` files. The **Scanning demo folders...** status indicates that discovery is still running. Use **Cancel folder scan** to stop an active discovery pass; an incomplete scan is not published as a new catalogue.
+
+Once the scan completes, your demos appear under **Source folders and cache management**. Expand a source folder to see its demos. Folder discovery is separate from event indexing; wait for the scan to finish before starting an indexing batch.
 
 Each demo has a checkbox controlling whether it should be included in future indexing batches. Demos are enabled by default, but you can uncheck individual files or use **Enable all** and **Disable all** for an entire folder.
 

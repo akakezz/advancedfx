@@ -5367,6 +5367,17 @@ bool MirvFix_SetPovDeathcam(bool enabled)
 // End TF2 POV deathcam control.
 
 #include "Tf2PovSpectate.inl"
+#include "Tf2SniperPov.inl"
+
+bool MirvFix_GetSniperPov()
+{
+	return Tf2SniperPov_GetEnabled();
+}
+
+bool MirvFix_SetSniperPov(bool enabled)
+{
+	return Tf2SniperPov_SetEnabled(enabled);
+}
 
 // TF2 manual player repair. Observe original receive values before substituting
 // explicitly excluded samples; Source retains ownership of interpolation/bones.
@@ -6666,6 +6677,25 @@ CON_COMMAND(mirv_fix, "Various fixes")
 	if (2 <= argc)
 	{
 		char const * cmd1 = args->ArgV(1);
+		if (!_stricmp(cmd1, "sniperPov"))
+		{
+			if (argc == 3 && (!std::strcmp(args->ArgV(2), "1") || !std::strcmp(args->ArgV(2), "0")))
+			{
+				const bool enabled = args->ArgV(2)[0] == '1';
+				MirvFix_SetSniperPov(enabled);
+				AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+					AfxHookSource::CameraOverlay::DemoFixPreference::SniperPov, enabled);
+			}
+			else if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
+			{
+				Tier0_Msg("Usage: mirv_fix sniperPov 0|1|status\n");
+				return;
+			}
+			Tier0_Msg("Sniper scoped world-model fix: %s.\n",
+				MirvFix_GetSniperPov() ? "enabled" : "disabled");
+			Tier0_Msg("TF2/TF2C demo playback only; keeps the recorded local Sniper and owned wearables visible while scoped. Live play and HLTV are unaffected.\n");
+			return;
+		}
 		if (!_stricmp(cmd1, "noStaticPropFade"))
 		{
 			if (!MirvFix_StaticPropFadeSupported())
@@ -7223,6 +7253,7 @@ CON_COMMAND(mirv_fix, "Various fixes")
         "mirv_fix playerInterpolation [...] - TF2 demo player movement interpolation.\n"
 			  "mirv_fix recorderSounds [...] - Mute/restore recorder sounds in TF2 POV demos.\n"
 			  "mirv_fix povDeathcam [...] - Suppress recorder death/freeze camera in TF2 POV demos.\n"
+			  "mirv_fix sniperPov [...] - Keep the recorded local Sniper and owned wearables visible while scoped in TF2/TF2C POV demos.\n"
 			  "mirv_fix panoramaTiming [...]\n");
 	if(AFXADDR_GET(engine_HostError)) Tier0_Msg(
 		"mirv_fix suppressHostError 0|1"

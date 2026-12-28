@@ -153,6 +153,10 @@ bool PovSpectatePlayback()
   g_VEngineClient && g_VEngineClient->IsPlayingDemo() && !g_VEngineClient->IsHLTV();
 }
 }
+// Implemented in Tf2SniperPov.inl; shared render hook lifecycle.
+void Tf2SniperPov_InstallEntityHooks();
+void Tf2SniperPov_ResetEntityDiscovery();
+
 void MirvPovSpectate_FrameEnd()
 {
  auto saved = std::move(g_PovObserverScope);
@@ -168,6 +172,7 @@ void MirvPovSpectate_FrameEnd()
 bool MirvPovSpectate_SetPlayer(int index)
 {
  MirvPovSpectate_FrameEnd();
+ if (index == 0) Tf2SniperPov_ResetEntityDiscovery();
  if (index == 0) {
   g_PovSpectateUser = 0;
   g_PovThirdPerson = false;
@@ -201,6 +206,7 @@ const char *MirvPovSpectate_Status() { return g_PovSpectateStatus.load(); }
 void MirvPovSpectate_FrameBegin()
 {
  MirvPovSpectate_FrameEnd();
+ Tf2SniperPov_InstallEntityHooks();
  if (!g_PovSpectateUser) return;
  if (!PovSpectatePlayback()) { MirvPovSpectate_SetPlayer(0); return; }
  PovGuardRecorderCamera(true);

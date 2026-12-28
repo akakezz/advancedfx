@@ -71,9 +71,11 @@ NetworkDiagnosticsSummary Library::NetworkDiagnostics() const
 {
     std::vector<Entry> entries;
     std::filesystem::path cacheDirectory;
+    std::uint64_t generation = 0;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         if (!m_NetworkDiagnosticsDirty) return m_NetworkDiagnostics;
+        generation = m_CatalogGeneration;
         entries = m_Entries;
         cacheDirectory = m_CacheDirectory;
     }
@@ -138,8 +140,14 @@ NetworkDiagnosticsSummary Library::NetworkDiagnostics() const
 
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        m_NetworkDiagnostics = result;
-        m_NetworkDiagnosticsDirty = false;
+        // A refresh/profile change may publish a new catalog while the worker
+        // is reading cache headers. Never let that older snapshot become the
+        // internal "clean" diagnostics cache for the newer catalog.
+        if (m_CatalogGeneration == generation)
+        {
+            m_NetworkDiagnostics = result;
+            m_NetworkDiagnosticsDirty = false;
+        }
     }
     return result;
 }

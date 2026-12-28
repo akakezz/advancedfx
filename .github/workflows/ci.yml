@@ -2,7 +2,7 @@ name: Build Release
 
 on:
   push:
-    branches: [main, feature/cinematic-campath]
+    branches: [main, feature/cinematic-campath, feature/demo-003-sniper-pov]
     paths:
       # Full Windows builds are expensive; run them when build configuration
       # or this workflow changes, not on every source-only or documentation commit.
@@ -20,6 +20,9 @@ on:
       - 'AfxHookSource/RecordingResolution.h'
       - 'AfxHookSource/Tf2RenderPass.inl'
       - 'AfxHookSource/Tf2PovSpectate.inl'
+      - 'AfxHookSource/Tf2SniperPov.inl'
+      - 'shared/Tf2SniperPov.h'
+      - 'tests/fork_features/native/tf2_sniper_pov.cpp'
       - 'AfxHookSource/AfxStreams.cpp'
       - 'AfxHookSource/AfxStreams.h'
       - 'AfxHookSource/d3d9Hooks.cpp'

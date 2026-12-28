@@ -190,6 +190,7 @@ target_sources(AfxHookSource PRIVATE
     Tf2Flex.h
     Tf2Flex.cpp
     Tf2PovSpectate.inl
+    Tf2SniperPov.inl
     AfxStreams.h
     CampathDrawer.cpp
     CampathDrawer.h
@@ -402,6 +403,7 @@ target_sources(AfxHookSource PRIVATE
     ../shared/DemoLibraryCache.h
     ../shared/DemoPlaybackClock.cpp
     ../shared/DemoPlaybackClock.h
+    ../shared/Tf2SniperPov.h
     ../shared/DemoSeekState.cpp
     ../shared/DemoSeekState.h
     ../shared/DemoBookmarks.cpp

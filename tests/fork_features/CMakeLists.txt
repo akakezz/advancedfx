@@ -124,6 +124,11 @@ add_executable(demo_playback_clock_tests
 target_include_directories(demo_playback_clock_tests PRIVATE ../.. ../../AfxHookSource)
 add_test(NAME demo_playback_clock_regressions COMMAND demo_playback_clock_tests)
 
+# Portable Sniper POV condition-bit semantics used by the TF2/TF2C render hook.
+add_executable(tf2_sniper_pov_tests native/tf2_sniper_pov.cpp)
+target_include_directories(tf2_sniper_pov_tests PRIVATE ../..)
+add_test(NAME tf2_sniper_pov_conditions COMMAND tf2_sniper_pov_tests)
+
 # Pure campath demo-seek progression used by the engine-facing MirvCommands adapter.
 add_executable(demo_seek_state_tests
     native/demo_seek_state.cpp

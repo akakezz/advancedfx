@@ -1,10 +1,16 @@
 name: Camera transition regressions
 
+# Keep only the newest regression run for each branch; intermediate pushes supersede older test runs.
+concurrency:
+  group: camera-transitions-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
       - main
       - 'release/**'
+      - feature/demo-003-sniper-pov
     paths:
       - 'AfxHookSource/MirvCam.cpp'
       - 'AfxHookSource/MirvCalcs.cpp'
@@ -146,6 +152,8 @@ jobs:
         run: python3 tests/fork_features/scripts/musical_timeline.py
       - name: Check independent clip gestures and fade styling
         run: python3 tests/fork_features/scripts/clip_gestures.py
+      - name: Validate overlay regression test script syntax
+        run: python3 -c "import ast, pathlib; [ast.parse(pathlib.Path(p).read_text(), filename=p) for p in ['tests/fork_features/scripts/neo_span_selection.py', 'tests/fork_features/scripts/overlay_interactions.py']]"
       - name: Install FFmpeg tools for recording graph regressions
         run: |
           sudo apt-get update
@@ -153,11 +161,13 @@ jobs:
       - name: Build native targets and run the complete cinematic CTest suite
         run: |
           cmake -S tests/fork_features -B /tmp/hlae-fork-feature-tests -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/hlae-fork-feature-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests camera_motion_tests campath_visualization_tests --parallel 2
+          cmake --build /tmp/hlae-fork-feature-tests --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests demo_entity_state_parser_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests tf2_sniper_pov_tests camera_motion_tests campath_visualization_tests --parallel 2
           ctest --test-dir /tmp/hlae-fork-feature-tests --output-on-failure
       - name: Check overlay source extraction helpers
         run: python3 tests/fork_features/scripts/overlay_source_extract_checks.py
       - name: Fetch pinned Dear ImGui used by the cinematic overlay
         run: git clone --depth 1 --branch v1.89.9-docking https://github.com/ocornut/imgui.git /tmp/imgui-docking
+      - name: Check Neo Sequencer marquee semantics in an isolated fixture
+        run: python3 tests/fork_features/scripts/neo_span_selection.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-neo-span-selection
       - name: Compile and exercise headless sequencer/Bezier overlay
         run: python3 tests/fork_features/scripts/overlay_interactions.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-transition-overlay

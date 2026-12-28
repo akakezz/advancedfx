@@ -142,8 +142,8 @@ struct NetworkDiagnosticsSummary
     std::vector<DemoTimeline::EntityPropertyStat> UnmappedProperties;
 };
 
-// A persistent collection of demo event indexes. Directory scanning and indexing are
-// independent of the currently playing demo; only one indexing worker runs at a time.
+// A persistent collection of demo event indexes. Catalogue discovery and event indexing
+// are separate background operations, serialized against each other by the owning UI thread.
 class Library
 {
 public:
@@ -155,7 +155,10 @@ public:
     void Initialize(const std::filesystem::path &cacheDirectory);
     bool AddFolder(const std::filesystem::path &folder, std::string *error = nullptr);
     bool RemoveFolder(const std::filesystem::path &folder, std::string *error = nullptr);
+    // Refresh() is retained for synchronous callers/tests. UI callers should
+    // use StartRefresh() so recursive filesystem discovery never blocks rendering.
     void Refresh();
+    bool StartRefresh();
     void SetEntryIndexEnabled(const std::filesystem::path &file, bool enabled);
     void SetFolderIndexEnabled(const std::filesystem::path &folder, bool enabled);
     bool DeleteCacheForFile(const std::filesystem::path &file, std::string *error = nullptr);
@@ -164,9 +167,13 @@ public:
     std::size_t DeleteCachesForEnabledDemos(std::size_t *failed = nullptr);
 
     bool StartIndexing();
+    // Cancels the active indexing batch and/or catalogue discovery worker.
     void Cancel();
     void Poll();
     bool IsBusy() const;
+    bool IsIndexing() const;
+    bool IsRefreshing() const;
+    std::string RefreshError() const;
     float Progress() const;
     std::string CurrentFile() const;
     std::size_t CompletedCount() const;
@@ -174,6 +181,8 @@ public:
 
     std::vector<std::filesystem::path> Roots() const;
     std::vector<Entry> Entries() const;
+    std::uint64_t CatalogGeneration() const;
+    bool FindEntry(const std::filesystem::path &file, Entry &entry) const;
     std::vector<SearchResult> Search(const std::string &query, std::size_t limit = 2000);
     std::vector<SearchResult> Search(const SearchFilters &filters, std::size_t limit = 2000);
     SearchBatch SearchNext(const SearchFilters &filters, const SearchCursor &cursor, std::size_t limit = 2000);
@@ -203,6 +212,7 @@ private:
                     const std::shared_ptr<std::atomic_bool> &cancel,
                     const std::shared_ptr<std::atomic<float>> &progress,
                     const DemoTimeline::IndexOptions &options);
+    void RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel);
 
     mutable std::mutex m_Mutex;
     std::filesystem::path m_CacheDirectory;
@@ -231,6 +241,12 @@ private:
     std::string m_CurrentFile;
     std::size_t m_Completed = 0;
     std::size_t m_Total = 0;
+
+    // Catalogue discovery is independent of demo event indexing. The worker
+    // scans immutable root/options snapshots and publishes under m_Mutex.
+    std::future<void> m_RefreshWorker;
+    std::shared_ptr<std::atomic_bool> m_RefreshCancel;
+    std::string m_RefreshError;
 };
 
 const char *StateName(EntryState state);

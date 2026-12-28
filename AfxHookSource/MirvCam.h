@@ -138,8 +138,12 @@ std::vector<advancedfx::CameraGuideLine> MirvCam_TransitionGuideLines(std::uint6
 std::vector<advancedfx::CameraTransitionGuide> MirvCam_CachedTransitionGuides(std::uint64_t selected, bool &allowBuild);
 bool MirvCam_EditClip(advancedfx::CameraClip &clip);
 bool MirvCam_EditClipLive(advancedfx::CameraClip &clip, std::uint64_t *gesture);
+// Atomically replace a set of existing clips as one validated history action.
+bool MirvCam_EditClips(const std::vector<advancedfx::CameraClip> &clips);
+bool MirvCam_RemoveClips(const std::vector<std::uint64_t> &ids);
 std::vector<advancedfx::SequenceModifierClip> MirvCam_SequenceModifiers();
 bool MirvCam_EditSequenceModifier(advancedfx::SequenceModifierClip &clip, std::uint64_t *gesture);
+bool MirvCam_EditSequenceModifiers(const std::vector<advancedfx::SequenceModifierClip> &clips);
 bool MirvCam_RemoveSequenceModifier(std::uint64_t id);
 bool MirvCam_MakeSequenceModifierUnique(std::uint64_t id, advancedfx::SequenceModifierClip &result);
 bool MirvCam_ConvertClipModifier(std::uint64_t parent, size_t index, int track, advancedfx::SequenceModifierClip &result);

@@ -44,6 +44,8 @@ void *Network(void *e){return &static_cast<Entity*>(e)->Network;}
 void EngineView(void*,SOURCESDK::QAngle&a){a=engine.Angles;}
 void ClientEngineView(void*,SOURCESDK::QAngle&a){a=engine.Angles;a.y+=90;}
 void *GetClass(void*){return &cls;}bool dormant=false;bool Dormant(void*){return dormant;}
+void Tf2SniperPov_ResetEntityDiscovery(){}
+void Tf2SniperPov_InstallEntityHooks(){}
 #include "AfxHookSource/Tf2PovSpectate.inl"
 int main(){
  viewmodelVar.Value=demoVar.Value=1;
