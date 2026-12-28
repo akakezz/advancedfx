@@ -351,6 +351,206 @@ void TestCollections(const std::filesystem::path &root)
           "A corrupt collection store fails closed instead of presenting empty data");
 }
 
+
+
+void TestCollectionSourceRootRelink(const std::filesystem::path &root)
+{
+    using namespace advancedfx::DemoCollections;
+    const auto oldRoot = root / "curation-source-old";
+    const auto newRoot = root / "curation-source-new";
+    const auto oldDemo = oldRoot / "match.dem";
+    const auto newDemo = newRoot / "match.dem";
+    WriteText(oldDemo, "stable demo source bytes");
+
+    const auto storeDirectory = root / "curation-relink";
+    Store store;
+    std::string status, error;
+    std::uint64_t collectionId = 0, referenceId = 0;
+    Check(store.Initialize(storeDirectory, &status), "The root-relink collection store initializes");
+    Check(store.CreateCollection("Moved demos", "Keep curated moments", oldRoot, &collectionId, &error),
+          "A collection can be created for a source root that will later move");
+
+    auto reference = MakeMoment(oldDemo, oldRoot, 150, 210, "Opening duel");
+    reference.Rating = 5;
+    reference.Note = "Keep this authored note";
+    Check(store.AddReference(collectionId, reference, &referenceId, nullptr, &error),
+          "A curated moment can be stored before its source root moves");
+
+    const auto size = reference.SourceSize;
+    const auto modified = reference.SourceModified;
+    std::filesystem::rename(oldRoot, newRoot);
+    Check(store.RelinkSourceRoot(oldRoot, newRoot, &error),
+          ("The collection store relinks a moved source root: " + error).c_str());
+
+    const auto collections = store.Collections();
+    Check(collections.size() == 1 && collections.front().SourceRoot == std::filesystem::weakly_canonical(newRoot),
+          "Collection source-folder identity follows the moved directory");
+    Check(collections.front().References.size() == 1,
+          "The moved collection retains its existing reference");
+    const auto &moved = collections.front().References.front();
+    Check(moved.Id == referenceId && moved.DemoFile == std::filesystem::weakly_canonical(newDemo) &&
+          moved.SourceRoot == std::filesystem::weakly_canonical(newRoot),
+          "Reference IDs and absolute demo/source paths are updated to the moved directory");
+    Check(moved.Title == "Opening duel" && moved.Note == "Keep this authored note" &&
+          moved.Rating == 5 && moved.StartTick == 150 && moved.EndTick == 210,
+          "Relinking preserves the title, note, rating, and curated tick range");
+    Check(moved.SourceSize == size && moved.SourceModified == modified &&
+          moved.Map == "cp_test" && moved.TotalTicks == 1200 && moved.TickInterval > 0.0,
+          "Relinking preserves source fingerprints and source-specific metadata for the unchanged file");
+    Check(InspectFile(moved).Exists && !InspectFile(moved).Changed,
+          "A moved but unchanged demo remains a valid, unchanged collection reference");
+
+    Store reopened;
+    Check(reopened.Initialize(storeDirectory, &status),
+          "The collection store reopens after its source folder has been relinked");
+    const auto persisted = reopened.Collections();
+    Check(persisted.size() == 1 && persisted.front().SourceRoot == std::filesystem::weakly_canonical(newRoot) &&
+          persisted.front().References.size() == 1 &&
+          persisted.front().References.front().DemoFile == std::filesystem::weakly_canonical(newDemo) &&
+          persisted.front().References.front().Note == moved.Note,
+          "The relinked collection paths and authored note survive persistence and reload");
+
+    // A changed file remains associated with the existing curated moment, but its
+    // old fingerprint must continue to warn the user rather than being refreshed silently.
+    WriteText(newDemo, "changed source bytes which are deliberately longer");
+    Check(InspectFile(persisted.front().References.front()).Exists &&
+          InspectFile(persisted.front().References.front()).Changed,
+          "A changed source file remains visibly changed after the folder relink");
+}
+
+void TestLibraryFolderRelink(const std::filesystem::path &root)
+{
+    using namespace advancedfx;
+    const auto oldRoot = root / "library-source-old";
+    const auto oldNestedRoot = oldRoot / "tf2c";
+    const auto oldDemo = oldRoot / "parent.dem";
+    const auto oldNestedDemo = oldNestedRoot / "nested.dem";
+    const auto oldChangedDemo = oldRoot / "changed.dem";
+    const auto oldMissingDemo = oldRoot / "missing.dem";
+    WriteText(oldDemo, "stable parent demo bytes");
+    WriteText(oldNestedDemo, "stable nested demo bytes");
+    WriteText(oldChangedDemo, "old content");
+    WriteText(oldMissingDemo, "demo to remove after moving");
+    const auto cacheDirectory = root / "library-relink-cache";
+    const auto newRoot = root / "library-source-new";
+    const auto newNestedRoot = newRoot / "tf2c";
+    const auto newDemo = newRoot / "parent.dem";
+    const auto newNestedDemo = newNestedRoot / "nested.dem";
+    const auto newChangedDemo = newRoot / "changed.dem";
+    const auto newMissingDemo = newRoot / "missing.dem";
+
+    DemoTimeline::IndexOptions options;
+    options.EnableNetworkReconstruction = false;
+    options.IncludeFrequentEvents = true;
+
+    auto makeIndex = [&](const std::filesystem::path &file, const std::string &summary) {
+        DemoTimeline::Index index;
+        index.File = file;
+        index.Map = "cp_relink_test";
+        index.Recorder = "storage test";
+        index.TotalTicks = 900;
+        index.Interval = 1.0 / 66.0;
+        index.OptionsFingerprint = options.Fingerprint();
+        DemoTimeline::Event event;
+        event.Tick = 120;
+        event.Kind = DemoTimeline::Category::Combat;
+        event.Name = "player_death";
+        event.Summary = summary;
+        event.Fields.emplace("attacker_name", "Scout");
+        event.EnrichedFields.push_back({"attacker_name", "Scout", DemoTimeline::FieldLayer::Context});
+        index.Events.push_back(event);
+        return index;
+    };
+
+    DemoLibrary::Library library;
+    library.Initialize(cacheDirectory);
+    library.SetIndexOptions(options);
+    WaitForRefresh(library);
+    std::string error;
+    Check(library.AddFolder(oldRoot, &error), "The source root for the folder-relink test can be registered");
+    WaitForRefresh(library);
+    Check(library.AddFolder(oldNestedRoot, &error), "A nested source root can be registered independently");
+    WaitForRefresh(library);
+
+    library.SetEntryIndexEnabled(oldDemo, false);
+    Check(library.SaveCached(makeIndex(oldDemo, "Parent root event"), &error),
+          "The parent demo cache can be created before moving its folder");
+    Check(library.SaveCached(makeIndex(oldNestedDemo, "Nested TF2C event"), &error),
+          "The nested demo cache can be created before moving its folder");
+    Check(library.SaveCached(makeIndex(oldChangedDemo, "Changed source event"), &error),
+          "A cache can be created for the demo that will change during the move");
+    Check(library.SaveCached(makeIndex(oldMissingDemo, "Missing source event"), &error),
+          "A cache can be created for the demo that will be missing after the move");
+    library.Refresh();
+
+    DemoLibrary::Entry before;
+    Check(library.FindEntry(oldDemo, before) && before.State == DemoLibrary::EntryState::Indexed &&
+          !before.IndexEnabled,
+          "The parent demo is indexed and has an explicit per-demo indexing exclusion before moving");
+
+    const auto oldDemoCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, oldDemo);
+    const auto oldNestedCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, oldNestedDemo);
+    const auto oldChangedCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, oldChangedDemo);
+    std::filesystem::rename(oldRoot, newRoot);
+    WriteText(newChangedDemo, "the replacement has different content and size");
+    std::filesystem::remove(newMissingDemo);
+
+    Check(library.RelinkFolder(oldRoot, newRoot, &error),
+          ("The library relinks a moved folder: " + error).c_str());
+    WaitForRefresh(library);
+
+    const auto roots = library.Roots();
+    Check(std::find(roots.begin(), roots.end(), std::filesystem::weakly_canonical(newRoot)) != roots.end() &&
+          std::find(roots.begin(), roots.end(), std::filesystem::weakly_canonical(newNestedRoot)) != roots.end() &&
+          std::find(roots.begin(), roots.end(), std::filesystem::weakly_canonical(oldRoot)) == roots.end(),
+          "The parent and nested configured roots are relocated together");
+
+    DemoLibrary::Entry movedParent, movedNested, changed, missing;
+    Check(library.FindEntry(newDemo, movedParent) &&
+          movedParent.SourceRoot == std::filesystem::weakly_canonical(newRoot),
+          "The parent demo's catalogue path and source-root identity follow the new folder");
+    Check(movedParent.State == DemoLibrary::EntryState::Indexed && !movedParent.IndexEnabled,
+          "An unchanged demo keeps its indexed cache and per-demo indexing exclusion after the move");
+    Check(library.FindEntry(newNestedDemo, movedNested) &&
+          movedNested.SourceRoot == std::filesystem::weakly_canonical(newNestedRoot) &&
+          movedNested.State == DemoLibrary::EntryState::Indexed,
+          "Nested TF2C demos retain their deepest source-root identity and reusable index");
+    Check(library.FindEntry(newChangedDemo, changed) &&
+          changed.State != DemoLibrary::EntryState::Indexed,
+          "A demo whose source fingerprint changed is not silently assigned its previous cache");
+    Check(library.FindEntry(newMissingDemo, missing) &&
+          missing.State == DemoLibrary::EntryState::Missing,
+          "A demo absent from the moved directory remains visible as a missing entry");
+
+    DemoTimeline::Index loaded;
+    Check(library.LoadCached(newDemo, loaded) && loaded.Events.size() == 1 &&
+          loaded.Events.front().Summary == "Parent root event" &&
+          loaded.File == std::filesystem::weakly_canonical(newDemo),
+          "A successfully rekeyed cache loads with its original event payload and the new source path");
+    Check(library.LoadCached(newNestedDemo, loaded) && loaded.Events.size() == 1 &&
+          loaded.Events.front().Summary == "Nested TF2C event",
+          "A nested-root cache remains searchable after the parent folder move");
+
+    Check(std::filesystem::exists(oldDemoCache) && std::filesystem::exists(oldNestedCache) &&
+          std::filesystem::exists(oldChangedCache),
+          "Original cache files are retained as recoverable history instead of being deleted during relinking");
+    Check(std::filesystem::exists(DemoLibrary::CacheStorage::CacheFile(cacheDirectory, newDemo)) &&
+          std::filesystem::exists(DemoLibrary::CacheStorage::CacheFile(cacheDirectory, newNestedDemo)),
+          "Verified caches are also present under their new path-derived cache keys");
+
+    DemoLibrary::Library reopened;
+    reopened.Initialize(cacheDirectory);
+    reopened.Refresh();
+    const auto reopenedRoots = reopened.Roots();
+    Check(std::find(reopenedRoots.begin(), reopenedRoots.end(), std::filesystem::weakly_canonical(newRoot)) != reopenedRoots.end() &&
+          std::find(reopenedRoots.begin(), reopenedRoots.end(), std::filesystem::weakly_canonical(newNestedRoot)) != reopenedRoots.end(),
+          "Relinked parent/nested source roots survive a library restart");
+    DemoLibrary::Entry reopenedParent;
+    Check(reopened.FindEntry(newDemo, reopenedParent) && !reopenedParent.IndexEnabled &&
+          reopenedParent.State == DemoLibrary::EntryState::Indexed,
+          "The new per-demo path and indexing exclusion survive restart and catalogue refresh");
+}
+
 void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
@@ -734,6 +934,8 @@ int main()
         TemporaryDirectory temporary;
         TestBookmarks(temporary.Path);
         TestCollections(temporary.Path);
+        TestCollectionSourceRootRelink(temporary.Path);
+        TestLibraryFolderRelink(temporary.Path);
         TestDemoLibraryCache(temporary.Path);
         std::cout << "Demo storage tests passed (" << g_Checks << " checks).\n";
         return 0;
