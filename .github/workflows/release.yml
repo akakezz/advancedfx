@@ -68,14 +68,17 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: HLAE TF2 Tools ${{ inputs.tag_name || github.ref_name }}
           body: |
-            ## HLAE TF2 Tools 0.1.1
+            ## HLAE TF2 Tools 0.1.2
 
-            This update focuses on reliability and compatibility.
+            This update focuses on Sequencer reliability, Demo Library responsiveness, and demo playback fixes.
 
-            - **Camera editing:** Fixed a problem that could prevent moving several keyframes together.
-            - **TF2C compatibility:** Improved support for older TF2C versions, including fixes affecting Scene Cache and POV recording.
-            - **Recording previews:** Fixed distorted high-resolution previews and an issue that could apply settings more than once.
-            - **Interface and scene review:** Made diagnostics and help clearer, and corrected how Syringe Gun projectiles are identified.
+            - **Sequencer editing:** Improved multi-selection and group operations across adjustment clips, camera clips, and nested camera effects. Group movement, batch actions, and shared-edge resizing now work across selected items.
+            - **Camera clips:** Create and insert camera clips directly from the Sequencer. Keep each clip's source/target inspector state isolated when switching selections.
+            - **Camera transitions:** Preserve frozen outgoing camera poses while scrubbing and seeking across transitions, and correct the 3D guide's outgoing endpoint.
+            - **Demo Library:** Remove the first-open catalogue stall and related responsiveness problems during scanning and catalogue publication.
+            - **TF2C global demo timescale:** Add a verified profile for TF2C x64 3.1.0. The user confirmed in-game behavior on that exact build. Unknown and unprofiled TF2C builds remain rejected; this does not claim support for arbitrary TF2C versions.
+            - **Sniper POV demo fix:** Keep the local Sniper model and locally owned wearables visible while scoped during POV demo playback. Adds a persistent Demo Fixes checkbox and the `mirv_fix sniperPov` status/on/off commands.
+            - **Sequencer interaction refinements:** Prevent campath keyframe clicks and drags from unintentionally clearing independent clip selections while retaining empty-timeline selection clearing.
 
             The ZIP includes Win32 and x64 builds. Extract it before running HLAE. FFmpeg is required for video recording.
 
