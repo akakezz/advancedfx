@@ -403,6 +403,7 @@ target_sources(AfxHookSource PRIVATE
     ../shared/DemoLibraryCache.h
     ../shared/DemoPlaybackClock.cpp
     ../shared/DemoPlaybackClock.h
+    ../shared/Tf2SniperPov.h
     ../shared/DemoSeekState.cpp
     ../shared/DemoSeekState.h
     ../shared/DemoBookmarks.cpp
