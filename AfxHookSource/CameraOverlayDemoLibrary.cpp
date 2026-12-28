@@ -2254,8 +2254,8 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
             g_DemoCollectionsInitializationAttempted = false;
             ui.Status.clear();
             EnsureDemoCollections();
-            ui.CollectionsLoaded = false;
-            ui.CollectionsSourceIndexDirty = true;
+            g_DemoCollectionsUi.CollectionsLoaded = false;
+            g_DemoCollectionsUi.CollectionsSourceIndexDirty = true;
         }
         return;
     }
