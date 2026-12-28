@@ -435,7 +435,7 @@ ImGuiWindow *findWindowByNameSuffix(const char *suffix){
 bool trackInvisible(const char*l,const ImVec2&s,ImGuiButtonFlags f=0){bool b=ImGui::InvisibleButton(l,s,f);trackItem(l,b);return b;}
 std::map<int,int> sequencerLabels;std::map<int,ImVec2> sequencerKeyPoints;void TestRecordNeoLabel(int tick,int index,ImVec2 point){sequencerLabels[tick]=index;sequencerKeyPoints[tick]=point;}
 int tooltipSpanTick=-1;void TestRecordSpanTooltip(int tick){tooltipSpanTick=tick;}
-namespace ImGui{void TestSetNeoView(float zoom,int offset);bool TestIsNeoTimelineSpanSelected(std::uint64_t id);ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
+namespace ImGui{void TestSetNeoView(float zoom,int offset);bool TestIsNeoTimelineSpanSelected(std::uint64_t id);bool TestNeoIsSelecting();ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
 int seqEnd=0,viewStart=0,viewEnd=0,timelineSelected=0;Rect seqRect,graphRect;
 struct Span{int Begin,End;ImU32 Color;std::string Caption;std::uint64_t SelectionId;};std::vector<Span> spans;
 std::map<std::string,ImVec2> spanPoints;std::map<std::string,Rect> spanBounds;std::map<std::uint64_t,Rect> spanSelectionBounds;std::map<std::uint64_t,Rect> spanHitSelectionBounds;std::map<std::uint64_t,bool> spanHovered;std::map<int,ImVec2> playerSamplePoints;bool g_TestAdjustmentGroupResizeStarted=false;int g_TestAdjustmentGroupResizeEdge=-99;void TestRecordNeoSpanBounds(std::uint64_t id,ImVec2 min,ImVec2 max){if(id){spanHitSelectionBounds[id].Min=min;spanHitSelectionBounds[id].Max=max;}}void TestRecordNeoSpanHover(std::uint64_t id,bool hover){if(id)spanHovered[id]=hover;}
@@ -934,7 +934,19 @@ void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
  float startY=maxY+6.0f;
  if(startY>window->ClipRect.Max.y-8.0f)startY=(minY+maxY)*0.5f;
  const ImVec2 start(startX,startY),finish(minX+2.0f,minY-2.0f);
- frame(start,false);frame(start,true);frame(finish,true);frame(finish,false);frame();
+ auto *childWindow=findWindowByNameSuffix("demo_seq_child_wrapper");
+ std::cerr << "[SPAN BOX GEOMETRY] top=" << window->ClipRect.Min.x << "," << window->ClipRect.Min.y << ".." << window->ClipRect.Max.x << "," << window->ClipRect.Max.y
+   << " child=" << (childWindow?childWindow->Name:"<none>")
+   << " childClip=" << (childWindow?childWindow->ClipRect.Min.x:0) << "," << (childWindow?childWindow->ClipRect.Min.y:0) << ".."
+   << (childWindow?childWindow->ClipRect.Max.x:0) << "," << (childWindow?childWindow->ClipRect.Max.y:0)
+   << " spans=" << minX << "," << minY << ".." << maxX << "," << maxY
+   << " start=" << start.x << "," << start.y << " finish=" << finish.x << "," << finish.y
+   << " childContainsStart=" << (childWindow && childWindow->ClipRect.Contains(start)) << "\\n";
+ frame(start,false);frame(start,true);
+ std::cerr << "[SPAN BOX START] selecting=" << ImGui::TestNeoIsSelecting() << "\\n";
+ frame(finish,true);
+ std::cerr << "[SPAN BOX DRAG] selecting=" << ImGui::TestNeoIsSelecting() << "\\n";
+ frame(finish,false);frame();
 }
 
 void groupDisclosure(const char*l,bool&open){
@@ -2630,7 +2642,7 @@ if neo.count(hover_result_marker) != 1:
 neo = neo.replace(hover_result_marker, hover_result_marker + '\n        if (selectionId) TestRecordNeoSpanHover(selectionId, hover);')
 neo+='\nnamespace ImGui{void TestSetNeoView(float zoom,int offset){for(auto &entry:sequencerData){entry.second.Zoom=zoom;entry.second.OffsetFrame=offset;}}}\n'
 neo += '\nnamespace ImGui{ImVec2 TestNeoPlayheadPoint(double tick){auto&c=sequencerData.at(currentSequencer);return getCurrentFrameBB(tick,c).GetCenter();}double TestNeoDisplayFrame(){return sequencerData.at(currentSequencer).DisplayFrame;}}\n'
-neo += '\nnamespace ImGui{bool TestIsNeoTimelineSpanSelected(std::uint64_t id){auto found=sequencerData.find(currentSequencer);if(found==sequencerData.end())return false;const auto &selection=found->second.SpanSelection;return id&&std::find(selection.begin(),selection.end(),id)!=selection.end();}}\n'
+neo += '\nnamespace ImGui{bool TestIsNeoTimelineSpanSelected(std::uint64_t id){auto found=sequencerData.find(currentSequencer);if(found==sequencerData.end())return false;const auto &selection=found->second.SpanSelection;return id&&std::find(selection.begin(),selection.end(),id)!=selection.end();}bool TestNeoIsSelecting(){auto found=sequencerData.find(currentSequencer);return found!=sequencerData.end()&&found->second.StateOfSelection==SelectionState::Selecting;}}\n'
 neo_file=out/'neo_labels_test.cpp';neo_file.write_text(neo)
 module_test_source=out/'CameraOverlayDemoLibrary_test.cpp';module_test_source.write_text(module_source)
 recording_module_test_source=out/'CameraOverlayRecording_test.cpp';recording_module_test_source.write_text(recording_module_source)
