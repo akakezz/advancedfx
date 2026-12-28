@@ -154,6 +154,11 @@ public:
 
     void Initialize(const std::filesystem::path &cacheDirectory);
     bool AddFolder(const std::filesystem::path &folder, std::string *error = nullptr);
+    // Re-associate a moved registered source root with its new directory while
+    // preserving curation and only reusing caches whose source identity still matches.
+    bool RelinkFolder(const std::filesystem::path &oldFolder,
+                      const std::filesystem::path &newFolder,
+                      std::string *error = nullptr);
     bool RemoveFolder(const std::filesystem::path &folder, std::string *error = nullptr);
     // Refresh() is retained for synchronous callers/tests. UI callers should
     // use StartRefresh() so recursive filesystem discovery never blocks rendering.

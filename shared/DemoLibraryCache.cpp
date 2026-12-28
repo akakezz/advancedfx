@@ -639,7 +639,8 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
     input.seekg(0);
     if (!input || !ReadHeader(input, header, false))
         return fail("The previous cache metadata failed validation.");
-    if (PathKey(std::filesystem::u8path(header.SourcePath)) != PathKey(oldSource))
+    if (PathKey(std::filesystem::u8path(storedSource)) != PathKey(oldSource) ||
+        PathKey(std::filesystem::u8path(header.SourcePath)) != PathKey(oldSource))
         return fail("The previous cache belongs to a different source path.");
     if (expectedOptionsFingerprint && header.OptionsFingerprint != expectedOptionsFingerprint)
         return fail("The previous cache was built with different indexing options.");
@@ -710,6 +711,14 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
         return fail("Copying the cached event payload failed; the original cache was preserved.");
     }
 
+    error.clear();
+    const auto rewrittenBytes = std::filesystem::file_size(temporary, error);
+    if (error || rewrittenBytes > MaxCacheBytes)
+    {
+        std::error_code removeError;
+        std::filesystem::remove(temporary, removeError);
+        return fail("The rekeyed cache exceeds the cache safety limit or its size could not be verified.");
+    }
     error.clear();
     std::filesystem::rename(temporary, newCacheFile, error);
     if (error)

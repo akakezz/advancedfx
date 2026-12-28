@@ -103,6 +103,265 @@ bool Library::RemoveFolder(const std::filesystem::path &folder, std::string *err
     return true;
 }
 
+
+bool Library::RelinkFolder(const std::filesystem::path &oldFolder,
+                           const std::filesystem::path &newFolder,
+                           std::string *errorText)
+{
+    if (errorText) errorText->clear();
+    if (IsBusy())
+    {
+        if (errorText) *errorText = "Wait for the current library operation to finish.";
+        return false;
+    }
+
+    std::error_code fsError;
+    if (!std::filesystem::is_directory(newFolder, fsError) || fsError)
+    {
+        if (errorText) *errorText = "The selected replacement path is not an accessible directory.";
+        return false;
+    }
+    const auto oldRoot = CacheStorage::Canonical(oldFolder);
+    const auto newRoot = CacheStorage::Canonical(newFolder);
+    const auto oldKey = CacheStorage::PathKey(oldRoot);
+    const auto newKey = CacheStorage::PathKey(newRoot);
+    if (oldKey == newKey)
+    {
+        if (errorText) *errorText = "The replacement folder is the same as the registered source folder.";
+        return false;
+    }
+
+    std::vector<std::filesystem::path> roots;
+    std::vector<Entry> entries;
+    std::unordered_set<std::string> disabledFiles;
+    std::filesystem::path cacheDirectory;
+    std::uint64_t expectedGeneration = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        roots = m_Roots;
+        entries = m_Entries;
+        disabledFiles = m_DisabledIndexFiles;
+        cacheDirectory = m_CacheDirectory;
+        expectedGeneration = m_CatalogGeneration;
+    }
+
+    const auto rootIt = std::find_if(roots.begin(), roots.end(), [&](const auto &root) {
+        return CacheStorage::PathKey(root) == oldKey;
+    });
+    if (rootIt == roots.end())
+    {
+        if (errorText) *errorText = "The old folder is not a registered Demo Library source.";
+        return false;
+    }
+
+    auto isAtOrBelow = [](const std::filesystem::path &root, const std::filesystem::path &path) {
+        return CacheStorage::PathKey(root) == CacheStorage::PathKey(path) ||
+            CacheStorage::IsPathWithin(root, path);
+    };
+    if (isAtOrBelow(oldRoot, newRoot) || isAtOrBelow(newRoot, oldRoot))
+    {
+        if (errorText) *errorText = "The replacement folder cannot be inside or contain the old source folder.";
+        return false;
+    }
+
+    auto relativeTo = [](const std::filesystem::path &root, const std::filesystem::path &path) {
+        const auto rootCanonical = CacheStorage::Canonical(root);
+        const auto pathCanonical = CacheStorage::Canonical(path);
+        auto rootPart = rootCanonical.begin();
+        const auto rootEnd = rootCanonical.end();
+        auto pathPart = pathCanonical.begin();
+        for (; rootPart != rootEnd && pathPart != pathCanonical.end(); ++rootPart, ++pathPart)
+        {
+            auto a = rootPart->u8string();
+            auto b = pathPart->u8string();
+            std::transform(a.begin(), a.end(), a.begin(), [](unsigned char ch) {
+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<unsigned char>(ch - 'A' + 'a');
+                return static_cast<char>(ch);
+            });
+            std::transform(b.begin(), b.end(), b.begin(), [](unsigned char ch) {
+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<unsigned char>(ch - 'A' + 'a');
+                return static_cast<char>(ch);
+            });
+            if (a != b)
+                return std::filesystem::path();
+        }
+        if (rootPart != rootEnd)
+            return std::filesystem::path();
+        std::filesystem::path relative;
+        for (; pathPart != pathCanonical.end(); ++pathPart)
+            relative /= *pathPart;
+        return relative;
+    };
+    auto relocate = [&](const std::filesystem::path &path) {
+        if (CacheStorage::PathKey(path) == oldKey)
+            return newRoot;
+        const auto relative = relativeTo(oldRoot, path);
+        if (relative.empty())
+            return CacheStorage::Canonical(path);
+        return CacheStorage::Canonical(newRoot / relative);
+    };
+
+    // Relocate registered nested roots as a group. Refuse destination overlaps
+    // with an unrelated root rather than silently merging two libraries.
+    for (const auto &root : roots)
+    {
+        if (isAtOrBelow(oldRoot, root))
+            continue;
+        if (isAtOrBelow(root, newRoot) || isAtOrBelow(newRoot, root))
+        {
+            if (errorText) *errorText = "The replacement folder overlaps another registered source folder.";
+            return false;
+        }
+    }
+
+    std::vector<std::filesystem::path> updatedRoots = roots;
+    for (auto &root : updatedRoots)
+        if (isAtOrBelow(oldRoot, root))
+            root = relocate(root);
+
+    for (std::size_t i = 0; i < updatedRoots.size(); ++i)
+        for (std::size_t j = i + 1; j < updatedRoots.size(); ++j)
+            if (CacheStorage::PathKey(updatedRoots[i]) == CacheStorage::PathKey(updatedRoots[j]))
+            {
+                if (errorText) *errorText = "Relinking would create duplicate configured source folders.";
+                return false;
+            }
+
+    std::unordered_set<std::string> updatedDisabled;
+    for (const auto &disabled : disabledFiles)
+    {
+        const auto oldFile = std::filesystem::u8path(disabled);
+        if (isAtOrBelow(oldRoot, oldFile))
+            updatedDisabled.insert(CacheStorage::PathKey(relocate(oldFile)));
+        else
+            updatedDisabled.insert(disabled);
+    }
+
+    std::unordered_set<std::string> occupiedFiles;
+    for (const auto &entry : entries)
+        if (!isAtOrBelow(oldRoot, entry.File))
+            occupiedFiles.insert(CacheStorage::PathKey(entry.File));
+
+    const auto optionsFingerprint = GetIndexOptions().Fingerprint();
+    for (auto &entry : entries)
+    {
+        if (!isAtOrBelow(oldRoot, entry.File))
+            continue;
+
+        const auto oldFile = entry.File;
+        const auto oldSourceRoot = entry.SourceRoot.empty() ? oldRoot : entry.SourceRoot;
+        const auto newFile = relocate(oldFile);
+        const auto newSourceRoot = isAtOrBelow(oldRoot, oldSourceRoot) ? relocate(oldSourceRoot) : newRoot;
+        const auto newFileKey = CacheStorage::PathKey(newFile);
+        if (occupiedFiles.count(newFileKey))
+        {
+            if (errorText) *errorText = "Relinking would overlap a demo that is already indexed from another source: " + newFile.u8string();
+            return false;
+        }
+        occupiedFiles.insert(newFileKey);
+
+        const auto oldState = entry.State;
+        entry.File = newFile;
+        entry.SourceRoot = newSourceRoot;
+        fsError.clear();
+        const bool exists = std::filesystem::is_regular_file(newFile, fsError) && !fsError;
+        if (!exists)
+        {
+            entry.State = EntryState::Missing;
+            entry.CacheBytes = 0;
+            entry.Error = "The demo was not found at the corresponding path in the replacement folder.";
+            continue;
+        }
+
+        fsError.clear();
+        const auto newSize = std::filesystem::file_size(newFile, fsError);
+        if (fsError)
+        {
+            entry.State = EntryState::Failed;
+            entry.Error = "The moved demo exists, but its file size could not be read.";
+            continue;
+        }
+        std::int64_t newModified = 0;
+        try
+        {
+            newModified = CacheStorage::ModifiedTime(newFile);
+        }
+        catch (...)
+        {
+            entry.State = EntryState::Failed;
+            entry.Error = "The moved demo exists, but its modification time could not be read.";
+            continue;
+        }
+
+        bool cacheAvailable = false;
+        CacheStorage::CacheHeader header;
+        const auto newCacheFile = CacheStorage::CacheFile(cacheDirectory, newFile);
+        if (oldState == EntryState::Indexed)
+        {
+            const auto oldCacheFile = CacheStorage::CacheFile(cacheDirectory, oldFile);
+            std::string relinkError;
+            cacheAvailable = CacheStorage::RelinkCacheFile(oldCacheFile, newCacheFile,
+                oldFile, newFile, optionsFingerprint, &relinkError);
+            if (!cacheAvailable)
+                cacheAvailable = CacheStorage::ReadCacheFile(newCacheFile, newFile, nullptr,
+                    &header, optionsFingerprint);
+        }
+
+        entry.Size = newSize;
+        entry.Modified = newModified;
+        if (cacheAvailable && CacheStorage::ReadCacheFile(newCacheFile, newFile, nullptr,
+                &header, optionsFingerprint))
+        {
+            entry.State = EntryState::Indexed;
+            entry.EventCount = header.EventCount;
+            entry.Map = header.Map;
+            entry.CategoryCounts = header.CategoryCounts;
+            fsError.clear();
+            entry.CacheBytes = std::filesystem::file_size(newCacheFile, fsError);
+            if (fsError) entry.CacheBytes = 0;
+            entry.Error.clear();
+        }
+        else
+        {
+            entry.State = (oldState == EntryState::Indexed || oldState == EntryState::Stale ||
+                           oldState == EntryState::Failed)
+                ? EntryState::Stale : EntryState::Discovered;
+            entry.EventCount = 0;
+            entry.CacheBytes = 0;
+            entry.CategoryCounts = {};
+            entry.Map.clear();
+            entry.Error = oldState == EntryState::Indexed
+                ? "The demo moved, but its cached index did not pass source-identity validation; re-index it."
+                : std::string();
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (m_CatalogGeneration != expectedGeneration)
+        {
+            if (errorText) *errorText = "The library changed while the folder was being relinked; no catalogue changes were applied.";
+            return false;
+        }
+        m_Roots = std::move(updatedRoots);
+        m_Entries = std::move(entries);
+        m_DisabledIndexFiles = std::move(updatedDisabled);
+        ++m_CatalogGeneration;
+        m_NetworkDiagnosticsDirty = true;
+        m_EventCatalogs.clear();
+        m_AutocompleteCatalogs.clear();
+        m_SearchSessionIndex.reset();
+        m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+    }
+
+    SaveManifest();
+    SaveIndexSelection();
+    if (!StartRefresh() && errorText)
+        *errorText = "The folder was relinked, but the catalogue refresh could not start. Use Refresh folders to retry.";
+    return true;
+}
+
+
 void Library::SetEntryIndexEnabled(const std::filesystem::path &file, bool enabled)
 {
     if (IsBusy())
