@@ -2254,8 +2254,8 @@ static void DrawDemoCollectionQuickAdd(const char *scope,
             g_DemoCollectionsInitializationAttempted = false;
             ui.Status.clear();
             EnsureDemoCollections();
-            g_DemoCollectionsUi.CollectionsLoaded = false;
-            g_DemoCollectionsUi.CollectionsSourceIndexDirty = true;
+            ui.CollectionsLoaded = false;
+            ui.CollectionsSourceIndexDirty = true;
         }
         return;
     }
@@ -3648,8 +3648,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 ui.BookmarkSourceRoot.clear();
             ui.BookmarkRootSignature.clear();
             RequestDemoBookmarkListRefresh(ui);
-            ui.CollectionsLoaded = false;
-            ui.CollectionsSourceIndexDirty = true;
+            g_DemoCollectionsUi.CollectionsLoaded = false;
+            g_DemoCollectionsUi.CollectionsSourceIndexDirty = true;
             g_DemoCollectionsUi.Status = collectionsRelinked
                 ? "Source folder relinked. Matching indexes were retained; changed or missing demos may need re-indexing. Collections and bookmarks are refreshing."
                 : "Source folder relinked, but collection references were left unchanged because their update failed: " +
