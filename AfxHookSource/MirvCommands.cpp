@@ -5367,6 +5367,7 @@ bool MirvFix_SetPovDeathcam(bool enabled)
 // End TF2 POV deathcam control.
 
 #include "Tf2PovSpectate.inl"
+#include "Tf2SniperPov.inl"
 
 // TF2 manual player repair. Observe original receive values before substituting
 // explicitly excluded samples; Source retains ownership of interpolation/bones.
