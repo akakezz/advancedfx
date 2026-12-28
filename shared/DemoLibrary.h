@@ -113,6 +113,8 @@ struct SearchResult
 struct SearchDiagnostics
 {
     std::size_t EntriesVisited = 0;
+    // Explicit map-filter prechecks. FullIndexLoads excludes reuse of the
+    // parsed single-entry search session.
     std::size_t CacheHeaderReads = 0;
     std::size_t FullIndexLoads = 0;
     std::uint64_t CacheHeaderReadMilliseconds = 0;

@@ -809,10 +809,40 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(tickMatch.size() == 1 && tickMatch.front().EventValue.Tick == 200,
               "Inclusive min/max tick filters select the matching event");
 
+        auto caseInsensitiveText = scopedSearch;
+        caseInsensitiveText.Text = "sCoUt WINS FIRST dUeL";
+        const auto caseInsensitiveResults = library.SearchNext(
+            caseInsensitiveText, DemoLibrary::SearchCursor{}, 16);
+        Check(caseInsensitiveResults.Results.size() == 1 &&
+              caseInsensitiveResults.Results.front().EventValue.Tick == 100,
+              "Search text remains case-insensitive when using allocation-free substring matching");
+
+        auto mapMismatch = scopedSearch;
+        mapMismatch.Map = "cp_relink_test";
+        const auto mapMismatchBatch = library.SearchNext(mapMismatch, DemoLibrary::SearchCursor{}, 16);
+        Check(mapMismatchBatch.Results.empty() && mapMismatchBatch.Diagnostics.CacheHeaderReads == 1 &&
+              mapMismatchBatch.Diagnostics.FullIndexLoads == 0,
+              "A non-matching map filter rejects a demo from its validated cache header without loading its full event payload");
+
+        auto mapMatch = scopedSearch;
+        mapMatch.Map = "CP_TEST";
+        const auto mapMatchBatch = library.SearchNext(mapMatch, DemoLibrary::SearchCursor{}, 16);
+        Check(mapMatchBatch.Results.size() == 3 && mapMatchBatch.Diagnostics.CacheHeaderReads == 1 &&
+              mapMatchBatch.Diagnostics.FullIndexLoads == 1,
+              "A matching map filter loads the full cache only after the header check and remains case-insensitive");
+
         auto page = library.SearchNext(scopedSearch, DemoLibrary::SearchCursor{}, 1);
         Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 100 &&
               page.Next.EventIndex == 1 && !page.Next.Complete,
               "The first paginated search call returns one event and a continuation cursor");
+        auto differentQuery = scopedSearch;
+        differentQuery.Text = "Medic catches fire";
+        const auto reusedIndexBatch = library.SearchNext(
+            differentQuery, DemoLibrary::SearchCursor{}, 16);
+        Check(reusedIndexBatch.Results.size() == 1 &&
+              reusedIndexBatch.Results.front().EventValue.Tick == 200 &&
+              reusedIndexBatch.Diagnostics.FullIndexLoads == 0,
+              "A new search reuses the already-loaded parsed index when source identity and indexing options still match");
         page = library.SearchNext(scopedSearch, page.Next, 1);
         Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 200 &&
               page.Next.EventIndex == 2,

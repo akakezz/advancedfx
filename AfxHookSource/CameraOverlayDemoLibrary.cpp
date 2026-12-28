@@ -159,6 +159,7 @@ struct DemoLibraryUiState
     advancedfx::DemoTimeline::IndexOptions IndexConfig;
     bool IndexConfigLoaded = false;
     std::string SearchStatus;
+    advancedfx::DemoLibrary::SearchDiagnostics LastSearchDiagnostics;
     std::future<DemoLibrarySearchCatalogResult> SearchCatalogWorker;
     std::uint64_t SearchCatalogRequestGeneration = 0;
     std::uint64_t SearchCatalogReadyGeneration = 0;
@@ -4324,6 +4325,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             catch (const std::exception &e) { ui.SearchStatus = std::string("Previous search failed: ") + e.what(); }
         }
         ui.Results.clear();
+        ui.LastSearchDiagnostics = {};
         ui.SelectedResult = -1;
         ui.SearchCursor = advancedfx::DemoLibrary::SearchCursor();
         ui.SearchHasMore = false;
@@ -4350,6 +4352,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 ui.Results.insert(ui.Results.end(), std::make_move_iterator(batch.Results.begin()),
                                   std::make_move_iterator(batch.Results.end()));
                 ui.SearchCursor = batch.Next;
+                ui.LastSearchDiagnostics = batch.Diagnostics;
                 ui.SearchHasMore = !batch.Next.Complete;
                 ui.SearchStatus = "Showing " + std::to_string(ui.Results.size()) + " matching events" +
                     (ui.SearchHasMore ? " (more available)." : ".");
@@ -4913,6 +4916,15 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     DrawDemoCollectionsPanel(context, roots, entries, selectedSearchResult);
     if (!g_DemoLibraryUi.SearchStatus.empty())
         ImGui::TextWrapped("%s", g_DemoLibraryUi.SearchStatus.c_str());
+    if (g_DemoLibraryUi.LastSearchDiagnostics.TotalMilliseconds)
+    {
+        const auto &stats = g_DemoLibraryUi.LastSearchDiagnostics;
+        TextSecondary("Search work: %zu entries visited | %zu map-header checks | %zu full index loads | %llu ms header reads / %llu ms full reads / %llu ms total",
+            stats.EntriesVisited, stats.CacheHeaderReads, stats.FullIndexLoads,
+            static_cast<unsigned long long>(stats.CacheHeaderReadMilliseconds),
+            static_cast<unsigned long long>(stats.FullIndexLoadMilliseconds),
+            static_cast<unsigned long long>(stats.TotalMilliseconds));
+    }
         ImGui::EndTabItem();
     }
     EndSubTabBar();
