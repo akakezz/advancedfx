@@ -65,6 +65,24 @@ void *Tf2SniperBaseEntityFromRenderable(void *renderable)
     return getBaseEntity(unknown);
 }
 
+#ifdef _WIN64
+using Tf2SniperMarkDirtyFn = void (*)(void *, void *);
+#else
+using Tf2SniperMarkDirtyFn = void (__thiscall *)(void *, void *);
+#endif
+
+void Tf2SniperMarkRenderableDirty(SOURCESDK::TF2::IClientTools *clientTools, void *renderable)
+{
+    if (!clientTools || !renderable)
+        return;
+
+    // IClientTools inherits IBaseInterface (destructor at slot 0).
+    // MarkClientRenderableDirty is the 17th declared method, therefore slot 17.
+    auto table = *reinterpret_cast<void ***>(clientTools);
+    if (table && table[17])
+        reinterpret_cast<Tf2SniperMarkDirtyFn>(table[17])(clientTools, renderable);
+}
+
 Tf2FixClientClass *Tf2SniperClientClass(void *entity)
 {
     if (!entity)
@@ -268,8 +286,7 @@ bool Tf2SniperInstallRenderableHook(void *renderable, unsigned role,
     if (auto existing = Tf2SniperFindHook(vtable))
     {
         existing->Roles.fetch_or(role, std::memory_order_relaxed);
-        clientTools->MarkClientRenderableDirty(
-            reinterpret_cast<SOURCESDK::TF2::IClientRenderable *>(renderable));
+        Tf2SniperMarkRenderableDirty(clientTools, renderable);
         return true;
     }
 
@@ -314,8 +331,7 @@ bool Tf2SniperInstallRenderableHook(void *renderable, unsigned role,
         return false;
     }
 
-    clientTools->MarkClientRenderableDirty(
-        reinterpret_cast<SOURCESDK::TF2::IClientRenderable *>(renderable));
+    Tf2SniperMarkRenderableDirty(clientTools, renderable);
     return true;
 }
 } // namespace
