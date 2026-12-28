@@ -9,6 +9,8 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <set>
+#include <utility>
 #include <shared/Tf2SniperPov.h>
 
 namespace
@@ -37,6 +39,18 @@ struct Tf2SniperHookEntry
 
 std::array<Tf2SniperHookEntry, kTf2SniperMaxHookedVtables> g_Tf2SniperHooks;
 std::atomic<bool> g_Tf2SniperHookCapacityWarning{false};
+std::set<std::pair<void *, unsigned>> g_Tf2SniperDirtiedRenderables;
+
+void Tf2SniperMarkRenderableDirtyOnce(
+    SOURCESDK::TF2::IClientTools *clientTools, void *entity, void *renderable)
+{
+    if (!clientTools || !entity || !renderable)
+        return;
+
+    const unsigned handle = Mirv_Tf2_EntityHandle(entity);
+    if (g_Tf2SniperDirtiedRenderables.emplace(renderable, handle).second)
+        Tf2SniperMarkRenderableDirty(clientTools, renderable);
+}
 
 void *Tf2SniperUnknownFromRenderable(void *renderable)
 {
@@ -270,10 +284,10 @@ bool __fastcall Tf2SniperShouldDrawHook(void *self, void *edx)
     return original(self);
 }
 
-bool Tf2SniperInstallRenderableHook(void *renderable, unsigned role,
+bool Tf2SniperInstallRenderableHook(void *entity, void *renderable, unsigned role,
                                     SOURCESDK::TF2::IClientTools *clientTools)
 {
-    if (!renderable || !clientTools)
+    if (!entity || !renderable || !clientTools)
         return false;
 
     auto vtable = *reinterpret_cast<void ***>(renderable);
@@ -285,6 +299,7 @@ bool Tf2SniperInstallRenderableHook(void *renderable, unsigned role,
         // The vtable hook applies to every instance of this runtime class.
         // New entities will enter the render list through the normal engine path.
         existing->Roles.fetch_or(role, std::memory_order_relaxed);
+        Tf2SniperMarkRenderableDirtyOnce(clientTools, entity, renderable);
         return true;
     }
 
@@ -329,7 +344,7 @@ bool Tf2SniperInstallRenderableHook(void *renderable, unsigned role,
         return false;
     }
 
-    Tf2SniperMarkRenderableDirty(clientTools, renderable);
+    Tf2SniperMarkRenderableDirtyOnce(clientTools, entity, renderable);
     return true;
 }
 } // namespace
@@ -377,6 +392,12 @@ void Tf2SniperPov_InstallEntityHooks()
         auto getRenderable =
             reinterpret_cast<Tf2SniperGetInterfaceFn>(unknownTable[5]);
         void *renderable = getRenderable(entity);
-        Tf2SniperInstallRenderableHook(renderable, role, clientTools);
+        Tf2SniperInstallRenderableHook(entity, renderable, role, clientTools);
     }
+}
+
+// Reset instance dirtiness when Source tears down the entity list for a level.
+void Tf2SniperPov_ResetEntityDiscovery()
+{
+    g_Tf2SniperDirtiedRenderables.clear();
 }
