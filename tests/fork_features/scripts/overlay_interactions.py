@@ -2559,8 +2559,9 @@ test=test.replace('int main(){try{',collision_tests+'\nint main(){try{CollisionT
 neo=(root/'shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp').read_text()
 neo='#include <cstdint>\nstruct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int); extern void TestRecordNeoSpanBounds(std::uint64_t,ImVec2,ImVec2);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);')
 span_bounds_marker='        ImRect bounds(ImVec2(x0, y0), ImVec2(ImMax(x0 + 3, x1), y1));'
-if neo.count(span_bounds_marker)!==1: raise new Error('Neo span hit rect marker was not found uniquely');
-neo=neo.replace(span_bounds_marker,span_bounds_marker+'\n        if (selectionId) TestRecordNeoSpanBounds(selectionId, bounds.Min, bounds.Max);');
+if neo.count(span_bounds_marker) != 1:
+    raise RuntimeError("Neo span hit rect marker was not found uniquely")
+neo = neo.replace(span_bounds_marker, span_bounds_marker + '\\n        if (selectionId) TestRecordNeoSpanBounds(selectionId, bounds.Min, bounds.Max);')
 neo+='\nnamespace ImGui{void TestSetNeoView(float zoom,int offset){for(auto &entry:sequencerData){entry.second.Zoom=zoom;entry.second.OffsetFrame=offset;}}}\n'
 neo += '\nnamespace ImGui{ImVec2 TestNeoPlayheadPoint(double tick){auto&c=sequencerData.at(currentSequencer);return getCurrentFrameBB(tick,c).GetCenter();}double TestNeoDisplayFrame(){return sequencerData.at(currentSequencer).DisplayFrame;}}\n'
 neo += '\nnamespace ImGui{bool TestIsNeoTimelineSpanSelected(std::uint64_t id){auto found=sequencerData.find(currentSequencer);if(found==sequencerData.end())return false;const auto &selection=found->second.SpanSelection;return id&&std::find(selection.begin(),selection.end(),id)!=selection.end();}}\n'
