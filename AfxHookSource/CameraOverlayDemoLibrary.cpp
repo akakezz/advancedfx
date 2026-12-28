@@ -3737,6 +3737,15 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             {
                 TextSecondary("%s", rootKey.c_str());
                 ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
+                if (ImGui::SmallButton("Relink moved folder..."))
+                {
+                    relinkFolderSource = root;
+                    relinkFolderDialog.SetTitle("Locate moved demo source folder");
+                    relinkFolderDialog.SetDirectory(root.parent_path());
+                    relinkFolderDialog.Open();
+                }
+                ImGui::EndDisabled();
+                ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
                 if (ImGui::SmallButton("Enable all")) library.SetFolderIndexEnabled(root, true);
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Disable all")) library.SetFolderIndexEnabled(root, false);
@@ -3746,14 +3755,6 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ui.SearchSourceRoot = root;
                     ResetDemoLibrarySearchResults();
                     ui.SearchStatus = "Search scope set to " + root.u8string() + ". Run a search to browse only this folder.";
-                }
-                ImGui::SameLine();
-                if (ImGui::SmallButton("Relink moved folder..."))
-                {
-                    relinkFolderSource = root;
-                    relinkFolderDialog.SetTitle("Locate moved demo source folder");
-                    relinkFolderDialog.SetDirectory(root.parent_path());
-                    relinkFolderDialog.Open();
                 }
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Delete folder caches..."))
