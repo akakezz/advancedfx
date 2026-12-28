@@ -159,5 +159,7 @@ jobs:
         run: python3 tests/fork_features/scripts/overlay_source_extract_checks.py
       - name: Fetch pinned Dear ImGui used by the cinematic overlay
         run: git clone --depth 1 --branch v1.89.9-docking https://github.com/ocornut/imgui.git /tmp/imgui-docking
+      - name: Check Neo Sequencer marquee semantics in an isolated fixture
+        run: python3 tests/fork_features/scripts/neo_span_selection.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-neo-span-selection
       - name: Compile and exercise headless sequencer/Bezier overlay
         run: python3 tests/fork_features/scripts/overlay_interactions.py --imgui-dir /tmp/imgui-docking --build-dir /tmp/hlae-transition-overlay
