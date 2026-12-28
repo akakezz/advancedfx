@@ -9,6 +9,21 @@ args=parser.parse_args()
 root=Path(__file__).resolve().parents[3];imgui=args.imgui_dir.resolve();out=args.build_dir.resolve();out.mkdir(parents=True,exist_ok=True)
 from overlay_source_extract import braced_region, marker_at, marker_before, source_region
 s=(root/'AfxHookSource/CameraOverlay.cpp').read_text();s=s[re.search(r'namespace AfxHookSource\s*\{\s*namespace CameraOverlay\s*\{',s).start():]
+# Test-only tracing for adjustment group resize diagnosis. This instruments the
+# generated headless translation unit, never the production source on disk.
+s=s.replace(
+ "      groupDragEdge = edge;\n      groupDragging = true;",
+ "      groupDragEdge = edge;\n      std::fprintf(stderr, \"[ADJUSTMENT GROUP START] count=%zu edge=%d mouse=%d first=%.9f..%.9f\\n\", selectedGroup.size(), edge, mouseTick, selectedGroup.front().Begin, selectedGroup.front().End);\n      groupDragging = true;",
+ 1)
+s=s.replace(
+ "const int deltaTicks = mouseTick - groupMouseStart;",
+ "const int deltaTicks = mouseTick - groupMouseStart;\n     std::fprintf(stderr, \"[ADJUSTMENT GROUP DRAG] count=%zu edge=%d mouse=%d start=%d deltaTicks=%d\\n\", groupOriginal.size(), groupDragEdge, mouseTick, groupMouseStart, deltaTicks);",
+ 1)
+s=s.replace(
+ "const double clampedDelta = std::clamp(targetDemo - anchorDemo, minDelta, maxDelta);",
+ "const double clampedDelta = std::clamp(targetDemo - anchorDemo, minDelta, maxDelta);\n      std::fprintf(stderr, \"[ADJUSTMENT GROUP DELTA] anchor=%.9f target=%.9f min=%.9f max=%.9f clamped=%.9f\\n\", anchorDemo, targetDemo, minDelta, maxDelta, clampedDelta);",
+ 1)
+
 # Append the actual Demo Library implementation source to the generated test TU.
 # Production compiles it independently; the headless harness instruments its ImGui calls.
 module_source = (root/'AfxHookSource/CameraOverlayDemoLibrary.cpp').read_text()
@@ -1209,6 +1224,13 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
    const double resizeDeltaA=testAdjustments[0].End-beforeResizeA.End;
    const double resizeDeltaB=testAdjustments[1].End-beforeResizeB.End;
    const double resizeDeltaC=testAdjustments[2].End-beforeResizeC.End;
+   std::cerr << "[ADJUSTMENT RESIZE RESULT] "
+     << "deltas=" << resizeDeltaA << "," << resizeDeltaB << "," << resizeDeltaC
+     << " A=" << beforeResizeA.Begin << ".." << beforeResizeA.End << " -> " << testAdjustments[0].Begin << ".." << testAdjustments[0].End
+     << " B=" << beforeResizeB.Begin << ".." << beforeResizeB.End << " -> " << testAdjustments[1].Begin << ".." << testAdjustments[1].End
+     << " C=" << beforeResizeC.Begin << ".." << beforeResizeC.End << " -> " << testAdjustments[2].Begin << ".." << testAdjustments[2].End
+     << " selected=" << ImGui::TestIsNeoTimelineSpanSelected(aid) << "," << ImGui::TestIsNeoTimelineSpanSelected(bid) << "," << ImGui::TestIsNeoTimelineSpanSelected(cid)
+     << " inspector=" << g_SelectedSequenceModifier << " status=" << g_DocumentStatus << "\\n";
    check(resizeDeltaA>0&&std::abs(resizeDeltaA-resizeDeltaB)<1e-6&&std::abs(resizeDeltaB-resizeDeltaC)<1e-6,
          "Dragging one selected adjustment right edge resizes every selected clip by the same amount");
    check(std::abs(testAdjustments[0].Begin-beforeResizeA.Begin)<1e-6&&
