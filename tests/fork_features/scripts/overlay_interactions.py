@@ -47,6 +47,11 @@ preamble=r'''
 #include "shared/DemoLibrary.h"
 #include "shared/DemoBookmarks.h"
 #include "shared/DemoCollections.h"
+#include "shared/Tf2PovFixes.h"
+// Engine-facing POV screen-overlay hooks are outside this headless UI fixture.
+// Keep the extracted frame/update paths linkable while exercising their policy separately.
+void Tf2PovScreenOverlayInstall() {}
+void Tf2PovScreenOverlayUpdate() {}
 namespace advancedfx { namespace DemoTimeline {
 void EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &, std::atomic<float> &, bool) {}
 void EnrichNetworkEventContext(Index &) {}
