@@ -36,15 +36,17 @@ int main()
               !ShouldSuppressDeathcam(true, true, false, true, RoamingObserverMode),
           "POI and roaming observer modes are preserved");
 
-    Check(ShouldSuppressScreenOverlay(true, true, false, true),
+    Check(ShouldSuppressScreenOverlay(true, true, false, true, true),
           "Local player-condition overlays are suppressed for an HLAE POV camera");
-    Check(!ShouldSuppressScreenOverlay(true, true, false, false),
+    Check(!ShouldSuppressScreenOverlay(true, true, false, true, false),
           "The native POV camera retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(true, false, false, true),
+    Check(!ShouldSuppressScreenOverlay(true, true, false, false, true),
+          "The native POV player's state is not substituted for other players");
+    Check(!ShouldSuppressScreenOverlay(true, false, false, true, true),
           "Live gameplay retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(true, true, true, true),
+    Check(!ShouldSuppressScreenOverlay(true, true, true, true, true),
           "HLTV retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(false, true, false, true),
+    Check(!ShouldSuppressScreenOverlay(false, true, false, true, true),
           "Unsupported games retain player-condition overlays");
 
     if (failures)
