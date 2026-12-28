@@ -95,6 +95,8 @@ extern CommandSystem g_CommandSystem;
 
 extern WrpVEngineClient * g_VEngineClient;
 
+#include "Tf2PovScreenOverlay.inl"
+
 HMODULE g_H_EngineDll = 0;
 
 
@@ -5374,7 +5376,7 @@ bool MirvFix_SetPovDeathcam(bool enabled)
 
 #include "Tf2PovSpectate.inl"
 #include "Tf2SniperPov.inl"
-#include "Tf2PovScreenOverlay.inl"
+
 
 bool MirvFix_GetSniperPov()
 {
@@ -6777,11 +6779,11 @@ CON_COMMAND(mirv_fix, "Various fixes")
 		if (!_stricmp(cmd1, "povScreenOverlay"))
 		{
 			if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
-				Tier0_Warning("Usage: mirv_fix povScreenOverlay status\\n");
-			Tier0_Msg("POV player screen-overlay hook: %s; current state: %s.\\n",
+				Tier0_Warning("Usage: mirv_fix povScreenOverlay status\n");
+			Tier0_Msg("POV player screen-overlay hook: %s; current state: %s.\n",
 				g_Tf2ScreenOverlayHookInstalled ? "installed" : "unavailable",
 				g_Tf2ScreenOverlaySuppressed ? "hidden for HLAE camera" : "native");
-			Tier0_Msg("%s\\n", Tf2PovScreenOverlayStatus());
+			Tier0_Msg("%s\n", Tf2PovScreenOverlayStatus());
 			return;
 		}
 
