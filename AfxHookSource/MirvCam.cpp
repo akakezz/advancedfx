@@ -1358,6 +1358,7 @@ std::map<std::uint64_t, FrozenSequencePose> g_SequenceFrozenPoses;
 advancedfx::CameraPose g_SequencePreviousPose;
 double g_SequencePreviousTime = -std::numeric_limits<double>::infinity();
 std::uint64_t g_SequenceFrozenRevision = ~std::uint64_t(0);
+std::uint64_t g_SequenceFrozenEditRevision = ~std::uint64_t(0);
 std::string g_SequenceFrozenDemo;
 
 bool EvaluateSequenceComposite(double time, size_t limit, advancedfx::CameraPose &pose);
@@ -1477,14 +1478,26 @@ bool EvaluateSequence(double time, advancedfx::CameraPose &pose)
 	if (g_CameraClips.empty())
 		return false;
 	const bool cached = g_BakingCamera || AfxHookSource::CameraOverlay::SceneCachePreviewActive();
-	if (!cached && (g_SequenceFrozenRevision != g_CameraCaptureRevision ||
-		g_SequenceFrozenDemo != g_CameraDemoKey || time + 1e-6 < g_SequencePreviousTime))
+	const bool frozenSourceChanged =
+		g_SequenceFrozenRevision != g_CameraCaptureRevision ||
+		g_SequenceFrozenEditRevision != g_TransitionGuideEditRevision ||
+		g_SequenceFrozenDemo != g_CameraDemoKey;
+	const bool rewound = time + 1e-6 < g_SequencePreviousTime;
+	if (!cached && (frozenSourceChanged || rewound))
 	{
-		g_SequenceFrozenPoses.clear();
+		// A backwards seek invalidates the chronological "previous sample", but
+		// not a boundary pose already captured for this unchanged demo/project.
+		// Retaining that pose lets a live Freeze outgoing transition be evaluated
+		// again when scrubbing backwards into it. Source/capture edits still clear it.
+		if (frozenSourceChanged)
+		{
+			g_SequenceFrozenPoses.clear();
+			g_SequenceFrozenRevision = g_CameraCaptureRevision;
+			g_SequenceFrozenEditRevision = g_TransitionGuideEditRevision;
+			g_SequenceFrozenDemo = g_CameraDemoKey;
+		}
 		g_SequencePreviousPose = {};
 		g_SequencePreviousTime = -std::numeric_limits<double>::infinity();
-		g_SequenceFrozenRevision = g_CameraCaptureRevision;
-		g_SequenceFrozenDemo = g_CameraDemoKey;
 	}
 	if (!EvaluateSequenceComposite(time, g_CameraClips.size(), pose))
 		return false;

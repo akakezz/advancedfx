@@ -80,8 +80,19 @@ int main(){
   // The previous composite must stay unadjusted at a frozen transition boundary.
   assert(std::abs(g_SequencePreviousPose.Position[0]-1)<1e-7);
   assert(std::abs(evaluate(.6)-121)<1e-7);assert(std::abs(evaluate(.8)-220)<1e-7);assert(std::abs(evaluate(.9)-100)<1e-7);
+  // A live frozen boundary pose remains valid across backwards scrubs while the
+  // demo, camera sources and transition definitions are unchanged.
+  const auto frozenBoundary = g_SequenceFrozenPoses.at(transition.Id);
+  assert(std::abs(evaluate(.3)-22)<1e-7);
+  assert(g_SequenceFrozenPoses.count(transition.Id));
+  assert(g_SequenceFrozenPoses.at(transition.Id).Start == frozenBoundary.Start);
+  assert(std::abs(g_SequenceFrozenPoses.at(transition.Id).Pose.Position[0] -
+                  frozenBoundary.Pose.Position[0]) < 1e-9);
+  assert(std::abs(evaluate(.6)-121)<1e-7);
+  assert(std::abs(evaluate(.4)-22)<1e-7);
+  assert(std::abs(evaluate(.6)-121)<1e-7);
   // Scrubbing backward must not accumulate effects; moving the camera cut must not move either adjustment.
-  assert(std::abs(evaluate(.3)-22)<1e-7);auto moved=transition;moved.Time=.55;assert(MirvCam_EditClip(moved));assert(MirvCam_SequenceModifiers()[0]==a);assert(MirvCam_EditClip(transition));
+  auto moved=transition;moved.Time=.55;assert(MirvCam_EditClip(moved));assert(MirvCam_SequenceModifiers()[0]==a);assert(MirvCam_EditClip(transition));
   // Adjacent clips share a track. A disabled clip does no work; fades affect only their own instance.
   auto adjacent=a;adjacent.Id=~std::uint64_t(0);adjacent.Begin=.9;adjacent.End=1.1;adjacent.Enabled=false;assert(MirvCam_EditSequenceModifier(adjacent,nullptr));assert(std::abs(evaluate(1)-100)<1e-7);
   auto faded=a;faded.FadeIn=.2;assert(MirvCam_EditSequenceModifier(faded,nullptr));assert(std::abs(evaluate(.3)-12)<1e-7);
