@@ -232,10 +232,11 @@ bool Tf2SniperShouldDrawHook(void *self
     Tf2SniperHookEntry *entry = Tf2SniperFindHook(vtable);
     const auto original = entry ? entry->Original.load(std::memory_order_acquire) : nullptr;
 
-    // The entry is published before the vtable is redirected. This fallback
-    // is only for an unexpected externally replaced vtable.
+    // The entry is published before the vtable is redirected. If an
+    // unexpected external change makes the original unavailable, fail closed
+    // rather than bypass the engine's native visibility rules.
     if (!original)
-        return true;
+        return false;
 
     if (PovSpectatePlayback())
     {
