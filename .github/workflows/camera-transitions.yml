@@ -151,6 +151,8 @@ jobs:
         run: python3 tests/fork_features/scripts/musical_timeline.py
       - name: Check independent clip gestures and fade styling
         run: python3 tests/fork_features/scripts/clip_gestures.py
+      - name: Validate overlay regression test script syntax
+        run: python3 -c "import ast, pathlib; [ast.parse(pathlib.Path(p).read_text(), filename=p) for p in ['tests/fork_features/scripts/neo_span_selection.py', 'tests/fork_features/scripts/overlay_interactions.py']]"
       - name: Install FFmpeg tools for recording graph regressions
         run: |
           sudo apt-get update
