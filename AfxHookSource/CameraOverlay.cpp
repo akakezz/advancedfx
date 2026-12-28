@@ -8276,7 +8276,7 @@ static void DrawWorkRangeControls(int playhead, int total)
 			g_WorkOut = std::clamp(g_WorkOut, -1, total);
 		}
 		ImGui::EndDisabled();
-		ImGui::TextWrapped("Set In/Out at the playhead or drag the work-range markers. Video records from In to before Out.");
+		ImGui::TextWrapped("Shared In/Out range for demo playback, video recording and Scene Cache capture. Video records up to (but not including) Out; cache capture includes the Out sample.");
 		ImGui::BeginDisabled(!WorkRangeValid() || WorkRangeBusy() || Recording::IsActive());
 		if (ImGui::Button("Seek actual demo to In")) Afx_GotoDemoTick(g_WorkIn);
 		ImGui::BeginDisabled(g_ScenePreview);
