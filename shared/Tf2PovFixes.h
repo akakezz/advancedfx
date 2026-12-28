@@ -21,9 +21,9 @@ constexpr bool ShouldSuppressDeathcam(bool supportedGame, bool playingDemo, bool
 // Player-condition screen overlays are hidden only while HLAE replaces the
 // POV camera. Normal POV playback, live play, and HLTV retain the native view.
 constexpr bool ShouldSuppressScreenOverlay(bool supportedGame, bool playingDemo, bool hltv,
-                                           bool independentCamera)
+                                           bool localPlayer, bool independentCamera)
 {
-    return supportedGame && playingDemo && !hltv && independentCamera;
+    return supportedGame && playingDemo && !hltv && localPlayer && independentCamera;
 }
 
 } // namespace Tf2PovFixes
