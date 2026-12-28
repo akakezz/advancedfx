@@ -1,0 +1,57 @@
+#include "shared/Tf2PovFixes.h"
+
+#include <iostream>
+
+namespace
+{
+int failures = 0;
+
+void Check(bool condition, const char *message)
+{
+    if (!condition)
+    {
+        ++failures;
+        std::cerr << "FAIL: " << message << "\n";
+    }
+}
+}
+
+int main()
+{
+    using namespace advancedfx::Tf2PovFixes;
+
+    Check(ShouldSuppressDeathcam(true, true, false, true, DeathcamObserverMode),
+          "A local TF2/TF2C POV deathcam update is suppressed");
+    Check(ShouldSuppressDeathcam(true, true, false, true, FreezeCamObserverMode),
+          "A local TF2/TF2C POV freeze-cam update is suppressed");
+    Check(!ShouldSuppressDeathcam(true, false, false, true, DeathcamObserverMode),
+          "Live gameplay is unaffected");
+    Check(!ShouldSuppressDeathcam(true, true, true, true, FreezeCamObserverMode),
+          "HLTV playback is unaffected");
+    Check(!ShouldSuppressDeathcam(true, true, false, false, DeathcamObserverMode),
+          "Other players' observer modes are unaffected");
+    Check(!ShouldSuppressDeathcam(false, true, false, true, DeathcamObserverMode),
+          "Unsupported games are unaffected");
+    Check(!ShouldSuppressDeathcam(true, true, false, true, 6) &&
+              !ShouldSuppressDeathcam(true, true, false, true, RoamingObserverMode),
+          "POI and roaming observer modes are preserved");
+
+    Check(ShouldSuppressScreenOverlay(true, true, false, true),
+          "Local player-condition overlays are suppressed for an HLAE POV camera");
+    Check(!ShouldSuppressScreenOverlay(true, true, false, false),
+          "The native POV camera retains player-condition overlays");
+    Check(!ShouldSuppressScreenOverlay(true, false, false, true),
+          "Live gameplay retains player-condition overlays");
+    Check(!ShouldSuppressScreenOverlay(true, true, true, true),
+          "HLTV retains player-condition overlays");
+    Check(!ShouldSuppressScreenOverlay(false, true, false, true),
+          "Unsupported games retain player-condition overlays");
+
+    if (failures)
+    {
+        std::cerr << failures << " POV demo-fix checks failed\n";
+        return 1;
+    }
+    std::cout << "POV demo-fix tests passed\n";
+    return 0;
+}
