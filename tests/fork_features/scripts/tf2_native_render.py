@@ -128,6 +128,8 @@ void OnGpu(std::function<void()> f){if(queued)gpuQueue.push_back(std::move(f));e
 void FlushGpu(){for(auto &f:gpuQueue)f();gpuQueue.clear();}
 bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor*f){OnGpu([f]{(*f)();delete f;});return true;}
 struct Globals{int Count=1;int framecount_get(){return Count;}}globals;
+void Tf2SniperPov_ResetEntityDiscovery(){}
+void Tf2SniperPov_InstallEntityHooks(){}
 struct View{Globals*GetGlobals(){return &globals;}}g_Hook_VClient_RenderView;
 struct Streams {
  bool Recording=true,Alpha=false;bool Tf2PassAlpha(){return Alpha;}std::vector<int>Samples;bool Enabled[5]={true,true,true,true,true};

@@ -627,6 +627,8 @@ namespace advancedfx {struct ICommandArgs {virtual int ArgC()=0;virtual const ch
 void Tier0_Msg(const char*,...){} void Tier0_Warning(const char*,...){}
 static bool MirvCam_ReleaseLiveAttachment();
 namespace SOURCESDK {struct Vector{float x=0,y=0,z=0;};struct QAngle{float x=0,y=0,z=0;};}
+struct Engine{bool Playing=true,Skipping=false;bool IsPlayingDemo(){return Playing;}bool IsSkippingDemo(){return Skipping;}bool IsInGame(){return true;}bool IsDrawingLoadingImage(){return false;}}engine;
+Engine*g_VEngineClient=&engine;
 std::map<int,advancedfx::CameraPose> targets;int liveCalcs=0,liveTargetReads=0,cachedTargetReads=0;int g_LevelInitCount=0;
 std::map<int,int>playerUsers{{5,6}};std::map<int,std::string>targetModels;
 std::map<int,unsigned> generations;void*Mirv_Tf2_DiagnosticEntity(int e){auto f=targets.find(e);return f==targets.end()?nullptr:&f->second;}unsigned Mirv_Tf2_EntityHandle(const void*p){for(auto&e:targets)if(&e.second==p)return unsigned(e.first)*100+generations[e.first];return 0xffffffffu;}unsigned Mirv_Tf2_HandleForAddress(int e){return Mirv_Tf2_EntityHandle(Mirv_Tf2_DiagnosticEntity(e));}
@@ -663,7 +665,6 @@ bool MirvCam_EditMotion(std::uint64_t,const advancedfx::CameraMotion&);
 bool MirvCam_SelectedCameraAction(const char*);
 bool MirvCam_CameraAction(const char*,std::uint64_t);
 
-struct Engine{bool Playing=true,Skipping=false;bool IsPlayingDemo(){return Playing;}bool IsSkippingDemo(){return Skipping;}bool IsInGame(){return true;}bool IsDrawingLoadingImage(){return false;}}engine;
 struct PathKeys{size_t Count=2;bool Enabled=true;bool Enabled_get(){return Enabled;}size_t GetSize(){return Count;}};
 struct FixturePathValue{double X=0,Y=0,Z=0;Afx::Math::Quaternion R{1,0,0,0};double Fov=80;};
 struct PlaybackPath{bool Enabled=false,Hold=true;double Offset=0,Base=0;bool Evaluable=true;bool CanEval(){return Evaluable;}std::uint64_t GetGeometryRevision(){return 0;}double GetOffset(){return Offset;}bool GetHold(){return Hold;}double GetLowerBound(){return 0;}double GetUpperBound(){return 1000;}FixturePathValue Eval(double time){FixturePathValue v;v.X=Base+time;return v;}};
