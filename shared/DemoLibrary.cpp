@@ -268,6 +268,11 @@ bool Library::RelinkFolder(const std::filesystem::path &oldFolder,
         if (!exists)
         {
             entry.State = EntryState::Missing;
+            entry.Size = 0;
+            entry.Modified = 0;
+            entry.EventCount = 0;
+            entry.Map.clear();
+            entry.CategoryCounts = {};
             entry.CacheBytes = 0;
             entry.Error = "The demo was not found at the corresponding path in the replacement folder.";
             continue;
@@ -278,6 +283,12 @@ bool Library::RelinkFolder(const std::filesystem::path &oldFolder,
         if (fsError)
         {
             entry.State = EntryState::Failed;
+            entry.Size = 0;
+            entry.Modified = 0;
+            entry.EventCount = 0;
+            entry.Map.clear();
+            entry.CategoryCounts = {};
+            entry.CacheBytes = 0;
             entry.Error = "The moved demo exists, but its file size could not be read.";
             continue;
         }
@@ -289,6 +300,12 @@ bool Library::RelinkFolder(const std::filesystem::path &oldFolder,
         catch (...)
         {
             entry.State = EntryState::Failed;
+            entry.Size = 0;
+            entry.Modified = 0;
+            entry.EventCount = 0;
+            entry.Map.clear();
+            entry.CategoryCounts = {};
+            entry.CacheBytes = 0;
             entry.Error = "The moved demo exists, but its modification time could not be read.";
             continue;
         }
