@@ -3525,6 +3525,11 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                                            ImGuiFileBrowserFlags_EditPathString |
                                            ImGuiFileBrowserFlags_SelectDirectory |
                                            ImGuiFileBrowserFlags_HideRegularFiles);
+    static ImGui::FileBrowser relinkFolderDialog(ImGuiFileBrowserFlags_CloseOnEsc |
+                                                   ImGuiFileBrowserFlags_EditPathString |
+                                                   ImGuiFileBrowserFlags_SelectDirectory |
+                                                   ImGuiFileBrowserFlags_HideRegularFiles);
+    static std::filesystem::path relinkFolderSource;
     ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
     if (ImGui::Button("Add demo folder..."))
     {
@@ -3616,6 +3621,41 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         folderDialog.ClearSelected();
     }
 
+    relinkFolderDialog.Display();
+    if (relinkFolderDialog.HasSelected())
+    {
+        const auto oldRoot = relinkFolderSource;
+        const auto newRoot = relinkFolderDialog.GetSelected();
+        std::string error;
+        if (library.RelinkFolder(oldRoot, newRoot, &error))
+        {
+            std::string collectionError;
+            const bool collectionsRelinked =
+                g_DemoCollections.RelinkSourceRoot(oldRoot, newRoot, &collectionError);
+            ResetDemoLibrarySearchResults();
+            const auto updatedRoots = library.Roots();
+            if (!ui.SearchSourceRoot.empty() &&
+                std::find(updatedRoots.begin(), updatedRoots.end(), ui.SearchSourceRoot) == updatedRoots.end())
+                ui.SearchSourceRoot.clear();
+            if (!ui.BookmarkSourceRoot.empty() &&
+                std::find(updatedRoots.begin(), updatedRoots.end(), ui.BookmarkSourceRoot) == updatedRoots.end())
+                ui.BookmarkSourceRoot.clear();
+            ui.BookmarkRootSignature.clear();
+            RequestDemoBookmarkListRefresh(ui);
+            ui.CollectionsLoaded = false;
+            ui.CollectionsSourceIndexDirty = true;
+            ui.Status = collectionsRelinked
+                ? "Source folder relinked. Matching indexes were retained; changed or missing demos may need re-indexing. Collections and bookmarks are refreshing."
+                : "Source folder relinked, but collection references were left unchanged because their update failed: " +
+                    collectionError + " Use each affected collection's Locate / relink source action to repair it.";
+            ui.SearchStatus = ui.Status;
+        }
+        else
+            ui.SearchStatus = error;
+        relinkFolderDialog.ClearSelected();
+        relinkFolderSource.clear();
+    }
+
     const auto indexedCount = std::count_if(entries.begin(), entries.end(), [](const auto &entry) {
         return entry.State == advancedfx::DemoLibrary::EntryState::Indexed;
     });
@@ -3705,6 +3745,14 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ui.SearchSourceRoot = root;
                     ResetDemoLibrarySearchResults();
                     ui.SearchStatus = "Search scope set to " + root.u8string() + ". Run a search to browse only this folder.";
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Relink moved folder..."))
+                {
+                    relinkFolderSource = root;
+                    relinkFolderDialog.SetTitle("Locate moved demo source folder");
+                    relinkFolderDialog.SetDirectory(root.parent_path());
+                    relinkFolderDialog.Open();
                 }
                 ImGui::SameLine();
                 if (ImGui::SmallButton("Delete folder caches..."))
