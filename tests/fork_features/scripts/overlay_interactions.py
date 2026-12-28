@@ -1202,7 +1202,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   // zoom these 0.2-second spans are narrower than the six-pixel fade-handle hit
   // regions, so a Ctrl-click at the body center is intercepted as a fade edit.
   ImGui::TestSetNeoView(100,650);frame();frame();
-  const auto spanWidth=[&](std::uint64_t id){const auto &bounds=spanSelectionBounds.at(id);return bounds.Max.x-bounds.Min.x;};
+  const auto spanWidth=[&](std::uint64_t id){const auto bounds=visibleSpanBounds(id);return bounds.Max.x-bounds.Min.x;};
   check(spanWidth(aid)>16.0f&&spanWidth(bid)>16.0f&&spanWidth(cid)>16.0f,
         "Adjustment selection fixtures leave a distinct clip body between fade-handle hit regions");
   clickSpanSelection(aid);
@@ -1229,7 +1229,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   check(std::all_of(testAdjustments.begin(),testAdjustments.end(),[](const auto &item){return item.Enabled;}),
         "Enable selected restores every selected adjustment clip atomically");
   const auto oldA=testAdjustments[0],oldB=testAdjustments[1],oldC=testAdjustments[2];
-  auto bounds=spanSelectionBounds.at(aid);const ImVec2 dragPoint((bounds.Min.x+bounds.Max.x)*.5f,(bounds.Min.y+bounds.Max.y)*.5f);
+  auto bounds=visibleSpanBounds(aid);const ImVec2 dragPoint=uniqueSpanPoint(aid);
   frame(dragPoint,false);frame(dragPoint,true);frame({dragPoint.x+25,dragPoint.y},true);frame({dragPoint.x+25,dragPoint.y},false);frame();
   check(testAdjustments[0].Begin>oldA.Begin&&testAdjustments[1].Begin>oldB.Begin&&testAdjustments[2].Begin>oldC.Begin,
         "Dragging one selected adjustment moves the entire group");
@@ -1241,8 +1241,8 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
         std::abs((testAdjustments[2].End-testAdjustments[2].Begin)-(oldC.End-oldC.Begin))<1e-6,
         "Group movement preserves every adjustment duration");
    const auto beforeResizeA=testAdjustments[0],beforeResizeB=testAdjustments[1],beforeResizeC=testAdjustments[2];
-   frame();bounds=spanHitSelectionBounds.at(aid);
-   const ImVec2 resizePoint(bounds.Max.x-1.0f,(bounds.Min.y+bounds.Max.y)*0.5f);
+   frame();bounds=visibleSpanBounds(aid);
+   const ImVec2 resizePoint=uniqueSpanPoint(aid,true);
    frame(resizePoint,false);frame(resizePoint,true);frame({resizePoint.x+25,resizePoint.y},true);frame({resizePoint.x+25,resizePoint.y},false);frame();
    const double resizeDeltaA=testAdjustments[0].End-beforeResizeA.End;
    const double resizeDeltaB=testAdjustments[1].End-beforeResizeB.End;
@@ -1312,14 +1312,14 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   button("Disable selected effects");check(!testCameraClips[0].Modifiers[0].Enabled&&!testCameraClips[0].Modifiers[1].Enabled,"Disable selected effects updates every linked instance");
   clickSpanSelection(effectA,false,false,true);button("Enable selected effects");check(testCameraClips[0].Modifiers[0].Enabled&&testCameraClips[0].Modifiers[1].Enabled,"Enable selected effects restores every linked instance");
   const auto originalEffect0=testCameraClips[0].Modifiers[0],originalEffect1=testCameraClips[0].Modifiers[1];
-  auto effectBounds=spanSelectionBounds.at(effectA);const ImVec2 effectDragPoint((effectBounds.Min.x+effectBounds.Max.x)*.5f,(effectBounds.Min.y+effectBounds.Max.y)*.5f);
+  auto effectBounds=visibleSpanBounds(effectA);const ImVec2 effectDragPoint=uniqueSpanPoint(effectA);
   frame(effectDragPoint,false);frame(effectDragPoint,true);frame({effectDragPoint.x+25,effectDragPoint.y},true);frame({effectDragPoint.x+25,effectDragPoint.y},false);frame();
   check(testCameraClips[0].Modifiers[0].Begin>originalEffect0.Begin&&testCameraClips[0].Modifiers[1].Begin>originalEffect1.Begin,"Dragging one nested effect moves every selected effect");
   check(std::abs((testCameraClips[0].Modifiers[0].Begin-originalEffect0.Begin)-(testCameraClips[0].Modifiers[1].Begin-originalEffect1.Begin))<1e-6,"Nested effect group move preserves relative offsets");
   check(std::abs((testCameraClips[0].Modifiers[0].End-testCameraClips[0].Modifiers[0].Begin)-(originalEffect0.End-originalEffect0.Begin))<1e-6&&std::abs((testCameraClips[0].Modifiers[1].End-testCameraClips[0].Modifiers[1].Begin)-(originalEffect1.End-originalEffect1.Begin))<1e-6,"Nested effect group move preserves durations");
    const auto beforeEffectResize0=testCameraClips[0].Modifiers[0],beforeEffectResize1=testCameraClips[0].Modifiers[1];
-   frame();effectBounds=spanHitSelectionBounds.at(effectA);
-   const ImVec2 effectResizePoint(effectBounds.Max.x-1.0f,(effectBounds.Min.y+effectBounds.Max.y)*0.5f);
+   frame();effectBounds=visibleSpanBounds(effectA);
+   const ImVec2 effectResizePoint=uniqueSpanPoint(effectA,true);
    frame(effectResizePoint,false);frame(effectResizePoint,true);frame({effectResizePoint.x+25,effectResizePoint.y},true);frame({effectResizePoint.x+25,effectResizePoint.y},false);frame();
    const double effectResizeDelta0=testCameraClips[0].Modifiers[0].End-beforeEffectResize0.End;
    const double effectResizeDelta1=testCameraClips[0].Modifiers[1].End-beforeEffectResize1.End;
@@ -1901,7 +1901,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
   clickSpanSelection(cameraB,true);check(ImGui::TestIsNeoTimelineSpanSelected(cameraA)&&ImGui::TestIsNeoTimelineSpanSelected(cameraB),"Ctrl-click adds a camera source clip to the group");
   clickSpanSelection(cameraA);check(ImGui::TestIsNeoTimelineSpanSelected(cameraA)&&ImGui::TestIsNeoTimelineSpanSelected(cameraB),"Plain-clicking a selected camera source preserves the group");
   const double cameraTime0=testCameraClips[0].Time,cameraTime1=testCameraClips[1].Time;
-  auto cameraBounds=spanSelectionBounds.at(cameraA);const ImVec2 cameraGroupDragPoint((cameraBounds.Min.x+cameraBounds.Max.x)*.5f,(cameraBounds.Min.y+cameraBounds.Max.y)*.5f);
+  auto cameraBounds=visibleSpanBounds(cameraA);const ImVec2 cameraGroupDragPoint=uniqueSpanPoint(cameraA);
   frame(cameraGroupDragPoint,false);frame(cameraGroupDragPoint,true);frame({cameraGroupDragPoint.x+25,cameraGroupDragPoint.y},true);frame({cameraGroupDragPoint.x+25,cameraGroupDragPoint.y},false);frame();
   const auto movedCamera0=std::find_if(testCameraClips.begin(),testCameraClips.end(),[](const auto &clip){return clip.Id==0;});
   const auto movedCamera1=std::find_if(testCameraClips.begin(),testCameraClips.end(),[](const auto &clip){return clip.Id==1;});
