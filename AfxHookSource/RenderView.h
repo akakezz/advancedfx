@@ -104,6 +104,7 @@ public:
 	}
 
 	void OnViewOverride(float &Tx, float &Ty, float &Tz, float &Rx, float &Ry, float &Rz, float &Fov);
+	bool HasCameraOverride() const { return m_CameraOverrideActive; }
 
 	void SetImportBaseTime(float value);
 
@@ -134,6 +135,7 @@ public:
 	}
 
 private:
+	bool m_CameraOverrideActive = false;
 	bool m_UiCursorSuspend = false; // Optional TF2 UI cursor handoff.
 	float m_LastFrameTime = 0;
 
