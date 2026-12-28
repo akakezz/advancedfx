@@ -73,6 +73,11 @@ harness = r"""
 #include <utility>
 #include <vector>
 
+namespace ImGui {
+bool TestSpanSelected(std::uint64_t id);
+bool TestSelectionActive();
+}
+
 struct SpanBounds {
     ImVec2 Min;
     ImVec2 Max;
