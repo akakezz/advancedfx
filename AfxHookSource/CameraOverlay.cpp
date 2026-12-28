@@ -13847,7 +13847,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 					syncSelection =
 						syncSelection && !ImGui::NeoIsSelecting() && !ImGui::NeoIsDraggingSelection();
 					if (syncSelection)
-						ImGui::NeoClearSelection();
+						ImGui::NeoClearKeyframeSelection();
 					if (g_SequencerNeedsRefresh)
 					{
 						rebuild_cache();
@@ -13927,7 +13927,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 									s_selectionAnchorPath = anchorPath;
 									s_selectionAnchorTime = s_cache.times[(size_t)clickedKeyframeIndex];
 								}
-								ImGui::NeoClearSelection();
+								ImGui::NeoClearKeyframeSelection();
 								const int first = (std::min)(anchorIndex, clickedKeyframeIndex);
 								const int last = (std::max)(anchorIndex, clickedKeyframeIndex);
 								for (int i = first; i <= last; ++i)
@@ -14315,6 +14315,11 @@ bool wavAudio = Recording::WavAudioEnabled();
 					if (choosePath < document.GetCount())
 						ImGui::NeoCancelSelection();
 					ImGui::EndNeoSequencer();
+					if (ImGui::NeoWasSelectionClearedByBackgroundClick())
+					{
+						g_SelectedCameraClip = ~std::uint64_t(0);
+						g_SelectedSequenceModifier = ~std::uint64_t(0);
+					}
 					if (choosePath < document.GetCount())
 					{
 						const double client =
