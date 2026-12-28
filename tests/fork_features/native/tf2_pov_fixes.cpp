@@ -36,18 +36,34 @@ int main()
               !ShouldSuppressDeathcam(true, true, false, true, RoamingObserverMode),
           "POI and roaming observer modes are preserved");
 
-    Check(ShouldSuppressScreenOverlay(true, true, false, true, true),
+    Check(ShouldSuppressScreenOverlay(true, true, false, true, true, true),
           "Local player-condition overlays are suppressed for an HLAE POV camera");
-    Check(!ShouldSuppressScreenOverlay(true, true, false, true, false),
+    Check(!ShouldSuppressScreenOverlay(true, true, false, true, false, true),
           "The native POV camera retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(true, true, false, false, true),
+    Check(!ShouldSuppressScreenOverlay(true, true, false, false, true, true),
           "The native POV player's state is not substituted for other players");
-    Check(!ShouldSuppressScreenOverlay(true, false, false, true, true),
+    Check(!ShouldSuppressScreenOverlay(true, false, false, true, true, true),
           "Live gameplay retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(true, true, true, true, true),
+    Check(!ShouldSuppressScreenOverlay(true, true, true, true, true, true),
           "HLTV retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(false, true, false, true, true),
+    Check(!ShouldSuppressScreenOverlay(false, true, false, true, true, true),
           "Unsupported games retain player-condition overlays");
+
+    Check(IsPlayerConditionOverlayMaterial("effects/imcookin") &&
+              IsPlayerConditionOverlayMaterial("EFFECTS/INVULN_OVERLAY_RED") &&
+              IsPlayerConditionOverlayMaterial("effects/jarate_overlay") &&
+              IsPlayerConditionOverlayMaterial("effects/bleed_overlay") &&
+              IsPlayerConditionOverlayMaterial("effects/stealth_overlay") &&
+              IsPlayerConditionOverlayMaterial("effects/gas_overlay") &&
+              IsPlayerConditionOverlayMaterial("effects/dodge_overlay") &&
+              IsPlayerConditionOverlayMaterial("effects/milk_screen"),
+          "Known TF2 player-condition overlay materials are recognized");
+    Check(!IsPlayerConditionOverlayMaterial("overlays/env_screenoverlay") &&
+              !IsPlayerConditionOverlayMaterial("effects/unrelated_overlay") &&
+              !IsPlayerConditionOverlayMaterial(nullptr),
+          "Map and unrelated screen overlays are excluded from suppression");
+    Check(!ShouldSuppressScreenOverlay(true, true, false, true, true, false),
+          "An unrelated overlay remains visible during an HLAE POV camera");
 
     if (failures)
     {
