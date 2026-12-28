@@ -1224,7 +1224,10 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
    check(ImGui::TestIsNeoTimelineSpanSelected(aid)&&ImGui::TestIsNeoTimelineSpanSelected(bid)&&ImGui::TestIsNeoTimelineSpanSelected(cid),
          "Group selection remains available after moving the selected adjustments");
    const auto beforeResizeA=testAdjustments[0],beforeResizeB=testAdjustments[1],beforeResizeC=testAdjustments[2];
-   frame();bounds=spanSelectionBounds.at(aid);
+   // Match the real span-click helper: activate the owning Sequencer window
+   // before moving the pointer to the resize edge. Context-menu actions above
+   // can otherwise leave another UI window as ImGui's hover target.
+   ImGui::SetWindowFocus("HLAE Sequencer");frame();bounds=spanSelectionBounds.at(aid);
    const ImVec2 resizePoint(bounds.Max.x-1.0f,(bounds.Min.y+bounds.Max.y)*0.5f);
    std::cerr << "[ADJUSTMENT RESIZE INPUT] bounds=" << bounds.Min.x << "," << bounds.Min.y << ".." << bounds.Max.x << "," << bounds.Max.y
      << " point=" << resizePoint.x << "," << resizePoint.y << " view=" << viewStart << ".." << viewEnd
