@@ -10955,7 +10955,7 @@ static void DrawDemoFixesPanel()
 				TextSecondary("Prevents POV death/freeze-camera effects from taking over the HLAE view.");
 				DrawOverlayHint("Uses roaming observer mode instead of entering the local freeze-cam state, so the FreezeCam_Only mixer is not selected. Other demo audio stays on the normal mix. Enable this before the player dies.");
 				TextSecondary("Local-player condition overlays are hidden only while HLAE overrides the POV camera.");
-				DrawOverlayHint("Filters the player's condition overlay material (such as burning, invulnerability, Jarate and bleed). The world, underwater overlay, HUD and separate screen-space effects keep their normal rendering paths.");
+				DrawOverlayHint("Filters recognized player-condition materials (burning, invulnerability, Jarate, bleed, stealth, gas and phase). Map env_screenoverlay, underwater rendering, the HUD and separate screen-space effects are preserved.");
 
 				bool sniperPov = g_DemoSniperPov;
 				if (ImGui::Checkbox("Sniper scoped world-model fix", &sniperPov))
