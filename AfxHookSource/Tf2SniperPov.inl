@@ -9,10 +9,10 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <shared/Tf2SniperPov.h>
 
 namespace
 {
-constexpr std::uint32_t kTf2SniperZoomCondition = 1u << 1;
 constexpr unsigned kTf2SniperPlayerRole = 1u;
 constexpr unsigned kTf2SniperWearableRole = 2u;
 constexpr std::size_t kTf2SniperMaxHookedVtables = 64;
@@ -179,10 +179,10 @@ public:
         if (!m_Field)
             return;
         std::memcpy(&m_Original, m_Field, sizeof(m_Original));
-        if (!(m_Original & kTf2SniperZoomCondition))
+        if (!(m_Original & advancedfx::Tf2SniperPov::ZoomCondition))
             return;
 
-        const std::uint32_t cleared = m_Original & ~kTf2SniperZoomCondition;
+        const std::uint32_t cleared = advancedfx::Tf2SniperPov::ClearZoomCondition(m_Original);
         std::memcpy(m_Field, &cleared, sizeof(cleared));
         m_Active = true;
     }
@@ -196,8 +196,7 @@ public:
         // made while the original ShouldDraw implementation was executing.
         std::uint32_t current = 0;
         std::memcpy(&current, m_Field, sizeof(current));
-        current = (current & ~kTf2SniperZoomCondition) |
-                  (m_Original & kTf2SniperZoomCondition);
+        current = advancedfx::Tf2SniperPov::RestoreZoomCondition(current, m_Original);
         std::memcpy(m_Field, &current, sizeof(current));
     }
 
