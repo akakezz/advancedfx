@@ -6,7 +6,6 @@
 namespace
 {
 constexpr std::size_t kTf2ViewRenderSetScreenOverlaySlot = 20;
-constexpr std::size_t kTf2ViewRenderSetScreenOverlaySlot = 20;
 constexpr std::size_t kTf2ViewRenderGetScreenOverlaySlot = 21;
 
 // Source's public IMaterial interface places GetName, IncrementReferenceCount
@@ -47,18 +46,18 @@ void Tf2PovScreenOverlayMaterialRelease(void *material)
 using Tf2ViewRenderSetScreenOverlay = void (*)(void *, void *);
 using Tf2ViewRenderGetScreenOverlay = void *(*)(void *);
 void Tf2ViewRenderSetScreenOverlayHook(void *self, void *material);
-IMaterial *Tf2ViewRenderGetScreenOverlayHook(void *self);
+void *Tf2ViewRenderGetScreenOverlayHook(void *self);
 #else
-using Tf2ViewRenderSetScreenOverlay = void(__thiscall *)(void *, IMaterial *);
+using Tf2ViewRenderSetScreenOverlay = void(__thiscall *)(void *, void *);
 using Tf2ViewRenderGetScreenOverlay = void *(__thiscall *)(void *);
-void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, IMaterial *material);
-IMaterial *__fastcall Tf2ViewRenderGetScreenOverlayHook(void *self, void *edx);
+void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, void *material);
+void *__fastcall Tf2ViewRenderGetScreenOverlayHook(void *self, void *edx);
 #endif
 
 Tf2ViewRenderSetScreenOverlay g_Tf2ViewRenderSetScreenOverlay = nullptr;
 Tf2ViewRenderGetScreenOverlay g_Tf2ViewRenderGetScreenOverlay = nullptr;
 void *g_Tf2ViewRenderInstance = nullptr;
-IMaterial *g_Tf2LogicalScreenOverlayMaterial = nullptr;
+void *g_Tf2LogicalScreenOverlayMaterial = nullptr;
 bool g_Tf2ScreenOverlayInitialized = false;
 bool g_Tf2ScreenOverlaySuppressed = false;
 bool g_Tf2ScreenOverlayHookInstalled = false;
@@ -79,7 +78,7 @@ bool Tf2PovScreenOverlayShouldSuppress(void *material)
 		g_Hook_VClient_RenderView.HasCameraOverride(), playerConditionOverlay);
 }
 
-void Tf2PovScreenOverlayStoreMaterial(IMaterial *material)
+void Tf2PovScreenOverlayStoreMaterial(void *material)
 {
 	if (material == g_Tf2LogicalScreenOverlayMaterial)
 		return;
@@ -109,9 +108,9 @@ void Tf2PovScreenOverlayCapture(void *self)
 }
 
 #ifdef _WIN64
-void Tf2ViewRenderSetScreenOverlayHook(void *self, IMaterial *material)
+void Tf2ViewRenderSetScreenOverlayHook(void *self, void *material)
 #else
-void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, IMaterial *material)
+void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, void *material)
 #endif
 {
 	if (!g_Tf2ViewRenderSetScreenOverlay)
@@ -124,9 +123,9 @@ void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, IMateri
 }
 
 #ifdef _WIN64
-IMaterial *Tf2ViewRenderGetScreenOverlayHook(void *self)
+void *Tf2ViewRenderGetScreenOverlayHook(void *self)
 #else
-IMaterial *__fastcall Tf2ViewRenderGetScreenOverlayHook(void *self, void *edx)
+void *__fastcall Tf2ViewRenderGetScreenOverlayHook(void *self, void *edx)
 #endif
 {
 	if (!g_Tf2ViewRenderGetScreenOverlay)
