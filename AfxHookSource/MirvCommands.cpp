@@ -7253,6 +7253,7 @@ CON_COMMAND(mirv_fix, "Various fixes")
         "mirv_fix playerInterpolation [...] - TF2 demo player movement interpolation.\n"
 			  "mirv_fix recorderSounds [...] - Mute/restore recorder sounds in TF2 POV demos.\n"
 			  "mirv_fix povDeathcam [...] - Suppress recorder death/freeze camera in TF2 POV demos.\n"
+			  "mirv_fix sniperPov [...] - Keep the recorded local Sniper and owned wearables visible while scoped in TF2/TF2C POV demos.\\n"
 			  "mirv_fix panoramaTiming [...]\n");
 	if(AFXADDR_GET(engine_HostError)) Tier0_Msg(
 		"mirv_fix suppressHostError 0|1"
