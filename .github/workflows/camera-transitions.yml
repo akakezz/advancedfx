@@ -1,5 +1,10 @@
 name: Camera transition regressions
 
+# Keep only the newest regression run for each branch; intermediate pushes supersede older test runs.
+concurrency:
+  group: camera-transitions-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches:
