@@ -211,6 +211,8 @@ private:
 
 Tf2SniperHookEntry *Tf2SniperFindHook(void **vtable)
 {
+    if (!vtable)
+        return nullptr;
     for (auto &entry : g_Tf2SniperHooks)
         if (entry.Vtable.load(std::memory_order_acquire) == vtable)
             return &entry;
@@ -294,7 +296,7 @@ bool Tf2SniperInstallRenderableHook(void *renderable, unsigned role,
     {
         void **expected = nullptr;
         if (entry.Vtable.compare_exchange_strong(
-                expected, reinterpret_cast<void **>(1),
+                expected, reinterpret_cast<void **>(static_cast<std::uintptr_t>(1)),
                 std::memory_order_acq_rel, std::memory_order_relaxed))
         {
             reserved = &entry;
