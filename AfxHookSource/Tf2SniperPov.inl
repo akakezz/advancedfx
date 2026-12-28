@@ -285,8 +285,9 @@ bool Tf2SniperInstallRenderableHook(void *renderable, unsigned role,
 
     if (auto existing = Tf2SniperFindHook(vtable))
     {
+        // The vtable hook applies to every instance of this runtime class.
+        // New entities will enter the render list through the normal engine path.
         existing->Roles.fetch_or(role, std::memory_order_relaxed);
-        Tf2SniperMarkRenderableDirty(clientTools, renderable);
         return true;
     }
 
