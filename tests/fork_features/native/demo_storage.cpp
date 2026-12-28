@@ -521,6 +521,11 @@ void TestLibraryFolderRelink(const std::filesystem::path &root)
     Check(library.FindEntry(newMissingDemo, missing) &&
           missing.State == DemoLibrary::EntryState::Missing,
           "A demo absent from the moved directory remains visible as a missing entry");
+    Check(missing.EventCount == 0 && missing.Map.empty() && missing.Size == 0 &&
+          missing.Modified == 0 && missing.CacheBytes == 0 &&
+          std::all_of(missing.CategoryCounts.begin(), missing.CategoryCounts.end(),
+              [](std::uint32_t count) { return count == 0; }),
+          "A missing moved demo does not retain stale indexed metadata");
 
     DemoTimeline::Index loaded;
     Check(library.LoadCached(newDemo, loaded) && loaded.Events.size() == 1 &&
