@@ -1301,8 +1301,15 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
   // Nested camera-clip effect instances get the same real selection semantics.
   auto secondEffectDefinition=testModifiers.front();secondEffectDefinition.Id=777;secondEffectDefinition.Name="Shake B";testModifiers.push_back(secondEffectDefinition);
   auto secondEffectLink=testCameraClips[0].Modifiers.front();secondEffectLink.Id=777;const double effectDuration=secondEffectLink.End-secondEffectLink.Begin;secondEffectLink.Begin+=0.5;secondEffectLink.End=secondEffectLink.Begin+effectDuration;secondEffectLink.FadeIn=secondEffectLink.FadeOut=0;testCameraClips[0].Modifiers.push_back(secondEffectLink);
-  frame();frame();
+  // The parent clip is selected, so frame the selected clip and its linked
+  // effect ranges before simulating Ctrl selection or edge/body drags. At Fit
+  // demo scale these one-second instances are only a few pixels wide and their
+  // zero-fade +/-6px handles cover the entire span.
+  button("Frame selection");frame();frame();
   const auto effectA=CameraClipModifierSpanSelectionId(testCameraClips[0].Id,0),effectB=CameraClipModifierSpanSelectionId(testCameraClips[0].Id,1);
+  const auto framedEffectA=visibleSpanBounds(effectA),framedEffectB=visibleSpanBounds(effectB);
+  check(framedEffectA.Max.x-framedEffectA.Min.x>28.0f&&framedEffectB.Max.x-framedEffectB.Min.x>28.0f,
+        "Nested effect gesture fixtures are framed wide enough to separate fade handles from clip bodies");
   check(spanSelectionBounds.count(effectA)&&spanSelectionBounds.count(effectB),"Nested camera-clip effects register real selectable span IDs");
   check(effectA!=effectB,"Nested camera-clip effect instances receive distinct stable selection IDs");
   clickSpanSelection(effectA);check(ImGui::TestIsNeoTimelineSpanSelected(effectA),"Plain-click selects a nested camera-clip effect span");
@@ -1329,6 +1336,7 @@ check(widgets.count("Export sequence as classic campath"),"Project utility expos
          std::abs(testCameraClips[0].Modifiers[1].Begin-beforeEffectResize1.Begin)<1e-6,
          "Nested effect group right-edge resize preserves all selected starts");
   clickSpanSelection(effectA,false,false,true);button("Unlink selected effects");check(testCameraClips[0].Modifiers.empty(),"Unlink selected effects removes all selected nested instances in one parent edit");
+  button("Fit demo");frame();frame();
   testModifiers.erase(std::remove_if(testModifiers.begin(),testModifiers.end(),[](const auto &m){return m.Id==777;}),testModifiers.end());
  testCameraClips.clear();g_SelectedCameraClip=~std::uint64_t(0);g_FocusCameraClipsResources=false;g_ShowSequencer=clipSequencerWasVisible;frame();
  // Clearing a selected clip does not implicitly restore the camera Inspector
