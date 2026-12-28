@@ -351,20 +351,20 @@ void Tf2SniperPov_InstallEntityHooks()
     if (!localPlayer)
         return;
 
-    for (auto entity = clientTools->FirstEntity(); entity;
+    std::size_t scanned = 0;
+    for (auto entity = clientTools->FirstEntity(); entity && scanned++ < 4096;
          entity = clientTools->NextEntity(entity))
     {
         unsigned role = 0;
         if (entity == localPlayer && clientTools->IsPlayer(entity))
             role = kTf2SniperPlayerRole;
-        else
+        else if (clientTools->GetOwnerEntity(entity) == localPlayer)
         {
             // CTFWearable and any CTFWearable-derived network classes share
             // the same ShouldDraw rule. Ownership is checked again in the hook.
             auto *clientClass = Tf2SniperClientClass(entity);
             if (clientClass && clientClass->Name &&
-                0 == std::strncmp(clientClass->Name, "CTFWearable", 11) &&
-                clientTools->GetOwnerEntity(entity) == localPlayer)
+                0 == std::strncmp(clientClass->Name, "CTFWearable", 11))
                 role = kTf2SniperWearableRole;
         }
 
