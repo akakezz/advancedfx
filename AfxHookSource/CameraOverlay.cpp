@@ -10953,7 +10953,9 @@ static void DrawDemoFixesPanel()
 				if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
 					TextSecondary("Saved; waiting for the TF2/TF2C client hooks.");
 				TextSecondary("Prevents POV death/freeze-camera effects from taking over the HLAE view.");
-				DrawOverlayHint("Also prevents selecting the freeze-cam sound mixer. Enable this before the player dies.");
+				DrawOverlayHint("Uses roaming observer mode instead of entering the local freeze-cam state, so the FreezeCam_Only mixer is not selected. Other demo audio stays on the normal mix. Enable this before the player dies.");
+				TextSecondary("Local-player condition overlays are hidden only while HLAE overrides the POV camera.");
+				DrawOverlayHint("Filters the player's condition overlay material (such as burning, invulnerability, Jarate and bleed). The world, underwater overlay, HUD and separate screen-space effects keep their normal rendering paths.");
 
 				bool sniperPov = g_DemoSniperPov;
 				if (ImGui::Checkbox("Sniper scoped world-model fix", &sniperPov))
