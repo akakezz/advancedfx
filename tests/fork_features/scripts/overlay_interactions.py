@@ -2611,7 +2611,20 @@ test=test.replace('void frame(',mode_preamble+mode_constants+mode_math+mode_clas
 test=test.replace('int main(){try{',collision_tests+'\nint main(){try{CollisionTests();AttachedFollowTests();AttachmentModeTest::Run();',1)
 
 neo=(root/'shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp').read_text()
-neo='struct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);')
+neo='struct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);');
+neo = '#include <cstdio>\\n' + neo;
+const hoverMarker = 'const bool hover = interactive && IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&\\n                           IsMouseHoveringRect(bounds.Min, bounds.Max);';
+const hoverTrace = 'const bool windowHovered = IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);\\n' +
+    '        const bool rectHovered = IsMouseHoveringRect(bounds.Min, bounds.Max);\\n' +
+    '        if (selectionId == (std::uint64_t(501) ^ (std::uint64_t(1) << 62)) && IsMouseClicked(ImGuiMouseButton_Left)) {\\n' +
+    '            auto *currentWindow = GetCurrentWindow();\\n' +
+    '            auto *hoveredWindow = GImGui ? GImGui->HoveredWindow : nullptr;\\n' +
+    '            auto *focusedWindow = GImGui ? GImGui->NavWindow : nullptr;\\n' +
+    '            std::fprintf(stderr, "[NEO SPAN HIT] interactive=%d windowHovered=%d rectHovered=%d bounds=%.2f,%.2f..%.2f,%.2f mouse=%.2f,%.2f current=%s hovered=%s focused=%s clip=%.2f,%.2f..%.2f,%.2f pos=%.2f,%.2f size=%.2f,%.2f\\\\n", interactive, windowHovered, rectHovered, bounds.Min.x, bounds.Min.y, bounds.Max.x, bounds.Max.y, GetIO().MousePos.x, GetIO().MousePos.y, currentWindow->Name, hoveredWindow ? hoveredWindow->Name : "<none>", focusedWindow ? focusedWindow->Name : "<none>", currentWindow->ClipRect.Min.x, currentWindow->ClipRect.Min.y, currentWindow->ClipRect.Max.x, currentWindow->ClipRect.Max.y, currentWindow->Pos.x, currentWindow->Pos.y, currentWindow->Size.x, currentWindow->Size.y);\\n' +
+    '        }\\n' +
+    '        const bool hover = interactive && windowHovered && rectHovered;';
+if (!neo.includes(hoverMarker)) throw std::runtime_error("NeoTimelineSpan hover block not found during diagnostic generation");
+neo = neo.replace(hoverMarker, hoverTrace);
 neo+='\nnamespace ImGui{void TestSetNeoView(float zoom,int offset){for(auto &entry:sequencerData){entry.second.Zoom=zoom;entry.second.OffsetFrame=offset;}}}\n'
 neo += '\nnamespace ImGui{ImVec2 TestNeoPlayheadPoint(double tick){auto&c=sequencerData.at(currentSequencer);return getCurrentFrameBB(tick,c).GetCenter();}double TestNeoDisplayFrame(){return sequencerData.at(currentSequencer).DisplayFrame;}}\n'
 neo += '\nnamespace ImGui{bool TestIsNeoTimelineSpanSelected(std::uint64_t id){auto found=sequencerData.find(currentSequencer);if(found==sequencerData.end())return false;const auto &selection=found->second.SpanSelection;return id&&std::find(selection.begin(),selection.end(),id)!=selection.end();}}\n'
