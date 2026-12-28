@@ -1,22 +1,56 @@
 // Hide only recognized local player-condition materials while an HLAE camera
 // override is active. Map overlays, underwater rendering, screen-space effects,
 // the world, and the HUD keep their native paths.
-#include <materialsystem/imaterial.h>
 #include <shared/Tf2PovFixes.h>
 
 namespace
 {
 constexpr std::size_t kTf2ViewRenderSetScreenOverlaySlot = 20;
+constexpr std::size_t kTf2ViewRenderSetScreenOverlaySlot = 20;
 constexpr std::size_t kTf2ViewRenderGetScreenOverlaySlot = 21;
 
+// Source's public IMaterial interface places GetName, IncrementReferenceCount
+// and DecrementReferenceCount at slots 0, 12 and 13 respectively.
 #ifdef _WIN64
-using Tf2ViewRenderSetScreenOverlay = void (*)(void *, IMaterial *);
-using Tf2ViewRenderGetScreenOverlay = IMaterial *(*)(void *);
-void Tf2ViewRenderSetScreenOverlayHook(void *self, IMaterial *material);
+using Tf2MaterialGetName = const char *(*)(void *);
+using Tf2MaterialReference = void (*)(void *);
+#else
+using Tf2MaterialGetName = const char *(__thiscall *)(void *);
+using Tf2MaterialReference = void(__thiscall *)(void *);
+#endif
+
+const char *Tf2PovScreenOverlayMaterialName(void *material)
+{
+	if (!material) return nullptr;
+	auto vtable = *reinterpret_cast<void ***>(material);
+	return vtable && vtable[0]
+		? reinterpret_cast<Tf2MaterialGetName>(vtable[0])(material) : nullptr;
+}
+
+void Tf2PovScreenOverlayMaterialAddRef(void *material)
+{
+	if (!material) return;
+	auto vtable = *reinterpret_cast<void ***>(material);
+	if (vtable && vtable[12])
+		reinterpret_cast<Tf2MaterialReference>(vtable[12])(material);
+}
+
+void Tf2PovScreenOverlayMaterialRelease(void *material)
+{
+	if (!material) return;
+	auto vtable = *reinterpret_cast<void ***>(material);
+	if (vtable && vtable[13])
+		reinterpret_cast<Tf2MaterialReference>(vtable[13])(material);
+}
+
+#ifdef _WIN64
+using Tf2ViewRenderSetScreenOverlay = void (*)(void *, void *);
+using Tf2ViewRenderGetScreenOverlay = void *(*)(void *);
+void Tf2ViewRenderSetScreenOverlayHook(void *self, void *material);
 IMaterial *Tf2ViewRenderGetScreenOverlayHook(void *self);
 #else
 using Tf2ViewRenderSetScreenOverlay = void(__thiscall *)(void *, IMaterial *);
-using Tf2ViewRenderGetScreenOverlay = IMaterial *(__thiscall *)(void *);
+using Tf2ViewRenderGetScreenOverlay = void *(__thiscall *)(void *);
 void __fastcall Tf2ViewRenderSetScreenOverlayHook(void *self, void *edx, IMaterial *material);
 IMaterial *__fastcall Tf2ViewRenderGetScreenOverlayHook(void *self, void *edx);
 #endif
@@ -30,7 +64,7 @@ bool g_Tf2ScreenOverlaySuppressed = false;
 bool g_Tf2ScreenOverlayHookInstalled = false;
 const char *g_Tf2ScreenOverlayStatus = "Not initialized.";
 
-bool Tf2PovScreenOverlayShouldSuppress(IMaterial *material)
+bool Tf2PovScreenOverlayShouldSuppress(void *material)
 {
 	const bool supportedGame =
 		g_SourceSdkVer == SourceSdkVer_TF2 || g_SourceSdkVer == SourceSdkVer_TF2Classified;
@@ -39,7 +73,7 @@ bool Tf2PovScreenOverlayShouldSuppress(IMaterial *material)
 	const bool hltv = g_VEngineClient && g_VEngineClient->IsHLTV();
 	const bool localPlayer = g_VEngineClient && g_VEngineClient->GetLocalPlayer() > 0;
 	const bool playerConditionOverlay = advancedfx::Tf2PovFixes::IsPlayerConditionOverlayMaterial(
-		material ? material->GetName() : nullptr);
+		Tf2PovScreenOverlayMaterialName(material));
 	return advancedfx::Tf2PovFixes::ShouldSuppressScreenOverlay(
 		supportedGame, playingDemo, hltv, localPlayer,
 		g_Hook_VClient_RenderView.HasCameraOverride(), playerConditionOverlay);
@@ -50,11 +84,11 @@ void Tf2PovScreenOverlayStoreMaterial(IMaterial *material)
 	if (material == g_Tf2LogicalScreenOverlayMaterial)
 		return;
 	if (material)
-		material->IncrementReferenceCount();
-	IMaterial *previous = g_Tf2LogicalScreenOverlayMaterial;
+		Tf2PovScreenOverlayMaterialAddRef(material);
+	void *previous = g_Tf2LogicalScreenOverlayMaterial;
 	g_Tf2LogicalScreenOverlayMaterial = material;
 	if (previous)
-		previous->DecrementReferenceCount();
+		Tf2PovScreenOverlayMaterialRelease(previous);
 }
 
 void Tf2PovScreenOverlayCapture(void *self)
@@ -62,13 +96,13 @@ void Tf2PovScreenOverlayCapture(void *self)
 	if (!self || (self == g_Tf2ViewRenderInstance && g_Tf2ScreenOverlayInitialized))
 		return;
 	if (g_Tf2LogicalScreenOverlayMaterial)
-		g_Tf2LogicalScreenOverlayMaterial->DecrementReferenceCount();
+		Tf2PovScreenOverlayMaterialRelease(g_Tf2LogicalScreenOverlayMaterial);
 	g_Tf2LogicalScreenOverlayMaterial = nullptr;
 	g_Tf2ViewRenderInstance = self;
 	g_Tf2ScreenOverlayInitialized = false;
 	g_Tf2ScreenOverlaySuppressed = false;
 
-	IMaterial *current = g_Tf2ViewRenderGetScreenOverlay
+	void *current = g_Tf2ViewRenderGetScreenOverlay
 		? g_Tf2ViewRenderGetScreenOverlay(self) : nullptr;
 	Tf2PovScreenOverlayStoreMaterial(current);
 	g_Tf2ScreenOverlayInitialized = true;
