@@ -6774,6 +6774,17 @@ CON_COMMAND(mirv_fix, "Various fixes")
 		}
 		// End TF2 POV deathcam command.
 
+		if (!_stricmp(cmd1, "povScreenOverlay"))
+		{
+			if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
+				Tier0_Warning("Usage: mirv_fix povScreenOverlay status\\n");
+			Tier0_Msg("POV player screen-overlay hook: %s; current state: %s.\\n",
+				g_Tf2ScreenOverlayHookInstalled ? "installed" : "unavailable",
+				g_Tf2ScreenOverlaySuppressed ? "hidden for HLAE camera" : "native");
+			Tier0_Msg("%s\\n", Tf2PovScreenOverlayStatus());
+			return;
+		}
+
 		// TF2 player repair command.
 		if (!_stricmp(cmd1, "playerRepair"))
 		{
@@ -7260,6 +7271,7 @@ CON_COMMAND(mirv_fix, "Various fixes")
         "mirv_fix playerInterpolation [...] - TF2 demo player movement interpolation.\n"
 			  "mirv_fix recorderSounds [...] - Mute/restore recorder sounds in TF2 POV demos.\n"
 			  "mirv_fix povDeathcam [...] - Suppress recorder death/freeze camera in TF2 POV demos.\n"
+			  "mirv_fix povScreenOverlay status - Show HLAE camera-scoped POV player overlay status.\n"
 			  "mirv_fix sniperPov [...] - Keep the recorded local Sniper and owned wearables visible while scoped in TF2/TF2C POV demos.\n"
 			  "mirv_fix panoramaTiming [...]\n");
 	if(AFXADDR_GET(engine_HostError)) Tier0_Msg(
