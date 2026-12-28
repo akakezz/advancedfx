@@ -927,25 +927,33 @@ void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
   minX=std::min(minX,found->second.Min.x);minY=std::min(minY,found->second.Min.y);
   maxX=std::max(maxX,found->second.Max.x);maxY=std::max(maxY,found->second.Max.y);
  }
- auto *window=ImGui::FindWindowByName("HLAE Sequencer");
- if(!window)throw std::runtime_error("Sequencer window missing during box-selection test");
- float startX=maxX+8.0f;
- if(startX>window->ClipRect.Max.x-8.0f)startX=maxX-2.0f;
- float startY=maxY+6.0f;
- if(startY>window->ClipRect.Max.y-8.0f)startY=(minY+maxY)*0.5f;
- const ImVec2 start(startX,startY),finish(minX+2.0f,minY-2.0f);
  auto *childWindow=findWindowByNameSuffix("demo_seq_child_wrapper");
- std::cerr << "[SPAN BOX GEOMETRY] top=" << window->ClipRect.Min.x << "," << window->ClipRect.Min.y << ".." << window->ClipRect.Max.x << "," << window->ClipRect.Max.y
-   << " child=" << (childWindow?childWindow->Name:"<none>")
-   << " childClip=" << (childWindow?childWindow->ClipRect.Min.x:0) << "," << (childWindow?childWindow->ClipRect.Min.y:0) << ".."
-   << (childWindow?childWindow->ClipRect.Max.x:0) << "," << (childWindow?childWindow->ClipRect.Max.y:0)
-   << " spans=" << minX << "," << minY << ".." << maxX << "," << maxY
-   << " start=" << start.x << "," << start.y << " finish=" << finish.x << "," << finish.y
-   << " childContainsStart=" << (childWindow && childWindow->ClipRect.Contains(start)) << "\\n";
+ if(!childWindow)throw std::runtime_error("Sequencer child window missing during box-selection test");
+ const auto &clip=childWindow->ClipRect;
+ // Begin the marquee from the available space above/right of the spans, then
+ // drag across them. Use the actual child viewport rather than the full outer
+ // Sequencer window: input outside this child never reaches processSelection.
+ float startX=maxX+8.0f,finishX=minX+2.0f;
+ if(startX>clip.Max.x-2.0f){startX=minX-8.0f;finishX=maxX-2.0f;}
+ float startY=minY-2.0f,finishY=maxY+1.0f;
+ if(startY<clip.Min.y+1.0f||finishY>clip.Max.y-1.0f){
+  startY=maxY+1.0f;finishY=minY-2.0f;
+ }
+ const ImVec2 start(startX,startY),finish(finishX,finishY);
+ if(!clip.Contains(start)||!clip.Contains(finish)){
+  std::ostringstream detail;
+  detail<<"Marquee endpoints must remain inside the Sequencer child viewport; childClip=("
+    <<clip.Min.x<<","<<clip.Min.y<<".."<<clip.Max.x<<","<<clip.Max.y<<") start=("
+    <<start.x<<","<<start.y<<") finish=("<<finish.x<<","<<finish.y<<") spans=("
+    <<minX<<","<<minY<<".."<<maxX<<","<<maxY<<")";
+  throw std::runtime_error(detail.str());
+ }
  frame(start,false);frame(start,true);
- std::cerr << "[SPAN BOX START] selecting=" << ImGui::TestNeoIsSelecting() << "\\n";
+ if(!ImGui::TestNeoIsSelecting())
+  throw std::runtime_error("Pressing inside the Sequencer child viewport did not start marquee selection");
  frame(finish,true);
- std::cerr << "[SPAN BOX DRAG] selecting=" << ImGui::TestNeoIsSelecting() << "\\n";
+ if(!ImGui::TestNeoIsSelecting())
+  throw std::runtime_error("Moving inside the Sequencer child viewport prematurely ended marquee selection");
  frame(finish,false);frame();
 }
 
