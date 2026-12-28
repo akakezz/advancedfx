@@ -3627,9 +3627,14 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         const auto oldRoot = relinkFolderSource;
         const auto newRoot = relinkFolderDialog.GetSelected();
         std::string error;
-        if (library.RelinkFolder(oldRoot, newRoot, &error))
+        EnsureDemoCollections();
+        if (!g_DemoCollections.IsInitialized())
         {
-            EnsureDemoCollections();
+            ui.SearchStatus = "Folder was not relinked because collection storage is unavailable: " +
+                g_DemoCollections.Status();
+        }
+        else if (library.RelinkFolder(oldRoot, newRoot, &error))
+        {
             std::string collectionError;
             const bool collectionsRelinked =
                 g_DemoCollections.RelinkSourceRoot(oldRoot, newRoot, &collectionError);
