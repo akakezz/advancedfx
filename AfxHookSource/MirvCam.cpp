@@ -1633,11 +1633,25 @@ std::vector<advancedfx::CameraGuideLine> TransitionGuideLinesInternal(std::uint6
 			}
 			g_BakeFrame = std::make_shared<const advancedfx::SceneCache::Frame>(std::move(frame));
 		}
+		// The first sample is the transition boundary. For a frozen outgoing
+		// transition, preserve that exact pre-transition composite: the guide
+		// sampler intentionally starts with an empty frozen-pose cache and has
+		// no chronological viewport sample to release.
+		if (i == 0)
+		{
+			advancedfx::CameraPose outgoing;
+			if (!EvaluateSequenceComposite(start, index, outgoing, true))
+			{
+				complete = false;
+				break;
+			}
+			if (clip.FreezeOutgoing)
+				g_SequenceFrozenPoses[clip.Id] = {start, outgoing};
+		}
 		// The incoming target and outgoing composite both need to exist;
 		// otherwise a stale base camera can masquerade as the trajectory.
 		advancedfx::CameraPose target;
-		if ((i == 0 && !EvaluateSequenceComposite(start, index, target)) ||
-			!EvaluateClipSource(clip, time, target) ||
+		if (!EvaluateClipSource(clip, time, target) ||
 			!EvaluateSequenceComposite(time, index + 1, samples[i]) || !samples[i].Valid())
 		{
 			complete = false;

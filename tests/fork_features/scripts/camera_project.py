@@ -214,8 +214,41 @@ int main(){
  const auto originalRigState=g_CameraRigs.at("B").LastWorld;
  const auto originalPreviousTime=g_SequencePreviousTime;
  const auto originalPreviousPose=g_SequencePreviousPose;
+ // Independently calculate the expected frozen release pose at the transition
+ // boundary, using the same isolated evaluator state as the guide sampler.
+ const auto guideRigsBefore=g_CameraRigs;
+ for(auto &entry:g_CameraRigs) entry.second=CloneCameraDefinition(entry.second);
+ const auto guideFrozenBefore=g_SequenceFrozenPoses;
+ const auto guidePreviousPoseBefore=g_SequencePreviousPose;
+ const auto guidePreviousTimeBefore=g_SequencePreviousTime;
+ const bool guideInspectingBefore=g_InspectingSequence,guideBakingBefore=g_BakingCamera;
+ const auto guideFrameBefore=g_BakeFrame;
+ const double guideTimeBefore=g_CameraEvaluationTime;
+ const int guideEvaluationFrameBefore=g_CameraEvaluationFrame;
+ const auto guideFailureBefore=g_CameraFailureReason;
+ g_SequenceFrozenPoses.clear();g_SequencePreviousPose={};
+ g_SequencePreviousTime=-std::numeric_limits<double>::infinity();
+ g_InspectingSequence=true;g_BakingCamera=false;g_BakeFrame.reset();
+ g_CameraEvaluationFrame=-1;g_CameraEvaluationTime=p.TransitionStart();
+ const auto guideClipIt=std::find_if(g_CameraClips.begin(),g_CameraClips.end(),
+  [&](const auto &clip){return clip.Id==p.Id;});
+ assert(guideClipIt!=g_CameraClips.end());
+ const size_t guideClipIndex=size_t(guideClipIt-g_CameraClips.begin());
+ advancedfx::CameraPose expectedGuideStart;
+ assert(EvaluateSequenceComposite(p.TransitionStart(),guideClipIndex,expectedGuideStart,true));
+ assert(ApplySequenceModifiers(p.TransitionStart(),expectedGuideStart));
+ g_CameraRigs=guideRigsBefore;
+ g_SequenceFrozenPoses=guideFrozenBefore;
+ g_SequencePreviousPose=guidePreviousPoseBefore;
+ g_SequencePreviousTime=guidePreviousTimeBefore;
+ g_InspectingSequence=guideInspectingBefore;g_BakingCamera=guideBakingBefore;
+ g_BakeFrame=guideFrameBefore;g_CameraEvaluationTime=guideTimeBefore;
+ g_CameraEvaluationFrame=guideEvaluationFrameBefore;g_CameraFailureReason=guideFailureBefore;
  const auto dashes=MirvCam_TransitionGuideLines(p.Id);
  assert(dashes.size()==12);
+ // Freeze outgoing must start at the actual outgoing composite, not (0,0,0).
+ for(int axis=0;axis<3;++axis)
+  assert(std::abs(dashes.front().A[axis]-expectedGuideStart.Position[axis])<1e-7);
  // The last visible dash must reach the actual moving source at envelope end.
  advancedfx::CameraPose endpoint;
  assert(EvaluateClipSource(p,p.TransitionStart()+p.Blend,endpoint));
