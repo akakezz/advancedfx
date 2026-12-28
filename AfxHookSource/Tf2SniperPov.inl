@@ -256,20 +256,12 @@ bool Tf2SniperShouldDrawHook(void *self
             if (Tf2SniperPlayerConditionField(localPlayer, conditionField))
             {
                 Tf2SniperZoomConditionScope zoomScope(conditionField);
-                return original(self
-#ifndef _WIN64
-                    , edx
-#endif
-                );
+                return original(self);
             }
         }
     }
 
-    return original(self
-#ifndef _WIN64
-        , edx
-#endif
-    );
+    return original(self);
 }
 
 bool Tf2SniperInstallRenderableHook(void *renderable, unsigned role,
