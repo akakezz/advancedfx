@@ -422,7 +422,64 @@ int seqEnd=0,viewStart=0,viewEnd=0,timelineSelected=0;Rect seqRect,graphRect;
 struct Span{int Begin,End;ImU32 Color;std::string Caption;std::uint64_t SelectionId;};std::vector<Span> spans;
 std::map<std::string,ImVec2> spanPoints;std::map<std::string,Rect> spanBounds;std::map<std::uint64_t,Rect> spanSelectionBounds;std::map<std::uint64_t,Rect> spanHitSelectionBounds;std::map<int,ImVec2> playerSamplePoints;
 void TestRecordNeoSpanBounds(std::uint64_t id,ImVec2 min,ImVec2 max){if(id){spanHitSelectionBounds[id].Min=min;spanHitSelectionBounds[id].Max=max;}}
-bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true,std::uint64_t selectionId=0){spans.push_back({begin,end,color,caption?caption:"",selectionId});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive,selectionId);if(caption&&(selectionId||begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};spanBounds[caption]={{low.x,low.y},{high.x,high.y}};if(selectionId)spanSelectionBounds[selectionId]={{low.x,low.y},{high.x,high.y}};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}if(caption&&*caption)trackItem(caption,clicked);return clicked;}
+bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true,std::uint64_t selectionId=0){spans.push_back({begin,end,color,caption?caption:"",selectionId});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive,selectionId);if(selectionId){auto found=spanHitSelectionBounds.find(selectionId);if(found!=spanHitSelectionBounds.end()){found->second.ClipMin=d->GetClipRectMin();found->second.ClipMax=d->GetClipRectMax();}}if(caption&&(selectionId||begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};spanBounds[caption]={{low.x,low.y},{high.x,high.y}};if(selectionId)spanSelectionBounds[selectionId]={{low.x,low.y},{high.x,high.y}};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}if(caption&&*caption)trackItem(caption,clicked);return clicked;}
+Rect visibleSpanBounds(std::uint64_t id){
+ auto found=spanHitSelectionBounds.find(id);
+ if(found==spanHitSelectionBounds.end())throw std::runtime_error("Missing Neo hit rectangle for span ID "+std::to_string(id));
+ Rect result=found->second;
+ result.Min.x=(std::max)(result.Min.x,result.ClipMin.x);
+ result.Min.y=(std::max)(result.Min.y,result.ClipMin.y);
+ result.Max.x=(std::min)(result.Max.x,result.ClipMax.x);
+ result.Max.y=(std::min)(result.Max.y,result.ClipMax.y);
+ if(result.Max.x-result.Min.x<2.0f||result.Max.y-result.Min.y<2.0f){
+  std::ostringstream detail;detail<<"Span ID "<<id<<" has no usable visible hit area; hit=("
+   <<found->second.Min.x<<","<<found->second.Min.y<<".."<<found->second.Max.x<<","<<found->second.Max.y
+   <<"), clip=("<<found->second.ClipMin.x<<","<<found->second.ClipMin.y<<".."
+   <<found->second.ClipMax.x<<","<<found->second.ClipMax.y<<")";
+  throw std::runtime_error(detail.str());
+ }
+ return result;
+}
+ImVec2 uniqueSpanPoint(std::uint64_t id,bool rightEdge=false){
+ const Rect target=visibleSpanBounds(id);
+ const float centerX=(target.Min.x+target.Max.x)*.5f,centerY=(target.Min.y+target.Max.y)*.5f;
+ bool foundPoint=false;ImVec2 best{};float bestScore=FLT_MAX;
+ for(float y=target.Min.y+1.0f;y<target.Max.y-1.0f;y+=1.0f){
+  for(float x=target.Min.x+1.0f;x<target.Max.x-1.0f;x+=1.0f){
+   if(rightEdge&&x<target.Max.x-5.0f)continue;
+   bool covered=false;
+   for(const auto &entry:spanHitSelectionBounds){
+    if(entry.first==id)continue;
+    const Rect &other=entry.second;
+    const float minX=(std::max)(other.Min.x,other.ClipMin.x);
+    const float minY=(std::max)(other.Min.y,other.ClipMin.y);
+    const float maxX=(std::min)(other.Max.x,other.ClipMax.x);
+    const float maxY=(std::min)(other.Max.y,other.ClipMax.y);
+    if(x>=minX&&x<=maxX&&y>=minY&&y<=maxY){covered=true;break;}
+   }
+   if(covered)continue;
+   const float preferredX=rightEdge?target.Max.x-1.0f:centerX;
+   const float dx=x-preferredX,dy=y-centerY,score=dx*dx+dy*dy;
+   if(score<bestScore){bestScore=score;best=ImVec2(x,y);foundPoint=true;}
+  }
+ }
+ if(!foundPoint){
+  std::ostringstream detail;detail<<"No unambiguous visible "<<(rightEdge?"right-edge ":"")
+   <<"hit point for span ID "<<id<<"; visible=("<<target.Min.x<<","<<target.Min.y
+   <<".."<<target.Max.x<<","<<target.Max.y<<"); overlapping span IDs=";
+  for(const auto &entry:spanHitSelectionBounds)if(entry.first!=id){
+   const Rect &other=entry.second;
+   const float minX=(std::max)(other.Min.x,other.ClipMin.x);
+   const float minY=(std::max)(other.Min.y,other.ClipMin.y);
+   const float maxX=(std::min)(other.Max.x,other.ClipMax.x);
+   const float maxY=(std::min)(other.Max.y,other.ClipMax.y);
+   if(minX<=target.Max.x&&maxX>=target.Min.x&&minY<=target.Max.y&&maxY>=target.Min.y)
+    detail<<" "<<entry.first<<"=("<<minX<<","<<minY<<".."<<maxX<<","<<maxY<<")";
+  }
+  throw std::runtime_error(detail.str());
+ }
+ return best;
+}
 bool trackSequencer(const char*id,int32_t*frame,int32_t*start,int32_t*end,const ImVec2&size,ImGuiNeoSequencerFlags flags){seqEnd=*end;seqRect={ImGui::GetCursorScreenPos(),ImGui::GetCursorScreenPos()+size};bool b=ImGui::BeginNeoSequencer(id,frame,start,end,size,flags);trackItem(id,b);if(b)ImGui::GetNeoSequencerView(&viewStart,&viewEnd);return b;}
 bool trackSelectable(const char*l,bool selected=false,ImGuiSelectableFlags flags=0,const ImVec2&size=ImVec2(0,0)){bool b=ImGui::Selectable(l,selected,flags,size);trackItem(l,b);return b;}
 void trackKeyframe(int32_t*value){ImGui::NeoKeyframe(value);timelineSelected+=ImGui::IsNeoKeyframeSelected();}
@@ -884,13 +941,12 @@ bool clickWidgetAtRightEdge(const char *label){
 }
 void button(const char*l){buttonKey(l,l);}
 void clickSpanSelection(std::uint64_t selectionId,bool ctrl=false,bool shift=false,bool right=false){
- auto found=spanSelectionBounds.find(selectionId);
- if(found==spanSelectionBounds.end())throw std::runtime_error("Missing selectable span rectangle for ID "+std::to_string(selectionId));
+ if(!spanHitSelectionBounds.count(selectionId))throw std::runtime_error("Missing actual Neo hit rectangle for ID "+std::to_string(selectionId));
  ImGui::SetWindowFocus("HLAE Sequencer");frame();
- found=spanSelectionBounds.find(selectionId);
- if(found==spanSelectionBounds.end())throw std::runtime_error("Selectable span disappeared after Sequencer focus");
- const Rect target=found->second;
- const ImVec2 point((target.Min.x+target.Max.x)*0.5f,(target.Min.y+target.Max.y)*0.5f);
+ if(!spanHitSelectionBounds.count(selectionId))throw std::runtime_error("Selectable span disappeared after Sequencer focus");
+ // Use Neo's actual hit rectangle intersected with its current child clip.
+ // Avoid other spans because each Neo span independently handles the mouse.
+ const ImVec2 point=uniqueSpanPoint(selectionId);
  if(ctrl)ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl,true);
  if(shift)ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift,true);
  if(right){frame(point,false);frame(point,false,0,false,true);frame();}
