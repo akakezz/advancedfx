@@ -153,6 +153,10 @@ bool PovSpectatePlayback()
   g_VEngineClient && g_VEngineClient->IsPlayingDemo() && !g_VEngineClient->IsHLTV();
 }
 }
+// Implemented in Tf2SniperPov.inl; shared render hook lifecycle.
+void Tf2SniperPov_InstallEntityHooks();
+void Tf2SniperPov_ResetEntityDiscovery();
+
 void MirvPovSpectate_FrameEnd()
 {
  auto saved = std::move(g_PovObserverScope);
@@ -199,10 +203,6 @@ int MirvPovSpectate_Player()
  return g_PovSpectateUser ? Mirv_Tf2_FindCameraTarget(std::uint64_t(g_PovSpectateUser), {}) : 0;
 }
 const char *MirvPovSpectate_Status() { return g_PovSpectateStatus.load(); }
-// Implemented in Tf2SniperPov.inl; install the shared ShouldDraw hook independently of mirv_pov spectate.
-void Tf2SniperPov_InstallEntityHooks();
-void Tf2SniperPov_ResetEntityDiscovery();
-
 void MirvPovSpectate_FrameBegin()
 {
  MirvPovSpectate_FrameEnd();
