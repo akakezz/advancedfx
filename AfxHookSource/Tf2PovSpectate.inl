@@ -206,7 +206,7 @@ void Tf2SniperPov_ResetEntityDiscovery();
 void MirvPovSpectate_FrameBegin()
 {
  MirvPovSpectate_FrameEnd();
- if (PovSpectatePlayback()) Tf2SniperPov_InstallEntityHooks();
+ Tf2SniperPov_InstallEntityHooks();
  if (!g_PovSpectateUser) return;
  if (!PovSpectatePlayback()) { MirvPovSpectate_SetPlayer(0); return; }
  PovGuardRecorderCamera(true);
