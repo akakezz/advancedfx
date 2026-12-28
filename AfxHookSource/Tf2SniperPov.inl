@@ -219,11 +219,11 @@ Tf2SniperHookEntry *Tf2SniperFindHook(void **vtable)
     return nullptr;
 }
 
-bool Tf2SniperShouldDrawHook(void *self
-#ifndef _WIN64
-    , void *edx
+#ifdef _WIN64
+bool Tf2SniperShouldDrawHook(void *self)
+#else
+bool __fastcall Tf2SniperShouldDrawHook(void *self, void *edx)
 #endif
-)
 {
 #ifndef _WIN64
     (void)edx;
