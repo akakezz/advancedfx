@@ -110,10 +110,21 @@ struct SearchResult
     DemoTimeline::Event EventValue;
 };
 
+struct SearchDiagnostics
+{
+    std::size_t EntriesVisited = 0;
+    std::size_t CacheHeaderReads = 0;
+    std::size_t FullIndexLoads = 0;
+    std::uint64_t CacheHeaderReadMilliseconds = 0;
+    std::uint64_t FullIndexLoadMilliseconds = 0;
+    std::uint64_t TotalMilliseconds = 0;
+};
+
 struct SearchBatch
 {
     std::vector<SearchResult> Results;
     SearchCursor Next;
+    SearchDiagnostics Diagnostics;
 };
 
 // Aggregate diagnostics read from the indexed cache headers. These are counts
@@ -232,8 +243,9 @@ private:
     mutable NetworkDiagnosticsSummary m_NetworkDiagnostics;
     mutable std::map<std::string, std::pair<std::uint64_t, SuggestionCatalog>> m_AutocompleteCatalogs;
     std::shared_ptr<DemoTimeline::Index> m_SearchSessionIndex;
-    std::size_t m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
-    std::uint64_t m_SearchSessionFilterFingerprint = 0;
+    // Parsed payloads are independent of query filters; reuse only when source
+    // identity and current indexing options still match.
+    std::string m_SearchSessionFileKey;
     std::uintmax_t m_SearchSessionSourceSize = 0;
     std::int64_t m_SearchSessionSourceModified = 0;
     // StartIndexing, Cancel, Poll and Progress are controlled by the owning

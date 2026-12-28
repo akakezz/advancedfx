@@ -3,6 +3,7 @@
 #include "DemoLibraryInternal.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -17,27 +18,6 @@ namespace
 using Internal::IsWeaponSuggestionValue;
 using Internal::Lower;
 
-std::uint64_t SearchFilterFingerprint(const SearchFilters &filters)
-{
-    std::uint64_t hash = 14695981039346656037ull;
-    auto add = [&](const std::string &value) {
-        for (unsigned char c : value) { hash ^= c; hash *= 1099511628211ull; }
-        hash ^= 0xff; hash *= 1099511628211ull;
-    };
-    add(filters.Text); add(filters.Demo); add(filters.Map); add(filters.Event);
-    add(filters.SourceRoot.empty() ? std::string() : CacheStorage::PathKey(filters.SourceRoot));
-    add(filters.Player); add(filters.Weapon); add(filters.AttackerClass); add(filters.VictimClass);
-    add(filters.AssisterClass); add(filters.AttackerTeam); add(filters.VictimTeam); add(filters.AssisterTeam);
-    add(filters.SpecialKill); add(filters.DeathType); add(filters.DeathCritical); add(filters.Condition);
-    add(filters.MedigunType); add(filters.Moment); add(filters.PlayerClass); add(filters.PlayerTeam);
-    hash ^= filters.AirshotsOnly ? 1 : 0; hash *= 1099511628211ull;
-    add(filters.Attacker); add(filters.Victim); add(filters.Assister);
-    for (bool enabled : filters.Categories) { hash ^= enabled ? 1 : 0; hash *= 1099511628211ull; }
-    hash ^= filters.RecorderDeathsOnly ? 1 : 0; hash *= 1099511628211ull;
-    hash ^= static_cast<std::uint32_t>(filters.MinTick); hash *= 1099511628211ull;
-    hash ^= static_cast<std::uint32_t>(filters.MaxTick); hash *= 1099511628211ull;
-    return hash;
-}
 } // namespace
 
 std::vector<SearchResult> Library::Search(const std::string &query, std::size_t limit)
@@ -53,8 +33,15 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
 {
     SearchBatch batch;
     batch.Next = cursor;
-    if (!limit || cursor.Complete)
+    const auto searchStart = std::chrono::steady_clock::now();
+    auto finish = [&]() {
+        batch.Diagnostics.TotalMilliseconds = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - searchStart).count());
         return batch;
+    };
+    if (!limit || cursor.Complete)
+        return finish();
 
     const auto textNeedle = Lower(filters.Text);
     DemoTimeline::TextMatcher textMatcher(textNeedle);
@@ -81,23 +68,19 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     const auto victimNeedle = Lower(filters.Victim);
     const auto assisterNeedle = Lower(filters.Assister);
     const auto entries = Entries();
-    const auto filterFingerprint = SearchFilterFingerprint(filters);
+    const auto cacheDirectory = CacheDirectory();
     const auto optionsFingerprint = GetIndexOptions().Fingerprint();
     std::shared_ptr<DemoTimeline::Index> reusableIndex;
+    std::string reusableFileKey;
     std::uintmax_t reusableSize = 0;
     std::int64_t reusableModified = 0;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
-        if (cursor.EventIndex == 0)
-        {
-            m_SearchSessionIndex.reset();
-            m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
-        }
-        else if (m_SearchSessionIndex && m_SearchSessionEntryIndex == cursor.EntryIndex &&
-                 m_SearchSessionFilterFingerprint == filterFingerprint &&
-                 m_SearchSessionIndex->OptionsFingerprint == optionsFingerprint)
+        if (m_SearchSessionIndex && !m_SearchSessionFileKey.empty() &&
+            m_SearchSessionIndex->OptionsFingerprint == optionsFingerprint)
         {
             reusableIndex = m_SearchSessionIndex;
+            reusableFileKey = m_SearchSessionFileKey;
             reusableSize = m_SearchSessionSourceSize;
             reusableModified = m_SearchSessionSourceModified;
         }
@@ -106,6 +89,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     const auto firstEntry = (std::min)(cursor.EntryIndex, entries.size());
     for (std::size_t entryIndex = firstEntry; entryIndex < entries.size(); ++entryIndex)
     {
+        ++batch.Diagnostics.EntriesVisited;
         const auto &entry = entries[entryIndex];
         if (entry.State != EntryState::Indexed)
         {
@@ -113,8 +97,8 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             batch.Next.EventIndex = 0;
             continue;
         }
-        const auto demoName = Lower(entry.File.filename().u8string());
-        if (!demoNeedle.empty() && demoName.find(demoNeedle) == std::string::npos)
+        const auto demoName = entry.File.filename().u8string();
+        if (!demoNeedle.empty() && !Internal::ContainsInsensitiveAscii(demoName, demoNeedle))
             continue;
         // Scope by the exact canonical configured root, never by a folder-name
         // substring (for example, TF2 must not match TF2C).
@@ -128,16 +112,50 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         {
             sourceSize = std::filesystem::file_size(entry.File);
             sourceModified = CacheStorage::ModifiedTime(entry.File);
-            if (entryIndex == cursor.EntryIndex && reusableIndex &&
+            if (!mapNeedle.empty())
+            {
+                CacheStorage::CacheHeader header;
+                const auto headerStart = std::chrono::steady_clock::now();
+                ++batch.Diagnostics.CacheHeaderReads;
+                const bool headerValid = CacheStorage::ReadCacheFile(
+                    CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File,
+                    nullptr, &header, optionsFingerprint);
+                batch.Diagnostics.CacheHeaderReadMilliseconds += static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - headerStart).count());
+                if (!headerValid)
+                {
+                    UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
+                                "Cached event index is missing, stale, unreadable, or the demo changed during search.");
+                    batch.Next.EntryIndex = entryIndex + 1;
+                    batch.Next.EventIndex = 0;
+                    continue;
+                }
+                if (!Internal::ContainsInsensitiveAscii(header.Map, mapNeedle))
+                {
+                    batch.Next.EntryIndex = entryIndex + 1;
+                    batch.Next.EventIndex = 0;
+                    continue;
+                }
+            }
+            const auto entryPathKey = CacheStorage::PathKey(entry.File);
+            if (reusableIndex && entryPathKey == reusableFileKey &&
                 sourceSize == reusableSize && sourceModified == reusableModified)
             {
                 index = reusableIndex;
                 reusableIndex.reset();
+                reusableFileKey.clear();
             }
             else
             {
                 index = std::make_shared<DemoTimeline::Index>();
-                if (!LoadCached(entry.File, *index))
+                const auto indexStart = std::chrono::steady_clock::now();
+                ++batch.Diagnostics.FullIndexLoads;
+                const bool loaded = LoadCached(entry.File, *index);
+                batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - indexStart).count());
+                if (!loaded)
                 {
                     UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
                                 "Cached event index is missing, stale, unreadable, or the demo changed during search.");
@@ -164,9 +182,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             continue;
         }
 
-        if (!mapNeedle.empty() && Lower(index->Map).find(mapNeedle) == std::string::npos)
-            continue;
-
         const std::size_t firstEvent = entryIndex == cursor.EntryIndex
             ? (std::min)(cursor.EventIndex, index->Events.size()) : 0;
         for (std::size_t eventIndex = firstEvent; eventIndex < index->Events.size(); ++eventIndex)
@@ -187,10 +202,10 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             {
                 const auto *eventAlias = DemoTimeline::GetField(event, "event_alias");
                 const auto *reconstructedName = DemoTimeline::GetField(event, "network_reconstructed_event");
-                const bool matchesName = event.Name.find(eventNeedle) != std::string::npos;
-                const bool matchesAlias = eventAlias && Lower(*eventAlias).find(eventNeedle) != std::string::npos;
+                const bool matchesName = Internal::ContainsInsensitiveAscii(event.Name, eventNeedle);
+                const bool matchesAlias = eventAlias && Internal::ContainsInsensitiveAscii(*eventAlias, eventNeedle);
                 const bool matchesReconstruction = reconstructedName &&
-                    Lower(*reconstructedName).find(eventNeedle) != std::string::npos;
+                    Internal::ContainsInsensitiveAscii(*reconstructedName, eventNeedle);
                 if (!matchesName && !matchesAlias && !matchesReconstruction) continue;
             }
             if (!weaponNeedle.empty())
@@ -250,7 +265,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             auto fieldContains = [&](const char *name, const std::string &needle) {
                 if (needle.empty()) return true;
                 const auto *value = DemoTimeline::GetField(event, name);
-                return value && Lower(*value).find(needle) != std::string::npos;
+                return value && Internal::ContainsInsensitiveAscii(*value, needle);
             };
             if (!fieldContains("attacker_name", attackerNeedle) ||
                 !fieldContains("victim_name", victimNeedle) ||
@@ -279,7 +294,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     for (const auto &field : fields)
                         if (DemoTimeline::IsPlayerNameField(field.first) &&
                             DemoTimeline::IsPlayerNameValue(field.second) &&
-                            Lower(field.second).find(playerNeedle) != std::string::npos)
+                            Internal::ContainsInsensitiveAscii(field.second, playerNeedle))
                             return true;
                     return false;
                 };
@@ -289,7 +304,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                         if (field.Layer == DemoTimeline::FieldLayer::Context &&
                             DemoTimeline::IsPlayerNameField(field.Name) &&
                             DemoTimeline::IsPlayerNameValue(field.Value) &&
-                            Lower(field.Value).find(playerNeedle) != std::string::npos)
+                            Internal::ContainsInsensitiveAscii(field.Value, playerNeedle))
                         { foundPlayer = true; break; }
                 if (!foundPlayer)
                     continue;
@@ -320,18 +335,17 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     if (!batch.Next.Complete && batch.Next.EventIndex > 0)
                     {
                         m_SearchSessionIndex = index;
-                        m_SearchSessionEntryIndex = entryIndex;
-                        m_SearchSessionFilterFingerprint = filterFingerprint;
+                        m_SearchSessionFileKey = CacheStorage::PathKey(index->File);
                         m_SearchSessionSourceSize = sourceSize;
                         m_SearchSessionSourceModified = sourceModified;
                     }
                     else
                     {
                         m_SearchSessionIndex.reset();
-                        m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+                        m_SearchSessionFileKey.clear();
                     }
                 }
-                return batch;
+                return finish();
             }
         }
         batch.Next.EntryIndex = entryIndex + 1;
@@ -343,9 +357,9 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_SearchSessionIndex.reset();
-        m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+        m_SearchSessionFileKey.clear();
     }
-    return batch;
+    return finish();
 }
 
 std::vector<SearchResult> Library::Search(const SearchFilters &filters, std::size_t limit)
@@ -355,7 +369,7 @@ std::vector<SearchResult> Library::Search(const SearchFilters &filters, std::siz
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         m_SearchSessionIndex.reset();
-        m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+        m_SearchSessionFileKey.clear();
     }
     return std::move(batch.Results);
 }

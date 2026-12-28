@@ -351,7 +351,7 @@ bool Library::RelinkFolder(const std::filesystem::path &oldFolder,
         m_EventCatalogs.clear();
         m_AutocompleteCatalogs.clear();
         m_SearchSessionIndex.reset();
-        m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+        m_SearchSessionFileKey.clear();
     }
 
     SaveManifest();
@@ -462,7 +462,7 @@ bool Library::DeleteCacheForFile(const std::filesystem::path &file, std::string 
         ++m_CatalogGeneration;
         m_NetworkDiagnosticsDirty = true;
         m_SearchSessionIndex.reset();
-        m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+        m_SearchSessionFileKey.clear();
         for (auto &entry : m_Entries)
             if (CacheStorage::PathKey(entry.File) == CacheStorage::PathKey(file))
             {
@@ -736,7 +736,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
             ++m_CatalogGeneration;
             m_NetworkDiagnosticsDirty = true;
             m_SearchSessionIndex.reset();
-            m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+            m_SearchSessionFileKey.clear();
         }
         break;
     }

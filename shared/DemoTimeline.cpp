@@ -2026,6 +2026,13 @@ bool TextMatcher::Matches(const Event &event)
 {
     if (m_Needle.empty()) return true;
 
+    std::size_t requiredCapacity = event.Name.size() + event.Summary.size() + 1;
+    for (const auto &field : event.Fields)
+        requiredCapacity += field.first.size() + field.second.size() + 2;
+    for (const auto &field : event.EnrichedFields)
+        requiredCapacity += field.Name.size() + field.Value.size() + 2;
+    if (requiredCapacity > m_Scratch.capacity())
+        m_Scratch.reserve(requiredCapacity);
     m_Scratch.clear();
     bool havePart = false;
     auto appendPart = [&](const std::string &part) {

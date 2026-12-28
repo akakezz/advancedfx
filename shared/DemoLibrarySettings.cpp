@@ -260,7 +260,7 @@ void Library::SetIndexOptions(const DemoTimeline::IndexOptions &options)
         ++m_CatalogGeneration;
         m_NetworkDiagnosticsDirty = true;
         m_SearchSessionIndex.reset();
-        m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
+        m_SearchSessionFileKey.clear();
     }
     SaveIndexOptions();
     StartRefresh();
