@@ -2612,7 +2612,7 @@ test=test.replace('int main(){try{',collision_tests+'\nint main(){try{CollisionT
 
 neo=(root/'shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp').read_text()
 neo='struct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);');
-neo = '#include <cstdio>\\n' + neo
+neo = '#include <cstdio>\n' + neo
 hover_marker = '''const bool hover = interactive && IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
                            IsMouseHoveringRect(bounds.Min, bounds.Max);'''
 hover_trace = r'''const bool windowHovered = IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
