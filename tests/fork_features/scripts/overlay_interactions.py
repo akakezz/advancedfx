@@ -920,52 +920,56 @@ void clickSpanSelection(std::uint64_t selectionId,bool ctrl=false,bool shift=fal
 
 void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
  if(selectionIds.empty())throw std::runtime_error("Box selection requires at least one span");
- ImGui::SetWindowFocus("HLAE Sequencer");frame();
- // Sequencer child layout settles one frame after focus; collect hit bounds
- // only after that frame so the marquee uses the coordinates of the gesture frame.
- frame();
- float minX=FLT_MAX,minY=FLT_MAX,maxX=-FLT_MAX,maxY=-FLT_MAX;
- for(const auto id:selectionIds){
-  auto found=spanHitSelectionBounds.find(id);
-  if(found==spanHitSelectionBounds.end())throw std::runtime_error("Missing Neo hit-test bounds for box-select span ID "+std::to_string(id));
-  minX=std::min(minX,found->second.Min.x);minY=std::min(minY,found->second.Min.y);
-  maxX=std::max(maxX,found->second.Max.x);maxY=std::max(maxY,found->second.Max.y);
-  std::cerr << "[MARQUEE SOURCE BOUNDS] id=" << id << " rect=" << found->second.Min.x << "," << found->second.Min.y << ".." << found->second.Max.x << "," << found->second.Max.y << "\\n";
- }
+ ImGui::SetWindowFocus("HLAE Sequencer");frame();frame();
  auto *childWindow=findWindowByNameSuffix("demo_seq_child_wrapper");
  if(!childWindow)throw std::runtime_error("Sequencer child window missing during box-selection test");
- const ImRect clip=childWindow->ClipRect;
- // Begin the marquee from the available space above/right of the spans, then
- // drag across them. Use the actual child viewport rather than the full outer
- // Sequencer window: input outside this child never reaches processSelection.
- float startX=maxX+8.0f,finishX=minX-2.0f;
- if(startX>clip.Max.x-2.0f){startX=minX-8.0f;finishX=maxX+2.0f;}
- float startY=minY-2.0f,finishY=maxY+2.0f;
- if(startY<clip.Min.y+1.0f||finishY>clip.Max.y-1.0f){
-  startY=maxY+1.0f;finishY=minY-2.0f;
+ auto readBounds=[&](float &minX,float &minY,float &maxX,float &maxY){
+  minX=minY=FLT_MAX;maxX=maxY=-FLT_MAX;
+  for(const auto id:selectionIds){
+   auto found=spanHitSelectionBounds.find(id);
+   if(found==spanHitSelectionBounds.end())throw std::runtime_error("Missing Neo hit-test bounds for box-select span ID "+std::to_string(id));
+   minX=std::min(minX,found->second.Min.x);minY=std::min(minY,found->second.Min.y);
+   maxX=std::max(maxX,found->second.Max.x);maxY=std::max(maxY,found->second.Max.y);
+  }
+ };
+ float minX,minY,maxX,maxY;readBounds(minX,minY,maxX,maxY);
+ const auto initialClip=childWindow->ClipRect;
+ // Prime the Sequencer child with a no-button pointer move. On the first
+ // hovered frame ImGui may settle its nested timeline layout, shifting row Y
+ // coordinates; do not reuse hit rectangles collected before this frame.
+ float startX=maxX+8.0f,startY=minY-2.0f;
+ if(startX>initialClip.Max.x-2.0f)startX=minX-8.0f;
+ if(!initialClip.Contains(ImVec2(startX,startY)))
+  throw std::runtime_error("Cannot prime marquee input inside the Sequencer child viewport");
+ const ImVec2 start(startX,startY);
+ frame(start,false);
+ childWindow=findWindowByNameSuffix("demo_seq_child_wrapper");
+ if(!childWindow)throw std::runtime_error("Sequencer child window disappeared after marquee hover priming");
+ const auto &clip=childWindow->ClipRect;
+ readBounds(minX,minY,maxX,maxY);
+ // The pointer is already at start in the settled layout. Enclose the freshly
+ // measured hit rectangles, not the previous frame's draw-list geometry.
+ float finishX=minX-2.0f,finishY=maxY+2.0f;
+ if(start.x<maxX+1.0f||start.y>minY-1.0f){
+  throw std::runtime_error("Marquee priming point is no longer outside the settled span bounds");
  }
- const ImVec2 start(startX,startY),finish(finishX,finishY);
- if(!clip.Contains(start)||!clip.Contains(finish)){
+ if(!clip.Contains(start)||!clip.Contains(ImVec2(finishX,finishY))){
   std::ostringstream detail;
-  detail<<"Marquee endpoints must remain inside the Sequencer child viewport; childClip=("
+  detail<<"Settled marquee endpoints must remain inside the Sequencer child viewport; childClip=("
     <<clip.Min.x<<","<<clip.Min.y<<".."<<clip.Max.x<<","<<clip.Max.y<<") start=("
-    <<start.x<<","<<start.y<<") finish=("<<finish.x<<","<<finish.y<<") spans=("
+    <<start.x<<","<<start.y<<") finish=("<<finishX<<","<<finishY<<") spans=("
     <<minX<<","<<minY<<".."<<maxX<<","<<maxY<<")";
   throw std::runtime_error(detail.str());
  }
- frame(start,false);frame(start,true);
+ const ImVec2 finish(finishX,finishY);
+ frame(start,true);
  if(!ImGui::TestNeoIsSelecting())
   throw std::runtime_error("Pressing inside the Sequencer child viewport did not start marquee selection");
  frame(finish,true);
  if(!ImGui::TestNeoIsSelecting())
   throw std::runtime_error("Moving inside the Sequencer child viewport prematurely ended marquee selection");
- for(const auto &trace:neoMarqueeTrace)std::cerr << "[MARQUEE PROCESS] id=" << trace.Id << " span=" << trace.SpanMin.x << "," << trace.SpanMin.y << ".." << trace.SpanMax.x << "," << trace.SpanMax.y << " box=" << trace.MarqueeMin.x << "," << trace.MarqueeMin.y << ".." << trace.MarqueeMax.x << "," << trace.MarqueeMax.y << " overlaps=" << trace.Overlaps << " ctrl=" << trace.Ctrl << " shift=" << trace.Shift << " selectedAfter=" << trace.SelectedAfter << " count=" << trace.SelectionCount << "\\n";
- for(const auto id:selectionIds)std::cerr << "[MARQUEE DURING DRAG] id=" << id << " selected=" << ImGui::TestIsNeoTimelineSpanSelected(id) << "\\n";
- for(const auto id:selectionIds)std::cerr << "[MARQUEE DURING DRAG] id=" << id << " selected=" << ImGui::TestIsNeoTimelineSpanSelected(id) << " selecting=" << ImGui::TestNeoIsSelecting() << " start=" << start.x << "," << start.y << " finish=" << finish.x << "," << finish.y << "\\n";
  frame(finish,false);frame();
- for(const auto id:selectionIds)std::cerr << "[MARQUEE AFTER RELEASE] id=" << id << " selected=" << ImGui::TestIsNeoTimelineSpanSelected(id) << " selecting=" << ImGui::TestNeoIsSelecting() << "\\n";
 }
-
 void groupDisclosure(const char*l,bool&open){
   auto found=widgets.find(l);
   if(found==widgets.end())throw std::runtime_error(std::string("Missing Neo Sequencer disclosure: ")+l);
