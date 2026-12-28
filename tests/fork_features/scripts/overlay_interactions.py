@@ -438,6 +438,7 @@ int tooltipSpanTick=-1;void TestRecordSpanTooltip(int tick){tooltipSpanTick=tick
 namespace ImGui{void TestSetNeoView(float zoom,int offset);bool TestIsNeoTimelineSpanSelected(std::uint64_t id);bool TestNeoIsSelecting();ImVec2 TestNeoPlayheadPoint(double tick);double TestNeoDisplayFrame();}
 int seqEnd=0,viewStart=0,viewEnd=0,timelineSelected=0;Rect seqRect,graphRect;
 struct Span{int Begin,End;ImU32 Color;std::string Caption;std::uint64_t SelectionId;};std::vector<Span> spans;
+struct NeoMarqueeTrace{std::uint64_t Id;ImVec2 SpanMin,SpanMax,MarqueeMin,MarqueeMax;bool Overlaps,Ctrl,Shift;int State;};std::vector<NeoMarqueeTrace> neoMarqueeTrace;void TestRecordNeoMarqueeSpan(std::uint64_t id,ImVec2 spanMin,ImVec2 spanMax,ImVec2 marqueeMin,ImVec2 marqueeMax,bool overlaps,bool ctrl,bool shift,int state){if(id)neoMarqueeTrace.push_back({id,spanMin,spanMax,marqueeMin,marqueeMax,overlaps,ctrl,shift,state});}
 std::map<std::string,ImVec2> spanPoints;std::map<std::string,Rect> spanBounds;std::map<std::uint64_t,Rect> spanSelectionBounds;std::map<std::uint64_t,Rect> spanHitSelectionBounds;std::map<std::uint64_t,bool> spanHovered;std::map<int,ImVec2> playerSamplePoints;bool g_TestAdjustmentGroupResizeStarted=false;int g_TestAdjustmentGroupResizeEdge=-99;void TestRecordNeoSpanBounds(std::uint64_t id,ImVec2 min,ImVec2 max){if(id){spanHitSelectionBounds[id].Min=min;spanHitSelectionBounds[id].Max=max;}}void TestRecordNeoSpanHover(std::uint64_t id,bool hover){if(id)spanHovered[id]=hover;}
 bool trackSpan(int begin,int end,ImU32 color,const char*caption=nullptr,bool*hovered=nullptr,bool block=false,bool selected=false,int blendEnd=-1,bool groupHeader=false,bool interactive=true,std::uint64_t selectionId=0){spans.push_back({begin,end,color,caption?caption:"",selectionId});auto*d=ImGui::GetWindowDrawList();int n=d->VtxBuffer.Size;bool clicked=ImGui::NeoTimelineSpan(begin,end,color,caption,hovered,block,selected,blendEnd,groupHeader,interactive,selectionId);if(caption&&(selectionId||begin==end||block)&&d->VtxBuffer.Size>=n+4){ImVec2 low(FLT_MAX,FLT_MAX),high(-FLT_MAX,-FLT_MAX);for(int i=n;i<d->VtxBuffer.Size;++i){auto p=d->VtxBuffer[i].pos;low.x=std::min(low.x,p.x);low.y=std::min(low.y,p.y);high.x=std::max(high.x,p.x);high.y=std::max(high.y,p.y);}spanPoints[caption]={(low.x+high.x)/2,(low.y+high.y)/2};spanBounds[caption]={{low.x,low.y},{high.x,high.y}};if(selectionId)spanSelectionBounds[selectionId]={{low.x,low.y},{high.x,high.y}};if(std::string(caption)=="Original player sample")playerSamplePoints[begin]=spanPoints[caption];}if(caption&&*caption)trackItem(caption,clicked);return clicked;}
 bool trackSequencer(const char*id,int32_t*frame,int32_t*start,int32_t*end,const ImVec2&size,ImGuiNeoSequencerFlags flags){seqEnd=*end;seqRect={ImGui::GetCursorScreenPos(),ImGui::GetCursorScreenPos()+size};bool b=ImGui::BeginNeoSequencer(id,frame,start,end,size,flags);trackItem(id,b);if(b)ImGui::GetNeoSequencerView(&viewStart,&viewEnd);return b;}
@@ -713,7 +714,7 @@ void checkImGuiScopes(const char*phase){
  check(ctx->BeginPopupStack.Size==0,detail.str().c_str());
 }
 std::function<void()> extraUi;
-static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();widgetOwners.clear();timelineOwners.clear();spans.clear();spanBounds.clear();spanSelectionBounds.clear();spanHitSelectionBounds.clear();spanHovered.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();checkImGuiScopes("before Render");ImGui::Render();checkImGuiScopes("after Render");check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
+static int debugFrameCount=0; void frame(ImVec2 mouse=ImVec2(-100,-100),bool down=false,float wheel=0,bool middle=false,bool right=false){++debugFrameCount;neoMarqueeTrace.clear();auto&io=ImGui::GetIO();io.DeltaTime=1.0f/60;io.MousePos=mouse;io.MouseDown[0]=down;io.MouseDown[2]=middle;io.MouseDown[1]=right;io.MouseWheel=wheel;widgets.clear();widgetOwners.clear();timelineOwners.clear();spans.clear();spanBounds.clear();spanSelectionBounds.clear();spanHitSelectionBounds.clear();spanHovered.clear();sequencerLabels.clear();timelineSelected=0;ImGui::NewFrame();AfxHookSource::CameraOverlay::Draw();if(extraUi)extraUi();checkImGuiScopes("before Render");ImGui::Render();checkImGuiScopes("after Render");check(ImGui::GetDrawData()!=nullptr,"UI produces draw data");}
 bool widgetFitsClip(const char *label,float margin=1.0f){
  auto it=widgets.find(label);if(it==widgets.end())return false;
  const Rect&r=it->second;
@@ -954,6 +955,9 @@ void boxSelectSpans(const std::vector<std::uint64_t> &selectionIds){
  frame(finish,true);
  if(!ImGui::TestNeoIsSelecting())
   throw std::runtime_error("Moving inside the Sequencer child viewport prematurely ended marquee selection");
+ std::cerr << "[SPAN MARQUEE INPUT] start=" << start.x << "," << start.y << " finish=" << finish.x << "," << finish.y << " childClip=" << clip.Min.x << "," << clip.Min.y << ".." << clip.Max.x << "," << clip.Max.y << "\\n";
+ for(const auto &trace:neoMarqueeTrace)std::cerr << "[SPAN MARQUEE HIT] id=" << trace.Id << " span=" << trace.SpanMin.x << "," << trace.SpanMin.y << ".." << trace.SpanMax.x << "," << trace.SpanMax.y << " marquee=" << trace.MarqueeMin.x << "," << trace.MarqueeMin.y << ".." << trace.MarqueeMax.x << "," << trace.MarqueeMax.y << " overlaps=" << trace.Overlaps << " ctrl=" << trace.Ctrl << " shift=" << trace.Shift << " state=" << trace.State << "\\n";
+ for(const auto id:selectionIds)std::cerr << "[SPAN MARQUEE RESULT] id=" << id << " selected=" << ImGui::TestIsNeoTimelineSpanSelected(id) << "\\n";
  frame(finish,false);frame();
 }
 
@@ -2638,13 +2642,19 @@ test=test.replace('void frame(',mode_preamble+mode_constants+mode_math+mode_clas
 test=test.replace('int main(){try{',collision_tests+'\nint main(){try{CollisionTests();AttachedFollowTests();AttachmentModeTest::Run();',1)
 
 neo=(root/'shared/overlay/third_party/imgui_neo_sequencer/imgui_neo_sequencer.cpp').read_text()
-neo='#include <cstdint>\nstruct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int); extern void TestRecordNeoSpanBounds(std::uint64_t,ImVec2,ImVec2); extern void TestRecordNeoSpanHover(std::uint64_t,bool);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);')
+neo='#include <cstdint>\nstruct ImVec2; extern void TestRecordNeoLabel(int,int,ImVec2); extern void TestRecordSpanTooltip(int); extern void TestRecordNeoSpanBounds(std::uint64_t,ImVec2,ImVec2); extern void TestRecordNeoSpanHover(std::uint64_t,bool); extern void TestRecordNeoMarqueeSpan(std::uint64_t,ImVec2,ImVec2,ImVec2,ImVec2,bool,bool,bool,int);\n'+neo.replace('TextUnformatted(context.SpanCaption.c_str());','TestRecordSpanTooltip(context.SpanBegin); TextUnformatted(context.SpanCaption.c_str());').replace('snprintf(lbl, sizeof(lbl), "%d", labelIndex);','snprintf(lbl, sizeof(lbl), "%d", labelIndex); TestRecordNeoLabel(*frame,labelIndex,center);')
 span_bounds_marker = '''        // Timeline selection owns an active ID while a button is held. Span markers'''
 span_bounds_trace = '''        if (selectionId) TestRecordNeoSpanBounds(selectionId, bounds.Min, bounds.Max);\n        // Timeline selection owns an active ID while a button is held. Span markers'''
 if span_bounds_marker not in neo:
     raise RuntimeError("NeoTimelineSpan bounds marker not found during test generation")
 neo = neo.replace(span_bounds_marker, span_bounds_trace)
 hover_result_marker = '        if (hovered) *hovered = hover;'
+marquee_marker = 'const bool overlaps = bounds.Overlaps(marquee);'
+marquee_trace = '''const bool overlaps = bounds.Overlaps(marquee);
+                    if (selectionId) TestRecordNeoMarqueeSpan(selectionId, bounds.Min, bounds.Max, marquee.Min, marquee.Max, overlaps, ctrl, shift, int(context.StateOfSelection));'''
+if neo.count(marquee_marker) != 1:
+    raise RuntimeError("NeoTimelineSpan marquee overlap marker not found uniquely")
+neo = neo.replace(marquee_marker, marquee_trace)
 if neo.count(hover_result_marker) != 1:
     raise RuntimeError("NeoTimelineSpan hover result marker not found uniquely")
 neo = neo.replace(hover_result_marker, hover_result_marker + '\n        if (selectionId) TestRecordNeoSpanHover(selectionId, hover);')
