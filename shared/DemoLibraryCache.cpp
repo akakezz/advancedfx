@@ -1011,7 +1011,7 @@ void StoreDecodedEventBlock(
 
 bool DecodeEventBlock(std::istream &stream, const EventBlockDirectoryEntry &block,
                       std::uint32_t version,
-                      std::shared_ptr<const std::vector<DemoTimeline::Event>> &decodedEvents)
+                      std::vector<DemoTimeline::Event> &decodedEvents)
 {
     stream.clear();
     stream.seekg(static_cast<std::streamoff>(block.PayloadOffset), std::ios::beg);
@@ -1022,8 +1022,8 @@ bool DecodeEventBlock(std::istream &stream, const EventBlockDirectoryEntry &bloc
     std::vector<std::string> dictionary;
     if (!ReadStringDictionary(stream, dictionary, true)) return false;
 
-    auto events = std::make_shared<std::vector<DemoTimeline::Event>>();
-    events->reserve(block.EventCount);
+    decodedEvents.clear();
+    decodedEvents.reserve(block.EventCount);
     EventBlockDirectoryEntry observed;
     observed.FirstEvent = block.FirstEvent;
     int previousTick = (std::numeric_limits<int>::min)();
@@ -1041,7 +1041,7 @@ bool DecodeEventBlock(std::istream &stream, const EventBlockDirectoryEntry &bloc
         ++observed.CategoryCounts[category];
         if (event.RecorderDeath) ++observed.RecorderDeathCount;
         AddEventTextBloom(event, observed.TextBloom);
-        events->push_back(std::move(event));
+        decodedEvents.push_back(std::move(event));
     }
 
     const auto blockEnd = stream.tellg();
@@ -1053,7 +1053,6 @@ bool DecodeEventBlock(std::istream &stream, const EventBlockDirectoryEntry &bloc
         observed.TextBloom != block.TextBloom)
         return false;
 
-    decodedEvents = std::move(events);
     return bool(stream);
 }
 
@@ -1319,13 +1318,15 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
             else
             {
                 if (blockDiagnostics) ++blockDiagnostics->DecodedBlockCacheMisses;
-                if (!DecodeEventBlock(stream, block, header.Version, decoded))
+                auto decodedValues = std::make_shared<std::vector<DemoTimeline::Event>>();
+                if (!DecodeEventBlock(stream, block, header.Version, *decodedValues))
                     return false;
                 if (blockDiagnostics)
                 {
                     ++blockDiagnostics->BlocksRead;
-                    blockDiagnostics->EventsDecoded += decoded->size();
+                    blockDiagnostics->EventsDecoded += decodedValues->size();
                 }
+                decoded = decodedValues;
                 try
                 {
                     StoreDecodedEventBlock(decodedKey, directoryCacheKey, decoded);
@@ -1340,14 +1341,15 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         }
         else
         {
-            std::shared_ptr<const std::vector<DemoTimeline::Event>> decoded;
+            std::vector<DemoTimeline::Event> decoded;
             if (!DecodeEventBlock(stream, block, header.Version, decoded))
                 return false;
-            result.Events.insert(result.Events.end(), decoded->begin(), decoded->end());
+            for (auto &event : decoded)
+                result.Events.push_back(std::move(event));
             if (blockDiagnostics)
             {
                 ++blockDiagnostics->BlocksRead;
-                blockDiagnostics->EventsDecoded += decoded->size();
+                blockDiagnostics->EventsDecoded += decoded.size();
             }
             if (eventIndices && partial)
                 for (std::uint32_t local = 0; local < block.EventCount; ++local)
