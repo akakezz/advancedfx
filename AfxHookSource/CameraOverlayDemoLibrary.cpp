@@ -4974,7 +4974,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (g_DemoLibraryUi.LastSearchDiagnostics.TotalMilliseconds)
     {
         const auto &stats = g_DemoLibraryUi.LastSearchDiagnostics;
-        TextSecondary("Search work: %zu demos visited | %zu lookup candidates | %zu event blocks read / %zu skipped | %zu events decoded | %llu ms header reads / %llu ms block reads / %llu ms total",
+        TextSecondary("Search work: %zu demos visited | %zu lookup candidates | %zu event blocks read / %zu skipped | %zu events decoded | %llu ms header fallbacks / %llu ms cache reads / %llu ms total",
             stats.EntriesVisited, stats.LookupCandidates, stats.EventBlocksRead, stats.EventBlocksSkipped, stats.EventsDecoded,
             static_cast<unsigned long long>(stats.CacheHeaderReadMilliseconds),
             static_cast<unsigned long long>(stats.FullIndexLoadMilliseconds),
