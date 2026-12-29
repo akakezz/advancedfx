@@ -74,15 +74,66 @@ std::size_t EstimateSearchIndexMemory(const DemoTimeline::Index &index)
     return bytes;
 }
 
+// A partial parsed index is reusable whenever the cache-level block predicate
+// is unchanged. Filters applied after decoding (weapon, moment, role state,
+// death facets, etc.) deliberately do not participate in this signature.
+std::string SearchBlockCacheSignature(const CacheStorage::SearchBlockFilter &filter,
+                                      bool needsPlayerStates)
+{
+    std::string signature;
+    signature.reserve(DemoTimeline::CategoryCount + filter.TextNeedles.size() * 24 + 32);
+    for (bool selected : filter.Categories)
+        signature.push_back(selected ? '\\1' : '\\0');
+    signature += std::to_string(filter.MinTick);
+    signature.push_back('\\0');
+    signature += std::to_string(filter.MaxTick);
+    signature.push_back('\\0');
+    signature.push_back(filter.RecorderDeathsOnly ? '1' : '0');
+    signature.push_back(needsPlayerStates ? 'S' : 'N');
+    for (const auto &needle : filter.TextNeedles)
+    {
+        signature.push_back('\\0');
+        signature += std::to_string(needle.size());
+        signature.push_back(':');
+        signature += needle;
+    }
+    return signature;
+}
+
+std::string SearchIndexCacheKey(const std::string &fileKey, bool partial,
+                                const std::string &blockSignature = {})
+{
+    std::string key = fileKey;
+    key.push_back('\\0');
+    key.push_back(partial ? 'P' : 'F');
+    if (partial) key += blockSignature;
+    return key;
+}
+
 } // namespace
 
-void Library::RemoveSearchIndexCacheLocked(const std::string &fileKey)
+void Library::RemoveSearchIndexCacheEntryLocked(const std::string &cacheKey)
 {
-    const auto found = m_SearchIndexCache.find(fileKey);
+    const auto found = m_SearchIndexCache.find(cacheKey);
     if (found == m_SearchIndexCache.end()) return;
     m_SearchIndexCacheBytes -= (std::min)(m_SearchIndexCacheBytes, found->second.EstimatedBytes);
     m_SearchIndexLru.erase(found->second.LruPosition);
     m_SearchIndexCache.erase(found);
+}
+
+void Library::RemoveSearchIndexCacheLocked(const std::string &fileKey)
+{
+    for (auto it = m_SearchIndexCache.begin(); it != m_SearchIndexCache.end(); )
+    {
+        if (it->second.SourceKey != fileKey)
+        {
+            ++it;
+            continue;
+        }
+        m_SearchIndexCacheBytes -= (std::min)(m_SearchIndexCacheBytes, it->second.EstimatedBytes);
+        m_SearchIndexLru.erase(it->second.LruPosition);
+        it = m_SearchIndexCache.erase(it);
+    }
 }
 
 void Library::ClearSearchIndexCacheLocked()
@@ -171,13 +222,16 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     if (!attackerNeedle.empty()) blockFilter.TextNeedles.push_back(attackerNeedle);
     if (!victimNeedle.empty()) blockFilter.TextNeedles.push_back(victimNeedle);
     if (!assisterNeedle.empty()) blockFilter.TextNeedles.push_back(assisterNeedle);
-    std::vector<std::uint32_t> originalEventIndices;
+    const std::string blockCacheSignature = SearchBlockCacheSignature(blockFilter, needsPlayerStates);
+    std::vector<std::uint32_t> diskEventIndices;
+    std::shared_ptr<const std::vector<std::uint32_t>> originalEventIndices;
     CacheStorage::BlockReadDiagnostics blockReadDiagnostics;
     const auto firstEntry = (std::min)(cursor.EntryIndex, entries.size());
     for (std::size_t entryIndex = firstEntry; entryIndex < entries.size(); ++entryIndex)
     {
         ++batch.Diagnostics.EntriesVisited;
-        originalEventIndices.clear();
+        diskEventIndices.clear();
+        originalEventIndices.reset();
         blockReadDiagnostics = CacheStorage::BlockReadDiagnostics{};
         const auto &entry = entries[entryIndex];
         if (entry.State != EntryState::Indexed)
@@ -216,11 +270,14 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             sourceSize = std::filesystem::file_size(entry.File);
             sourceModified = CacheStorage::ModifiedTime(entry.File);
             const auto entryPathKey = CacheStorage::PathKey(entry.File);
+            const auto fullCacheKey = SearchIndexCacheKey(entryPathKey, false);
+            const auto partialCacheKey = SearchIndexCacheKey(entryPathKey, true, blockCacheSignature);
             {
                 std::lock_guard<std::mutex> lock(m_Mutex);
-                const auto cached = m_SearchIndexCache.find(entryPathKey);
-                if (cached != m_SearchIndexCache.end())
-                {
+                auto tryCacheEntry = [&](const std::string &cacheKey) {
+                    const auto cached = m_SearchIndexCache.find(cacheKey);
+                    if (cached == m_SearchIndexCache.end())
+                        return false;
                     const auto &candidate = cached->second;
                     if (candidate.SourceSize == sourceSize &&
                         candidate.SourceModified == sourceModified &&
@@ -228,13 +285,24 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                         (!needsPlayerStates || candidate.PlayerStatesLoaded))
                     {
                         index = candidate.Value;
+                        originalEventIndices = candidate.OriginalEventIndices;
+                        playerStatesLoaded = candidate.PlayerStatesLoaded;
                         m_SearchIndexLru.splice(m_SearchIndexLru.begin(), m_SearchIndexLru,
                                                 candidate.LruPosition);
                         ++batch.Diagnostics.IndexCacheHits;
+                        return true;
                     }
-                    else
-                        RemoveSearchIndexCacheLocked(entryPathKey);
-                }
+                    // A lightweight entry may be superseded by a query requiring
+                    // player-state history. Keep that entry for later lightweight
+                    // searches; only source/profile mismatches make it stale.
+                    if (candidate.SourceSize != sourceSize ||
+                        candidate.SourceModified != sourceModified ||
+                        candidate.OptionsFingerprint != optionsFingerprint)
+                        RemoveSearchIndexCacheEntryLocked(cacheKey);
+                    return false;
+                };
+                if (!tryCacheEntry(fullCacheKey))
+                    tryCacheEntry(partialCacheKey);
             }
 
             if (!index)
@@ -277,7 +345,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 const bool loaded = CacheStorage::ReadCacheFile(
                     cacheFile, entry.File, index.get(), &loadedCacheHeader,
                     optionsFingerprint, needsPlayerStates,
-                    &blockFilter, &originalEventIndices, &blockReadDiagnostics);
+                    &blockFilter, &diskEventIndices, &blockReadDiagnostics);
                 batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - indexStart).count());
@@ -297,6 +365,9 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     continue;
                 }
                 loadedFromDisk = true;
+                if (blockReadDiagnostics.Partial)
+                    originalEventIndices = std::make_shared<const std::vector<std::uint32_t>>(
+                        std::move(diskEventIndices));
 
                 // Existing cache versions remain readable, but only version 27
                 // has searchable block directories. Promote a legacy cache once
@@ -335,27 +406,37 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 continue;
             }
 
-            if (loadedFromDisk && !blockReadDiagnostics.Partial)
+            if (loadedFromDisk)
             {
-                // Query-specific partial indexes must never enter the shared
-                // query-independent parsed-index LRU. Retain only full indexes.
-                // Caching is an optimization only. A failed allocation while
-                // retaining the parsed index must not invalidate a valid demo
-                // or discard the results from this search.
+                // Retain complete indexes across every query. Retain partial
+                // indexes under their block-level predicate so the exact same
+                // selective search (and later pages) does not decode those
+                // event blocks from disk again. This is an internal bounded
+                // implementation cache; the final filter semantics are unchanged.
                 try
                 {
-                    const auto estimatedBytes = EstimateSearchIndexMemory(*index);
+                    const bool partial = blockReadDiagnostics.Partial;
+                    const std::string &cacheKey = partial ? partialCacheKey : fullCacheKey;
+                    std::size_t estimatedBytes = EstimateSearchIndexMemory(*index);
+                    if (originalEventIndices)
+                    {
+                        const auto extra = originalEventIndices->capacity() * sizeof(std::uint32_t);
+                        if (extra > (std::numeric_limits<std::size_t>::max)() - estimatedBytes)
+                            estimatedBytes = (std::numeric_limits<std::size_t>::max)();
+                        else
+                            estimatedBytes += extra;
+                    }
                     if (estimatedBytes <= SearchIndexCacheBudgetBytes)
                     {
                         std::lock_guard<std::mutex> lock(m_Mutex);
-                        RemoveSearchIndexCacheLocked(entryPathKey);
+                        RemoveSearchIndexCacheEntryLocked(cacheKey);
                         while (m_SearchIndexCacheBytes > SearchIndexCacheBudgetBytes - estimatedBytes &&
                                !m_SearchIndexLru.empty())
                         {
                             const auto oldestKey = m_SearchIndexLru.back();
-                            RemoveSearchIndexCacheLocked(oldestKey);
+                            RemoveSearchIndexCacheEntryLocked(oldestKey);
                         }
-                        m_SearchIndexLru.push_front(entryPathKey);
+                        m_SearchIndexLru.push_front(cacheKey);
                         try
                         {
                             SearchIndexCacheEntry cacheEntry;
@@ -364,9 +445,12 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                             cacheEntry.SourceModified = sourceModified;
                             cacheEntry.OptionsFingerprint = optionsFingerprint;
                             cacheEntry.PlayerStatesLoaded = playerStatesLoaded;
+                            cacheEntry.Partial = partial;
+                            cacheEntry.SourceKey = entryPathKey;
+                            cacheEntry.OriginalEventIndices = originalEventIndices;
                             cacheEntry.EstimatedBytes = estimatedBytes;
                             cacheEntry.LruPosition = m_SearchIndexLru.begin();
-                            const auto inserted = m_SearchIndexCache.emplace(entryPathKey, std::move(cacheEntry));
+                            const auto inserted = m_SearchIndexCache.emplace(cacheKey, std::move(cacheEntry));
                             if (inserted.second)
                                 m_SearchIndexCacheBytes += estimatedBytes;
                             else
@@ -408,14 +492,14 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         std::size_t cursorEventIndex = 0;
         if (entryIndex == cursor.EntryIndex)
         {
-            if (originalEventIndices.empty())
+            if (!originalEventIndices)
                 cursorEventIndex = (std::min)(cursor.EventIndex, index->Events.size());
             else
                 cursorEventIndex = static_cast<std::size_t>(std::lower_bound(
-                    originalEventIndices.begin(), originalEventIndices.end(),
+                    originalEventIndices->begin(), originalEventIndices->end(),
                     static_cast<std::uint32_t>((std::min)(cursor.EventIndex,
                         static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)())))) -
-                    originalEventIndices.begin());
+                    originalEventIndices->begin());
         }
         const std::size_t firstEvent = (std::max)(tickBegin, cursorEventIndex);
         if (firstEvent >= tickEnd)
@@ -427,8 +511,8 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         for (std::size_t eventIndex = firstEvent; eventIndex < tickEnd; ++eventIndex)
         {
             const auto &event = index->Events[eventIndex];
-            const std::size_t sourceEventIndex = originalEventIndices.empty()
-                ? eventIndex : originalEventIndices[eventIndex];
+            const std::size_t sourceEventIndex = originalEventIndices
+                ? (*originalEventIndices)[eventIndex] : eventIndex;
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= DemoTimeline::CategoryCount || !filters.Categories[category])
                 continue;
