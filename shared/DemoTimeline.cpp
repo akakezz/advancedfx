@@ -1,6 +1,7 @@
 #include "DemoTimeline.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -13,6 +14,8 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 
 namespace advancedfx
@@ -40,6 +43,14 @@ public:
 	{
 		if (count > 32 || count > Left())
 			throw std::runtime_error("Truncated network message");
+		if ((m_Pos & 7) == 0 && (count & 7) == 0)
+		{
+			uint32_t value = 0;
+			for (unsigned i = 0; i < count; i += 8)
+				value |= uint32_t((*m_Data)[(m_Pos + i) / 8]) << i;
+			m_Pos += count;
+			return value;
+		}
 		uint32_t value = 0;
 		for (unsigned i = 0; i < count; ++i, ++m_Pos)
 			value |= uint32_t(((*m_Data)[m_Pos / 8] >> (m_Pos % 8)) & 1) << i;
@@ -89,6 +100,12 @@ public:
 		if (count > Left() / 8)
 			throw std::runtime_error("Truncated byte payload");
 		std::vector<unsigned char> out(count);
+		if ((m_Pos & 7) == 0)
+		{
+			std::copy_n(m_Data->begin() + static_cast<std::ptrdiff_t>(m_Pos / 8), count, out.begin());
+			m_Pos += count * 8;
+			return out;
+		}
 		for (auto &b : out)
 			b = static_cast<unsigned char>(U(8));
 		return out;
@@ -1509,6 +1526,108 @@ bool HasAnyEventField(const Event &event, std::initializer_list<const char *> fi
     return false;
 }
 
+struct NativeEventNameCandidates
+{
+    std::array<std::string_view, 4> Names{};
+    std::size_t Count = 0;
+
+    void Add(std::string_view name)
+    {
+        if (name.empty()) return;
+        for (std::size_t i = 0; i < Count; ++i)
+            if (Names[i] == name) return;
+        if (Count < Names.size()) Names[Count++] = name;
+    }
+};
+
+NativeEventNameCandidates NativeNamesForDerivedEvent(const Event &derived)
+{
+    NativeEventNameCandidates result;
+    const auto add = [&](std::string_view name) { result.Add(name); };
+
+    if (derived.Name == "derived_projectile_deflected")
+        add("object_deflected");
+    else if (derived.Name == "derived_player_condition_changed")
+    {
+        switch (EventInteger(derived, "condition_id"))
+        {
+        case 5: add("player_invulned"); break;
+        case 15: add("player_stunned"); break;
+        case 22: add("player_ignited"); add("player_ignited_inv"); break;
+        case 24: add("player_jarated"); break;
+        case 25: add("player_bleeding"); break;
+        case 27: add("player_milked"); break;
+        case 30: case 48: add("player_marked_for_death"); break;
+        case 123: add("player_gassed"); break;
+        default: break;
+        }
+        if (const auto *alias = GetField(derived, "event_alias"))
+            add(*alias);
+    }
+    else if (derived.Name == "derived_medic_uber_drop" ||
+             derived.Name == "derived_medic_kritzkrieg_charge_drop" ||
+             derived.Name == "derived_medic_quickfix_charge_drop" ||
+             derived.Name == "derived_medic_vaccinator_charge_drop" ||
+             derived.Name == "derived_medic_full_charge_drop")
+        add("medic_death");
+    else if (derived.Name == "derived_projectile_direct_hit")
+    {
+        add("player_hurt");
+        add("projectile_direct_hit");
+    }
+    else if (derived.Name == "derived_player_ignited")
+    {
+        add("player_ignited");
+        add("player_ignited_inv");
+    }
+    else if (derived.Name == "derived_player_jarated") add("player_jarated");
+    else if (derived.Name == "derived_player_bleeding") add("player_bleeding");
+    else if (derived.Name == "derived_player_milked") add("player_milked");
+    else if (derived.Name == "derived_player_gassed") add("player_gassed");
+    else if (derived.Name == "derived_player_marked_for_death" ||
+             derived.Name == "derived_player_marked_for_death_silent")
+        add("player_marked_for_death");
+    else if (derived.Name == "derived_player_stunned") add("player_stunned");
+    else if (derived.Name == "derived_player_invulnerability_started" ||
+             derived.Name == "derived_medic_invulnerability_started")
+        add("player_invulned");
+    else if (derived.Name == "derived_medigun_uber_activated") add("player_chargedeployed");
+    else if (derived.Name == "derived_medigun_charge_ready") add("player_chargeready");
+    else if (derived.Name == "derived_player_team_changed") add("player_team");
+    else if (derived.Name == "derived_player_class_changed") add("player_changeclass");
+    else if (derived.Name == "derived_player_landed") add("landed");
+    else if (derived.Name == "derived_building_created")
+    {
+        add("object_built");
+        add("player_builtobject");
+    }
+    else if (derived.Name == "derived_building_upgraded")
+    {
+        add("object_upgraded");
+        add("player_upgradedobject");
+    }
+    else if (derived.Name == "derived_building_removed")
+    {
+        add("object_destroyed");
+        add("object_removed");
+    }
+    else if (derived.Name == "derived_building_sapped")
+    {
+        add("object_sapped");
+        add("player_sapped_object");
+    }
+    else if (derived.Name == "derived_building_unsapped") add("object_unsapped");
+    else if (derived.Name == "derived_control_point_owner_changed")
+    {
+        add("controlpoint_update_owner");
+        add("teamplay_point_captured");
+    }
+    else if (derived.Name == "derived_control_point_locked") add("teamplay_point_locked");
+    else if (derived.Name == "derived_control_point_unlocked") add("teamplay_point_unlocked");
+
+    return result;
+}
+
 bool NativeCorroborates(const Event &derived, const Event &native)
 {
     // Entity property transitions can become visible one or two ticks after
@@ -1685,25 +1804,46 @@ void ReconcileNetworkDerivedEvents(Index &index)
     if (index.Events.empty()) return;
     std::vector<bool> matchedNative(index.Events.size(), false);
     std::vector<bool> removeDerived(index.Events.size(), false);
-    std::map<int, std::vector<std::size_t>> nativeByTick;
+    // Native corroboration only accepts a small, explicit set of event names
+    // for each reconstructed event. Index by name and tick so a busy tick with
+    // many unrelated native events does not multiply the reconciliation work.
+    // string_view keys refer to stable Event::Name storage for this function's
+    // duration; the Events vector is not resized until the reconciliation pass ends.
+    std::unordered_map<std::string_view, std::map<int, std::vector<std::size_t>>> nativeByNameAndTick;
     for (std::size_t i = 0; i < index.Events.size(); ++i)
-        if (index.Events[i].Name.compare(0, 8, "derived_") != 0)
-            nativeByTick[index.Events[i].Tick].push_back(i);
+    {
+        const Event &event = index.Events[i];
+        if (event.Name.compare(0, 8, "derived_") != 0)
+            nativeByNameAndTick[std::string_view(event.Name)][event.Tick].push_back(i);
+    }
     std::uint32_t merged = 0;
     constexpr int tickTolerance = 2;
+    std::vector<std::size_t> candidates;
 
     for (std::size_t derivedIndex = 0; derivedIndex < index.Events.size(); ++derivedIndex)
     {
         const Event &derived = index.Events[derivedIndex];
         if (derived.Name.compare(0, 8, "derived_") != 0) continue;
 
+        const auto nativeNames = NativeNamesForDerivedEvent(derived);
         std::size_t bestNativeIndex = index.Events.size();
         int bestTickDistance = tickTolerance + 1;
         for (int tickOffset = -tickTolerance; tickOffset <= tickTolerance; ++tickOffset)
         {
-            const auto candidates = nativeByTick.find(derived.Tick + tickOffset);
-            if (candidates == nativeByTick.end()) continue;
-            for (const std::size_t nativeIndex : candidates->second)
+            candidates.clear();
+            for (std::size_t nameIndex = 0; nameIndex < nativeNames.Count; ++nameIndex)
+            {
+                const auto byName = nativeByNameAndTick.find(nativeNames.Names[nameIndex]);
+                if (byName == nativeByNameAndTick.end()) continue;
+                const auto byTick = byName->second.find(derived.Tick + tickOffset);
+                if (byTick == byName->second.end()) continue;
+                candidates.insert(candidates.end(), byTick->second.begin(), byTick->second.end());
+            }
+            // Preserve the old by-tick iteration order: among same-tick native
+            // events, earlier positions in the already tick-sorted Events array
+            // win when multiple records corroborate equally well.
+            std::sort(candidates.begin(), candidates.end());
+            for (const std::size_t nativeIndex : candidates)
             {
                 if (matchedNative[nativeIndex]) continue;
                 if (!NativeCorroborates(derived, index.Events[nativeIndex])) continue;
@@ -1730,9 +1870,14 @@ void ReconcileNetworkDerivedEvents(Index &index)
         if (!removeDerived[i]) reconciled.push_back(std::move(index.Events[i]));
     index.Events = std::move(reconciled);
     index.EntityDerivedEventMerged = merged;
-    std::stable_sort(index.Events.begin(), index.Events.end(), [](const Event &a, const Event &b) {
-        return a.Tick < b.Tick;
-    });
+    // Reconciliation only annotates native events and removes matched derived
+    // events. Preserve the existing chronological order; sort only if callers
+    // supplied an index that was not already ordered.
+    if (!std::is_sorted(index.Events.begin(), index.Events.end(),
+        [](const Event &a, const Event &b) { return a.Tick < b.Tick; }))
+        std::stable_sort(index.Events.begin(), index.Events.end(), [](const Event &a, const Event &b) {
+            return a.Tick < b.Tick;
+        });
 }
 
 namespace
@@ -2312,12 +2457,36 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		const auto stamp = std::filesystem::last_write_time(file);
 		const auto size = std::filesystem::file_size(file);
 		std::ifstream stream(file, std::ios::binary);
+		auto readExact = [&](unsigned char *destination, size_t count) {
+			if (count && !stream.read(reinterpret_cast<char *>(destination), static_cast<std::streamsize>(count)))
+				throw std::runtime_error("Truncated demo file");
+		};
+		auto skipBytes = [&](size_t count) {
+			const auto position = stream.tellg();
+			if (position < 0)
+				throw std::runtime_error("Cannot seek in demo file");
+			const auto offset = static_cast<std::uint64_t>(static_cast<std::streamoff>(position));
+			if (offset > size || count > size - offset)
+				throw std::runtime_error("Truncated demo file");
+			stream.seekg(static_cast<std::streamoff>(count), std::ios::cur);
+			if (!stream)
+				throw std::runtime_error("Cannot seek in demo file");
+		};
+		auto readByte = [&]() {
+			unsigned char value = 0;
+			readExact(&value, 1);
+			return value;
+		};
+		auto readU32 = [&]() {
+			std::array<unsigned char, 4> value{};
+			readExact(value.data(), value.size());
+			return LE(value.data());
+		};
 		auto bytes = [&](size_t count) {
 			if (count > 16 * 1024 * 1024)
 				throw std::runtime_error("Oversized demo packet");
 			std::vector<unsigned char> out(count);
-			if (count && !stream.read(reinterpret_cast<char *>(out.data()), count))
-				throw std::runtime_error("Truncated demo file");
+			if (!out.empty()) readExact(out.data(), out.size());
 			return out;
 		};
 		auto header = bytes(1072);
@@ -2342,35 +2511,31 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		{
 			if (cancel.load())
 				throw std::runtime_error("Indexing cancelled");
-			auto command = bytes(1);
-			unsigned type = command[0];
+			unsigned type = readByte();
 			if (type == 7)
 			{
 				stopped = true;
 				break;
 			}
-			auto head = bytes(4);
-			int tick = int(LE(head.data()));
+			int tick = static_cast<int>(readU32());
 			switch (type)
 			{
 			case 1:
 			case 2: {
-				bytes(84);
-				auto length = bytes(4);
-				auto packet = bytes(LE(length.data()));
+				skipBytes(84);
+				auto packet = bytes(readU32());
 				reader.Packet(Bits(packet), tick);
 				break;
 			}
 			case 3:
 				break;
 			case 5:
-				bytes(4);
+				skipBytes(4);
 				[[fallthrough]];
 			case 4:
 			case 6:
 			case 8: {
-				auto length = bytes(4);
-				auto payload = bytes(LE(length.data()));
+				auto payload = bytes(readU32());
 				if (type == 8)
 					reader.Snapshot(Bits(payload));
 				break;

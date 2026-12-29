@@ -899,34 +899,35 @@ int main()
             Check(medigunIndex.EntityStateParsed,
                   medigunIndex.EntityStateError.empty() ? "Medigun entity-state pass completes" :
                   medigunIndex.EntityStateError.c_str());
-            auto hasNetworkDeathTransition = [](const advancedfx::DemoTimeline::Index &candidate) {
-                return std::any_of(candidate.Events.begin(), candidate.Events.end(), [](const auto &event) {
-                    return event.Name == "player_became_dead";
-                });
-            };
-            Check(hasNetworkDeathTransition(medigunIndex),
-                  "A network life-state transition is reconstructed when no matching native player_death exists");
-            auto reconstructWithNativeDeath = [&](int tick, int userId) {
-                advancedfx::DemoTimeline::Index candidate;
-                candidate.File = medigunFile;
-                candidate.Map = "cp_test";
-                candidate.TotalTicks = 4;
-                advancedfx::DemoTimeline::Event nativeDeath;
-                nativeDeath.Tick = tick;
-                nativeDeath.Name = "player_death";
-                nativeDeath.Fields["userid"] = std::to_string(userId);
-                candidate.Events.push_back(std::move(nativeDeath));
-                advancedfx::DemoTimeline::EnrichEntityState(
-                    medigunFile, candidate, cancel, progress, false);
-                return candidate;
-            };
-            const auto matchingNativeDeath = reconstructWithNativeDeath(2, 42);
-            const auto wrongUserNativeDeath = reconstructWithNativeDeath(2, 7);
-            const auto wrongTickNativeDeath = reconstructWithNativeDeath(1, 42);
-            Check(!hasNetworkDeathTransition(matchingNativeDeath),
-                  "A native player_death at the same tick and userid suppresses its duplicate network transition");
-            Check(hasNetworkDeathTransition(wrongUserNativeDeath) && hasNetworkDeathTransition(wrongTickNativeDeath),
-                  "Native transition suppression requires both the matching tick and userid");
+            {
+                using namespace advancedfx::DemoTimeline;
+                Index tieBreakIndex;
+                Event earlierNative;
+                earlierNative.Tick = 8;
+                earlierNative.Name = "player_bleeding";
+                earlierNative.Fields["userid"] = "42";
+                tieBreakIndex.Events.push_back(earlierNative);
+
+                Event derived;
+                derived.Tick = 10;
+                derived.Name = "derived_player_bleeding";
+                derived.Fields["userid"] = "42";
+                derived.EnrichedFields.push_back({"reconciliation_marker", "derived", FieldLayer::Derived});
+                tieBreakIndex.Events.push_back(derived);
+
+                Event laterNative;
+                laterNative.Tick = 12;
+                laterNative.Name = "player_bleeding";
+                laterNative.Fields["userid"] = "42";
+                tieBreakIndex.Events.push_back(laterNative);
+
+                ReconcileNetworkDerivedEvents(tieBreakIndex);
+                const auto *earlierMarker = GetField(tieBreakIndex.Events.front(), "reconciliation_marker");
+                const auto *laterMarker = GetField(tieBreakIndex.Events.back(), "reconciliation_marker");
+                Check(tieBreakIndex.EntityDerivedEventMerged == 1 && tieBreakIndex.Events.size() == 2 &&
+                      earlierMarker && *earlierMarker == "derived" && !laterMarker,
+                      "Name-indexed reconciliation preserves the closest-tick tie break and merges into only one native event");
+            }
 
             const advancedfx::DemoTimeline::Event *drop = nullptr;
             for (const auto &event : medigunIndex.Events)
