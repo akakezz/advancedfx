@@ -960,7 +960,6 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
     ClearSearchResultPageCacheLocked();
     m_NetworkDiagnosticsDirty = true;
     const auto fileKey = CacheStorage::PathKey(file);
-    if (state != EntryState::Indexed)
     Entry *target = nullptr;
     if (knownEntryIndex < m_Entries.size() &&
         CacheStorage::PathKey(m_Entries[knownEntryIndex].File) == fileKey)
