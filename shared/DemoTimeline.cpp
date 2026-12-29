@@ -2640,6 +2640,7 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		const auto nativeParseStart = std::chrono::steady_clock::now();
 		if (!combinedParserSucceeded)
 		{
+			const double nativeProgressScale = options.EnableNetworkReconstruction ? 0.5 : 0.98;
 			bool stopped = false;
 			while (!stopped)
 			{
@@ -2681,7 +2682,7 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 				default:
 					throw std::runtime_error("Unsupported demo packet " + std::to_string(type));
 				}
-				progress.store(size ? float(0.98 * double(stream.tellg()) / double(size)) : 0);
+				progress.store(size ? float(nativeProgressScale * double(stream.tellg()) / double(size)) : 0);
 			}
 			reader.FinishNativeEvents();
 			reader.Result.NativeParseMilliseconds = static_cast<std::uint64_t>(
@@ -2695,6 +2696,7 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			// above has already restored native events; retry entity reconstruction
 			// without the native sink so the old behavior is retained.
 			reader.Result.EntityStateError.clear();
+			progress.store(0.5f);
 			EnrichEntityState(file, reader.Result, cancel, progress,
 				options.CollectPropertyCoverageDiagnostics, nullptr);
 		}
