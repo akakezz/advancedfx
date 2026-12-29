@@ -957,6 +957,9 @@ bool BuildSearchLookupIndex(const DemoTimeline::Index &index,
         if (category < DemoTimeline::CategoryCount)
             eventTerms.insert("C:" + std::to_string(category));
         if (event.RecorderDeath) eventTerms.insert("RD");
+        if (event.Kind == DemoTimeline::Category::StatusEffects ||
+            event.Name == "derived_player_condition_changed")
+            eventTerms.insert("COND");
         if (!event.Name.empty())
             eventTerms.insert("N:" + LowerLookupValue(event.Name));
 
@@ -1559,6 +1562,12 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
             auto events = std::make_shared<std::vector<DemoTimeline::Event>>(
                 result.Events);
             decodedEventBlocks->push_back({0, std::move(events)});
+        }
+        if (eventIndices)
+        {
+            eventIndices->reserve(result.Events.size());
+            for (std::uint32_t i = 0; i < result.Events.size(); ++i)
+                eventIndices->push_back(i);
         }
         *index = std::move(result);
         return true;
