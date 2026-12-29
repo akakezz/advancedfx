@@ -20,7 +20,6 @@ namespace
 using Internal::IsWeaponSuggestionValue;
 using Internal::Lower;
 
-constexpr std::size_t SearchIndexCacheBudgetBytes = 128u * 1024u * 1024u;
 constexpr std::size_t SearchResultPageCacheBudgetBytes = 32u * 1024u * 1024u;
 
 void AppendSearchCacheKeyPart(std::string &key, const std::string &value)
@@ -123,93 +122,6 @@ std::size_t EstimateSearchResultPageMemory(const SearchBatch &batch,
     return bytes;
 }
 
-std::size_t EstimateSearchIndexMemory(const DemoTimeline::Index &index)
-{
-    std::size_t bytes = 0;
-    const auto add = [&](std::size_t amount) {
-        if (amount > (std::numeric_limits<std::size_t>::max)() - bytes)
-            bytes = (std::numeric_limits<std::size_t>::max)();
-        else
-            bytes += amount;
-    };
-    const auto addString = [&](const std::string &value) {
-        add(value.capacity() + 1);
-    };
-    const auto addStringVector = [&](const std::vector<std::string> &values) {
-        add(values.capacity() * sizeof(std::string));
-        for (const auto &value : values) addString(value);
-    };
-
-    add(sizeof(index));
-    addString(index.Map);
-    addString(index.Recorder);
-    addString(index.Error);
-    add(index.PlayerStates.capacity() * sizeof(DemoTimeline::PlayerStateSnapshot));
-    add(index.Events.capacity() * sizeof(DemoTimeline::Event));
-    for (const auto &event : index.Events)
-    {
-        addString(event.Name);
-        addString(event.Summary);
-        add(event.Fields.size() *
-            (sizeof(std::pair<const std::string, std::string>) + 4 * sizeof(void *)));
-        for (const auto &field : event.Fields)
-        {
-            addString(field.first);
-            addString(field.second);
-        }
-        add(event.EnrichedFields.capacity() * sizeof(DemoTimeline::EnrichedField));
-        for (const auto &field : event.EnrichedFields)
-        {
-            addString(field.Name);
-            addString(field.Value);
-        }
-    }
-    add(index.EventTypes.capacity() * sizeof(DemoTimeline::EventTypeInfo));
-    for (const auto &eventType : index.EventTypes) addString(eventType.Name);
-    addStringVector(index.PlayerNames);
-    addStringVector(index.WeaponValues);
-    addStringVector(index.ConditionValues);
-    add(index.EntityUnmappedProperties.capacity() * sizeof(DemoTimeline::EntityPropertyStat));
-    for (const auto &property : index.EntityUnmappedProperties) addString(property.Name);
-    addString(index.EntityStateError);
-    return bytes;
-}
-
-// A partial parsed index is reusable whenever the cache-level block predicate
-// is unchanged. Filters applied after decoding (weapon, moment, role state,
-// death facets, etc.) deliberately do not participate in this signature.
-std::string SearchBlockCacheSignature(const CacheStorage::SearchBlockFilter &filter,
-                                      bool needsPlayerStates)
-{
-    std::string signature;
-    signature.reserve(DemoTimeline::CategoryCount + filter.TextNeedles.size() * 24 + 32);
-    for (bool selected : filter.Categories)
-        signature.push_back(selected ? '\1' : '\0');
-    signature += std::to_string(filter.MinTick);
-    signature.push_back('\0');
-    signature += std::to_string(filter.MaxTick);
-    signature.push_back('\0');
-    signature.push_back(filter.RecorderDeathsOnly ? '1' : '0');
-    signature.push_back(needsPlayerStates ? 'S' : 'N');
-    for (const auto &needle : filter.TextNeedles)
-    {
-        signature.push_back('\0');
-        signature += std::to_string(needle.size());
-        signature.push_back(':');
-        signature += needle;
-    }
-    return signature;
-}
-
-std::string SearchIndexCacheKey(const std::string &fileKey, bool partial,
-                                const std::string &blockSignature = {})
-{
-    std::string key = fileKey;
-    key.push_back('\0');
-    key.push_back(partial ? 'P' : 'F');
-    if (partial) key += blockSignature;
-    return key;
-}
 
 } // namespace
 
