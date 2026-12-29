@@ -17,7 +17,7 @@ namespace DemoLibrary
 {
 namespace CacheStorage
 {
-inline constexpr std::uint32_t CacheVersion = 26;
+inline constexpr std::uint32_t CacheVersion = 27;
 
 template <typename T>
 bool WriteValue(std::ostream &stream, const T &value)
@@ -73,6 +73,26 @@ struct CacheHeader
     std::vector<std::string> PlayerNames, WeaponValues, ConditionValues;
 };
 
+struct SearchBlockFilter
+{
+    std::array<bool, DemoTimeline::CategoryCount> Categories{};
+    int MinTick = -1;
+    int MaxTick = -1;
+    bool RecorderDeathsOnly = false;
+    // Only broad free-text search is safe for the text prefilter. All other
+    // structured filters remain authoritative checks against decoded events.
+    std::vector<std::string> TextNeedles;
+};
+
+struct BlockReadDiagnostics
+{
+    std::size_t BlocksTotal = 0;
+    std::size_t BlocksRead = 0;
+    std::size_t BlocksSkipped = 0;
+    std::size_t EventsDecoded = 0;
+    bool Partial = false;
+};
+
 std::string PathText(const std::filesystem::path &path);
 std::filesystem::path Canonical(const std::filesystem::path &path);
 std::string PathKey(const std::filesystem::path &path);
@@ -86,7 +106,10 @@ std::filesystem::path CacheFile(const std::filesystem::path &cacheDirectory,
 bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
                    DemoTimeline::Index *index, CacheHeader *metadata,
                    std::uint64_t expectedOptionsFingerprint = 0,
-                   bool retainPlayerStates = true);
+                   bool retainPlayerStates = true,
+                   const SearchBlockFilter *blockFilter = nullptr,
+                   std::vector<std::uint32_t> *eventIndices = nullptr,
+                   BlockReadDiagnostics *blockDiagnostics = nullptr);
 // Rewrites only the cached source-path header and copies the indexed payload byte-for-byte.
 // Returns false unless the old header identity, indexing options, and moved file fingerprint agree.
 bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,

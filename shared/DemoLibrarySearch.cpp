@@ -159,10 +159,26 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     const auto entries = Entries();
     const auto cacheDirectory = CacheDirectory();
     const auto optionsFingerprint = GetIndexOptions().Fingerprint();
+    CacheStorage::SearchBlockFilter blockFilter;
+    for (std::size_t category = 0; category < DemoTimeline::CategoryCount; ++category)
+        blockFilter.Categories[category] = filters.Categories[category];
+    blockFilter.MinTick = filters.MinTick;
+    blockFilter.MaxTick = filters.MaxTick;
+    blockFilter.RecorderDeathsOnly = filters.RecorderDeathsOnly;
+    if (!textNeedle.empty()) blockFilter.TextNeedles.push_back(textNeedle);
+    if (!eventNeedle.empty()) blockFilter.TextNeedles.push_back(eventNeedle);
+    if (!playerNeedle.empty()) blockFilter.TextNeedles.push_back(playerNeedle);
+    if (!attackerNeedle.empty()) blockFilter.TextNeedles.push_back(attackerNeedle);
+    if (!victimNeedle.empty()) blockFilter.TextNeedles.push_back(victimNeedle);
+    if (!assisterNeedle.empty()) blockFilter.TextNeedles.push_back(assisterNeedle);
+    std::vector<std::uint32_t> originalEventIndices;
+    CacheStorage::BlockReadDiagnostics blockReadDiagnostics;
     const auto firstEntry = (std::min)(cursor.EntryIndex, entries.size());
     for (std::size_t entryIndex = firstEntry; entryIndex < entries.size(); ++entryIndex)
     {
         ++batch.Diagnostics.EntriesVisited;
+        originalEventIndices.clear();
+        blockReadDiagnostics = CacheStorage::BlockReadDiagnostics{};
         const auto &entry = entries[entryIndex];
         if (entry.State != EntryState::Indexed)
         {
@@ -255,11 +271,20 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             {
                 index = std::make_shared<DemoTimeline::Index>();
                 const auto indexStart = std::chrono::steady_clock::now();
-                ++batch.Diagnostics.FullIndexLoads;
-                const bool loaded = LoadCached(entry.File, *index, needsPlayerStates);
+                const bool loaded = CacheStorage::ReadCacheFile(
+                    CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File,
+                    index.get(), nullptr, optionsFingerprint, needsPlayerStates,
+                    &blockFilter, &originalEventIndices, &blockReadDiagnostics);
                 batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - indexStart).count());
+                batch.Diagnostics.EventBlocksRead += blockReadDiagnostics.BlocksRead;
+                batch.Diagnostics.EventBlocksSkipped += blockReadDiagnostics.BlocksSkipped;
+                batch.Diagnostics.EventsDecoded += blockReadDiagnostics.EventsDecoded;
+                if (loaded && blockReadDiagnostics.Partial)
+                    ++batch.Diagnostics.PartialIndexLoads;
+                else if (loaded)
+                    ++batch.Diagnostics.FullIndexLoads;
                 if (!loaded)
                 {
                     UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
@@ -286,8 +311,10 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 continue;
             }
 
-            if (loadedFromDisk)
+            if (loadedFromDisk && !blockReadDiagnostics.Partial)
             {
+                // Query-specific partial indexes must never enter the shared
+                // query-independent parsed-index LRU. Retain only full indexes.
                 // Caching is an optimization only. A failed allocation while
                 // retaining the parsed index must not invalidate a valid demo
                 // or discard the results from this search.
@@ -354,8 +381,19 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             tickEnd = static_cast<std::size_t>(std::upper_bound(index->Events.begin(), index->Events.end(),
                 filters.MaxTick, [](int tick, const DemoTimeline::Event &event) { return tick < event.Tick; }) -
                 index->Events.begin());
-        const std::size_t firstEvent = (std::max)(tickBegin,
-            entryIndex == cursor.EntryIndex ? (std::min)(cursor.EventIndex, index->Events.size()) : std::size_t(0));
+        std::size_t cursorEventIndex = 0;
+        if (entryIndex == cursor.EntryIndex)
+        {
+            if (originalEventIndices.empty())
+                cursorEventIndex = (std::min)(cursor.EventIndex, index->Events.size());
+            else
+                cursorEventIndex = static_cast<std::size_t>(std::lower_bound(
+                    originalEventIndices.begin(), originalEventIndices.end(),
+                    static_cast<std::uint32_t>((std::min)(cursor.EventIndex,
+                        static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)())))) -
+                    originalEventIndices.begin());
+        }
+        const std::size_t firstEvent = (std::max)(tickBegin, cursorEventIndex);
         if (firstEvent >= tickEnd)
         {
             batch.Next.EntryIndex = entryIndex + 1;
@@ -365,6 +403,8 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         for (std::size_t eventIndex = firstEvent; eventIndex < tickEnd; ++eventIndex)
         {
             const auto &event = index->Events[eventIndex];
+            const std::size_t sourceEventIndex = originalEventIndices.empty()
+                ? eventIndex : originalEventIndices[eventIndex];
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= DemoTimeline::CategoryCount || !filters.Categories[category])
                 continue;
@@ -490,8 +530,8 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             if (batch.Results.size() >= limit)
             {
                 batch.Next.EntryIndex = entryIndex;
-                batch.Next.EventIndex = eventIndex + 1;
-                if (batch.Next.EventIndex >= tickEnd)
+                batch.Next.EventIndex = sourceEventIndex + 1;
+                if (eventIndex + 1 >= tickEnd)
                 {
                     batch.Next.EntryIndex = entryIndex + 1;
                     batch.Next.EventIndex = 0;

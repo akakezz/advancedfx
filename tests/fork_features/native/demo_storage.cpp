@@ -559,8 +559,8 @@ void TestLibraryFolderRelink(const std::filesystem::path &root)
 void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
-    Check(DemoLibrary::CacheStorage::CacheVersion == 26u,
-          "The existing Demo Library .didx cache format remains version 26");
+    Check(DemoLibrary::CacheStorage::CacheVersion == 27u,
+          "The Demo Library .didx cache format uses version 27 for searchable event blocks");
     const auto sourceDirectory = root / "library-source";
     const auto nestedSourceDirectory = sourceDirectory / "tf2c";
     const auto demo = sourceDirectory / "cache-source.dem";
@@ -918,6 +918,184 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             Check(page.Results.empty() && page.Next.Complete,
                   "A completed search advances through remaining entries without duplicates");
         }
+
+        // A multi-block cache exercises selective reads rather than the
+        // three-event fixtures above, which all fit in one cache block.
+        const auto blockSearchDemo = sourceDirectory / "zz-block-search-fixture.dem";
+        WriteText(blockSearchDemo, "synthetic source for block-selective search");
+        DemoTimeline::Index blockIndex = original;
+        blockIndex.File = blockSearchDemo;
+        blockIndex.Map = "cp_block_test";
+        blockIndex.TotalTicks = 299;
+        blockIndex.Events.clear();
+        blockIndex.EventTypes.clear();
+        DemoTimeline::EventTypeInfo blockEventType;
+        blockEventType.Name = "block_probe";
+        blockEventType.Kind = DemoTimeline::Category::Combat;
+        blockEventType.Count = 172;
+        blockEventType.SeenCount = 172;
+        blockEventType.DescriptorDemoCount = 1;
+        blockIndex.EventTypes.push_back(blockEventType);
+        DemoTimeline::EventTypeInfo statusEventType;
+        statusEventType.Name = "block_status_probe";
+        statusEventType.Kind = DemoTimeline::Category::StatusEffects;
+        statusEventType.Count = 128;
+        statusEventType.SeenCount = 128;
+        statusEventType.DescriptorDemoCount = 1;
+        blockIndex.EventTypes.push_back(statusEventType);
+        for (int tick = 0; tick < 300; ++tick)
+        {
+            DemoTimeline::Event blockEvent;
+            blockEvent.Tick = tick;
+            blockEvent.Kind = tick >= 128 && tick < 256
+                ? DemoTimeline::Category::StatusEffects : DemoTimeline::Category::Combat;
+            blockEvent.Name = tick >= 128 && tick < 256 ? "block_status_probe" : "block_probe";
+            blockEvent.Summary = tick >= 270 && tick <= 272
+                ? "Rare phrase appears in this block" : "Ordinary filler record";
+            blockEvent.Fields = {{"player_name", "Scout"}, {"payload", "common event data"}};
+            blockEvent.RecorderDeath = tick == 271;
+            blockIndex.Events.push_back(std::move(blockEvent));
+        }
+        Check(library.SaveCached(blockIndex, &error),
+              ("A 300-event synthetic index can be written as multiple searchable blocks: " + error).c_str());
+        library.Refresh();
+
+        DemoLibrary::SearchFilters blockTextSearch;
+        blockTextSearch.Demo = blockSearchDemo.filename().u8string();
+        blockTextSearch.SourceRoot = sourceDirectory;
+        blockTextSearch.Text = "rare phrase";
+        auto blockPage = library.SearchNext(blockTextSearch, DemoLibrary::SearchCursor{}, 1);
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 270 &&
+              blockPage.Diagnostics.PartialIndexLoads == 1 &&
+              blockPage.Diagnostics.FullIndexLoads == 0 &&
+              blockPage.Diagnostics.EventBlocksRead == 1 &&
+              blockPage.Diagnostics.EventBlocksSkipped == 2 &&
+              blockPage.Diagnostics.EventsDecoded == 44,
+              "A text-prefiltered search decodes only the matching event block");
+        Check(blockPage.Next.EventIndex == 271 && !blockPage.Next.Complete,
+              "A selective first page retains the original event ordinal in its continuation cursor");
+        blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 271 &&
+              blockPage.Next.EventIndex == 272,
+              "Selective pagination resumes at the next original event without duplicates");
+        blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 272 &&
+              blockPage.Next.EventIndex == 273,
+              "Selective pagination preserves event order across subsequent pages");
+        blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
+        Check(blockPage.Results.empty() && blockPage.Next.Complete,
+              "Selective pagination completes after scanning the remainder of its matching block");
+
+        auto absentBlockText = blockTextSearch;
+        absentBlockText.Text = "not-present-needle";
+        const auto absentBlockBatch = library.SearchNext(
+            absentBlockText, DemoLibrary::SearchCursor{}, 16);
+        Check(absentBlockBatch.Results.empty() &&
+              absentBlockBatch.Diagnostics.PartialIndexLoads == 1 &&
+              absentBlockBatch.Diagnostics.EventBlocksRead == 0 &&
+              absentBlockBatch.Diagnostics.EventBlocksSkipped == 3 &&
+              absentBlockBatch.Diagnostics.EventsDecoded == 0,
+              "The text bloom prefilter can reject every event block without decoding event records");
+
+        DemoLibrary::SearchFilters blockCategorySearch;
+        blockCategorySearch.Demo = blockSearchDemo.filename().u8string();
+        blockCategorySearch.SourceRoot = sourceDirectory;
+        for (std::size_t i = 0; i < DemoTimeline::CategoryCount; ++i)
+            blockCategorySearch.Categories[i] =
+                i == static_cast<std::size_t>(DemoTimeline::Category::StatusEffects);
+        const auto blockCategoryBatch = library.SearchNext(
+            blockCategorySearch, DemoLibrary::SearchCursor{}, 1000);
+        Check(blockCategoryBatch.Results.size() == 128 &&
+              blockCategoryBatch.Results.front().EventValue.Tick == 128 &&
+              blockCategoryBatch.Results.back().EventValue.Tick == 255 &&
+              blockCategoryBatch.Diagnostics.EventBlocksRead == 1 &&
+              blockCategoryBatch.Diagnostics.EventBlocksSkipped == 2 &&
+              blockCategoryBatch.Diagnostics.EventsDecoded == 128,
+              "Per-block category counts skip blocks that cannot contain the selected category");
+
+        auto blockTickSearch = blockTextSearch;
+        blockTickSearch.Text.clear();
+        blockTickSearch.MinTick = 260;
+        blockTickSearch.MaxTick = 280;
+        const auto blockTickBatch = library.SearchNext(
+            blockTickSearch, DemoLibrary::SearchCursor{}, 1000);
+        Check(blockTickBatch.Results.size() == 21 &&
+              blockTickBatch.Results.front().EventValue.Tick == 260 &&
+              blockTickBatch.Results.back().EventValue.Tick == 280 &&
+              blockTickBatch.Diagnostics.EventBlocksRead == 1 &&
+              blockTickBatch.Diagnostics.EventBlocksSkipped == 2,
+              "Block tick bounds narrow the read to blocks intersecting the inclusive search window");
+
+        auto blockRecorderSearch = blockTextSearch;
+        blockRecorderSearch.Text.clear();
+        blockRecorderSearch.RecorderDeathsOnly = true;
+        const auto blockRecorderBatch = library.SearchNext(
+            blockRecorderSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(blockRecorderBatch.Results.size() == 1 &&
+              blockRecorderBatch.Results.front().EventValue.Tick == 271 &&
+              blockRecorderBatch.Diagnostics.EventBlocksRead == 1 &&
+              blockRecorderBatch.Diagnostics.EventBlocksSkipped == 2,
+              "Recorder-death counts skip blocks that cannot contain recorder death events");
+
+        // A version-26 cache fixture protects compatibility with libraries
+        // indexed before version 27 introduced block-local dictionaries.
+        const auto legacyDemo = root / "legacy-v26.dem";
+        WriteText(legacyDemo, "legacy cache compatibility source");
+        const auto legacyCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, legacyDemo);
+        {
+            std::ofstream legacyStream(legacyCache, std::ios::binary | std::ios::trunc);
+            Check(bool(legacyStream), "The version-26 compatibility fixture opens for writing");
+            legacyStream.write("HLAEIDX1", 8);
+            auto writeValue = [&](const auto &value) {
+                Check(DemoLibrary::CacheStorage::WriteValue(legacyStream, value),
+                      "A version-26 cache header field is written");
+            };
+            auto writeString = [&](const std::string &value) {
+                Check(DemoLibrary::CacheStorage::WriteString(legacyStream, value),
+                      "A version-26 cache header string is written");
+            };
+            const std::uint32_t legacyVersion = 26;
+            const std::uint64_t legacySourceSize = std::filesystem::file_size(legacyDemo);
+            const auto legacyModified = DemoLibrary::CacheStorage::ModifiedTime(legacyDemo);
+            const std::uint64_t legacyFingerprint = options.Fingerprint();
+            writeValue(legacyVersion);
+            writeValue(legacySourceSize);
+            writeValue(legacyModified);
+            writeValue(legacyFingerprint);
+            writeString(DemoLibrary::CacheStorage::PathText(
+                DemoLibrary::CacheStorage::Canonical(legacyDemo)));
+            writeString("cp_legacy");
+            writeString("legacy-recorder");
+            const int legacyTicks = 0;
+            const double legacyInterval = 1.0 / 66.0;
+            const std::uint32_t legacyEvents = 0;
+            writeValue(legacyTicks);
+            writeValue(legacyInterval);
+            writeValue(legacyEvents);
+            for (std::size_t i = 0; i < DemoTimeline::CategoryCount; ++i)
+                writeValue(std::uint32_t(0));
+            writeValue(std::uint32_t(0)); // event type count
+            writeValue(std::uint8_t(0)); // entity state parsed
+            for (int i = 0; i < 10; ++i)
+                writeValue(std::uint32_t(0)); // entity diagnostics
+            writeString(std::string()); // entity state error
+            for (int i = 0; i < 5; ++i)
+                writeValue(std::uint64_t(0)); // parser/finalization/cache timings
+            writeValue(std::uint32_t(0)); // property statistic count
+            writeValue(std::uint32_t(0)); // player-state count
+            writeValue(std::uint32_t(0)); // player name count
+            writeValue(std::uint32_t(0)); // weapon value count
+            writeValue(std::uint32_t(0)); // condition value count
+            legacyStream.put(char(1)); // one-entry front-coded dictionary
+            legacyStream.put(char(0)); // empty prefix
+            legacyStream.put(char(0)); // empty string suffix
+            Check(bool(legacyStream), "The version-26 compatibility fixture is fully written");
+        }
+        DemoTimeline::Index legacyIndex;
+        Check(DemoLibrary::CacheStorage::ReadCacheFile(
+                  legacyCache, legacyDemo, &legacyIndex, nullptr, options.Fingerprint()) &&
+              legacyIndex.Events.empty() && legacyIndex.Map == "cp_legacy",
+              "Version-26 caches remain readable after the version-27 block-format change");
 
         const auto eventCatalog = library.EventCatalog(sourceDirectory);
         Check(std::any_of(eventCatalog.begin(), eventCatalog.end(), [](const DemoTimeline::EventTypeInfo &item) {

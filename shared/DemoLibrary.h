@@ -119,6 +119,10 @@ struct SearchDiagnostics
     // index reads; parsed-index cache hits and misses are reported separately.
     std::size_t CacheHeaderReads = 0;
     std::size_t FullIndexLoads = 0;
+    std::size_t PartialIndexLoads = 0;
+    std::size_t EventBlocksRead = 0;
+    std::size_t EventBlocksSkipped = 0;
+    std::size_t EventsDecoded = 0;
     std::uint64_t CacheHeaderReadMilliseconds = 0;
     std::uint64_t FullIndexLoadMilliseconds = 0;
     std::size_t IndexCacheHits = 0;
