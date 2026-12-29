@@ -115,8 +115,8 @@ struct SearchResult
 struct SearchDiagnostics
 {
     std::size_t EntriesVisited = 0;
-    // Header reads are map prechecks. FullIndexLoads counts disk-backed event
-    // index reads; parsed-index cache hits and misses are reported separately.
+    // Event-payload load counts include only blocks read and deserialized
+    // from disk; directory and decoded-block LRU reuse are tracked separately.
     std::size_t CacheHeaderReads = 0;
     std::size_t FullIndexLoads = 0;
     std::size_t PartialIndexLoads = 0;
