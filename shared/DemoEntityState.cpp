@@ -654,7 +654,21 @@ public:
 		{
 			m_NativeEventSink->SetTickInterval(state.tick_interval());
 			if (packet.type == tfdemo::PacketType::StringTables)
-				m_NativeEventSink->ResetUserInfo();
+			{
+				// Match the legacy reader's behavior: a string-table snapshot
+				// replaces userinfo only when that particular snapshot contains
+				// the userinfo table, not for unrelated table snapshots.
+				if (const auto *snapshotPacket = std::get_if<tfdemo::StringTablesPacket>(&packet.body))
+				{
+					auto snapshotData = snapshotPacket->data;
+					const auto snapshot = tfdemo::read_string_tables_snapshot(snapshotData);
+					if (std::any_of(snapshot.tables.begin(), snapshot.tables.end(),
+						[](const tfdemo::StringTablesSnapshot::Table &table) {
+							return table.name == "userinfo";
+						}))
+						m_NativeEventSink->ResetUserInfo();
+				}
+			}
 			return;
 		}
 		const int totalTicks = state.header().playback_ticks;
