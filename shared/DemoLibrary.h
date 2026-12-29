@@ -292,7 +292,7 @@ private:
     struct SearchResultPageCacheEntry
     {
         std::shared_ptr<const SearchBatch> Value;
-        std::vector<SearchSourceStamp> Sources;
+        std::shared_ptr<const std::vector<SearchSourceStamp>> Sources;
         std::size_t EstimatedBytes = 0;
         std::list<std::string>::iterator LruPosition;
     };
