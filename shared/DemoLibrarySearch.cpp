@@ -291,10 +291,20 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         optionsFingerprint = m_IndexOptions.Fingerprint();
         catalogGeneration = m_CatalogGeneration;
     }
-    const auto resultPageCacheKey = SearchResultPageCacheKey(
-        filters, cursor, limit, catalogGeneration);
+    std::string resultPageCacheKey;
+    bool resultPageCacheEnabled = true;
+    try
+    {
+        resultPageCacheKey = SearchResultPageCacheKey(filters, cursor, limit, catalogGeneration);
+    }
+    catch (...)
+    {
+        resultPageCacheEnabled = false;
+    }
+
     std::shared_ptr<const SearchBatch> cachedPage;
-    std::vector<SearchSourceStamp> cachedSources;
+    std::shared_ptr<const std::vector<SearchSourceStamp>> cachedSources;
+    if (resultPageCacheEnabled)
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         const auto found = m_SearchResultPageCache.find(resultPageCacheKey);
@@ -304,10 +314,10 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             cachedSources = found->second.Sources;
         }
     }
-    if (cachedPage)
+    if (cachedPage && cachedSources)
     {
         bool sourceUnchanged = true;
-        for (const auto &source : cachedSources)
+        for (const auto &source : *cachedSources)
         {
             try
             {
@@ -326,10 +336,11 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         }
         if (sourceUnchanged)
         {
-            SearchBatch cached = *cachedPage;
-            cached.Diagnostics = SearchDiagnostics{};
-            cached.Diagnostics.ResultCacheHits = 1;
+            try
             {
+                SearchBatch cached = *cachedPage;
+                cached.Diagnostics = SearchDiagnostics{};
+                cached.Diagnostics.ResultCacheHits = 1;
                 std::lock_guard<std::mutex> lock(m_Mutex);
                 if (m_CatalogGeneration == catalogGeneration)
                 {
@@ -344,6 +355,10 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     return cached;
                 }
             }
+            catch (...)
+            {
+                // Recompute normally if copying a cached page cannot be completed.
+            }
         }
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
@@ -352,6 +367,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     }
 
     std::vector<SearchSourceStamp> sourceStamps;
+    bool sourceStampCollectionFailed = false;
     auto finishAndCache = [&]() {
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
@@ -360,53 +376,57 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         batch.Diagnostics.TotalMilliseconds = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - searchStart).count());
-        try
+        if (resultPageCacheEnabled && !sourceStampCollectionFailed)
         {
-            std::size_t sourcePathBytes = 0;
-            for (const auto &source : sourceStamps)
-                sourcePathBytes += source.File.u8string().capacity() + 1;
-            const auto estimatedBytes = EstimateSearchResultPageMemory(
-                batch, sourceStamps.size(), sourcePathBytes);
-            if (estimatedBytes <= SearchResultPageCacheBudgetBytes)
+            try
             {
-                auto value = std::make_shared<const SearchBatch>(batch);
-                std::lock_guard<std::mutex> lock(m_Mutex);
-                if (m_CatalogGeneration == catalogGeneration)
+                std::size_t sourcePathBytes = 0;
+                for (const auto &source : sourceStamps)
+                    sourcePathBytes += source.File.u8string().capacity() + 1;
+                const auto estimatedBytes = EstimateSearchResultPageMemory(
+                    batch, sourceStamps.size(), sourcePathBytes);
+                if (estimatedBytes <= SearchResultPageCacheBudgetBytes)
                 {
-                    RemoveSearchResultPageCacheEntryLocked(resultPageCacheKey);
-                    while (m_SearchResultPageCacheBytes >
-                               SearchResultPageCacheBudgetBytes - estimatedBytes &&
-                           !m_SearchResultPageLru.empty())
+                    auto value = std::make_shared<const SearchBatch>(batch);
+                    auto sources = std::make_shared<const std::vector<SearchSourceStamp>>(sourceStamps);
+                    std::lock_guard<std::mutex> lock(m_Mutex);
+                    if (m_CatalogGeneration == catalogGeneration)
                     {
-                        const auto oldestKey = m_SearchResultPageLru.back();
-                        RemoveSearchResultPageCacheEntryLocked(oldestKey);
-                    }
-                    m_SearchResultPageLru.push_front(resultPageCacheKey);
-                    try
-                    {
-                        SearchResultPageCacheEntry entry;
-                        entry.Value = std::move(value);
-                        entry.Sources = sourceStamps;
-                        entry.EstimatedBytes = estimatedBytes;
-                        entry.LruPosition = m_SearchResultPageLru.begin();
-                        const auto inserted = m_SearchResultPageCache.emplace(
-                            resultPageCacheKey, std::move(entry));
-                        if (inserted.second)
-                            m_SearchResultPageCacheBytes += estimatedBytes;
-                        else
+                        RemoveSearchResultPageCacheEntryLocked(resultPageCacheKey);
+                        while (m_SearchResultPageCacheBytes >
+                                   SearchResultPageCacheBudgetBytes - estimatedBytes &&
+                               !m_SearchResultPageLru.empty())
+                        {
+                            const auto oldestKey = m_SearchResultPageLru.back();
+                            RemoveSearchResultPageCacheEntryLocked(oldestKey);
+                        }
+                        m_SearchResultPageLru.push_front(resultPageCacheKey);
+                        try
+                        {
+                            SearchResultPageCacheEntry entry;
+                            entry.Value = std::move(value);
+                            entry.Sources = std::move(sources);
+                            entry.EstimatedBytes = estimatedBytes;
+                            entry.LruPosition = m_SearchResultPageLru.begin();
+                            const auto inserted = m_SearchResultPageCache.emplace(
+                                resultPageCacheKey, std::move(entry));
+                            if (inserted.second)
+                                m_SearchResultPageCacheBytes += estimatedBytes;
+                            else
+                                m_SearchResultPageLru.pop_front();
+                        }
+                        catch (...)
+                        {
                             m_SearchResultPageLru.pop_front();
-                    }
-                    catch (...)
-                    {
-                        m_SearchResultPageLru.pop_front();
-                        throw;
+                            throw;
+                        }
                     }
                 }
             }
-        }
-        catch (...)
-        {
-            // Result caching is optional. Preserve the completed search if it fails.
+            catch (...)
+            {
+                // Result caching is optional. Preserve the completed search if it fails.
+            }
         }
         return batch;
     };
