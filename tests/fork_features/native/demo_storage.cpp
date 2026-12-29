@@ -1102,6 +1102,19 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockRecorderBatch.Diagnostics.EventBlocksSkipped == 127,
               "Recorder-death counts skip blocks that cannot contain recorder death events");
 
+        const auto sourceModifiedBeforePageCheck = std::filesystem::last_write_time(blockSearchDemo);
+        std::filesystem::last_write_time(blockSearchDemo,
+            sourceModifiedBeforePageCheck + std::chrono::seconds(5));
+        const auto changedSourcePage = library.SearchNext(
+            blockTextSearch, DemoLibrary::SearchCursor{}, 16);
+        DemoLibrary::Entry changedSourceEntry;
+        Check(changedSourcePage.Results.empty() &&
+              changedSourcePage.Diagnostics.ResultCacheHits == 0 &&
+              changedSourcePage.Diagnostics.EntriesVisited > 0 &&
+              library.FindEntry(blockSearchDemo, changedSourceEntry) &&
+              changedSourceEntry.State == DemoLibrary::EntryState::Stale,
+              "A cached result page is rejected when its source demo changes and the existing stale-index handling runs");
+
         // A version-26 cache fixture protects compatibility with libraries
         // indexed before version 27 introduced block-local dictionaries.
         const auto legacyDemo = sourceDirectory / "zz-legacy-v26-search.dem";
