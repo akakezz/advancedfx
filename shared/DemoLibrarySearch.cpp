@@ -454,28 +454,43 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             }
             if (!mapNeedle.empty())
             {
-                CacheStorage::CacheHeader header;
-                const auto headerStart = std::chrono::steady_clock::now();
-                ++batch.Diagnostics.CacheHeaderReads;
-                const bool headerValid = CacheStorage::ReadCacheFile(
-                    CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File,
-                    nullptr, &header, optionsFingerprint);
-                batch.Diagnostics.CacheHeaderReadMilliseconds += static_cast<std::uint64_t>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - headerStart).count());
-                if (!headerValid)
+                // Refresh already carries the validated map name in each indexed
+                // entry. Use it first so a map-only mismatch does not reopen the
+                // cache header on every query.
+                if (!entry.Map.empty())
                 {
-                    UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
-                                "Cached event index is missing, stale, unreadable, or the demo changed during search.");
-                    batch.Next.EntryIndex = entryIndex + 1;
-                    batch.Next.EventIndex = 0;
-                    continue;
+                    if (!Internal::ContainsInsensitiveAscii(entry.Map, mapNeedle))
+                    {
+                        batch.Next.EntryIndex = entryIndex + 1;
+                        batch.Next.EventIndex = 0;
+                        continue;
+                    }
                 }
-                if (!Internal::ContainsInsensitiveAscii(header.Map, mapNeedle))
+                else
                 {
-                    batch.Next.EntryIndex = entryIndex + 1;
-                    batch.Next.EventIndex = 0;
-                    continue;
+                    CacheStorage::CacheHeader header;
+                    const auto headerStart = std::chrono::steady_clock::now();
+                    ++batch.Diagnostics.CacheHeaderReads;
+                    const bool headerValid = CacheStorage::ReadCacheFile(
+                        CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File,
+                        nullptr, &header, optionsFingerprint);
+                    batch.Diagnostics.CacheHeaderReadMilliseconds += static_cast<std::uint64_t>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            std::chrono::steady_clock::now() - headerStart).count());
+                    if (!headerValid)
+                    {
+                        UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
+                                    "Cached event index is missing, stale, unreadable, or the demo changed during search.");
+                        batch.Next.EntryIndex = entryIndex + 1;
+                        batch.Next.EventIndex = 0;
+                        continue;
+                    }
+                    if (!Internal::ContainsInsensitiveAscii(header.Map, mapNeedle))
+                    {
+                        batch.Next.EntryIndex = entryIndex + 1;
+                        batch.Next.EventIndex = 0;
+                        continue;
+                    }
                 }
             }
 
@@ -501,10 +516,13 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 batch.Diagnostics.DecodedBlockCacheMisses += blockReadDiagnostics.DecodedBlockCacheMisses;
                 batch.Diagnostics.DecodedBlockCacheMemoryBytes =
                     blockReadDiagnostics.DecodedBlockCacheMemoryBytes;
-                if (loaded && blockReadDiagnostics.Partial)
-                    ++batch.Diagnostics.PartialIndexLoads;
-                else if (loaded)
-                    ++batch.Diagnostics.FullIndexLoads;
+                if (loaded && blockReadDiagnostics.BlocksRead)
+                {
+                    if (blockReadDiagnostics.Partial)
+                        ++batch.Diagnostics.PartialIndexLoads;
+                    else
+                        ++batch.Diagnostics.FullIndexLoads;
+                }
                 if (!loaded)
                 {
                     UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
