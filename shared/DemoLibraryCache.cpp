@@ -1154,7 +1154,7 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         if (decodedEventBlocks && !result.Events.empty())
         {
             auto events = std::make_shared<std::vector<DemoTimeline::Event>>(
-                std::move(result.Events));
+                result.Events);
             decodedEventBlocks->push_back({0, std::move(events)});
         }
         *index = std::move(result);
