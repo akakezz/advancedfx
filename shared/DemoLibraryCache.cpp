@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -448,16 +449,32 @@ struct EventBlockDirectoryEntry
     std::uint32_t RecorderDeathCount = 0;
     std::array<std::uint64_t, SearchBloomWordCount> TextBloom{};
     std::uint32_t PayloadBytes = 0;
+    // Runtime-only offset calculated from the validated directory.
+    std::uint64_t PayloadOffset = 0;
 };
 
 constexpr std::size_t SearchDirectoryCacheBudgetBytes = 32u * 1024u * 1024u;
+constexpr std::size_t DecodedEventBlockCacheBudgetBytes = 48u * 1024u * 1024u;
 
 struct ValidatedSearchDirectory
 {
     std::vector<EventBlockDirectoryEntry> Blocks;
     std::uint64_t PayloadOffset = 0;
     std::uint64_t PayloadBytes = 0;
+    std::uint64_t DirectoryHash = 0;
 };
+
+struct DecodedEventBlockCacheEntry
+{
+    std::shared_ptr<const std::vector<DemoTimeline::Event>> Events;
+    std::string DirectoryKey;
+    std::size_t EstimatedBytes = 0;
+    std::list<std::string>::iterator LruPosition;
+};
+
+std::unordered_map<std::string, DecodedEventBlockCacheEntry> DecodedEventBlockCache;
+std::list<std::string> DecodedEventBlockLru;
+std::size_t DecodedEventBlockCacheBytes = 0;
 
 struct SearchDirectoryCacheEntry
 {
@@ -490,11 +507,33 @@ void RemoveSearchDirectoryCacheEntry(const std::string &key)
     SearchDirectoryCache.erase(found);
 }
 
+void RemoveDecodedEventBlockCacheEntry(const std::string &key)
+{
+    const auto found = DecodedEventBlockCache.find(key);
+    if (found == DecodedEventBlockCache.end()) return;
+    DecodedEventBlockCacheBytes -= (std::min)(
+        DecodedEventBlockCacheBytes, found->second.EstimatedBytes);
+    DecodedEventBlockLru.erase(found->second.LruPosition);
+    DecodedEventBlockCache.erase(found);
+}
+
 void InvalidateSearchDirectoryCacheForPath(const std::filesystem::path &cacheFile)
 {
     try
     {
-        RemoveSearchDirectoryCacheEntry(PathKey(cacheFile));
+        const auto directoryKey = PathKey(cacheFile);
+        RemoveSearchDirectoryCacheEntry(directoryKey);
+        for (auto it = DecodedEventBlockCache.begin(); it != DecodedEventBlockCache.end(); )
+        {
+            if (it->second.DirectoryKey != directoryKey)
+            {
+                ++it;
+                continue;
+            }
+            const auto key = it->first;
+            ++it;
+            RemoveDecodedEventBlockCacheEntry(key);
+        }
     }
     catch (...)
     {
