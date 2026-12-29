@@ -804,6 +804,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         weaponFilter.Weapon = "Rocket Launcher";
         Check(oneFilter(weaponFilter).size() == 1,
               "Human-readable weapon filters match weapon fields");
+        DemoLibrary::SearchFilters compactWeaponFilter;
+        compactWeaponFilter.Demo = searchDemo.filename().u8string();
+        compactWeaponFilter.SourceRoot = sourceDirectory;
+        compactWeaponFilter.Weapon = "RocketLauncher";
+        const auto compactWeaponBatch = library.SearchNext(
+            compactWeaponFilter, DemoLibrary::SearchCursor{}, 16);
+        Check(compactWeaponBatch.Results.size() == 1 &&
+              compactWeaponBatch.Diagnostics.LookupCandidates == 1,
+              "Weapon lookup postings preserve space-insensitive matching without scanning unrelated events");
         DemoLibrary::SearchFilters numericWeaponFilter;
         numericWeaponFilter.Weapon = "#42";
         const auto numericWeaponBatch = library.SearchNext(
