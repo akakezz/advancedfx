@@ -973,6 +973,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               completeBlockDiagnostics.BlocksTotal == 128 &&
               completeBlockDiagnostics.BlocksRead == 128 &&
               completeBlockDiagnostics.EventsDecoded == 16384 &&
+              completeBlockDiagnostics.DirectoryCacheMisses == 1 &&
               !completeBlockDiagnostics.Partial,
               "A full version-27 cache read round-trips all blocks and verifies their directories");
         library.Refresh();
@@ -1000,6 +1001,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockPage.Diagnostics.EventBlocksRead == 1 &&
               blockPage.Diagnostics.EventBlocksSkipped == 127 &&
               blockPage.Diagnostics.EventsDecoded == 128 &&
+              blockPage.Diagnostics.DirectoryCacheHits == 1 &&
+              blockPage.Diagnostics.DirectoryCacheMisses == 0 &&
               completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128 &&
               blockPage.Diagnostics.IndexCacheMemoryBytes > partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
               "A text-prefiltered search decodes one of 128 blocks and retains that partial index within the bounded LRU");
@@ -1048,6 +1051,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockCombinedBatch.Results.back().EventValue.Tick == 15002 &&
               blockCombinedBatch.Diagnostics.EventBlocksRead == 1 &&
               blockCombinedBatch.Diagnostics.EventBlocksSkipped == 127 &&
+              blockCombinedBatch.Diagnostics.DirectoryCacheHits == 1 &&
+              blockCombinedBatch.Diagnostics.DirectoryCacheMisses == 0 &&
               blockCombinedBatch.Diagnostics.IndexCacheMemoryBytes > partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
               "Combined free-text, attacker and victim prefilters retain events satisfying every search term");
 
