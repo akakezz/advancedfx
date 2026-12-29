@@ -192,6 +192,9 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 }
             }
 
+            if (!index)
+                ++batch.Diagnostics.IndexCacheMisses;
+
             if (!index && !mapNeedle.empty())
             {
                 CacheStorage::CacheHeader header;
@@ -222,7 +225,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             bool loadedFromDisk = false;
             if (!index)
             {
-                ++batch.Diagnostics.IndexCacheMisses;
                 index = std::make_shared<DemoTimeline::Index>();
                 const auto indexStart = std::chrono::steady_clock::now();
                 ++batch.Diagnostics.FullIndexLoads;
@@ -258,24 +260,48 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
 
             if (loadedFromDisk)
             {
-                const auto estimatedBytes = EstimateSearchIndexMemory(*index);
-                if (estimatedBytes <= SearchIndexCacheBudgetBytes)
+                // Caching is an optimization only. A failed allocation while
+                // retaining the parsed index must not invalidate a valid demo
+                // or discard the results from this search.
+                try
                 {
-                    std::lock_guard<std::mutex> lock(m_Mutex);
-                    RemoveSearchIndexCacheLocked(entryPathKey);
-                    while (m_SearchIndexCacheBytes > SearchIndexCacheBudgetBytes - estimatedBytes &&
-                           !m_SearchIndexLru.empty())
-                        RemoveSearchIndexCacheLocked(m_SearchIndexLru.back());
-                    m_SearchIndexLru.push_front(entryPathKey);
-                    SearchIndexCacheEntry cacheEntry;
-                    cacheEntry.Value = index;
-                    cacheEntry.SourceSize = sourceSize;
-                    cacheEntry.SourceModified = sourceModified;
-                    cacheEntry.OptionsFingerprint = optionsFingerprint;
-                    cacheEntry.EstimatedBytes = estimatedBytes;
-                    cacheEntry.LruPosition = m_SearchIndexLru.begin();
-                    m_SearchIndexCache.emplace(entryPathKey, std::move(cacheEntry));
-                    m_SearchIndexCacheBytes += estimatedBytes;
+                    const auto estimatedBytes = EstimateSearchIndexMemory(*index);
+                    if (estimatedBytes <= SearchIndexCacheBudgetBytes)
+                    {
+                        std::lock_guard<std::mutex> lock(m_Mutex);
+                        RemoveSearchIndexCacheLocked(entryPathKey);
+                        while (m_SearchIndexCacheBytes > SearchIndexCacheBudgetBytes - estimatedBytes &&
+                               !m_SearchIndexLru.empty())
+                        {
+                            const auto oldestKey = m_SearchIndexLru.back();
+                            RemoveSearchIndexCacheLocked(oldestKey);
+                        }
+                        m_SearchIndexLru.push_front(entryPathKey);
+                        try
+                        {
+                            SearchIndexCacheEntry cacheEntry;
+                            cacheEntry.Value = index;
+                            cacheEntry.SourceSize = sourceSize;
+                            cacheEntry.SourceModified = sourceModified;
+                            cacheEntry.OptionsFingerprint = optionsFingerprint;
+                            cacheEntry.EstimatedBytes = estimatedBytes;
+                            cacheEntry.LruPosition = m_SearchIndexLru.begin();
+                            const auto inserted = m_SearchIndexCache.emplace(entryPathKey, std::move(cacheEntry));
+                            if (inserted.second)
+                                m_SearchIndexCacheBytes += estimatedBytes;
+                            else
+                                m_SearchIndexLru.pop_front();
+                        }
+                        catch (...)
+                        {
+                            m_SearchIndexLru.pop_front();
+                            throw;
+                        }
+                    }
+                }
+                catch (...)
+                {
+                    // Keep using the successfully loaded local index.
                 }
             }
         }
