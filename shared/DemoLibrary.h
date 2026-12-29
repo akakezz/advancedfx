@@ -127,6 +127,7 @@ struct SearchDiagnostics
     std::uint64_t FullIndexLoadMilliseconds = 0;
     std::size_t IndexCacheHits = 0;
     std::size_t IndexCacheMisses = 0;
+    std::size_t ResultCacheHits = 0;
     std::uint64_t IndexCacheMemoryBytes = 0;
     std::uint64_t TotalMilliseconds = 0;
 };
@@ -281,6 +282,24 @@ private:
     // Remove one exact LRU entry, whose key may include a block-filter signature.
     void RemoveSearchIndexCacheEntryLocked(const std::string &cacheKey);
     void ClearSearchIndexCacheLocked();
+
+    struct SearchSourceStamp
+    {
+        std::filesystem::path File;
+        std::uintmax_t Size = 0;
+        std::int64_t Modified = 0;
+    };
+    struct SearchResultPageCacheEntry
+    {
+        std::shared_ptr<const SearchBatch> Value;
+        std::vector<SearchSourceStamp> Sources;
+        std::size_t EstimatedBytes = 0;
+        std::list<std::string>::iterator LruPosition;
+    };
+    std::unordered_map<std::string, SearchResultPageCacheEntry> m_SearchResultPageCache;
+    std::list<std::string> m_SearchResultPageLru;
+    std::size_t m_SearchResultPageCacheBytes = 0;
+    void RemoveSearchResultPageCacheEntryLocked(const std::string &cacheKey);
     // StartIndexing, Cancel, Poll and Progress are controlled by the owning
     // UI thread. The worker consumes immutable inputs and communicates through
     // the shared cancellation/progress atomics and m_Mutex; do not call these
