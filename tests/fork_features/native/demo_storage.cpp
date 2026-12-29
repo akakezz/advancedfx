@@ -825,16 +825,18 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         auto mapMismatch = scopedSearch;
         mapMismatch.Map = "cp_relink_test";
         const auto mapMismatchBatch = library.SearchNext(mapMismatch, DemoLibrary::SearchCursor{}, 16);
-        Check(mapMismatchBatch.Results.empty() && mapMismatchBatch.Diagnostics.CacheHeaderReads == 1 &&
+        Check(mapMismatchBatch.Results.empty() && mapMismatchBatch.Diagnostics.IndexCacheHits == 1 &&
+              mapMismatchBatch.Diagnostics.CacheHeaderReads == 0 &&
               mapMismatchBatch.Diagnostics.FullIndexLoads == 0,
-              "A non-matching map filter rejects a demo from its validated cache header without loading its full event payload");
+              "A non-matching map filter reuses the parsed index without rereading its cache header or event payload");
 
         auto mapMatch = scopedSearch;
         mapMatch.Map = "CP_TEST";
         const auto mapMatchBatch = library.SearchNext(mapMatch, DemoLibrary::SearchCursor{}, 16);
-        Check(mapMatchBatch.Results.size() == 3 && mapMatchBatch.Diagnostics.CacheHeaderReads == 1 &&
-              mapMatchBatch.Diagnostics.FullIndexLoads == 1,
-              "A matching map filter loads the full cache only after the header check and remains case-insensitive");
+        Check(mapMatchBatch.Results.size() == 3 && mapMatchBatch.Diagnostics.IndexCacheHits == 1 &&
+              mapMatchBatch.Diagnostics.CacheHeaderReads == 0 &&
+              mapMatchBatch.Diagnostics.FullIndexLoads == 0,
+              "A matching map filter searches the already-parsed index without additional cache reads");
 
         auto page = library.SearchNext(scopedSearch, DemoLibrary::SearchCursor{}, 1);
         Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 100 &&
@@ -846,8 +848,12 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             differentQuery, DemoLibrary::SearchCursor{}, 16);
         Check(reusedIndexBatch.Results.size() == 1 &&
               reusedIndexBatch.Results.front().EventValue.Tick == 200 &&
-              reusedIndexBatch.Diagnostics.FullIndexLoads == 0,
-              "A new search reuses the already-loaded parsed index when source identity and indexing options still match");
+              reusedIndexBatch.Diagnostics.FullIndexLoads == 0 &&
+              reusedIndexBatch.Diagnostics.IndexCacheHits == 1 &&
+              reusedIndexBatch.Diagnostics.IndexCacheMisses == 0 &&
+              reusedIndexBatch.Diagnostics.IndexCacheMemoryBytes > 0 &&
+              reusedIndexBatch.Diagnostics.IndexCacheMemoryBytes <= 128u * 1024u * 1024u,
+              "Different filter queries reuse the bounded parsed-index cache while source identity and indexing options still match");
         page = library.SearchNext(scopedSearch, page.Next, 1);
         Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 200 &&
               page.Next.EventIndex == 2,
