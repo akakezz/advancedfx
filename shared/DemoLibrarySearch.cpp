@@ -629,6 +629,10 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 batch.Diagnostics.EventsDecoded += blockReadDiagnostics.EventsDecoded;
                 batch.Diagnostics.DirectoryCacheHits += blockReadDiagnostics.DirectoryCacheHits;
                 batch.Diagnostics.DirectoryCacheMisses += blockReadDiagnostics.DirectoryCacheMisses;
+                batch.Diagnostics.DecodedBlockCacheHits += blockReadDiagnostics.DecodedBlockCacheHits;
+                batch.Diagnostics.DecodedBlockCacheMisses += blockReadDiagnostics.DecodedBlockCacheMisses;
+                batch.Diagnostics.DecodedBlockCacheMemoryBytes =
+                    blockReadDiagnostics.DecodedBlockCacheMemoryBytes;
                 if (loaded && blockReadDiagnostics.Partial)
                     ++batch.Diagnostics.PartialIndexLoads;
                 else if (loaded)
