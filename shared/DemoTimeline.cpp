@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace advancedfx
@@ -122,7 +123,7 @@ unsigned Log2(unsigned n)
 
 bool IsFrequentEvent(const std::string &name)
 {
-	static const char *names[] = {
+	static const std::unordered_set<std::string_view> names = {
 		"player_chat", "player_say", "player_hint_message", "achievement_increment",
 		"competitive_stats_update", "arena_player_notification", "item_pickup",
 		"flag_status_update", "flagstatus_update", "escort_progress", "escort_speed", "escort_recede",
@@ -132,7 +133,7 @@ bool IsFrequentEvent(const std::string &name)
 		"controlpoint_updatecapping", "controlpoint_updateowner", "controlpoint_fake_capture",
 		"controlpoint_fake_capture_mult"
 	};
-	return std::find(names, names + sizeof(names) / sizeof(names[0]), name) != names + sizeof(names) / sizeof(names[0]);
+	return names.find(name) != names.end();
 }
 Category EventCategoryImpl(const std::string &eventName)
 {
@@ -2260,7 +2261,7 @@ bool TextMatcher::Matches(const Event &event) const
 
 bool IsPlayerNameField(const std::string &field)
 {
-	static const char *const fields[] = {
+	static const std::unordered_set<std::string_view> fields = {
 		"player_name", "attacker_name", "victim_name", "assister_name", "owner_name",
 		"builder_name", "healer_name", "medic_name", "patient_name", "user_name",
 		"stunner_name", "thrower_name", "pyro_name", "pusher_name", "pushed_name",
@@ -2269,7 +2270,7 @@ bool IsPlayerNameField(const std::string &field)
 		"deflector_name", "projectile_owner_name", "shooter_name", "partner_name", "capper_names",
 		"name", "oldname", "newname"
 	};
-	return std::find(std::begin(fields), std::end(fields), field) != std::end(fields);
+	return fields.find(field) != fields.end();
 }
 
 bool IsPlayerNameValue(const std::string &value)
@@ -2664,7 +2665,9 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		};
 		std::map<std::string, RetainedEventInfo> retainedEventCounts;
 		std::set<std::string> conditionValues;
-		static const std::pair<const char *, const char *> nativeConditionLabels[] = {
+		std::set<std::string> playerNames;
+		std::set<std::string> weaponValues;
+		static const std::unordered_map<std::string_view, std::string_view> nativeConditionLabels = {
 			{"player_ignited", "Afterburn"}, {"player_ignited_inv", "Afterburn"}, {"player_burning_ended", "Afterburn"},
 			{"player_burning_pyro", "Afterburn"}, {"player_burning_pyro_ended", "Afterburn"},
 			{"gas_doused_player_ignited", "Afterburn"},
@@ -2686,6 +2689,9 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			{"player_sapped", "Sapped"}, {"player_sap_ended", "Sapped"},
 			{"player_resistance_gained", "Damage resistance"}, {"player_resistance_lost", "Damage resistance"}
 		};
+		auto addPlayerSuggestion = [&](const std::string &value) {
+			if (IsPlayerNameValue(value)) playerNames.insert(value);
+		};
 		for (const auto &event : events)
 		{
 			auto &retained = retainedEventCounts[event.Name];
@@ -2693,8 +2699,39 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			if (retained.Count < UINT32_MAX) ++retained.Count;
 			if (const auto *condition = GetField(event, "condition_label"); condition && !condition->empty())
 				conditionValues.insert(*condition);
-			for (const auto &nativeCondition : nativeConditionLabels)
-				if (event.Name == nativeCondition.first) conditionValues.insert(nativeCondition.second);
+			const auto nativeCondition = nativeConditionLabels.find(event.Name);
+			if (nativeCondition != nativeConditionLabels.end())
+				conditionValues.insert(std::string(nativeCondition->second));
+
+			// Collect suggestions in the same retained-event traversal used for
+			// counts and condition names instead of walking every field again in a
+			// separate full pass.
+			auto collect = [&](const std::string &key, const std::string &value) {
+				if (IsPlayerNameField(key) && key != "capper_names" &&
+				    !(key == "player_name" && GetField(event, "capper_names")))
+					addPlayerSuggestion(value);
+				else if (key == "capper_names")
+				{
+					std::size_t begin = 0;
+					while (begin < value.size())
+					{
+						const auto end = value.find(", ", begin);
+						addPlayerSuggestion(value.substr(begin, end == std::string::npos ? end : end - begin));
+						if (end == std::string::npos) break;
+						begin = end + 2;
+					}
+				}
+				if (key == "weapon" || key == "weapon_name")
+					weaponValues.insert(value);
+				else if (key == "weapon_def_index" || key == "projectile_weapon_id" ||
+				         key == "deflection_weapon_id" || key == "weaponid" || key == "itemdefindex")
+				{
+					if (value != "0") weaponValues.insert("#" + value);
+				}
+			};
+			for (const auto &field : event.Fields) collect(field.first, field.second);
+			for (const auto &field : event.EnrichedFields)
+				if (field.Layer == FieldLayer::Context) collect(field.Name, field.Value);
 		}
 		reader.Result.ConditionValues.assign(conditionValues.begin(), conditionValues.end());
 		std::set<std::string> cataloguedEventTypes;
@@ -2720,45 +2757,8 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		}
 		std::sort(reader.Result.EventTypes.begin(), reader.Result.EventTypes.end(),
 			[](const EventTypeInfo &a, const EventTypeInfo &b) { return a.Name < b.Name; });
-		std::map<std::string, unsigned> playerNames, weaponValues;
-		// Do not treat every field ending in "_name" as a player. TF2 events
-		// also contain weapon, target, entity and other display names; some can be
-		// full kill-feed strings rather than a player identity. Only collect fields
-		// known to identify a player role.
-		auto addPlayerSuggestion = [&](const std::string &value) {
-			if (IsPlayerNameValue(value)) ++playerNames[value];
-		};
-		for (const auto &event : events)
-		{
-			auto collect = [&](const std::string &key, const std::string &value) {
-				if (IsPlayerNameField(key) && key != "capper_names" &&
-				    !(key == "player_name" && GetField(event, "capper_names")))
-					addPlayerSuggestion(value);
-				else if (key == "capper_names")
-				{
-					std::size_t begin = 0;
-					while (begin < value.size())
-					{
-						const auto end = value.find(", ", begin);
-						addPlayerSuggestion(value.substr(begin, end == std::string::npos ? end : end - begin));
-						if (end == std::string::npos) break;
-						begin = end + 2;
-					}
-				}
-				if (key == "weapon" || key == "weapon_name")
-					++weaponValues[value];
-				else if (key == "weapon_def_index" || key == "projectile_weapon_id" ||
-				         key == "deflection_weapon_id" || key == "weaponid" || key == "itemdefindex")
-				{
-					if (value != "0") ++weaponValues["#" + value];
-				}
-			};
-			for (const auto &field : event.Fields) collect(field.first, field.second);
-			for (const auto &field : event.EnrichedFields)
-				if (field.Layer == FieldLayer::Context) collect(field.Name, field.Value);
-		}
-		for (const auto &item : playerNames) reader.Result.PlayerNames.push_back(item.first);
-		for (const auto &item : weaponValues) reader.Result.WeaponValues.push_back(item.first);
+		for (const auto &item : playerNames) reader.Result.PlayerNames.push_back(item);
+		for (const auto &item : weaponValues) reader.Result.WeaponValues.push_back(item);
 		progress.store(1);
 	}
 	catch (const std::exception &error)
