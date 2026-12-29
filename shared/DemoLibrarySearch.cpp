@@ -210,6 +210,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         std::uintmax_t sourceSize = 0;
         std::int64_t sourceModified = 0;
         std::shared_ptr<DemoTimeline::Index> index;
+        bool playerStatesLoaded = needsPlayerStates;
         try
         {
             sourceSize = std::filesystem::file_size(entry.File);
@@ -313,7 +314,8 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                         // player snapshots. LoadCached performs the one-time
                         // full-state upgrade before subsequent searches become
                         // block-selective.
-                        LoadCached(entry.File, *index, true);
+                        if (LoadCached(entry.File, *index, true))
+                            playerStatesLoaded = true;
                     }
                 }
             }
@@ -361,7 +363,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                             cacheEntry.SourceSize = sourceSize;
                             cacheEntry.SourceModified = sourceModified;
                             cacheEntry.OptionsFingerprint = optionsFingerprint;
-                            cacheEntry.PlayerStatesLoaded = needsPlayerStates;
+                            cacheEntry.PlayerStatesLoaded = playerStatesLoaded;
                             cacheEntry.EstimatedBytes = estimatedBytes;
                             cacheEntry.LruPosition = m_SearchIndexLru.begin();
                             const auto inserted = m_SearchIndexCache.emplace(entryPathKey, std::move(cacheEntry));
