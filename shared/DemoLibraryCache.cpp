@@ -913,13 +913,159 @@ bool ReadStringDictionary(std::istream &stream, std::vector<std::string> &dictio
     return true;
 }
 
+std::string DecodedEventBlockCacheKey(const std::string &directoryKey,
+                                    std::uintmax_t cacheFileSize,
+                                    std::int64_t cacheFileModified,
+                                    std::uint64_t directoryHash,
+                                    std::size_t blockIndex)
+{
+    std::string key = directoryKey;
+    key.push_back('\\0');
+    key += std::to_string(cacheFileSize);
+    key.push_back(':');
+    key += std::to_string(cacheFileModified);
+    key.push_back(':');
+    key += std::to_string(directoryHash);
+    key.push_back(':');
+    key += std::to_string(blockIndex);
+    return key;
+}
+
+std::size_t EstimateDecodedEventBlockMemory(const std::vector<DemoTimeline::Event> &events)
+{
+    std::size_t bytes = sizeof(events) + events.capacity() * sizeof(DemoTimeline::Event);
+    const auto add = [&](std::size_t amount) {
+        if (amount > (std::numeric_limits<std::size_t>::max)() - bytes)
+            bytes = (std::numeric_limits<std::size_t>::max)();
+        else
+            bytes += amount;
+    };
+    const auto addString = [&](const std::string &value) { add(value.capacity() + 1); };
+    for (const auto &event : events)
+    {
+        addString(event.Name);
+        addString(event.Summary);
+        add(event.Fields.size() *
+            (sizeof(std::pair<const std::string, std::string>) + 4 * sizeof(void *)));
+        for (const auto &field : event.Fields)
+        {
+            addString(field.first);
+            addString(field.second);
+        }
+        add(event.EnrichedFields.capacity() * sizeof(DemoTimeline::EnrichedField));
+        for (const auto &field : event.EnrichedFields)
+        {
+            addString(field.Name);
+            addString(field.Value);
+        }
+    }
+    return bytes;
+}
+
+std::shared_ptr<const std::vector<DemoTimeline::Event>> FindDecodedEventBlock(
+    const std::string &key)
+{
+    const auto found = DecodedEventBlockCache.find(key);
+    if (found == DecodedEventBlockCache.end()) return {};
+    DecodedEventBlockLru.splice(DecodedEventBlockLru.begin(), DecodedEventBlockLru,
+                                found->second.LruPosition);
+    return found->second.Events;
+}
+
+void StoreDecodedEventBlock(
+    const std::string &key, const std::string &directoryKey,
+    const std::shared_ptr<const std::vector<DemoTimeline::Event>> &events)
+{
+    if (!events) return;
+    const auto estimatedBytes = EstimateDecodedEventBlockMemory(*events);
+    if (estimatedBytes > DecodedEventBlockCacheBudgetBytes) return;
+
+    RemoveDecodedEventBlockCacheEntry(key);
+    while (DecodedEventBlockCacheBytes > DecodedEventBlockCacheBudgetBytes - estimatedBytes &&
+           !DecodedEventBlockLru.empty())
+    {
+        const auto oldestKey = DecodedEventBlockLru.back();
+        RemoveDecodedEventBlockCacheEntry(oldestKey);
+    }
+
+    DecodedEventBlockLru.push_front(key);
+    try
+    {
+        DecodedEventBlockCacheEntry entry;
+        entry.Events = events;
+        entry.DirectoryKey = directoryKey;
+        entry.EstimatedBytes = estimatedBytes;
+        entry.LruPosition = DecodedEventBlockLru.begin();
+        const auto inserted = DecodedEventBlockCache.emplace(key, std::move(entry));
+        if (inserted.second)
+            DecodedEventBlockCacheBytes += estimatedBytes;
+        else
+            DecodedEventBlockLru.pop_front();
+    }
+    catch (...)
+    {
+        DecodedEventBlockLru.pop_front();
+        throw;
+    }
+}
+
+bool DecodeEventBlock(std::istream &stream, const EventBlockDirectoryEntry &block,
+                      std::uint32_t version,
+                      std::shared_ptr<const std::vector<DemoTimeline::Event>> &decodedEvents)
+{
+    stream.clear();
+    stream.seekg(static_cast<std::streamoff>(block.PayloadOffset), std::ios::beg);
+    if (!stream) return false;
+    const auto blockStart = stream.tellg();
+    if (blockStart < std::streampos(0)) return false;
+
+    std::vector<std::string> dictionary;
+    if (!ReadStringDictionary(stream, dictionary, true)) return false;
+
+    auto events = std::make_shared<std::vector<DemoTimeline::Event>>();
+    events->reserve(block.EventCount);
+    EventBlockDirectoryEntry observed;
+    observed.FirstEvent = block.FirstEvent;
+    int previousTick = (std::numeric_limits<int>::min)();
+    for (std::uint32_t localIndex = 0; localIndex < block.EventCount; ++localIndex)
+    {
+        DemoTimeline::Event event;
+        if (!ReadCachedEvent(stream, event, dictionary, version) ||
+            event.Tick < previousTick || event.Tick < block.MinTick || event.Tick > block.MaxTick)
+            return false;
+        previousTick = event.Tick;
+        if (localIndex == 0) observed.MinTick = event.Tick;
+        observed.MaxTick = event.Tick;
+        const auto category = static_cast<std::size_t>(event.Kind);
+        if (category >= observed.CategoryCounts.size()) return false;
+        ++observed.CategoryCounts[category];
+        if (event.RecorderDeath) ++observed.RecorderDeathCount;
+        AddEventTextBloom(event, observed.TextBloom);
+        events->push_back(std::move(event));
+    }
+
+    const auto blockEnd = stream.tellg();
+    if (blockEnd < blockStart ||
+        static_cast<std::uint64_t>(static_cast<std::streamoff>(blockEnd - blockStart)) != block.PayloadBytes ||
+        observed.MinTick != block.MinTick || observed.MaxTick != block.MaxTick ||
+        observed.CategoryCounts != block.CategoryCounts ||
+        observed.RecorderDeathCount != block.RecorderDeathCount ||
+        observed.TextBloom != block.TextBloom)
+        return false;
+
+    decodedEvents = std::move(events);
+    return bool(stream);
+}
+
 bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
                    DemoTimeline::Index *index, CacheHeader *metadata, std::uint64_t expectedOptionsFingerprint,
                    bool retainPlayerStates, const SearchBlockFilter *blockFilter,
-                   std::vector<std::uint32_t> *eventIndices, BlockReadDiagnostics *blockDiagnostics)
+                   std::vector<std::uint32_t> *eventIndices, BlockReadDiagnostics *blockDiagnostics,
+                   std::vector<DecodedEventBlock> *decodedEventBlocks)
 {
     std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
     if (eventIndices) eventIndices->clear();
+    if (decodedEventBlocks) decodedEventBlocks->clear();
     if (blockDiagnostics) *blockDiagnostics = BlockReadDiagnostics{};
 
     std::error_code error;
