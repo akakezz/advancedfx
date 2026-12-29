@@ -18,7 +18,7 @@ namespace DemoLibrary
 {
 namespace CacheStorage
 {
-inline constexpr std::uint32_t CacheVersion = 27;
+inline constexpr std::uint32_t CacheVersion = 28;
 
 template <typename T>
 bool WriteValue(std::ostream &stream, const T &value)
@@ -83,6 +83,9 @@ struct SearchBlockFilter
     // Substring filters whose matching values are represented in indexed
     // event text. Other structured filters remain authoritative after decoding.
     std::vector<std::string> TextNeedles;
+    // Sorted posting-list keys. Every supplied key is an AND constraint.
+    // Category selection remains a union across Categories above.
+    std::vector<std::string> LookupTerms;
 };
 
 struct DecodedEventBlock
@@ -98,6 +101,7 @@ struct BlockReadDiagnostics
     std::size_t BlocksRead = 0;
     std::size_t BlocksSkipped = 0;
     std::size_t EventsDecoded = 0;
+    std::size_t LookupCandidates = 0;
     std::size_t DirectoryCacheHits = 0;
     std::size_t DirectoryCacheMisses = 0;
     std::size_t DecodedBlockCacheHits = 0;
