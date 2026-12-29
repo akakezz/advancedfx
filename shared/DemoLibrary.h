@@ -123,6 +123,7 @@ struct SearchDiagnostics
     std::size_t EventBlocksRead = 0;
     std::size_t EventBlocksSkipped = 0;
     std::size_t EventsDecoded = 0;
+    std::size_t LookupCandidates = 0;
     std::size_t DirectoryCacheHits = 0;
     std::size_t DirectoryCacheMisses = 0;
     std::size_t DecodedBlockCacheHits = 0;
