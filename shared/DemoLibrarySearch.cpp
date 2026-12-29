@@ -253,6 +253,13 @@ void Library::RemoveSearchResultPageCacheEntryLocked(const std::string &cacheKey
     m_SearchResultPageCache.erase(found);
 }
 
+void Library::ClearSearchResultPageCacheLocked()
+{
+    m_SearchResultPageCache.clear();
+    m_SearchResultPageLru.clear();
+    m_SearchResultPageCacheBytes = 0;
+}
+
 std::vector<SearchResult> Library::Search(const std::string &query, std::size_t limit)
 {
     if (query.empty())
