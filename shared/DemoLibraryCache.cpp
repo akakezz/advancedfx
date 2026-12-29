@@ -1149,6 +1149,7 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
             blockDiagnostics->BlocksTotal = result.Events.empty() ? 0 : 1;
             blockDiagnostics->BlocksRead = result.Events.empty() ? 0 : 1;
             blockDiagnostics->EventsDecoded = result.Events.size();
+            blockDiagnostics->DecodedBlockCacheMemoryBytes = DecodedEventBlockCacheBytes;
         }
         if (decodedEventBlocks && !result.Events.empty())
         {
