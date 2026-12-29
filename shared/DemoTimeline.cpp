@@ -2616,49 +2616,77 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		reader.Result.TotalTicks = int(LE(header.data() + 1060));
 		if (reader.Result.TotalTicks < 0)
 			throw std::runtime_error("Invalid demo tick count");
-		const auto nativeParseStart = std::chrono::steady_clock::now();
-		bool stopped = false;
-		while (!stopped)
+		bool combinedParserSucceeded = false;
+		if (options.EnableNetworkReconstruction)
 		{
-			if (cancel.load())
-				throw std::runtime_error("Indexing cancelled");
-			unsigned type = readByte();
-			if (type == 7)
+			combinedParserSucceeded = EnrichEntityState(
+				file, reader.Result, cancel, progress, options.CollectPropertyCoverageDiagnostics, &reader);
+			if (!combinedParserSucceeded)
 			{
-				stopped = true;
-				break;
+				// Keep the existing native parser as a compatibility fallback when
+				// the combined network parser rejects a recording.
+				const std::string entityError = reader.Result.EntityStateError;
+				reader = Reader{};
+				reader.Options = options;
+				reader.Protocol = LE(header.data() + 12);
+				reader.Result.OptionsFingerprint = options.Fingerprint();
+				reader.Result.File = file;
+				reader.Result.Map = stringAt(536);
+				reader.Result.Recorder = stringAt(276);
+				reader.Result.TotalTicks = int(LE(header.data() + 1060));
+				reader.Result.EntityStateError = entityError;
 			}
-			int tick = static_cast<int>(readU32());
-			switch (type)
+		}
+		const auto nativeParseStart = std::chrono::steady_clock::now();
+		if (!combinedParserSucceeded)
+		{
+			bool stopped = false;
+			while (!stopped)
 			{
-			case 1:
-			case 2: {
-				std::array<unsigned char, 84> ignoredHeader;
-				readExact(ignoredHeader.data(), ignoredHeader.size());
-				auto packet = bytes(readU32());
-				reader.Packet(Bits(packet), tick);
-				break;
+				if (cancel.load())
+					throw std::runtime_error("Indexing cancelled");
+				unsigned type = readByte();
+				if (type == 7)
+				{
+					stopped = true;
+					break;
+				}
+				int tick = static_cast<int>(readU32());
+				switch (type)
+				{
+				case 1:
+				case 2: {
+					std::array<unsigned char, 84> ignoredHeader;
+					readExact(ignoredHeader.data(), ignoredHeader.size());
+					auto packet = bytes(readU32());
+					reader.Packet(Bits(packet), tick);
+					break;
+				}
+				case 3:
+					break;
+				case 5:
+					(void)readU32();
+					[[fallthrough]];
+				case 4:
+				case 6:
+				case 8: {
+					auto payload = bytes(readU32());
+					if (type == 8)
+						reader.Snapshot(Bits(payload));
+					break;
+				}
+				case 7:
+					stopped = true;
+					break;
+				default:
+					throw std::runtime_error("Unsupported demo packet " + std::to_string(type));
+				}
+				progress.store(size ? float(0.98 * double(stream.tellg()) / double(size)) : 0);
 			}
-			case 3:
-				break;
-			case 5:
-				(void)readU32();
-				[[fallthrough]];
-			case 4:
-			case 6:
-			case 8: {
-				auto payload = bytes(readU32());
-				if (type == 8)
-					reader.Snapshot(Bits(payload));
-				break;
-			}
-			case 7:
-				stopped = true;
-				break;
-			default:
-				throw std::runtime_error("Unsupported demo packet " + std::to_string(type));
-			}
-			progress.store(size ? float(0.5 * double(stream.tellg()) / double(size)) : 0);
+			reader.FinishNativeEvents();
+			reader.Result.NativeParseMilliseconds = static_cast<std::uint64_t>(
+				std::chrono::duration_cast<std::chrono::milliseconds>(
+					std::chrono::steady_clock::now() - nativeParseStart).count());
 		}
 		if (std::filesystem::last_write_time(file) != stamp || std::filesystem::file_size(file) != size)
 			throw std::runtime_error("Demo file changed while indexing");
@@ -2667,68 +2695,10 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			std::chrono::duration_cast<std::chrono::milliseconds>(
 				std::chrono::steady_clock::now() - nativeParseStart).count());
 
-		// Some demos deliver/refresh userinfo after the associated game event.
-		// Resolve movement actor IDs once more against the complete player table
-		// rather than permanently keeping the name lookup result from that tick.
-		for (auto &event : reader.Result.Events)
-		{
-			if (event.Kind != Category::Movement)
-				continue;
-
-			const std::string *idField = GetField(event, "userid");
-			if (!idField) idField = GetField(event, "user_id");
-			if (!idField) idField = GetField(event, "player_userid");
-			if (idField)
-			{
-				char *end = nullptr;
-				const long id = std::strtol(idField->c_str(), &end, 10);
-				if (end != idField->c_str() && *end == '\0' && id > 0 && id <= 65535)
-				{
-					auto player = reader.Players.find(static_cast<int>(id));
-					if (player != reader.Players.end() && !player->second.empty() &&
-					    player->second != "?" && player->second != "Player ?" && player->second != "Unknown")
-					{
-						auto resolvedName = std::find_if(event.EnrichedFields.begin(), event.EnrichedFields.end(),
-						[](const EnrichedField &field) {
-							return field.Layer == FieldLayer::Context && field.Name == "player_name";
-						});
-						if (resolvedName == event.EnrichedFields.end())
-							event.EnrichedFields.push_back({"player_name", player->second, FieldLayer::Context});
-						else
-							resolvedName->Value = player->second;
-						std::string action = event.Name;
-						std::replace(action.begin(), action.end(), '_', ' ');
-						event.Summary = player->second + " — " + action;
-					}
-				}
-			}
-			for (auto field = event.EnrichedFields.begin(); field != event.EnrichedFields.end(); )
-			{
-				const bool nameField = field->Name.size() >= 5 &&
-					field->Name.compare(field->Name.size() - 5, 5, "_name") == 0;
-				if (field->Layer == FieldLayer::Context && nameField && IsPlaceholderActorName(field->Value))
-					field = event.EnrichedFields.erase(field);
-				else
-					++field;
-			}
-			event.Summary = DisplaySummary(event);
-		}
-
-		std::stable_sort(reader.Result.Events.begin(), reader.Result.Events.end(),
-		                 [](const Event &a, const Event &b) { return a.Tick < b.Tick; });
-		// Keep native jump markers even when the matching event lies outside the
-		// recorded interval. EnrichEvents separately decides which transitions are
-		// reliable enough to alter reconstructed airborne state.
-		EnrichEvents(reader.Result.Events);
 		if (options.EnableNetworkReconstruction)
 		{
-			// Decode SendTables, string-table baselines and PacketEntities in a
-			// separate pass. Full entity state remains transient; only compact player
-			// snapshots, bounded reconstructed events and coverage diagnostics persist.
-			EnrichEntityState(file, reader.Result, cancel, progress, options.CollectPropertyCoverageDiagnostics);
-			// Keep one result when a native game event and reconstructed network state
-			// describe the same occurrence. The native record remains authoritative;
-			// network-derived fields are attached as corroborating context.
+			// Native events and network-derived state are now extracted in the same
+			// parser traversal. Keep native observations authoritative when merging.
 			ReconcileNetworkDerivedEvents(reader.Result);
 			EnrichNetworkEventContext(reader.Result);
 		}
