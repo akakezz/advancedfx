@@ -977,6 +977,30 @@ bool BuildSearchLookupIndex(const DemoTimeline::Index &index,
             if (const auto *value = DemoTimeline::GetField(event, fieldName))
                 eventTerms.insert("WID:" + LowerLookupValue(*value));
 
+        // Weapon-name matching intentionally ignores whitespace, underscores,
+        // and hyphens. Keep that normalization in its own posting namespace so
+        // the generic text trigram index cannot reject valid compact-name hits.
+        for (const auto *fieldName : {"weapon", "weapon_name"})
+        {
+            const auto *value = DemoTimeline::GetField(event, fieldName);
+            if (!value) continue;
+            std::string compact = LowerLookupValue(*value);
+            compact.erase(std::remove_if(compact.begin(), compact.end(), [](unsigned char c) {
+                return c == ' ' || c == '_' || c == '-' || c == '\t';
+            }), compact.end());
+            if (compact.empty()) continue;
+            if (compact != "deflector" && compact.compare(0, 7, "deflect") == 0)
+                continue;
+            std::unordered_set<std::string> weaponTerms;
+            if (compact.size() >= 3)
+            {
+                weaponTerms.reserve(compact.size());
+                for (std::size_t i = 0; i + 2 < compact.size(); ++i)
+                    weaponTerms.insert("WN:" + compact.substr(i, 3));
+            }
+            eventTerms.insert(weaponTerms.begin(), weaponTerms.end());
+        }
+
         for (const auto *role : roles)
             AddRoleLookupTerms(event, index, eventTerms, role);
         for (const auto *moment : moments)
