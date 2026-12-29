@@ -300,6 +300,7 @@ private:
     std::list<std::string> m_SearchResultPageLru;
     std::size_t m_SearchResultPageCacheBytes = 0;
     void RemoveSearchResultPageCacheEntryLocked(const std::string &cacheKey);
+    void ClearSearchResultPageCacheLocked();
     // StartIndexing, Cancel, Poll and Progress are controlled by the owning
     // UI thread. The worker consumes immutable inputs and communicates through
     // the shared cancellation/progress atomics and m_Mutex; do not call these
