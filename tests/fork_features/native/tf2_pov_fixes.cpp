@@ -76,8 +76,8 @@ int main()
               !IsPlayerConditionOverlayMaterial("effects/unrelated_overlay") &&
               !IsPlayerConditionOverlayMaterial(nullptr),
           "Map and unrelated screen overlays are excluded from suppression");
-    Check(!ShouldSuppressScreenOverlay(true, true, false, true, true, false),
-          "An unrelated overlay remains visible during an HLAE POV camera");
+    Check(!ShouldSuppressScreenOverlay(true, true, true, false, true, true, false),
+          "An unrelated overlay remains visible during an independent camera override");
 
     if (failures)
     {
