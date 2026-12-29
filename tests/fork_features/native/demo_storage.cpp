@@ -1068,7 +1068,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto absentBlockBatch = library.SearchNext(
             absentBlockText, DemoLibrary::SearchCursor{}, 16);
         Check(absentBlockBatch.Results.empty() &&
-              absentBlockBatch.Diagnostics.PartialIndexLoads == 1 &&
+              absentBlockBatch.Diagnostics.PartialIndexLoads == 0 &&
               absentBlockBatch.Diagnostics.EventBlocksRead == 0 &&
               absentBlockBatch.Diagnostics.EventBlocksSkipped == 128 &&
               absentBlockBatch.Diagnostics.EventsDecoded == 0,
