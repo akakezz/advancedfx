@@ -779,7 +779,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         DemoLibrary::SearchFilters textFilter;
         textFilter.Text = "Scout wins first duel";
         const auto textLookupBatch = library.SearchNext(
-            DemoLibrary::SearchFilters{textFilter}, DemoLibrary::SearchCursor{}, 16);
+            textFilter, DemoLibrary::SearchCursor{}, 16);
         Check(textLookupBatch.Results.size() == 1 &&
               textLookupBatch.Diagnostics.LookupCandidates == 1,
               "The persisted trigram lookup resolves a unique text hit before event predicates run");
