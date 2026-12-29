@@ -19,13 +19,20 @@ inline bool IsFreezeCamSoundName(const char *soundName)
            *soundName == '@' || *soundName == '>' || *soundName == '^' ||
            *soundName == '<' || *soundName == ')' || *soundName == '?')
         ++soundName;
-    if ((soundName[0] == 's' || soundName[0] == 'S') &&
-        (soundName[1] == 'o' || soundName[1] == 'O') &&
-        (soundName[2] == 'u' || soundName[2] == 'U') &&
-        (soundName[3] == 'n' || soundName[3] == 'N') &&
-        (soundName[4] == 'd' || soundName[4] == 'D') &&
-        (soundName[5] == '/' || soundName[5] == '\\'))
-        soundName += 6;
+    static constexpr char soundPrefix[] = "sound/";
+    const char *prefix = soundName;
+    int prefixIndex = 0;
+    while (soundPrefix[prefixIndex] && *prefix)
+    {
+        unsigned char actual = static_cast<unsigned char>(*prefix);
+        const unsigned char wanted = static_cast<unsigned char>(soundPrefix[prefixIndex]);
+        if (actual == '\\') actual = '/';
+        if (actual >= 'A' && actual <= 'Z') actual = static_cast<unsigned char>(actual - 'A' + 'a');
+        if (actual != wanted) break;
+        ++prefix;
+        ++prefixIndex;
+    }
+    if (!soundPrefix[prefixIndex]) soundName = prefix;
     static constexpr char expected[] = "misc/freeze_cam.wav";
     for (int i = 0; expected[i]; ++i)
     {

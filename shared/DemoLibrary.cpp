@@ -765,16 +765,23 @@ bool Library::StartIndexing()
     if (IsBusy())
         return false;
     std::vector<std::filesystem::path> files;
+    std::vector<std::size_t> entryIndices;
     DemoTimeline::IndexOptions options;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         if (m_Worker.valid() || (m_RefreshWorker.valid() &&
             m_RefreshWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready))
             return false;
-        for (const auto &entry : m_Entries)
+        for (std::size_t entryIndex = 0; entryIndex < m_Entries.size(); ++entryIndex)
+        {
+            const auto &entry = m_Entries[entryIndex];
             if (entry.IndexEnabled && (entry.State == EntryState::Discovered ||
                 entry.State == EntryState::Stale || entry.State == EntryState::Failed))
+            {
                 files.push_back(entry.File);
+                entryIndices.push_back(entryIndex);
+            }
+        }
         if (files.empty())
             return false;
         m_Cancel = std::make_shared<std::atomic_bool>(false);
@@ -788,8 +795,8 @@ bool Library::StartIndexing()
     auto progress = m_Progress;
     try
     {
-        m_Worker = std::async(std::launch::async, [this, files, cancel, progress, options]() {
-            IndexFiles(files, cancel, progress, options);
+        m_Worker = std::async(std::launch::async, [this, files, entryIndices, cancel, progress, options]() {
+            IndexFiles(files, entryIndices, cancel, progress, options);
         });
     }
     catch (...)
@@ -803,6 +810,7 @@ bool Library::StartIndexing()
 }
 
 void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
+                         const std::vector<std::size_t> &entryIndices,
                          const std::shared_ptr<std::atomic_bool> &cancel,
                          const std::shared_ptr<std::atomic<float>> &progress,
                          const DemoTimeline::IndexOptions &options)
@@ -812,16 +820,31 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
         if (cancel->load())
             break;
         const auto &file = files[i];
+        const std::size_t entryIndex = i < entryIndices.size()
+            ? entryIndices[i] : static_cast<std::size_t>(-1);
+        const auto fileKey = CacheStorage::PathKey(file);
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_CurrentFile = CacheStorage::PathText(file);
-            for (auto &entry : m_Entries)
-                if (CacheStorage::PathKey(entry.File) == CacheStorage::PathKey(file))
-                {
-                    entry.State = EntryState::Indexing;
-                    entry.Error.clear();
-                    break;
-                }
+            if (entryIndex < m_Entries.size() &&
+                CacheStorage::PathKey(m_Entries[entryIndex].File) == fileKey)
+            {
+                auto &entry = m_Entries[entryIndex];
+                entry.State = EntryState::Indexing;
+                entry.Error.clear();
+            }
+            else
+            {
+                // Catalogue mutations are blocked during indexing. Retain a
+                // defensive fallback for unexpected callers or stale indices.
+                for (auto &entry : m_Entries)
+                    if (CacheStorage::PathKey(entry.File) == fileKey)
+                    {
+                        entry.State = EntryState::Indexing;
+                        entry.Error.clear();
+                        break;
+                    }
+            }
         }
         progress->store(0.0f);
         try
@@ -829,21 +852,21 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
             auto index = DemoTimeline::Read(file, *cancel, *progress, options);
             if (cancel->load() || index.Error == "Indexing cancelled")
             {
-                UpdateEntry(file, EntryState::Stale, 0, std::string(), "Cancelled");
+                UpdateEntry(file, EntryState::Stale, 0, std::string(), "Cancelled", entryIndex);
                 break;
             }
             if (!index.Error.empty())
             {
-                UpdateEntry(file, EntryState::Failed, 0, std::string(), index.Error);
+                UpdateEntry(file, EntryState::Failed, 0, std::string(), index.Error, entryIndex);
             }
             else
             {
                 std::string cacheError;
                 if (SaveCached(index, &cacheError))
-                    UpdateEntry(file, EntryState::Indexed, index.Events.size(), index.Map);
+                    UpdateEntry(file, EntryState::Indexed, index.Events.size(), index.Map, std::string(), entryIndex);
                 else
                     UpdateEntry(file, EntryState::Failed, 0, std::string(), cacheError.empty()
-                        ? "Could not write the persistent event index (unspecified cache error)." : cacheError);
+                        ? "Could not write the persistent event index (unspecified cache error)." : cacheError, entryIndex);
             }
         }
         catch (const std::exception &error)
@@ -851,11 +874,11 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
             // A filesystem/allocation exception outside DemoTimeline::Read's
             // parser guard must fail this file, not strand it as Indexing while
             // the async worker exits and Poll() suppresses the exception.
-            UpdateEntry(file, EntryState::Failed, 0, std::string(), error.what());
+            UpdateEntry(file, EntryState::Failed, 0, std::string(), error.what(), entryIndex);
         }
         catch (...)
         {
-            UpdateEntry(file, EntryState::Failed, 0, std::string(), "Unexpected error while indexing this demo.");
+            UpdateEntry(file, EntryState::Failed, 0, std::string(), "Unexpected error while indexing this demo.", entryIndex);
         }
         progress->store(1.0f);
         {
@@ -868,7 +891,8 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
 }
 
 void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
-                          std::size_t eventCount, const std::string &map, const std::string &error)
+                          std::size_t eventCount, const std::string &map, const std::string &error,
+                          std::size_t knownEntryIndex)
 {
     std::filesystem::path cacheDirectory;
     std::uint64_t fingerprint = 0;
@@ -890,24 +914,35 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
     std::lock_guard<std::mutex> lock(m_Mutex);
     ++m_CatalogGeneration;
     m_NetworkDiagnosticsDirty = true;
-    for (auto &entry : m_Entries)
-        if (CacheStorage::PathKey(entry.File) == CacheStorage::PathKey(file))
-        {
-            entry.State = state;
-            entry.EventCount = eventCount;
-            if (!map.empty()) entry.Map = map;
-            entry.Error = error;
-            entry.CacheBytes = haveHeader ? cacheBytes : 0;
-            entry.CategoryCounts = haveHeader ? header.CategoryCounts : std::array<std::uint32_t, DemoTimeline::CategoryCount>{};
-            if (haveHeader && !header.Map.empty()) entry.Map = header.Map;
-            if (state == EntryState::Indexed)
+    const auto fileKey = CacheStorage::PathKey(file);
+    Entry *target = nullptr;
+    if (knownEntryIndex < m_Entries.size() &&
+        CacheStorage::PathKey(m_Entries[knownEntryIndex].File) == fileKey)
+        target = &m_Entries[knownEntryIndex];
+    else
+        for (auto &entry : m_Entries)
+            if (CacheStorage::PathKey(entry.File) == fileKey)
             {
-                std::error_code ec;
-                entry.Size = std::filesystem::file_size(file, ec);
-                try { entry.Modified = CacheStorage::ModifiedTime(file); } catch (...) {}
+                target = &entry;
+                break;
             }
-            break;
+    if (target)
+    {
+        auto &entry = *target;
+        entry.State = state;
+        entry.EventCount = eventCount;
+        if (!map.empty()) entry.Map = map;
+        entry.Error = error;
+        entry.CacheBytes = haveHeader ? cacheBytes : 0;
+        entry.CategoryCounts = haveHeader ? header.CategoryCounts : std::array<std::uint32_t, DemoTimeline::CategoryCount>{};
+        if (haveHeader && !header.Map.empty()) entry.Map = header.Map;
+        if (state == EntryState::Indexed)
+        {
+            std::error_code ec;
+            entry.Size = std::filesystem::file_size(file, ec);
+            try { entry.Modified = CacheStorage::ModifiedTime(file); } catch (...) {}
         }
+    }
 }
 
 void Library::Cancel()

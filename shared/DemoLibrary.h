@@ -225,8 +225,10 @@ private:
     void SaveIndexOptions() const;
     void UpdateEntry(const std::filesystem::path &file, EntryState state,
                      std::size_t eventCount = 0, const std::string &map = std::string(),
-                     const std::string &error = std::string());
+                     const std::string &error = std::string(),
+                     std::size_t knownEntryIndex = static_cast<std::size_t>(-1));
     void IndexFiles(const std::vector<std::filesystem::path> &files,
+                    const std::vector<std::size_t> &entryIndices,
                     const std::shared_ptr<std::atomic_bool> &cancel,
                     const std::shared_ptr<std::atomic<float>> &progress,
                     const DemoTimeline::IndexOptions &options);
