@@ -116,8 +116,8 @@ std::size_t EstimateSearchResultPageMemory(const SearchBatch &batch,
             addString(field.Value);
         }
     }
-    add(sourceCount * (sizeof(std::filesystem::path) +
-        sizeof(std::uintmax_t) + sizeof(std::int64_t)));
+    add(sourceCount * (2 * sizeof(std::filesystem::path) +
+        2 * sizeof(std::uintmax_t) + 2 * sizeof(std::int64_t)));
     add(sourcePathBytes);
     return bytes;
 }
@@ -242,7 +242,9 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             try
             {
                 if (std::filesystem::file_size(source.File) != source.Size ||
-                    CacheStorage::ModifiedTime(source.File) != source.Modified)
+                    CacheStorage::ModifiedTime(source.File) != source.Modified ||
+                    std::filesystem::file_size(source.CacheFile) != source.CacheSize ||
+                    CacheStorage::ModifiedTime(source.CacheFile) != source.CacheModified)
                 {
                     sourceUnchanged = false;
                     break;
@@ -302,7 +304,8 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             {
                 std::size_t sourcePathBytes = 0;
                 for (const auto &source : sourceStamps)
-                    sourcePathBytes += source.File.u8string().capacity() + 1;
+                sourcePathBytes += source.File.u8string().capacity() +
+                    source.CacheFile.u8string().capacity() + 2;
                 const auto estimatedBytes = EstimateSearchResultPageMemory(
                     batch, sourceStamps.size(), sourcePathBytes);
                 if (estimatedBytes <= SearchResultPageCacheBudgetBytes)
@@ -443,9 +446,13 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         {
             sourceSize = std::filesystem::file_size(entry.File);
             sourceModified = CacheStorage::ModifiedTime(entry.File);
+            const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, entry.File);
+            const auto cacheFileSize = std::filesystem::file_size(cacheFile);
+            const auto cacheFileModified = CacheStorage::ModifiedTime(cacheFile);
             try
             {
-                sourceStamps.push_back({entry.File, sourceSize, sourceModified});
+                sourceStamps.push_back({entry.File, sourceSize, sourceModified,
+                    cacheFile, cacheFileSize, cacheFileModified});
             }
             catch (...)
             {
@@ -499,7 +506,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 
                 const auto indexStart = std::chrono::steady_clock::now();
                 CacheStorage::CacheHeader loadedCacheHeader;
-                const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, entry.File);
                 const bool loaded = CacheStorage::ReadCacheFile(
                     cacheFile, entry.File, index.get(), &loadedCacheHeader,
                     optionsFingerprint, needsPlayerStates,
