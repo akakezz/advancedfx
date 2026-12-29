@@ -606,16 +606,16 @@ struct Reader : NativeEventSink
 			}
 			fields.emplace_back(field.first, std::move(value));
 		}
-		AddGameEvent(tick, definition->second.Name, fields);
+		AddGameEvent(tick, definition->second.Name, std::move(fields));
 	}
 	const Event *AddGameEvent(int tick, const std::string &eventName,
-	                          const std::vector<std::pair<std::string, std::string>> &fields) override
+	                          std::vector<std::pair<std::string, std::string>> &&fields) override
 	{
 		Event event;
 		event.Tick = tick;
 		event.Name = eventName;
-		for (const auto &field : fields)
-			event.Fields[field.first] = field.second;
+		for (auto &field : fields)
+			event.Fields.emplace(std::move(field.first), std::move(field.second));
 		auto &observedType = ObservedEventTypes[event.Name];
 		observedType.Name = event.Name;
 		if (observedType.SeenCount < UINT32_MAX) ++observedType.SeenCount;
