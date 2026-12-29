@@ -364,6 +364,7 @@ bool Library::RelinkFolder(const std::filesystem::path &oldFolder,
         m_Entries = std::move(entries);
         m_DisabledIndexFiles = std::move(updatedDisabled);
         ++m_CatalogGeneration;
+        ClearSearchResultPageCacheLocked();
         m_NetworkDiagnosticsDirty = true;
         m_EventCatalogs.clear();
         m_AutocompleteCatalogs.clear();
@@ -407,6 +408,7 @@ void Library::SetEntryIndexEnabled(const std::filesystem::path &file, bool enabl
         if (changed)
         {
             ++m_CatalogGeneration;
+            ClearSearchResultPageCacheLocked();
             m_NetworkDiagnosticsDirty = true;
         }
     }
@@ -442,6 +444,7 @@ void Library::SetFolderIndexEnabled(const std::filesystem::path &folder, bool en
         if (changed)
         {
             ++m_CatalogGeneration;
+            ClearSearchResultPageCacheLocked();
             m_NetworkDiagnosticsDirty = true;
         }
     }
@@ -476,6 +479,7 @@ bool Library::DeleteCacheForFile(const std::filesystem::path &file, std::string 
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         ++m_CatalogGeneration;
+        ClearSearchResultPageCacheLocked();
         m_NetworkDiagnosticsDirty = true;
         RemoveSearchIndexCacheLocked(CacheStorage::PathKey(file));
         for (auto &entry : m_Entries)
@@ -773,6 +777,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
 
             m_Entries.swap(publishedEntries);
             ++m_CatalogGeneration;
+            ClearSearchResultPageCacheLocked();
             m_NetworkDiagnosticsDirty = true;
             ClearSearchIndexCacheLocked();
         }
@@ -956,6 +961,7 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
     ++m_CatalogGeneration;
+    ClearSearchResultPageCacheLocked();
     m_NetworkDiagnosticsDirty = true;
     const auto fileKey = CacheStorage::PathKey(file);
     if (state != EntryState::Indexed)
