@@ -527,7 +527,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         std::uintmax_t sourceSize = 0;
         std::int64_t sourceModified = 0;
         std::shared_ptr<DemoTimeline::Index> index;
-        bool playerStatesLoaded = needsPlayerStates;
         try
         {
             sourceSize = std::filesystem::file_size(entry.File);
@@ -541,7 +540,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 // A failed optional stamp allocation must not fail the search.
                 sourceStampCollectionFailed = true;
             }
-            if (!index && !mapNeedle.empty())
+            if (!mapNeedle.empty())
             {
                 CacheStorage::CacheHeader header;
                 const auto headerStart = std::chrono::steady_clock::now();
@@ -568,10 +567,9 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 }
             }
 
-            bool loadedFromDisk = false;
-            if (!index)
+            index = std::make_shared<DemoTimeline::Index>();
             {
-                index = std::make_shared<DemoTimeline::Index>();
+                
                 const auto indexStart = std::chrono::steady_clock::now();
                 CacheStorage::CacheHeader loadedCacheHeader;
                 const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, entry.File);
@@ -603,7 +601,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     batch.Next.EventIndex = 0;
                     continue;
                 }
-                loadedFromDisk = true;
                 // Existing cache versions remain readable, but only version 27
                 // has searchable block directories. Promote a legacy cache once
                 // without reparsing the source demo or losing player-state data.
@@ -620,10 +617,13 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                         // player snapshots. LoadCached performs the one-time
                         // full-state upgrade before subsequent searches become
                         // block-selective.
-                        if (LoadCached(entry.File, *index, true))
-                            playerStatesLoaded = true;
+                        (void)LoadCached(entry.File, *index, true);
                     }
                 }
+                // Search now owns the selected event blocks independently.
+                // Release the legacy full-event copy after one-time migration.
+                if (loadedCacheHeader.Version < CacheStorage::CacheVersion)
+                    std::vector<DemoTimeline::Event>().swap(index->Events);
             }
 
             if (!mapNeedle.empty() && !Internal::ContainsInsensitiveAscii(index->Map, mapNeedle))
