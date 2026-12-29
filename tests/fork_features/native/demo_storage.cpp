@@ -926,14 +926,14 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         DemoTimeline::Index blockIndex = original;
         blockIndex.File = blockSearchDemo;
         blockIndex.Map = "cp_block_test";
-        blockIndex.TotalTicks = 299;
+        blockIndex.TotalTicks = 16383;
         blockIndex.Events.clear();
         blockIndex.EventTypes.clear();
         DemoTimeline::EventTypeInfo blockEventType;
         blockEventType.Name = "block_probe";
         blockEventType.Kind = DemoTimeline::Category::Combat;
-        blockEventType.Count = 172;
-        blockEventType.SeenCount = 172;
+        blockEventType.Count = 16256;
+        blockEventType.SeenCount = 16256;
         blockEventType.DescriptorDemoCount = 1;
         blockIndex.EventTypes.push_back(blockEventType);
         DemoTimeline::EventTypeInfo statusEventType;
@@ -943,36 +943,36 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         statusEventType.SeenCount = 128;
         statusEventType.DescriptorDemoCount = 1;
         blockIndex.EventTypes.push_back(statusEventType);
-        for (int tick = 0; tick < 300; ++tick)
+        for (int tick = 0; tick < 16384; ++tick)
         {
             DemoTimeline::Event blockEvent;
             blockEvent.Tick = tick;
             blockEvent.Kind = tick >= 128 && tick < 256
                 ? DemoTimeline::Category::StatusEffects : DemoTimeline::Category::Combat;
             blockEvent.Name = tick >= 128 && tick < 256 ? "block_status_probe" : "block_probe";
-            blockEvent.Summary = tick >= 270 && tick <= 272
+            blockEvent.Summary = tick >= 15000 && tick <= 15002
                 ? "Rare phrase appears in this block" : "Ordinary filler record";
             blockEvent.Fields = {{"player_name", "Scout"}, {"payload", "common event data"}};
-            if (tick >= 270 && tick <= 272)
+            if (tick >= 15000 && tick <= 15002)
             {
                 blockEvent.Fields["attacker_name"] = "Scout";
                 blockEvent.Fields["victim_name"] = "Soldier";
             }
-            blockEvent.RecorderDeath = tick == 271;
+            blockEvent.RecorderDeath = tick == 15001;
             blockIndex.Events.push_back(std::move(blockEvent));
         }
         Check(library.SaveCached(blockIndex, &error),
-              ("A 300-event synthetic index can be written as multiple searchable blocks: " + error).c_str());
+              ("A 16,384-event synthetic index can be written as 128 searchable blocks: " + error).c_str());
         DemoTimeline::Index completeBlockIndex;
         DemoLibrary::CacheStorage::BlockReadDiagnostics completeBlockDiagnostics;
         Check(DemoLibrary::CacheStorage::ReadCacheFile(
                   DemoLibrary::CacheStorage::CacheFile(cacheDirectory, blockSearchDemo),
                   blockSearchDemo, &completeBlockIndex, nullptr, options.Fingerprint(),
                   true, nullptr, nullptr, &completeBlockDiagnostics) &&
-              completeBlockIndex.Events.size() == 300 &&
-              completeBlockDiagnostics.BlocksTotal == 3 &&
-              completeBlockDiagnostics.BlocksRead == 3 &&
-              completeBlockDiagnostics.EventsDecoded == 300 &&
+              completeBlockIndex.Events.size() == 16384 &&
+              completeBlockDiagnostics.BlocksTotal == 128 &&
+              completeBlockDiagnostics.BlocksRead == 128 &&
+              completeBlockDiagnostics.EventsDecoded == 16384 &&
               !completeBlockDiagnostics.Partial,
               "A full version-27 cache read round-trips all blocks and verifies their directories");
         library.Refresh();
@@ -982,22 +982,23 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         blockTextSearch.SourceRoot = sourceDirectory;
         blockTextSearch.Text = "rare phrase";
         auto blockPage = library.SearchNext(blockTextSearch, DemoLibrary::SearchCursor{}, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 270 &&
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15000 &&
               blockPage.Diagnostics.PartialIndexLoads == 1 &&
               blockPage.Diagnostics.FullIndexLoads == 0 &&
               blockPage.Diagnostics.EventBlocksRead == 1 &&
-              blockPage.Diagnostics.EventBlocksSkipped == 2 &&
-              blockPage.Diagnostics.EventsDecoded == 44,
-              "A text-prefiltered search decodes only the matching event block");
-        Check(blockPage.Next.EventIndex == 271 && !blockPage.Next.Complete,
+              blockPage.Diagnostics.EventBlocksSkipped == 127 &&
+              blockPage.Diagnostics.EventsDecoded == 128 &&
+              completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128,
+              "A text-prefiltered search decodes one of 128 blocks (a 128x reduction in event decoding)");
+        Check(blockPage.Next.EventIndex == 15001 && !blockPage.Next.Complete,
               "A selective first page retains the original event ordinal in its continuation cursor");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 271 &&
-              blockPage.Next.EventIndex == 272,
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15001 &&
+              blockPage.Next.EventIndex == 15002,
               "Selective pagination resumes at the next original event without duplicates");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 272 &&
-              blockPage.Next.EventIndex == 273,
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15002 &&
+              blockPage.Next.EventIndex == 15003,
               "Selective pagination preserves event order across subsequent pages");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
         Check(blockPage.Results.empty() && blockPage.Next.Complete,
@@ -1012,10 +1013,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockCombinedBatch = library.SearchNext(
             blockCombinedSearch, DemoLibrary::SearchCursor{}, 16);
         Check(blockCombinedBatch.Results.size() == 3 &&
-              blockCombinedBatch.Results.front().EventValue.Tick == 270 &&
-              blockCombinedBatch.Results.back().EventValue.Tick == 272 &&
+              blockCombinedBatch.Results.front().EventValue.Tick == 15000 &&
+              blockCombinedBatch.Results.back().EventValue.Tick == 15002 &&
               blockCombinedBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockCombinedBatch.Diagnostics.EventBlocksSkipped == 2,
+              blockCombinedBatch.Diagnostics.EventBlocksSkipped == 127,
               "Combined free-text, attacker and victim prefilters retain events satisfying every search term");
 
         auto absentBlockText = blockTextSearch;
@@ -1025,7 +1026,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(absentBlockBatch.Results.empty() &&
               absentBlockBatch.Diagnostics.PartialIndexLoads == 1 &&
               absentBlockBatch.Diagnostics.EventBlocksRead == 0 &&
-              absentBlockBatch.Diagnostics.EventBlocksSkipped == 3 &&
+              absentBlockBatch.Diagnostics.EventBlocksSkipped == 128 &&
               absentBlockBatch.Diagnostics.EventsDecoded == 0,
               "The text bloom prefilter can reject every event block without decoding event records");
 
@@ -1041,7 +1042,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockCategoryBatch.Results.front().EventValue.Tick == 128 &&
               blockCategoryBatch.Results.back().EventValue.Tick == 255 &&
               blockCategoryBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockCategoryBatch.Diagnostics.EventBlocksSkipped == 2 &&
+              blockCategoryBatch.Diagnostics.EventBlocksSkipped == 127 &&
               blockCategoryBatch.Diagnostics.EventsDecoded == 128,
               "Per-block category counts skip blocks that cannot contain the selected category");
 
@@ -1055,7 +1056,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockTickBatch.Results.front().EventValue.Tick == 260 &&
               blockTickBatch.Results.back().EventValue.Tick == 280 &&
               blockTickBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockTickBatch.Diagnostics.EventBlocksSkipped == 2,
+              blockTickBatch.Diagnostics.EventBlocksSkipped == 127,
               "Block tick bounds narrow the read to blocks intersecting the inclusive search window");
 
         auto blockRecorderSearch = blockTextSearch;
@@ -1064,9 +1065,9 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockRecorderBatch = library.SearchNext(
             blockRecorderSearch, DemoLibrary::SearchCursor{}, 16);
         Check(blockRecorderBatch.Results.size() == 1 &&
-              blockRecorderBatch.Results.front().EventValue.Tick == 271 &&
+              blockRecorderBatch.Results.front().EventValue.Tick == 15001 &&
               blockRecorderBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockRecorderBatch.Diagnostics.EventBlocksSkipped == 2,
+              blockRecorderBatch.Diagnostics.EventBlocksSkipped == 127,
               "Recorder-death counts skip blocks that cannot contain recorder death events");
 
         // A version-26 cache fixture protects compatibility with libraries
