@@ -68,6 +68,23 @@ struct Event
 	std::map<std::string, std::string> Fields;
 	std::vector<EnrichedField> EnrichedFields;
 };
+ 
+// Receives native game events while the network-state parser is already
+// traversing the demo. The sink preserves the existing native event
+// interpretation without requiring a second pass over the recording.
+class NativeEventSink
+{
+public:
+    virtual ~NativeEventSink() = default;
+    virtual void AddEventDescriptor(const std::string &name) = 0;
+    virtual const Event *AddGameEvent(int tick, const std::string &name,
+        const std::vector<std::pair<std::string, std::string>> &fields) = 0;
+    virtual void ResetUserInfo() = 0;
+    virtual void UpdateUserInfo(int entityIndex, int userId, const std::string &name) = 0;
+    virtual void RemoveUserInfo(int entityIndex) = 0;
+    virtual void SetTickInterval(double interval) = 0;
+    virtual void FinishNativeEvents() = 0;
+};
 // Reusable case-insensitive matcher over the joined event text. The prefix table
 // is built once per query; Matches streams fields without per-event allocation.
 class TextMatcher
@@ -163,9 +180,10 @@ void EnrichEvents(std::vector<Event> &events);
 // Decode transient networked entity state, derive gameplay transitions, and retain
 // only compact player-state snapshots, bounded event records and coverage diagnostics.
 // Full entity/property histories are not cached.
-void EnrichEntityState(const std::filesystem::path &file, Index &index,
+bool EnrichEntityState(const std::filesystem::path &file, Index &index,
                        const std::atomic_bool &cancel, std::atomic<float> &progress,
-                       bool collectPropertyCoverageDiagnostics);
+                       bool collectPropertyCoverageDiagnostics,
+                       NativeEventSink *nativeEventSink = nullptr);
 inline constexpr const char *NetworkReconstructionDisabledMessage =
     "Network reconstruction disabled by indexing profile.";
 // Attach network-derived victim state to native events after the entity pass.
