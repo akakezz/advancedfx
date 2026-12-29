@@ -513,7 +513,12 @@ public:
         if (m_Count >= 2)
             AddBloomTrigram(m_Bloom, m_First, m_Second, value);
         if (m_Count == 0) m_First = value;
-        else m_Second = value;
+        else if (m_Count == 1) m_Second = value;
+        else
+        {
+            m_First = m_Second;
+            m_Second = value;
+        }
         ++m_Count;
     }
 
@@ -1270,6 +1275,24 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
     if (!WriteStringVector(stream, index.PlayerNames) || !WriteStringVector(stream, index.WeaponValues) ||
         !WriteStringVector(stream, index.ConditionValues))
         return failTemp("Failed while writing player/weapon/condition suggestion lists.");
+    const auto dictionaryCount = static_cast<std::uint32_t>(dictionary.size());
+    if (!WriteVarUInt(stream, dictionaryCount))
+        return failTemp("Failed while writing the cache string-dictionary count.");
+    std::string previousDictionaryValue;
+    for (const auto &value : dictionary)
+    {
+        std::size_t prefixLength = 0;
+        const std::size_t maxPrefix = (std::min)(previousDictionaryValue.size(), value.size());
+        while (prefixLength < maxPrefix && previousDictionaryValue[prefixLength] == value[prefixLength])
+            ++prefixLength;
+        const auto prefix = static_cast<std::uint32_t>(prefixLength);
+        const auto suffix = static_cast<std::uint32_t>(value.size() - prefixLength);
+        if (!WriteVarUInt(stream, prefix) || !WriteVarUInt(stream, suffix) ||
+            (suffix && !stream.write(value.data() + prefixLength, suffix)))
+            return failTemp("Failed while writing the front-coded cache string dictionary.");
+        previousDictionaryValue = value;
+    }
+
     std::vector<EventBlockDirectoryEntry> blocks;
     if (!BuildEventBlockDirectory(index.Events, blocks, failureReason))
     {
