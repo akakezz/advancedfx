@@ -53,6 +53,20 @@ void WorkRangeTimelineTrack::Draw(int total, int &inTick, int &outTick, bool edi
 
 	const int in = m_Edge == Edge::In ? m_Pending : inTick;
 	const int out = m_Edge == Edge::Out ? m_Pending : outTick;
+
+	// A completely unset row should explain its purpose instead of looking
+	// like an accidental empty track. Keep the hint inert so the existing
+	// Set In / Set Out controls remain the only empty-state actions.
+	if (total > 0 && !(in >= 0 && out > in))
+	{
+		const char *caption =
+			in < 0 && out < 0 ? "No work range set — use Set In / Set Out below"
+			: in >= 0 && out < 0 ? "In is set — set Out to complete the range"
+			: in < 0 && out >= 0 ? "Out is set — set In to complete the range"
+			: "In must be before Out";
+		ImGui::NeoTimelineSpan(0, total, IM_COL32(115, 120, 130, 32),
+			caption, nullptr, true, false, -1, false, false);
+	}
 	if (in >= 0 && out > in)
 		ImGui::NeoTimelineSpan(in, out, IM_COL32(80, 180, 165, 100),
 			"Selected range", nullptr, true, false, -1, false, false);
