@@ -17,6 +17,7 @@
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace advancedfx
 {
@@ -31,9 +32,11 @@ constexpr std::uint32_t NativeParseTimingCacheVersion = 24;
 constexpr std::uint32_t CacheWriteTimingCacheVersion = 25;
 constexpr std::uint32_t DeathsCategoryCacheVersion = 26;
 constexpr std::uint32_t SearchBlocksCacheVersion = 27;
+constexpr std::uint32_t SearchLookupCacheVersion = 28;
+constexpr std::uint32_t SearchLookupFormatVersion = 1;
 constexpr std::size_t SearchBlockEventCount = 128;
 constexpr std::size_t SearchBloomWordCount = 128;
-static_assert(CacheVersion == SearchBlocksCacheVersion, "Update the public cache version when the stored cache layout changes.");
+static_assert(CacheVersion == SearchLookupCacheVersion, "Update the public cache version when the stored cache layout changes.");
 
 bool IsDeathsCategoryEventName(const std::string &eventName)
 {
@@ -453,12 +456,21 @@ struct EventBlockDirectoryEntry
     std::uint64_t PayloadOffset = 0;
 };
 
-constexpr std::size_t SearchDirectoryCacheBudgetBytes = 32u * 1024u * 1024u;
+constexpr std::size_t SearchDirectoryCacheBudgetBytes = 96u * 1024u * 1024u;
 constexpr std::size_t DecodedEventBlockCacheBudgetBytes = 48u * 1024u * 1024u;
+
+using SearchLookupTerms = std::map<std::string, std::vector<std::uint32_t>>;
+
+struct SearchLookupIndex
+{
+    bool TextComplete = false;
+    SearchLookupTerms Terms;
+};
 
 struct ValidatedSearchDirectory
 {
     std::vector<EventBlockDirectoryEntry> Blocks;
+    SearchLookupIndex Lookup;
     std::uint64_t PayloadOffset = 0;
     std::uint64_t PayloadBytes = 0;
     std::uint64_t DirectoryHash = 0;
@@ -570,8 +582,16 @@ void StoreSearchDirectoryCache(
     std::uintmax_t cacheFileSize, std::int64_t cacheFileModified, const CacheHeader &header)
 {
     if (!directory) return;
-    const std::size_t estimatedBytes = sizeof(ValidatedSearchDirectory) +
+    std::size_t estimatedBytes = sizeof(ValidatedSearchDirectory) +
         directory->Blocks.capacity() * sizeof(EventBlockDirectoryEntry);
+    for (const auto &term : directory->Lookup.Terms)
+    {
+        const std::size_t termBytes = sizeof(term) + term.first.capacity() + 1 +
+            term.second.capacity() * sizeof(std::uint32_t);
+        if (termBytes > (std::numeric_limits<std::size_t>::max)() - estimatedBytes)
+            return;
+        estimatedBytes += termBytes;
+    }
     if (estimatedBytes > SearchDirectoryCacheBudgetBytes) return;
 
     RemoveSearchDirectoryCacheEntry(key);
@@ -784,6 +804,387 @@ bool BuildEventBlockDirectory(const std::vector<DemoTimeline::Event> &events,
         }
     }
     return true;
+}
+
+
+const char SearchLookupMagic[8] = {'H', 'L', 'A', 'E', 'L', 'K', '0', '1'};
+constexpr std::uint32_t MaxSearchLookupTerms = 500000;
+constexpr std::uint64_t MaxSearchLookupPostings = 16000000;
+constexpr std::uint64_t MaxSearchTextPostings = 12000000;
+constexpr std::size_t MaxSearchTextBytesPerEvent = 65536;
+
+std::string LowerLookupValue(std::string value)
+{
+    for (char &c : value)
+        if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
+    return value;
+}
+
+std::string RoleLookupKey(const char *role, char kind, const std::string &value)
+{
+    return std::string("R:") + role + ":" + kind + ":" + value;
+}
+
+bool ParseLookupUserId(const DemoTimeline::Event &event, const std::string &field, int &userId)
+{
+    const auto *value = DemoTimeline::GetField(event, field);
+    if (!value || value->empty()) return false;
+    char *end = nullptr;
+    const long parsed = std::strtol(value->c_str(), &end, 10);
+    if (end == value->c_str() || *end != '\0' || parsed <= 0 ||
+        parsed > (std::numeric_limits<int>::max)()) return false;
+    userId = static_cast<int>(parsed);
+    return true;
+}
+
+std::string LookupClassName(std::uint8_t value)
+{
+    static const char *const names[] = {
+        "", "scout", "sniper", "soldier", "demoman", "medic", "heavy", "pyro", "spy", "engineer"
+    };
+    return value > 0 && value < sizeof(names) / sizeof(names[0]) ? names[value] : "";
+}
+
+std::string LookupTeamName(std::uint8_t value)
+{
+    switch (value)
+    {
+    case 0: return "unassigned";
+    case 1: return "spectator";
+    case 2: return "red";
+    case 3: return "blue";
+    default: return "";
+    }
+}
+
+void AddRoleLookupTerms(const DemoTimeline::Event &event,
+                        const DemoTimeline::Index &index,
+                        std::unordered_set<std::string> &terms,
+                        const char *role)
+{
+    const std::string roleName(role);
+    const auto *knownClass = DemoTimeline::GetField(event, roleName + "_class");
+    const auto *knownTeam = DemoTimeline::GetField(event, roleName + "_team");
+
+    auto addKnownValues = [&](const std::string *known, char kind) {
+        if (!known) return;
+        std::size_t begin = 0;
+        while (begin <= known->size())
+        {
+            const auto end = known->find(';', begin);
+            const auto value = known->substr(begin, end == std::string::npos ? end : end - begin);
+            if (!value.empty())
+                terms.insert(RoleLookupKey(role, kind, LowerLookupValue(value)));
+            if (end == std::string::npos) break;
+            begin = end + 1;
+        }
+    };
+
+    addKnownValues(knownClass, 'C');
+    addKnownValues(knownTeam, 'T');
+    if (knownClass && knownTeam) return;
+    if ((knownClass && knownClass->empty()) && (knownTeam && knownTeam->empty())) return;
+
+    std::string idField = roleName;
+    if (roleName == "victim" || roleName == "player")
+        idField = "userid";
+    if (roleName == "player" && !DemoTimeline::GetField(event, idField))
+        idField = "player_userid";
+    int userId = 0;
+    if (!ParseLookupUserId(event, idField, userId)) return;
+    const auto *state = DemoTimeline::FindPlayerStateAt(index.PlayerStates, userId, event.Tick);
+    if (!state) return;
+    if (!knownClass)
+    {
+        const auto className = LookupClassName(state->Class);
+        if (!className.empty())
+            terms.insert(RoleLookupKey(role, 'C', className));
+    }
+    if (!knownTeam)
+    {
+        const auto teamName = LookupTeamName(state->Team);
+        if (!teamName.empty())
+            terms.insert(RoleLookupKey(role, 'T', teamName));
+    }
+}
+
+std::string BuildEventSearchText(const DemoTimeline::Event &event)
+{
+    std::string text;
+    bool havePart = false;
+    auto append = [&](const std::string &part) {
+        if (havePart) text.push_back(' ');
+        havePart = true;
+        text += part;
+    };
+    append(event.Name);
+    append(event.Summary);
+    for (const auto &field : event.Fields)
+    {
+        append(field.first);
+        append(field.second);
+    }
+    for (const auto &field : event.EnrichedFields)
+    {
+        append(field.Name);
+        append(field.Value);
+    }
+    return text;
+}
+
+bool BuildSearchLookupIndex(const DemoTimeline::Index &index,
+                            SearchLookupIndex &lookup,
+                            std::string *failureReason)
+{
+    lookup = SearchLookupIndex{};
+    bool collectText = true;
+    std::uint64_t textPostings = 0;
+    std::uint64_t totalPostings = 0;
+    static const char *const roles[] = {"attacker", "victim", "assister", "player"};
+    static const char *const moments[] = {
+        "airshot", "uber_drop", "medigun_charge_drop", "direct_hit", "deflection", "shield_charge"
+    };
+
+    for (std::uint32_t eventIndex = 0; eventIndex < index.Events.size(); ++eventIndex)
+    {
+        const auto &event = index.Events[eventIndex];
+        std::unordered_set<std::string> eventTerms;
+        eventTerms.reserve(96);
+        const auto category = static_cast<std::size_t>(event.Kind);
+        if (category < DemoTimeline::CategoryCount)
+            eventTerms.insert("C:" + std::to_string(category));
+        if (event.RecorderDeath) eventTerms.insert("RD");
+        if (!event.Name.empty())
+            eventTerms.insert("N:" + LowerLookupValue(event.Name));
+
+        if (const auto *value = DemoTimeline::GetField(event, "death_cause"))
+            eventTerms.insert("D:" + LowerLookupValue(*value));
+        if (const auto *value = DemoTimeline::GetField(event, "death_crit_type"))
+            eventTerms.insert("K:" + *value);
+        if (const auto *value = DemoTimeline::GetField(event, "medigun_type"))
+            eventTerms.insert("G:" + LowerLookupValue(*value));
+
+        for (const auto *role : roles)
+            AddRoleLookupTerms(event, index, eventTerms, role);
+        for (const auto *moment : moments)
+            if (DemoTimeline::MatchesMoment(event, moment))
+                eventTerms.insert(std::string("M:") + moment);
+
+        if (collectText)
+        {
+            const auto corpus = BuildEventSearchText(event);
+            if (corpus.size() > MaxSearchTextBytesPerEvent)
+            {
+                collectText = false;
+            }
+            else
+            {
+                std::unordered_set<std::string> textTerms;
+                if (corpus.size() >= 3)
+                {
+                    textTerms.reserve((std::min)(corpus.size(), std::size_t(512)));
+                    for (std::size_t i = 0; i + 2 < corpus.size(); ++i)
+                    {
+                        std::string key(1, 'T');
+                        for (std::size_t j = 0; j < 3; ++j)
+                        {
+                            unsigned char c = static_cast<unsigned char>(corpus[i + j]);
+                            if ('A' <= c && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+                            key.push_back(static_cast<char>(c));
+                        }
+                        textTerms.insert(std::move(key));
+                    }
+                }
+                if (textPostings + textTerms.size() > MaxSearchTextPostings)
+                    collectText = false;
+                else
+                {
+                    textPostings += textTerms.size();
+                    eventTerms.insert(textTerms.begin(), textTerms.end());
+                }
+            }
+        }
+
+        if (totalPostings + eventTerms.size() > MaxSearchLookupPostings)
+        {
+            if (failureReason) *failureReason =
+                "The searchable lookup table exceeded its safety limit while indexing this demo.";
+            return false;
+        }
+        totalPostings += eventTerms.size();
+        for (const auto &term : eventTerms)
+            lookup.Terms[term].push_back(eventIndex);
+
+        if (!collectText)
+        {
+            // Once the text portion exceeds its conservative storage budget,
+            // remove it entirely rather than persist incomplete postings that
+            // could cause false-negative substring searches.
+            for (auto it = lookup.Terms.begin(); it != lookup.Terms.end(); )
+            {
+                if (!it->first.empty() && it->first[0] == 'T')
+                {
+                    totalPostings -= it->second.size();
+                    it = lookup.Terms.erase(it);
+                }
+                else ++it;
+            }
+            textPostings = 0;
+            // Do not repeatedly perform the erase on later events.
+            collectText = false;
+        }
+    }
+
+    lookup.TextComplete = collectText;
+    if (lookup.Terms.size() > MaxSearchLookupTerms)
+    {
+        if (failureReason) *failureReason = "The searchable lookup table has too many distinct terms.";
+        return false;
+    }
+    return true;
+}
+
+bool WriteSearchLookupIndex(std::ostream &stream, const SearchLookupIndex &lookup)
+{
+    stream.write(SearchLookupMagic, sizeof(SearchLookupMagic));
+    const std::uint8_t textComplete = lookup.TextComplete ? 1 : 0;
+    const auto termCount = static_cast<std::uint32_t>(lookup.Terms.size());
+    if (!WriteValue(stream, SearchLookupFormatVersion) ||
+        !WriteValue(stream, textComplete) || !WriteValue(stream, termCount))
+        return false;
+
+    for (const auto &term : lookup.Terms)
+    {
+        const auto postingCount = static_cast<std::uint32_t>(term.second.size());
+        if (term.first.empty() || term.first.size() > 256 || !postingCount ||
+            !WriteString(stream, term.first) || !WriteValue(stream, postingCount))
+            return false;
+        std::uint32_t previous = 0;
+        for (std::size_t i = 0; i < term.second.size(); ++i)
+        {
+            const auto position = term.second[i];
+            if ((i && position <= previous) ||
+                !WriteVarUInt(stream, i ? position - previous : position + 1))
+                return false;
+            previous = position;
+        }
+    }
+    return bool(stream);
+}
+
+bool ReadSearchLookupIndex(std::istream &stream, std::uint32_t eventCount,
+                           SearchLookupIndex &lookup)
+{
+    char magic[sizeof(SearchLookupMagic)]{};
+    std::uint32_t version = 0, termCount = 0;
+    std::uint8_t textComplete = 0;
+    if (!stream.read(magic, sizeof(magic)) ||
+        std::memcmp(magic, SearchLookupMagic, sizeof(magic)) ||
+        !ReadValue(stream, version) || version != SearchLookupFormatVersion ||
+        !ReadValue(stream, textComplete) || textComplete > 1 ||
+        !ReadValue(stream, termCount) || termCount > MaxSearchLookupTerms)
+        return false;
+
+    SearchLookupIndex decoded;
+    decoded.TextComplete = textComplete != 0;
+    std::string previousTerm;
+    std::uint64_t totalPostings = 0;
+    for (std::uint32_t termIndex = 0; termIndex < termCount; ++termIndex)
+    {
+        std::string key;
+        std::uint32_t postingCount = 0;
+        if (!ReadString(stream, key) || key.empty() || key.size() > 256 ||
+            (!previousTerm.empty() && key <= previousTerm) ||
+            !ReadValue(stream, postingCount) || !postingCount ||
+            postingCount > eventCount)
+            return false;
+        if (postingCount > MaxSearchLookupPostings - totalPostings)
+            return false;
+        totalPostings += postingCount;
+        auto &positions = decoded.Terms[key];
+        positions.reserve(postingCount);
+        std::uint32_t previous = 0;
+        for (std::uint32_t i = 0; i < postingCount; ++i)
+        {
+            std::uint32_t delta = 0;
+            if (!ReadVarUInt(stream, delta) || !delta)
+                return false;
+            const std::uint64_t position = i
+                ? std::uint64_t(previous) + delta
+                : std::uint64_t(delta) - 1;
+            if (position >= eventCount || (i && position <= previous))
+                return false;
+            previous = static_cast<std::uint32_t>(position);
+            positions.push_back(previous);
+        }
+        previousTerm = std::move(key);
+    }
+    lookup = std::move(decoded);
+    return true;
+}
+
+void IntersectSortedPositions(std::vector<std::uint32_t> &left,
+                              const std::vector<std::uint32_t> &right)
+{
+    std::vector<std::uint32_t> intersection;
+    intersection.reserve((std::min)(left.size(), right.size()));
+    std::set_intersection(left.begin(), left.end(), right.begin(), right.end(),
+        std::back_inserter(intersection));
+    left.swap(intersection);
+}
+
+void BuildCandidatePositions(const SearchLookupIndex &lookup,
+                             const SearchBlockFilter &filter,
+                             std::uint32_t eventCount,
+                             std::vector<std::uint32_t> &candidates)
+{
+    candidates.clear();
+    bool initialized = false;
+    // Category is an OR across selected categories.
+    for (std::size_t category = 0; category < filter.Categories.size(); ++category)
+    {
+        if (!filter.Categories[category]) continue;
+        const auto found = lookup.Terms.find("C:" + std::to_string(category));
+        if (found == lookup.Terms.end()) continue;
+        if (!initialized)
+        {
+            candidates = found->second;
+            initialized = true;
+        }
+        else
+        {
+            std::vector<std::uint32_t> merged;
+            merged.reserve(candidates.size() + found->second.size());
+            std::set_union(candidates.begin(), candidates.end(),
+                found->second.begin(), found->second.end(), std::back_inserter(merged));
+            candidates.swap(merged);
+        }
+    }
+    if (!initialized)
+    {
+        candidates.clear();
+        return;
+    }
+
+    if (filter.RecorderDeathsOnly)
+    {
+        const auto found = lookup.Terms.find("RD");
+        if (found == lookup.Terms.end()) { candidates.clear(); return; }
+        IntersectSortedPositions(candidates, found->second);
+    }
+
+    for (const auto &key : filter.LookupTerms)
+    {
+        if (key.size() == 4 && key[0] == 'T' && !lookup.TextComplete)
+            continue;
+        const auto found = lookup.Terms.find(key);
+        if (found == lookup.Terms.end()) { candidates.clear(); return; }
+        IntersectSortedPositions(candidates, found->second);
+        if (candidates.empty()) return;
+    }
+
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+        [&](std::uint32_t position) { return position >= eventCount; }), candidates.end());
 }
 
 bool BlockMatchesSearch(const EventBlockDirectoryEntry &block, const SearchBlockFilter &filter)
@@ -1233,6 +1634,10 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
             HashDirectory(uncachedBlocks) != storedDirectoryHash)
             return false;
         directoryHashFromFile = storedDirectoryHash;
+        SearchLookupIndex uncachedLookup;
+        if (header.Version >= SearchLookupCacheVersion &&
+            !ReadSearchLookupIndex(stream, header.EventCount, uncachedLookup))
+            return false;
         const auto payloadStart = stream.tellg();
         if (payloadStart < std::streampos(0))
             return false;
@@ -1253,6 +1658,7 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         {
             auto directory = std::make_shared<ValidatedSearchDirectory>();
             directory->Blocks = std::move(uncachedBlocks);
+            directory->Lookup = std::move(uncachedLookup);
             directory->PayloadOffset = payloadOffset;
             directory->PayloadBytes = totalPayloadBytes;
             directory->DirectoryHash = storedDirectoryHash;
@@ -1277,13 +1683,28 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
     if (!blockEntries)
         return false;
     const auto &blocks = *blockEntries;
+    const SearchLookupIndex *searchLookup = cachedDirectory
+        ? &cachedDirectory->Lookup : nullptr;
+    std::vector<std::uint32_t> candidatePositions;
+    const bool lookupSearch = blockFilter && header.Version >= SearchLookupCacheVersion && searchLookup;
+    if (lookupSearch)
+        BuildCandidatePositions(*searchLookup, *blockFilter, header.EventCount, candidatePositions);
+
     std::vector<bool> selected(blocks.size(), true);
     std::size_t selectedEventCount = 0;
     std::size_t skippedBlocks = 0;
     for (std::size_t i = 0; i < blocks.size(); ++i)
     {
-        selected[i] = !blockFilter || BlockMatchesSearch(blocks[i], *blockFilter);
-        if (selected[i]) selectedEventCount += blocks[i].EventCount;
+        const auto &block = blocks[i];
+        bool containsCandidate = true;
+        if (lookupSearch)
+        {
+            const auto first = std::lower_bound(candidatePositions.begin(), candidatePositions.end(), block.FirstEvent);
+            containsCandidate = first != candidatePositions.end() &&
+                *first < block.FirstEvent + block.EventCount;
+        }
+        selected[i] = containsCandidate && (!blockFilter || BlockMatchesSearch(block, *blockFilter));
+        if (selected[i]) selectedEventCount += block.EventCount;
         else ++skippedBlocks;
     }
     const bool partial = skippedBlocks != 0;
@@ -1291,13 +1712,39 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
     {
         blockDiagnostics->BlocksTotal = blocks.size();
         blockDiagnostics->BlocksSkipped = skippedBlocks;
+        blockDiagnostics->LookupCandidates = lookupSearch ? candidatePositions.size() : selectedEventCount;
         blockDiagnostics->Partial = partial;
     }
     if (decodedEventBlocks)
         decodedEventBlocks->reserve(blocks.size() - skippedBlocks);
     else
         result.Events.reserve(selectedEventCount);
-    if (eventIndices && partial) eventIndices->reserve(selectedEventCount);
+    if (eventIndices) eventIndices->reserve(lookupSearch ? candidatePositions.size() : selectedEventCount);
+    if (eventIndices)
+    {
+        if (lookupSearch)
+        {
+            for (const auto position : candidatePositions)
+            {
+                const auto block = std::upper_bound(blocks.begin(), blocks.end(), position,
+                    [](std::uint32_t event, const EventBlockDirectoryEntry &candidate) {
+                        return event < candidate.FirstEvent;
+                    });
+                if (block == blocks.begin()) continue;
+                const auto &owner = *std::prev(block);
+                const auto blockIndex = static_cast<std::size_t>(std::distance(blocks.begin(), std::prev(block)));
+                if (position >= owner.FirstEvent + owner.EventCount || !selected[blockIndex]) continue;
+                eventIndices->push_back(position);
+            }
+        }
+        else
+        {
+            for (std::size_t i = 0; i < blocks.size(); ++i)
+                if (selected[i])
+                    for (std::uint32_t local = 0; local < blocks[i].EventCount; ++local)
+                        eventIndices->push_back(blocks[i].FirstEvent + local);
+        }
+    }
 
     const std::uint64_t directoryHash = cachedDirectory
         ? cachedDirectory->DirectoryHash : directoryHashFromFile;
@@ -1352,9 +1799,7 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
                 ++blockDiagnostics->BlocksRead;
                 blockDiagnostics->EventsDecoded += decoded.size();
             }
-            if (eventIndices && partial)
-                for (std::uint32_t local = 0; local < block.EventCount; ++local)
-                    eventIndices->push_back(block.FirstEvent + local);
+
         }
     }
     if (blockDiagnostics)
@@ -1692,6 +2137,14 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
         std::filesystem::remove(temporary, error);
         return false;
     }
+    SearchLookupIndex searchLookup;
+    if (!BuildSearchLookupIndex(index, searchLookup, failureReason))
+    {
+        stream.close();
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+
     const auto blockCount = static_cast<std::uint32_t>(blocks.size());
     if (!WriteValue(stream, blockCount))
         return failTemp("Failed while writing the cache search-block count.");
@@ -1716,6 +2169,9 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
             return failTemp("Failed while reserving a cache block payload length.");
         blockPayloadSizePositions.push_back(sizePosition);
     }
+
+    if (!WriteSearchLookupIndex(stream, searchLookup))
+        return failTemp("Failed while writing the searchable lookup table.");
 
     for (std::size_t blockIndex = 0; blockIndex < blocks.size(); ++blockIndex)
     {
