@@ -10951,7 +10951,7 @@ static void DrawDemoFixesPanel()
 					MirvFix_SetPovDeathcam(deathcam);
 				}
 				if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
-					TextSecondary("Saved; waiting for the TF2/TF2C observer and sound hooks.");
+					TextSecondary("Saved; waiting for the TF2/TF2C observer hook.");
 				TextSecondary("Prevents POV death/freeze-camera effects from taking over the HLAE view.");
 				DrawOverlayHint("Uses roaming observer mode instead of entering the local freeze-cam state. The exact FreezeCam zoom sound is also filtered when the engine sound-start hook is available; other demo audio stays normal. Enable this before the player dies, then check mirv_fix povDeathcam status for sound-filter availability.");
 				ImGui::Spacing();

@@ -5420,7 +5420,7 @@ bool MirvFix_SetPovDeathcam(bool enabled)
 	g_Tf2PovDeathcamSoundFilter.store(soundHookAvailable, std::memory_order_release);
 	g_Tf2PovDeathcam = true;
 	if (!soundHookAvailable)
-		Tier0_Warning("POV deathcam: visual suppression is enabled, but the engine sound-start hook is unavailable; the FreezeCam zoom sample will remain audible.\\n");
+		Tier0_Warning("POV deathcam: visual suppression is enabled, but the engine sound-start hook is unavailable; the FreezeCam zoom sample will remain audible.\n");
 	return true;
 }
 // End TF2 POV deathcam control.
@@ -6811,7 +6811,7 @@ CON_COMMAND(mirv_fix, "Various fixes")
 			if (argc == 3 && (!std::strcmp(args->ArgV(2), "0") || !std::strcmp(args->ArgV(2), "1")))
 			{
 				if (!MirvFix_SetPovDeathcam(!std::strcmp(args->ArgV(2), "1")))
-					Tier0_Warning("POV deathcam fix unavailable: requires TF2/TF2C VClient017 observer receive tables, the proxy hook, and the engine sound-start hook.\n");
+					Tier0_Warning("POV deathcam fix unavailable: requires TF2/TF2C VClient017 observer receive tables and the observer proxy hook.\n");
 				else
 					AfxHookSource::CameraOverlay::RememberDemoFixPreference(
 					    AfxHookSource::CameraOverlay::DemoFixPreference::Deathcam,
