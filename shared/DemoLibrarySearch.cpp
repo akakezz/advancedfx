@@ -80,6 +80,105 @@ std::string SearchResultPageCacheKey(const SearchFilters &filters,
     return key;
 }
 
+
+void AddSearchTextLookupTerms(const std::string &value, std::vector<std::string> &terms)
+{
+    if (value.size() < 3) return;
+    const auto lowered = Lower(value);
+    for (std::size_t i = 0; i + 2 < lowered.size(); ++i)
+    {
+        std::string key(1, 'T');
+        for (std::size_t j = 0; j < 3; ++j)
+        {
+            unsigned char c = static_cast<unsigned char>(lowered[i + j]);
+            if ('A' <= c && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
+            key.push_back(static_cast<char>(c));
+        }
+        terms.push_back(std::move(key));
+    }
+}
+
+void AddRoleLookupTerm(std::vector<std::string> &terms, const char *role,
+                       char kind, const std::string &value,
+                       const std::vector<std::string> &supported)
+{
+    if (value.empty()) return;
+    const auto lowered = Lower(value);
+    if (std::find(supported.begin(), supported.end(), lowered) == supported.end())
+        return; // Unknown aliases retain the authoritative event-by-event fallback.
+    terms.push_back(std::string("R:") + role + ":" + kind + ":" + lowered);
+}
+
+std::vector<std::string> BuildSearchLookupTerms(
+    const SearchFilters &filters,
+    const std::string &textNeedle,
+    const std::string &eventNeedle,
+    const std::string &playerNeedle,
+    const std::string &weaponValueNeedle,
+    const std::string &attackerNeedle,
+    const std::string &victimNeedle,
+    const std::string &assisterNeedle,
+    const std::string &deathType,
+    const std::string &deathCritical,
+    const std::string &moment,
+    const std::string &medigunType,
+    const std::string &attackerClass,
+    const std::string &victimClass,
+    const std::string &assisterClass,
+    const std::string &playerClass,
+    const std::string &attackerTeam,
+    const std::string &victimTeam,
+    const std::string &assisterTeam,
+    const std::string &playerTeam)
+{
+    std::vector<std::string> terms;
+    AddSearchTextLookupTerms(textNeedle, terms);
+    AddSearchTextLookupTerms(eventNeedle, terms);
+    AddSearchTextLookupTerms(playerNeedle, terms);
+    AddSearchTextLookupTerms(weaponValueNeedle, terms);
+    AddSearchTextLookupTerms(attackerNeedle, terms);
+    AddSearchTextLookupTerms(victimNeedle, terms);
+    AddSearchTextLookupTerms(assisterNeedle, terms);
+
+    if (!filters.Condition.empty())
+        terms.push_back("C:0"); // StatusEffects; MatchesCondition remains the final authority.
+    if (!filters.SpecialKill.empty() || !deathType.empty() || !deathCritical.empty())
+        terms.push_back("N:player_death");
+    if (!deathType.empty())
+        terms.push_back("D:" + Lower(deathType));
+    if (!deathCritical.empty())
+        terms.push_back("K:" + deathCritical);
+    if (!moment.empty())
+        terms.push_back("M:" + moment);
+    if (filters.AirshotsOnly)
+        terms.push_back("M:airshot");
+    if (!medigunType.empty())
+    {
+        terms.push_back("M:medigun_charge_drop");
+        if (medigunType != "unknown")
+            terms.push_back("G:" + medigunType);
+    }
+
+    static const std::vector<std::string> supportedClasses = {
+        "scout", "sniper", "soldier", "demoman", "medic", "heavy", "pyro", "spy", "engineer"
+    };
+    static const std::vector<std::string> supportedTeams = {
+        "unassigned", "spectator", "red", "blue"
+    };
+    AddRoleLookupTerm(terms, "attacker", 'C', attackerClass, supportedClasses);
+    AddRoleLookupTerm(terms, "victim", 'C', victimClass, supportedClasses);
+    AddRoleLookupTerm(terms, "assister", 'C', assisterClass, supportedClasses);
+    AddRoleLookupTerm(terms, "player", 'C', playerClass, supportedClasses);
+    AddRoleLookupTerm(terms, "attacker", 'T', attackerTeam, supportedTeams);
+    AddRoleLookupTerm(terms, "victim", 'T', victimTeam, supportedTeams);
+    AddRoleLookupTerm(terms, "assister", 'T', assisterTeam, supportedTeams);
+    AddRoleLookupTerm(terms, "player", 'T', playerTeam, supportedTeams);
+
+    std::sort(terms.begin(), terms.end());
+    terms.erase(std::unique(terms.begin(), terms.end()), terms.end());
+    return terms;
+}
+
 std::size_t EstimateSearchResultPageMemory(const SearchBatch &batch,
                                            std::size_t sourceCount,
                                            std::size_t sourcePathBytes)
@@ -360,16 +459,24 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     if (!textNeedle.empty()) blockFilter.TextNeedles.push_back(textNeedle);
     if (!eventNeedle.empty()) blockFilter.TextNeedles.push_back(eventNeedle);
     if (!playerNeedle.empty()) blockFilter.TextNeedles.push_back(playerNeedle);
+    if (!weaponValueNeedle.empty()) blockFilter.TextNeedles.push_back(weaponValueNeedle);
     if (!attackerNeedle.empty()) blockFilter.TextNeedles.push_back(attackerNeedle);
     if (!victimNeedle.empty()) blockFilter.TextNeedles.push_back(victimNeedle);
     if (!assisterNeedle.empty()) blockFilter.TextNeedles.push_back(assisterNeedle);
+    blockFilter.LookupTerms = BuildSearchLookupTerms(filters, textNeedle, eventNeedle,
+        playerNeedle, weaponValueNeedle, attackerNeedle, victimNeedle, assisterNeedle,
+        deathType, deathCritical, Lower(filters.Moment), medigunType,
+        attackerClass, victimClass, assisterClass, playerClass,
+        attackerTeam, victimTeam, assisterTeam, playerTeam);
     std::vector<CacheStorage::DecodedEventBlock> decodedEventBlocks;
+    std::vector<std::uint32_t> candidateEventIndices;
     CacheStorage::BlockReadDiagnostics blockReadDiagnostics;
     const auto firstEntry = (std::min)(cursor.EntryIndex, entries.size());
     for (std::size_t entryIndex = firstEntry; entryIndex < entries.size(); ++entryIndex)
     {
         ++batch.Diagnostics.EntriesVisited;
         decodedEventBlocks.clear();
+        candidateEventIndices.clear();
         blockReadDiagnostics = CacheStorage::BlockReadDiagnostics{};
         const auto &entry = entries[entryIndex];
         if (entry.State != EntryState::Indexed)
@@ -466,16 +573,17 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 
                 const auto indexStart = std::chrono::steady_clock::now();
                 CacheStorage::CacheHeader loadedCacheHeader;
-                const bool loaded = CacheStorage::ReadCacheFile(
+                bool loaded = CacheStorage::ReadCacheFile(
                     cacheFile, entry.File, index.get(), &loadedCacheHeader,
                     optionsFingerprint, needsPlayerStates,
-                    &blockFilter, nullptr, &blockReadDiagnostics, &decodedEventBlocks);
+                    &blockFilter, &candidateEventIndices, &blockReadDiagnostics, &decodedEventBlocks);
                 batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - indexStart).count());
                 batch.Diagnostics.EventBlocksRead += blockReadDiagnostics.BlocksRead;
                 batch.Diagnostics.EventBlocksSkipped += blockReadDiagnostics.BlocksSkipped;
                 batch.Diagnostics.EventsDecoded += blockReadDiagnostics.EventsDecoded;
+                batch.Diagnostics.LookupCandidates += blockReadDiagnostics.LookupCandidates;
                 batch.Diagnostics.DirectoryCacheHits += blockReadDiagnostics.DirectoryCacheHits;
                 batch.Diagnostics.DirectoryCacheMisses += blockReadDiagnostics.DirectoryCacheMisses;
                 batch.Diagnostics.DecodedBlockCacheHits += blockReadDiagnostics.DecodedBlockCacheHits;
@@ -498,29 +606,29 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     batch.Next.EventIndex = 0;
                     continue;
                 }
-                // Existing cache versions remain readable, but only version 27
-                // has searchable block directories. Promote a legacy cache once
-                // without reparsing the source demo or losing player-state data.
-                if (loadedCacheHeader.Version < CacheStorage::CacheVersion)
+                // Promote older caches from their stored event records, never by
+                // reparsing the original demo. Version 28 adds the persistent
+                // inverted lookup table; reread once so this very query can use it.
+                if (loaded && loadedCacheHeader.Version < CacheStorage::CacheVersion)
                 {
-                    if (needsPlayerStates)
+                    DemoTimeline::Index upgradeIndex;
+                    if (LoadCached(entry.File, upgradeIndex, true))
                     {
-                        std::string ignoredFailure;
-                        CacheStorage::WriteCacheFile(cacheFile, *index, &ignoredFailure);
-                    }
-                    else
-                    {
-                        // The initial lightweight read intentionally skipped
-                        // player snapshots. LoadCached performs the one-time
-                        // full-state upgrade before subsequent searches become
-                        // block-selective.
-                        (void)LoadCached(entry.File, *index, true);
+                        std::string upgradeError;
+                        if (SaveCached(upgradeIndex, &upgradeError))
+                        {
+                            index = std::make_shared<DemoTimeline::Index>();
+                            candidateEventIndices.clear();
+                            blockReadDiagnostics = CacheStorage::BlockReadDiagnostics{};
+                            loadedCacheHeader = CacheStorage::CacheHeader{};
+                            loaded = CacheStorage::ReadCacheFile(
+                                cacheFile, entry.File, index.get(), &loadedCacheHeader,
+                                optionsFingerprint, needsPlayerStates,
+                                &blockFilter, &candidateEventIndices,
+                                &blockReadDiagnostics, &decodedEventBlocks);
+                        }
                     }
                 }
-                // Search now owns the selected event blocks independently.
-                // Release the legacy full-event copy after one-time migration.
-                if (loadedCacheHeader.Version < CacheStorage::CacheVersion)
-                    std::vector<DemoTimeline::Event>().swap(index->Events);
             }
 
             if (!mapNeedle.empty() && !Internal::ContainsInsensitiveAscii(index->Map, mapNeedle))
@@ -673,58 +781,51 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             return batch.Results.size() >= limit;
         };
 
-        for (std::size_t blockIndex = 0; blockIndex < decodedEventBlocks.size(); ++blockIndex)
+        std::size_t blockIndex = 0;
+        const std::size_t firstCandidate = entryIndex == cursor.EntryIndex
+            ? static_cast<std::size_t>(std::lower_bound(candidateEventIndices.begin(),
+                candidateEventIndices.end(), cursor.EventIndex) - candidateEventIndices.begin())
+            : 0;
+        for (std::size_t candidateIndex = firstCandidate;
+             candidateIndex < candidateEventIndices.size(); ++candidateIndex)
         {
-            const auto &blockView = decodedEventBlocks[blockIndex];
-            if (!blockView.Events || blockView.Events->empty()) continue;
-            const auto &blockEvents = *blockView.Events;
-
-            std::size_t tickBegin = 0;
-            std::size_t tickEnd = blockEvents.size();
-            if (filters.MinTick >= 0)
-                tickBegin = static_cast<std::size_t>(std::lower_bound(
-                    blockEvents.begin(), blockEvents.end(), filters.MinTick,
-                    [](const DemoTimeline::Event &event, int tick) { return event.Tick < tick; }) -
-                    blockEvents.begin());
-            if (filters.MaxTick >= 0)
-                tickEnd = static_cast<std::size_t>(std::upper_bound(
-                    blockEvents.begin(), blockEvents.end(), filters.MaxTick,
-                    [](int tick, const DemoTimeline::Event &event) { return tick < event.Tick; }) -
-                    blockEvents.begin());
-
-            std::size_t cursorLocalIndex = 0;
-            if (entryIndex == cursor.EntryIndex)
+            const std::size_t sourceEventIndex = candidateEventIndices[candidateIndex];
+            while (blockIndex < decodedEventBlocks.size())
             {
-                const std::size_t blockEndEventIndex =
-                    static_cast<std::size_t>(blockView.FirstEvent) + blockEvents.size();
-                if (cursor.EventIndex >= blockEndEventIndex)
-                    continue;
-                if (cursor.EventIndex > blockView.FirstEvent)
-                    cursorLocalIndex = cursor.EventIndex - blockView.FirstEvent;
+                const auto &candidateBlock = decodedEventBlocks[blockIndex];
+                const std::size_t blockEnd = static_cast<std::size_t>(candidateBlock.FirstEvent) +
+                    (candidateBlock.Events ? candidateBlock.Events->size() : 0);
+                if (sourceEventIndex < blockEnd) break;
+                ++blockIndex;
             }
+            if (blockIndex >= decodedEventBlocks.size()) break;
 
-            const std::size_t firstLocalEvent = (std::max)(tickBegin, cursorLocalIndex);
-            for (std::size_t localIndex = firstLocalEvent; localIndex < tickEnd; ++localIndex)
+            const auto &blockView = decodedEventBlocks[blockIndex];
+            if (!blockView.Events || sourceEventIndex < blockView.FirstEvent)
+                continue;
+            const std::size_t localIndex = sourceEventIndex - blockView.FirstEvent;
+            if (localIndex >= blockView.Events->size())
+                continue;
+            const auto &event = (*blockView.Events)[localIndex];
+            if ((filters.MinTick >= 0 && event.Tick < filters.MinTick) ||
+                (filters.MaxTick >= 0 && event.Tick > filters.MaxTick))
+                continue;
+
+            if (processEvent(event))
             {
-                const std::size_t sourceEventIndex =
-                    static_cast<std::size_t>(blockView.FirstEvent) + localIndex;
-                if (processEvent(blockEvents[localIndex]))
+                const bool endOfCandidates = candidateIndex + 1 >= candidateEventIndices.size();
+                if (endOfCandidates)
                 {
-                    const bool endOfCurrentBlock = localIndex + 1 >= tickEnd;
-                    const bool endOfSelectedBlocks = blockIndex + 1 >= decodedEventBlocks.size();
-                    if (endOfCurrentBlock && endOfSelectedBlocks)
-                    {
-                        batch.Next.EntryIndex = entryIndex + 1;
-                        batch.Next.EventIndex = 0;
-                    }
-                    else
-                    {
-                        batch.Next.EntryIndex = entryIndex;
-                        batch.Next.EventIndex = sourceEventIndex + 1;
-                    }
-                    batch.Next.Complete = batch.Next.EntryIndex >= entries.size();
-                    return finishAndCache();
+                    batch.Next.EntryIndex = entryIndex + 1;
+                    batch.Next.EventIndex = 0;
                 }
+                else
+                {
+                    batch.Next.EntryIndex = entryIndex;
+                    batch.Next.EventIndex = sourceEventIndex + 1;
+                }
+                batch.Next.Complete = batch.Next.EntryIndex >= entries.size();
+                return finishAndCache();
             }
         }
 
