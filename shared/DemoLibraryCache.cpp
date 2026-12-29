@@ -1257,80 +1257,62 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
     if (!blockEntries)
         return false;
     const auto &blocks = *blockEntries;
-    stream.clear();
-    stream.seekg(static_cast<std::streamoff>(payloadOffset), std::ios::beg);
-    if (!stream)
-        return false;
-
-    std::vector<bool> selected(blocks.size(), true);
-    std::size_t selectedEventCount = 0;
-    std::size_t skippedBlocks = 0;
-    for (std::size_t i = 0; i < blocks.size(); ++i)
-    {
-        selected[i] = !blockFilter || BlockMatchesSearch(blocks[i], *blockFilter);
-        if (selected[i]) selectedEventCount += blocks[i].EventCount;
-        else ++skippedBlocks;
-    }
-    const bool partial = skippedBlocks != 0;
-    if (blockDiagnostics)
-    {
-        blockDiagnostics->BlocksTotal = blocks.size();
-        blockDiagnostics->BlocksSkipped = skippedBlocks;
-        blockDiagnostics->BlocksRead = blocks.size() - skippedBlocks;
-        blockDiagnostics->Partial = partial;
-    }
-    result.Events.reserve(selectedEventCount);
+    if (decodedEventBlocks)
+        decodedEventBlocks->reserve(blocks.size());
+    else
+        result.Events.reserve(selectedEventCount);
     if (eventIndices && partial) eventIndices->reserve(selectedEventCount);
 
     for (std::size_t blockIndex = 0; blockIndex < blocks.size(); ++blockIndex)
     {
         const auto &block = blocks[blockIndex];
         if (!selected[blockIndex])
-        {
-            stream.seekg(static_cast<std::streamoff>(block.PayloadBytes), std::ios::cur);
-            if (!stream) return false;
             continue;
-        }
 
-        const auto blockStart = stream.tellg();
-        if (blockStart < std::streampos(0)) return false;
-        std::vector<std::string> dictionary;
-        if (!ReadStringDictionary(stream, dictionary, true))
-            return false;
-
-        EventBlockDirectoryEntry observed;
-        observed.FirstEvent = block.FirstEvent;
-        int previousTick = (std::numeric_limits<int>::min)();
-        for (std::uint32_t localIndex = 0; localIndex < block.EventCount; ++localIndex)
+        if (decodedEventBlocks)
         {
-            DemoTimeline::Event event;
-            if (!ReadCachedEvent(stream, event, dictionary, header.Version) ||
-                event.Tick < previousTick || event.Tick < block.MinTick || event.Tick > block.MaxTick)
-                return false;
-            previousTick = event.Tick;
-            if (localIndex == 0) observed.MinTick = event.Tick;
-            observed.MaxTick = event.Tick;
-            const auto category = static_cast<std::size_t>(event.Kind);
-            if (category >= observed.CategoryCounts.size()) return false;
-            ++observed.CategoryCounts[category];
-            if (event.RecorderDeath) ++observed.RecorderDeathCount;
-            AddEventTextBloom(event, observed.TextBloom);
-            if (eventIndices && partial)
-                eventIndices->push_back(block.FirstEvent + localIndex);
-            result.Events.push_back(std::move(event));
-            if (blockDiagnostics) ++blockDiagnostics->EventsDecoded;
+            const auto decodedKey = DecodedEventBlockCacheKey(
+                directoryCacheKey, bytes, cacheFileModified,
+                cachedDirectory ? cachedDirectory->DirectoryHash : 0, blockIndex);
+            auto decoded = FindDecodedEventBlock(decodedKey);
+            if (decoded)
+            {
+                if (blockDiagnostics) ++blockDiagnostics->DecodedBlockCacheHits;
+            }
+            else
+            {
+                if (blockDiagnostics) ++blockDiagnostics->DecodedBlockCacheMisses;
+                if (!DecodeEventBlock(stream, block, header.Version, decoded))
+                    return false;
+                if (blockDiagnostics)
+                {
+                    ++blockDiagnostics->BlocksRead;
+                    blockDiagnostics->EventsDecoded += decoded->size();
+                }
+                try
+                {
+                    StoreDecodedEventBlock(decodedKey, directoryCacheKey, decoded);
+                }
+                catch (...)
+                {
+                    // Keep the successfully decoded block for this search even
+                    // when retaining it in the bounded cache cannot be completed.
+                }
+            }
+            decodedEventBlocks->push_back({block.FirstEvent, std::move(decoded)});
         }
-        const auto blockEnd = stream.tellg();
-        if (blockEnd < blockStart ||
-            static_cast<std::uint64_t>(static_cast<std::streamoff>(blockEnd - blockStart)) != block.PayloadBytes ||
-            observed.MinTick != block.MinTick || observed.MaxTick != block.MaxTick ||
-            observed.CategoryCounts != block.CategoryCounts ||
-            observed.RecorderDeathCount != block.RecorderDeathCount ||
-            observed.TextBloom != block.TextBloom)
-            return false;
+        else
+        {
+            if (!DecodeEventBlock(stream, block, header.Version,
+                *reinterpret_cast<std::shared_ptr<const std::vector<DemoTimeline::Event>> *>(nullptr)))
+                return false;
+        }
     }
-    if (!stream) return false;
-    if (!partial && result.Events.size() != header.EventCount)
+    if (blockDiagnostics)
+        blockDiagnostics->DecodedBlockCacheMemoryBytes = DecodedEventBlockCacheBytes;
+    if (!stream && !decodedEventBlocks)
+        return false;
+    if (!decodedEventBlocks && !partial && result.Events.size() != header.EventCount)
         return false;
     *index = std::move(result);
     return true;
