@@ -243,6 +243,16 @@ void Library::ClearSearchIndexCacheLocked()
     m_SearchIndexCacheBytes = 0;
 }
 
+void Library::RemoveSearchResultPageCacheEntryLocked(const std::string &cacheKey)
+{
+    const auto found = m_SearchResultPageCache.find(cacheKey);
+    if (found == m_SearchResultPageCache.end()) return;
+    m_SearchResultPageCacheBytes -= (std::min)(
+        m_SearchResultPageCacheBytes, found->second.EstimatedBytes);
+    m_SearchResultPageLru.erase(found->second.LruPosition);
+    m_SearchResultPageCache.erase(found);
+}
+
 std::vector<SearchResult> Library::Search(const std::string &query, std::size_t limit)
 {
     if (query.empty())
