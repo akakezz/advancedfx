@@ -261,7 +261,6 @@ void Library::SetIndexOptions(const DemoTimeline::IndexOptions &options)
         ++m_CatalogGeneration;
         ClearSearchResultPageCacheLocked();
         m_NetworkDiagnosticsDirty = true;
-        ClearSearchIndexCacheLocked();
     }
     SaveIndexOptions();
     StartRefresh();
