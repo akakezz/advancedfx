@@ -629,6 +629,17 @@ int main()
     std::filesystem::path medigunFile;
     try
     {
+        const std::vector<advancedfx::DemoTimeline::PlayerStateSnapshot> lookupStates = {
+            {7, 10, 3, 2, 0, 0}, {7, 20, 5, 3, 1, 1}, {42, 15, 1, 2, 1, 0}
+        };
+        const auto *stateBeforeFirst = advancedfx::DemoTimeline::FindPlayerStateAt(lookupStates, 7, 9);
+        const auto *stateBetween = advancedfx::DemoTimeline::FindPlayerStateAt(lookupStates, 7, 15);
+        const auto *stateAtTick = advancedfx::DemoTimeline::FindPlayerStateAt(lookupStates, 7, 20);
+        const auto *stateMissingUser = advancedfx::DemoTimeline::FindPlayerStateAt(lookupStates, 8, 30);
+        Check(!stateBeforeFirst && stateBetween && stateBetween->Tick == 10 &&
+              stateAtTick && stateAtTick->Class == 5 && !stateMissingUser,
+              "Player-state lookup finds the latest matching userid/tick with a single sorted-range search");
+
         file = WritePlayerConditionDemo();
         // Verify the generated wire fixture independently before asking the
         // HLAE collector to interpret it. This localizes encoding vs. collector
@@ -888,6 +899,34 @@ int main()
             Check(medigunIndex.EntityStateParsed,
                   medigunIndex.EntityStateError.empty() ? "Medigun entity-state pass completes" :
                   medigunIndex.EntityStateError.c_str());
+            auto hasNetworkDeathTransition = [](const advancedfx::DemoTimeline::Index &candidate) {
+                return std::any_of(candidate.Events.begin(), candidate.Events.end(), [](const auto &event) {
+                    return event.Name == "player_became_dead";
+                });
+            };
+            Check(hasNetworkDeathTransition(medigunIndex),
+                  "A network life-state transition is reconstructed when no matching native player_death exists");
+            auto reconstructWithNativeDeath = [&](int tick, int userId) {
+                advancedfx::DemoTimeline::Index candidate;
+                candidate.File = medigunFile;
+                candidate.Map = "cp_test";
+                candidate.TotalTicks = 4;
+                advancedfx::DemoTimeline::Event nativeDeath;
+                nativeDeath.Tick = tick;
+                nativeDeath.Name = "player_death";
+                nativeDeath.Fields["userid"] = std::to_string(userId);
+                candidate.Events.push_back(std::move(nativeDeath));
+                advancedfx::DemoTimeline::EnrichEntityState(
+                    medigunFile, candidate, cancel, progress, false);
+                return candidate;
+            };
+            const auto matchingNativeDeath = reconstructWithNativeDeath(2, 42);
+            const auto wrongUserNativeDeath = reconstructWithNativeDeath(2, 7);
+            const auto wrongTickNativeDeath = reconstructWithNativeDeath(1, 42);
+            Check(!hasNetworkDeathTransition(matchingNativeDeath),
+                  "A native player_death at the same tick and userid suppresses its duplicate network transition");
+            Check(hasNetworkDeathTransition(wrongUserNativeDeath) && hasNetworkDeathTransition(wrongTickNativeDeath),
+                  "Native transition suppression requires both the matching tick and userid");
 
             const advancedfx::DemoTimeline::Event *drop = nullptr;
             for (const auto &event : medigunIndex.Events)

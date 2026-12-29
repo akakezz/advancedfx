@@ -85,7 +85,8 @@ std::filesystem::path CacheFile(const std::filesystem::path &cacheDirectory,
 
 bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
                    DemoTimeline::Index *index, CacheHeader *metadata,
-                   std::uint64_t expectedOptionsFingerprint = 0);
+                   std::uint64_t expectedOptionsFingerprint = 0,
+                   bool retainPlayerStates = true);
 // Rewrites only the cached source-path header and copies the indexed payload byte-for-byte.
 // Returns false unless the old header identity, indexing options, and moved file fingerprint agree.
 bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,

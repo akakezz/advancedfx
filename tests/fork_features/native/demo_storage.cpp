@@ -678,6 +678,12 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(saved, ("A valid synthetic timeline index can be written to the persistent cache: " + error).c_str());
         DemoTimeline::Index loaded;
         Check(library.LoadCached(demo, loaded), "The persistent cache can be loaded for an unchanged source demo");
+        DemoTimeline::Index withoutPlayerStates;
+        Check(library.LoadCached(demo, withoutPlayerStates, false) && withoutPlayerStates.PlayerStates.empty() &&
+              withoutPlayerStates.PlayerNames == original.PlayerNames,
+              "A lightweight cache load skips player-state records while preserving later catalogue data");
+        Check(library.LoadCached(demo, loaded) && loaded.PlayerStates.size() == original.PlayerStates.size(),
+              "A subsequent full cache load still validates and restores player-state records");
 
         auto nestedIndex = original;
         nestedIndex.File = nestedDemo;
@@ -721,6 +727,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         searchDeath.Summary = "Scout wins first duel";
         searchDeath.Fields = {
             {"attacker_name", "Scout"}, {"victim_name", "Soldier"},
+            {"attacker", "84"}, {"userid", "7"},
             {"weapon", "Rocket Launcher"}, {"weaponid", "42"}
         };
         searchIndex.Events.push_back(searchDeath);
@@ -742,6 +749,9 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             {"player_name", "Pyro"}, {"weapon", "Deflect Rocket"}, {"weaponid", "8"}
         };
         searchIndex.Events.push_back(searchDeflect);
+        searchIndex.PlayerStates = {
+            {7, 100, 3, 2, 0, 0}, {84, 100, 1, 2, 1, 0}
+        };
         searchIndex.WeaponValues = {"Rocket Launcher", "Deflect Rocket"};
         Check(library.SaveCached(searchIndex, &error),
               "A synthetic three-event index can be saved for search regressions");
@@ -845,6 +855,28 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               mapMatchBatch.Diagnostics.CacheHeaderReads == 0 &&
               mapMatchBatch.Diagnostics.FullIndexLoads == 0,
               "A matching map filter searches the already-parsed index without additional cache reads");
+
+        auto victimStateSearch = scopedSearch;
+        victimStateSearch.VictimClass = "soldier";
+        const auto victimStateBatch = library.SearchNext(
+            victimStateSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(victimStateBatch.Results.size() == 1 &&
+              victimStateBatch.Results.front().EventValue.Tick == 100 &&
+              victimStateBatch.Diagnostics.FullIndexLoads == 1 &&
+              victimStateBatch.Diagnostics.IndexCacheMisses == 1,
+              "A role-state search reloads the full snapshot payload after an ordinary search used a lightweight cached index");
+
+        auto boundedSearch = scopedSearch;
+        boundedSearch.MinTick = 100;
+        boundedSearch.MaxTick = 200;
+        auto boundedPage = library.SearchNext(boundedSearch, DemoLibrary::SearchCursor{}, 1);
+        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventValue.Tick == 100 &&
+              boundedPage.Next.EventIndex == 1,
+              "Tick-window pagination begins at the first event inside the inclusive range");
+        boundedPage = library.SearchNext(boundedSearch, boundedPage.Next, 1);
+        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventValue.Tick == 200 &&
+              boundedPage.Next.EventIndex == 0,
+              "Tick-window pagination advances past the range without visiting later events");
 
         auto page = library.SearchNext(scopedSearch, DemoLibrary::SearchCursor{}, 1);
         Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 100 &&

@@ -1058,7 +1058,8 @@ bool Library::FindEntry(const std::filesystem::path &file, Entry &entry) const
 
 
 
-bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out) const
+bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out,
+                         bool retainPlayerStates) const
 {
     std::filesystem::path directory;
     {
@@ -1068,11 +1069,11 @@ bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index 
     const auto fingerprint = GetIndexOptions().Fingerprint();
     CacheStorage::CacheHeader header;
     const auto cacheFile = CacheStorage::CacheFile(directory, file);
-    if (!CacheStorage::ReadCacheFile(cacheFile, file, &out, &header, fingerprint))
+    if (!CacheStorage::ReadCacheFile(cacheFile, file, &out, &header, fingerprint, retainPlayerStates))
         return false;
     // Versions 20 through 25 remain readable when their index fingerprint still
     // matches. Rewrite a compatible cache in the current format without reparsing.
-    if (header.Version < CacheStorage::CacheVersion)
+    if (retainPlayerStates && header.Version < CacheStorage::CacheVersion)
     {
         std::string ignoredFailure;
         CacheStorage::WriteCacheFile(cacheFile, out, &ignoredFailure);

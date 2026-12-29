@@ -103,6 +103,10 @@ struct PlayerStateSnapshot
     std::uint8_t Alive = 255;    // 0/1; 255 means not observed.
     std::uint8_t Airborne = 255; // 0/1; 255 means not observed.
 };
+// Find the latest player-state transition at or before a tick using the
+// (UserId, Tick)-sorted snapshot array.
+const PlayerStateSnapshot *FindPlayerStateAt(const std::vector<PlayerStateSnapshot> &states,
+                                             int userId, int tick);
 // Match optional class/team filters using event context first, then the latest
 // network player-state snapshot at the event tick when context is missing.
 bool MatchesRoleStateFilters(const Event &event, const Index &index, const char *role,
@@ -155,7 +159,7 @@ struct Index
 	std::vector<EventTypeInfo> EventTypes;
 	std::vector<std::string> PlayerNames, WeaponValues, ConditionValues;
 };
-std::size_t EnrichEvents(std::vector<Event> &events);
+void EnrichEvents(std::vector<Event> &events);
 // Decode transient networked entity state, derive gameplay transitions, and retain
 // only compact player-state snapshots, bounded event records and coverage diagnostics.
 // Full entity/property histories are not cached.

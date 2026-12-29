@@ -8,6 +8,7 @@
 #include <memory>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace advancedfx
@@ -126,6 +127,16 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     const auto eventNeedle = Lower(filters.Event);
     const auto playerNeedle = Lower(filters.Player);
     const auto weaponNeedle = Lower(filters.Weapon);
+    const bool numericWeaponIdentifierQuery = !weaponNeedle.empty() && weaponNeedle[0] == '#';
+    const std::string weaponValueNeedle = numericWeaponIdentifierQuery ? weaponNeedle.substr(1) : weaponNeedle;
+    auto compactWeaponValue = [](const std::string &value) {
+        std::string compact = Lower(value);
+        compact.erase(std::remove_if(compact.begin(), compact.end(), [](unsigned char c) {
+            return c == ' ' || c == '_' || c == '-' || c == '\t';
+        }), compact.end());
+        return compact;
+    };
+    const auto compactWeaponNeedle = compactWeaponValue(weaponValueNeedle);
     const auto attackerClass = Lower(filters.AttackerClass);
     const auto victimClass = Lower(filters.VictimClass);
     const auto assisterClass = Lower(filters.AssisterClass);
@@ -142,6 +153,9 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     const auto attackerNeedle = Lower(filters.Attacker);
     const auto victimNeedle = Lower(filters.Victim);
     const auto assisterNeedle = Lower(filters.Assister);
+    const bool needsPlayerStates = !attackerClass.empty() || !victimClass.empty() ||
+        !assisterClass.empty() || !playerClass.empty() || !attackerTeam.empty() ||
+        !victimTeam.empty() || !assisterTeam.empty() || !playerTeam.empty();
     const auto entries = Entries();
     const auto cacheDirectory = CacheDirectory();
     const auto optionsFingerprint = GetIndexOptions().Fingerprint();
@@ -180,7 +194,8 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     const auto &candidate = cached->second;
                     if (candidate.SourceSize == sourceSize &&
                         candidate.SourceModified == sourceModified &&
-                        candidate.OptionsFingerprint == optionsFingerprint)
+                        candidate.OptionsFingerprint == optionsFingerprint &&
+                        (!needsPlayerStates || candidate.PlayerStatesLoaded))
                     {
                         index = candidate.Value;
                         m_SearchIndexLru.splice(m_SearchIndexLru.begin(), m_SearchIndexLru,
@@ -228,7 +243,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 index = std::make_shared<DemoTimeline::Index>();
                 const auto indexStart = std::chrono::steady_clock::now();
                 ++batch.Diagnostics.FullIndexLoads;
-                const bool loaded = LoadCached(entry.File, *index);
+                const bool loaded = LoadCached(entry.File, *index, needsPlayerStates);
                 batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - indexStart).count());
@@ -284,6 +299,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                             cacheEntry.SourceSize = sourceSize;
                             cacheEntry.SourceModified = sourceModified;
                             cacheEntry.OptionsFingerprint = optionsFingerprint;
+                            cacheEntry.PlayerStatesLoaded = needsPlayerStates;
                             cacheEntry.EstimatedBytes = estimatedBytes;
                             cacheEntry.LruPosition = m_SearchIndexLru.begin();
                             const auto inserted = m_SearchIndexCache.emplace(entryPathKey, std::move(cacheEntry));
@@ -314,21 +330,32 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             continue;
         }
 
-        const std::size_t firstEvent = entryIndex == cursor.EntryIndex
-            ? (std::min)(cursor.EventIndex, index->Events.size()) : 0;
-        for (std::size_t eventIndex = firstEvent; eventIndex < index->Events.size(); ++eventIndex)
+        // Index::Events is tick-sorted. Binary-search the inclusive tick window
+        // once per demo so out-of-range moments are never visited.
+        std::size_t tickBegin = 0, tickEnd = index->Events.size();
+        if (filters.MinTick >= 0)
+            tickBegin = static_cast<std::size_t>(std::lower_bound(index->Events.begin(), index->Events.end(),
+                filters.MinTick, [](const DemoTimeline::Event &event, int tick) { return event.Tick < tick; }) -
+                index->Events.begin());
+        if (filters.MaxTick >= 0)
+            tickEnd = static_cast<std::size_t>(std::upper_bound(index->Events.begin(), index->Events.end(),
+                filters.MaxTick, [](int tick, const DemoTimeline::Event &event) { return tick < event.Tick; }) -
+                index->Events.begin());
+        const std::size_t firstEvent = (std::max)(tickBegin,
+            entryIndex == cursor.EntryIndex ? (std::min)(cursor.EventIndex, index->Events.size()) : std::size_t(0));
+        if (firstEvent >= tickEnd)
+        {
+            batch.Next.EntryIndex = entryIndex + 1;
+            batch.Next.EventIndex = 0;
+            continue;
+        }
+        for (std::size_t eventIndex = firstEvent; eventIndex < tickEnd; ++eventIndex)
         {
             const auto &event = index->Events[eventIndex];
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= DemoTimeline::CategoryCount || !filters.Categories[category])
                 continue;
             if (filters.RecorderDeathsOnly && !event.RecorderDeath)
-                continue;
-            if (filters.MinTick >= 0 && event.Tick < filters.MinTick)
-                continue;
-            if (filters.MaxTick >= 0 && event.Tick > filters.MaxTick)
-                continue;
-            if (!textMatcher.Matches(event))
                 continue;
             if (!eventNeedle.empty())
             {
@@ -347,37 +374,28 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     "weapon", "weapon_name", "weapon_logclassname", "weapon_def_index", "projectile_weapon_id",
                     "deflection_weapon_id", "weaponid", "itemdefindex"
                 };
-                const bool numericIdentifierQuery = !weaponNeedle.empty() && weaponNeedle[0] == '#';
-                std::string needle = numericIdentifierQuery ? weaponNeedle.substr(1) : weaponNeedle;
-                if (needle.empty()) continue;
-                auto compact = [](std::string value) {
-                    value = Lower(std::move(value));
-                    value.erase(std::remove_if(value.begin(), value.end(), [](unsigned char c) {
-                        return c == ' ' || c == '_' || c == '-' || c == '\t';
-                    }), value.end());
-                    return value;
-                };
-                const auto compactNeedle = compact(needle);
+                if (weaponValueNeedle.empty()) continue;
+
                 for (const char *fieldName : weaponFields)
                 {
                     const auto *weapon = DemoTimeline::GetField(event, fieldName);
                     if (!weapon) continue;
                     const auto candidate = Lower(*weapon);
-                    if (numericIdentifierQuery)
+                    const std::string_view fieldView(fieldName);
+                    const bool isNameField = fieldView == "weapon" || fieldView == "weapon_name";
+                    if (numericWeaponIdentifierQuery)
                     {
                         // #N explicitly opts into the raw numeric identifier
                         // catalog. Match the whole value: #1 must not also hit
                         // weapon ID 10, 11, 100, etc. Keep the supported fields
                         // together because their source-specific namespaces are
                         // not yet represented separately in the UI.
-                        if (std::string(fieldName) != "weapon" && std::string(fieldName) != "weapon_name" &&
-                            candidate == needle)
+                        if (!isNameField && candidate == weaponValueNeedle)
                         { foundWeapon = true; break; }
                     }
-                    else if ((std::string(fieldName) == "weapon" || std::string(fieldName) == "weapon_name") &&
-                             IsWeaponSuggestionValue(*weapon) &&
-                             (candidate.find(needle) != std::string::npos ||
-                              compact(candidate).find(compactNeedle) != std::string::npos))
+                    else if (isNameField && IsWeaponSuggestionValue(*weapon) &&
+                             (candidate.find(weaponValueNeedle) != std::string::npos ||
+                              compactWeaponValue(candidate).find(compactWeaponNeedle) != std::string::npos))
                     {
                         // Unprefixed searches are for human-readable weapon
                         // names. Numeric identifiers are deliberately kept in
@@ -441,6 +459,10 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 if (!foundPlayer)
                     continue;
             }
+            // General text matching is the broadest and most expensive test;
+            // run it only after structured filters have narrowed the candidates.
+            if (!textMatcher.Matches(event))
+                continue;
 
             SearchResult result;
             result.File = index->File;
@@ -456,7 +478,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             {
                 batch.Next.EntryIndex = entryIndex;
                 batch.Next.EventIndex = eventIndex + 1;
-                if (batch.Next.EventIndex >= index->Events.size())
+                if (batch.Next.EventIndex >= tickEnd)
                 {
                     batch.Next.EntryIndex = entryIndex + 1;
                     batch.Next.EventIndex = 0;

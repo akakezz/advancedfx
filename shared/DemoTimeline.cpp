@@ -13,6 +13,7 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace advancedfx
 {
@@ -1793,6 +1794,20 @@ std::string TeamName(std::uint8_t value)
 }
 } // namespace
 
+const PlayerStateSnapshot *FindPlayerStateAt(const std::vector<PlayerStateSnapshot> &states,
+                                             int userId, int tick)
+{
+    const std::pair<int, int> key{userId, tick};
+    const auto next = std::upper_bound(states.begin(), states.end(), key,
+        [](const std::pair<int, int> &value, const PlayerStateSnapshot &state) {
+            return value.first < state.UserId ||
+                (value.first == state.UserId && value.second < state.Tick);
+        });
+    if (next == states.begin()) return nullptr;
+    const auto &candidate = *std::prev(next);
+    return candidate.UserId == userId ? &candidate : nullptr;
+}
+
 bool MatchesRoleStateFilters(const Event &event, const Index &index, const char *role,
                              const std::string &classFilter, const std::string &teamFilter)
 {
@@ -1815,14 +1830,7 @@ bool MatchesRoleStateFilters(const Event &event, const Index &index, const char 
     int userId = 0;
     if (!ParsePositiveUserId(event, idField, userId)) return false;
 
-    const PlayerStateSnapshot *snapshot = nullptr;
-    auto first = std::lower_bound(index.PlayerStates.begin(), index.PlayerStates.end(), userId,
-        [](const PlayerStateSnapshot &state, int id) { return state.UserId < id; });
-    auto last = std::upper_bound(first, index.PlayerStates.end(), userId,
-        [](int id, const PlayerStateSnapshot &state) { return id < state.UserId; });
-    auto next = std::upper_bound(first, last, event.Tick,
-        [](int tick, const PlayerStateSnapshot &state) { return tick < state.Tick; });
-    if (next != first) snapshot = &*std::prev(next);
+    const PlayerStateSnapshot *snapshot = FindPlayerStateAt(index.PlayerStates, userId, event.Tick);
     if (!snapshot) return false;
     if (needClass && ClassName(snapshot->Class) != classFilter) return false;
     if (needTeam && TeamName(snapshot->Team) != teamFilter) return false;
@@ -2458,7 +2466,12 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			const auto category = static_cast<std::size_t>(event.Kind);
 			return category >= CategoryCount || !options.Categories[category];
 		}), events.end());
-		std::map<std::string, std::uint32_t> retainedEventCounts;
+		struct RetainedEventInfo
+		{
+			std::uint32_t Count = 0;
+			Category Kind = Category::Other;
+		};
+		std::map<std::string, RetainedEventInfo> retainedEventCounts;
 		std::set<std::string> conditionValues;
 		static const std::pair<const char *, const char *> nativeConditionLabels[] = {
 			{"player_ignited", "Afterburn"}, {"player_ignited_inv", "Afterburn"}, {"player_burning_ended", "Afterburn"},
@@ -2484,7 +2497,9 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		};
 		for (const auto &event : events)
 		{
-			if (retainedEventCounts[event.Name] < UINT32_MAX) ++retainedEventCounts[event.Name];
+			auto &retained = retainedEventCounts[event.Name];
+			if (retained.Count == 0) retained.Kind = event.Kind;
+			if (retained.Count < UINT32_MAX) ++retained.Count;
 			if (const auto *condition = GetField(event, "condition_label"); condition && !condition->empty())
 				conditionValues.insert(*condition);
 			for (const auto &nativeCondition : nativeConditionLabels)
@@ -2495,7 +2510,7 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		for (auto &observed : reader.ObservedEventTypes)
 		{
 			auto retained = retainedEventCounts.find(observed.first);
-			observed.second.Count = retained == retainedEventCounts.end() ? 0 : retained->second;
+			observed.second.Count = retained == retainedEventCounts.end() ? 0 : retained->second.Count;
 			cataloguedEventTypes.insert(observed.first);
 			reader.Result.EventTypes.push_back(std::move(observed.second));
 		}
@@ -2506,13 +2521,10 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			if (cataloguedEventTypes.count(retained.first)) continue;
 			EventTypeInfo derived;
 			derived.Name = retained.first;
-			derived.Count = retained.second;
-			derived.SeenCount = retained.second;
+			derived.Count = retained.second.Count;
+			derived.SeenCount = retained.second.Count;
+			derived.Kind = retained.second.Kind;
 			derived.DescriptorDemoCount = 0;
-			auto sample = std::find_if(events.begin(), events.end(), [&](const Event &event) {
-				return event.Name == retained.first;
-			});
-			if (sample != events.end()) derived.Kind = sample->Kind;
 			reader.Result.EventTypes.push_back(std::move(derived));
 		}
 		std::sort(reader.Result.EventTypes.begin(), reader.Result.EventTypes.end(),

@@ -17,6 +17,7 @@
 #include <string>
 #include <utility>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <tfdemo/gamestate.hpp>
@@ -277,17 +278,10 @@ void AddPlayerFields(Event &event, int userId, const std::string &name,
 		AddField(event, "player_airborne", state.Airborne ? "1" : "0", FieldLayer::Context);
 }
 
-bool HasNativeEvent(const Index &index, const char *name, int tick, const char *userIdField, int userId)
+std::uint64_t NativeTransitionKey(int tick, int userId) noexcept
 {
-	for (const Event &event : index.Events)
-	{
-		if (event.Name != name || event.Tick != tick)
-			continue;
-		const auto found = event.Fields.find(userIdField);
-		if (found != event.Fields.end() && std::atoi(found->second.c_str()) == userId)
-			return true;
-	}
-	return false;
+	return (std::uint64_t(static_cast<std::uint32_t>(tick)) << 32) |
+		std::uint32_t(userId);
 }
 
 const char *ConditionName(unsigned condition)
@@ -618,9 +612,26 @@ public:
 	EntityStateCollector(const Index &sourceIndex, std::size_t maxStoredEvents,
 	                     const std::atomic_bool &cancel, std::atomic<float> &progress,
 	                     bool collectPropertyCoverageDiagnostics)
-		: m_SourceIndex(sourceIndex), m_MaxStoredEvents(maxStoredEvents), m_Cancel(cancel), m_Progress(progress),
+		: m_MaxStoredEvents(maxStoredEvents), m_Cancel(cancel), m_Progress(progress),
 		  m_CollectPropertyCoverageDiagnostics(collectPropertyCoverageDiagnostics)
 	{
+		std::size_t spawnCount = 0, deathCount = 0;
+		for (const Event &event : sourceIndex.Events)
+		{
+			if (event.Name == "player_spawn") ++spawnCount;
+			else if (event.Name == "player_death") ++deathCount;
+		}
+		m_NativeSpawnEvents.reserve(spawnCount);
+		m_NativeDeathEvents.reserve(deathCount);
+		for (const Event &event : sourceIndex.Events)
+		{
+			const bool spawn = event.Name == "player_spawn";
+			if (!spawn && event.Name != "player_death") continue;
+			const auto found = event.Fields.find("userid");
+			if (found == event.Fields.end()) continue;
+			const auto key = NativeTransitionKey(event.Tick, std::atoi(found->second.c_str()));
+			(spawn ? m_NativeSpawnEvents : m_NativeDeathEvents).insert(key);
+		}
 	}
 
 	void on_packet(const tfdemo::ParserState &state, const tfdemo::Packet &packet) override
@@ -880,9 +891,9 @@ private:
 			if (previousIt->second.Alive >= 0 && next.Alive >= 0 && previousIt->second.Alive != next.Alive)
 			{
 				const bool becameAlive = next.Alive != 0;
-				const bool hasNative = HasNativeEvent(m_SourceIndex,
-					becameAlive ? "player_spawn" : "player_death", static_cast<int>(state.demo_tick()),
-					"userid", player->user_id);
+				const auto &nativeEvents = becameAlive ? m_NativeSpawnEvents : m_NativeDeathEvents;
+				const bool hasNative = nativeEvents.find(
+					NativeTransitionKey(static_cast<int>(state.demo_tick()), player->user_id)) != nativeEvents.end();
 				if (!hasNative && becameAlive)
 				{
 					Event event = MakeEvent(static_cast<int>(state.demo_tick()), Category::Player,
@@ -1666,16 +1677,11 @@ private:
 	static const PlayerStateSnapshot *SnapshotAt(const std::vector<PlayerStateSnapshot> &states,
 	                                             int userId, int tick)
 	{
-		auto first = std::lower_bound(states.begin(), states.end(), userId,
-			[](const PlayerStateSnapshot &state, int id) { return state.UserId < id; });
-		auto last = std::upper_bound(first, states.end(), userId,
-			[](int id, const PlayerStateSnapshot &state) { return id < state.UserId; });
-		auto next = std::upper_bound(first, last, tick,
-			[](int value, const PlayerStateSnapshot &state) { return value < state.Tick; });
-		return next == first ? nullptr : &*std::prev(next);
+		return FindPlayerStateAt(states, userId, tick);
 	}
 
-	const Index &m_SourceIndex;
+	std::unordered_set<std::uint64_t> m_NativeSpawnEvents;
+	std::unordered_set<std::uint64_t> m_NativeDeathEvents;
 	std::size_t m_MaxStoredEvents = 0;
 	const std::atomic_bool &m_Cancel;
 	std::atomic<float> &m_Progress;
@@ -1806,13 +1812,7 @@ void EnrichEntityState(const std::filesystem::path &file, Index &index,
 void EnrichNetworkEventContext(Index &index)
 {
 	auto latest = [&](int userId, int tick) -> const PlayerStateSnapshot * {
-		auto first = std::lower_bound(index.PlayerStates.begin(), index.PlayerStates.end(), userId,
-			[](const PlayerStateSnapshot &state, int id) { return state.UserId < id; });
-		auto last = std::upper_bound(first, index.PlayerStates.end(), userId,
-			[](int id, const PlayerStateSnapshot &state) { return id < state.UserId; });
-		auto next = std::upper_bound(first, last, tick,
-			[](int value, const PlayerStateSnapshot &state) { return value < state.Tick; });
-		return next == first ? nullptr : &*std::prev(next);
+		return FindPlayerStateAt(index.PlayerStates, userId, tick);
 	};
 	auto add = [](Event &event, const std::string &name, const std::string &value) {
 		if (GetField(event, name)) return;

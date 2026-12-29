@@ -322,11 +322,10 @@ void AttachBuildingSnapshot(std::map<std::string, std::string> &fields, int tick
 
 } // namespace
 
-std::size_t EnrichEvents(std::vector<Event> &events)
+void EnrichEvents(std::vector<Event> &events)
 {
     std::map<int, PlayerState> players;
     std::map<int, BuildingState> buildings;
-    std::size_t addedBytes = 0;
 
     // Preserve every native jump event, including markers whose counterpart is
     // outside the recorded interval. Only matched, sufficiently long jumps (or
@@ -384,15 +383,6 @@ std::size_t EnrichEvents(std::vector<Event> &events)
     for (std::size_t eventIndex = 0; eventIndex < events.size(); ++eventIndex)
     {
         Event &event = events[eventIndex];
-        auto fieldBytes = [](const std::map<std::string, std::string> &values) {
-            std::size_t bytes = 0;
-            for (const auto &field : values)
-                bytes += field.first.size() + field.second.size() + 64;
-            return bytes;
-        };
-        std::size_t oldFieldBytes = fieldBytes(event.Fields);
-        for (const auto &field : event.EnrichedFields)
-            oldFieldBytes += field.Name.size() + field.Value.size() + 32;
         const int userId = UserId(event, "userid");
         // Build a temporary unified view for analysis. Only new or changed
         // values are stored back as compact, tagged enrichment records.
@@ -879,13 +869,7 @@ std::size_t EnrichEvents(std::vector<Event> &events)
                 ? FieldLayer::Derived : FieldLayer::Context;
             event.EnrichedFields.push_back({field.first, field.second, layer});
         }
-        std::size_t newFieldBytes = fieldBytes(event.Fields);
-        for (const auto &field : event.EnrichedFields)
-            newFieldBytes += field.Name.size() + field.Value.size() + 32;
-        if (newFieldBytes > oldFieldBytes)
-            addedBytes += newFieldBytes - oldFieldBytes;
     }
-    return addedBytes;
 }
 
 } // namespace DemoTimeline

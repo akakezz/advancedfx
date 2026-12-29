@@ -217,7 +217,8 @@ public:
     SuggestionCatalog AutocompleteCatalog(
         const std::filesystem::path &sourceRoot = {}) const;
 
-    bool LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out) const;
+    bool LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out,
+                    bool retainPlayerStates = true) const;
     bool SaveCached(const DemoTimeline::Index &index, std::string *failureReason = nullptr) const;
     std::filesystem::path CacheDirectory() const;
 
@@ -257,6 +258,7 @@ private:
         std::uintmax_t SourceSize = 0;
         std::int64_t SourceModified = 0;
         std::uint64_t OptionsFingerprint = 0;
+        bool PlayerStatesLoaded = false;
         std::size_t EstimatedBytes = 0;
         std::list<std::string>::iterator LruPosition;
     };

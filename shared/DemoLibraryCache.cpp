@@ -283,7 +283,8 @@ bool WriteStringVector(std::ostream &stream, const std::vector<std::string> &val
     return true;
 }
 
-bool ReadHeader(std::istream &stream, CacheHeader &header, bool retainPlayerStates = true)
+bool ReadHeader(std::istream &stream, CacheHeader &header, bool retainPlayerStates = true,
+                bool skipPlayerStates = false)
 {
     char magic[sizeof(CacheMagic)]{};
     std::uint32_t version = 0, eventTypeCount = 0;
@@ -388,25 +389,40 @@ bool ReadHeader(std::istream &stream, CacheHeader &header, bool retainPlayerStat
     if (header.EntityStateParsed && header.EntityServerClassCount == 0) return false;
     header.PlayerStates.clear();
     if (retainPlayerStates) header.PlayerStates.reserve(playerStateCount);
-    int previousUserId = 0;
-    int previousTick = -1;
-    for (std::uint32_t i = 0; i < playerStateCount; ++i)
+    if (skipPlayerStates)
     {
-        DemoTimeline::PlayerStateSnapshot state;
-        if (!ReadValue(stream, state.UserId) || !ReadValue(stream, state.Tick) ||
-            !ReadValue(stream, state.Class) || !ReadValue(stream, state.Team) ||
-            !ReadValue(stream, state.Alive) || !ReadValue(stream, state.Airborne) ||
-            state.UserId <= 0 || state.Tick < -1 || state.Tick > header.TotalTicks ||
-            (state.Class != 255 && state.Class > 9) || (state.Team != 255 && state.Team > 3) ||
-            (state.Alive != 255 && state.Alive > 1) ||
-            (state.Airborne != 255 && state.Airborne > 1) ||
-            state.UserId < previousUserId ||
-            (state.UserId == previousUserId && state.Tick <= previousTick))
+        // Player-state records have a fixed-width on-disk representation. Most
+        // catalogue reads and ordinary searches never consult them, so seek over
+        // the payload instead of decoding and validating up to one million rows.
+        constexpr std::uint64_t recordBytes = sizeof(int) * 2 + sizeof(std::uint8_t) * 4;
+        const std::uint64_t skipBytes = std::uint64_t(playerStateCount) * recordBytes;
+        if (skipBytes > static_cast<std::uint64_t>((std::numeric_limits<std::streamoff>::max)()))
             return false;
-        if (state.UserId != previousUserId) previousTick = -1;
-        previousUserId = state.UserId;
-        previousTick = state.Tick;
-        if (retainPlayerStates) header.PlayerStates.push_back(state);
+        stream.seekg(static_cast<std::streamoff>(skipBytes), std::ios::cur);
+        if (!stream) return false;
+    }
+    else
+    {
+        int previousUserId = 0;
+        int previousTick = -1;
+        for (std::uint32_t i = 0; i < playerStateCount; ++i)
+        {
+            DemoTimeline::PlayerStateSnapshot state;
+            if (!ReadValue(stream, state.UserId) || !ReadValue(stream, state.Tick) ||
+                !ReadValue(stream, state.Class) || !ReadValue(stream, state.Team) ||
+                !ReadValue(stream, state.Alive) || !ReadValue(stream, state.Airborne) ||
+                state.UserId <= 0 || state.Tick < -1 || state.Tick > header.TotalTicks ||
+                (state.Class != 255 && state.Class > 9) || (state.Team != 255 && state.Team > 3) ||
+                (state.Alive != 255 && state.Alive > 1) ||
+                (state.Airborne != 255 && state.Airborne > 1) ||
+                state.UserId < previousUserId ||
+                (state.UserId == previousUserId && state.Tick <= previousTick))
+                return false;
+            if (state.UserId != previousUserId) previousTick = -1;
+            previousUserId = state.UserId;
+            previousTick = state.Tick;
+            if (retainPlayerStates) header.PlayerStates.push_back(state);
+        }
     }
     if (!ReadStringVector(stream, header.PlayerNames) || !ReadStringVector(stream, header.WeaponValues))
         return false;
@@ -417,7 +433,8 @@ bool ReadHeader(std::istream &stream, CacheHeader &header, bool retainPlayerStat
 }
 
 bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
-                   DemoTimeline::Index *index, CacheHeader *metadata, std::uint64_t expectedOptionsFingerprint)
+                   DemoTimeline::Index *index, CacheHeader *metadata, std::uint64_t expectedOptionsFingerprint,
+                   bool retainPlayerStates)
 {
     std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
     std::error_code error;
@@ -427,7 +444,8 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
 
     std::ifstream stream(cacheFile, std::ios::binary);
     CacheHeader header;
-    if (!stream || !ReadHeader(stream, header, index != nullptr))
+    if (!stream || !ReadHeader(stream, header, index != nullptr && retainPlayerStates,
+                                index == nullptr || !retainPlayerStates))
         return false;
     if (expectedOptionsFingerprint && header.OptionsFingerprint != expectedOptionsFingerprint)
         return false;
