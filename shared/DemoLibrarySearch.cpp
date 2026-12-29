@@ -28,7 +28,7 @@ void AppendSearchCacheKeyPart(std::string &key, const std::string &value)
     key += std::to_string(value.size());
     key.push_back(':');
     key += value;
-    key.push_back('\\0');
+    key.push_back('\0');
 }
 
 std::string SearchResultPageCacheKey(const SearchFilters &filters,
