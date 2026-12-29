@@ -953,46 +953,116 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         return true;
     }
 
-    // In version 27 the block directory comes before all block-local
-    // dictionaries, so searches can decide which dictionaries to allocate.
-    std::uint32_t blockCount = 0;
-    std::uint64_t storedDirectoryHash = 0;
-    if (!ReadValue(stream, blockCount) || !ReadValue(stream, storedDirectoryHash) ||
-        blockCount != (header.EventCount + SearchBlockEventCount - 1) / SearchBlockEventCount)
-        return false;
-    std::vector<EventBlockDirectoryEntry> blocks;
-    blocks.reserve(blockCount);
+    // The block directory is independent of the active query. Reuse a
+    // previously validated copy for a different filter combination when the
+    // cache file and source identity have not changed.
+    std::shared_ptr<const ValidatedSearchDirectory> cachedDirectory;
+    std::vector<EventBlockDirectoryEntry> uncachedBlocks;
+    const std::vector<EventBlockDirectoryEntry> *blockEntries = nullptr;
+    std::uint64_t payloadOffset = 0;
     std::uint64_t totalPayloadBytes = 0;
-    std::uint32_t expectedFirstEvent = 0;
-    int previousBlockMaxTick = (std::numeric_limits<int>::min)();
-    for (std::uint32_t i = 0; i < blockCount; ++i)
+    std::string directoryCacheKey;
+    std::int64_t cacheFileModified = 0;
+    try
     {
-        EventBlockDirectoryEntry block;
-        if (!ReadBlockDirectoryEntry(stream, block) ||
-            block.FirstEvent != expectedFirstEvent ||
-            !block.EventCount || block.EventCount > SearchBlockEventCount ||
-            (i + 1 < blockCount && block.EventCount != SearchBlockEventCount) ||
-            block.MinTick > block.MaxTick || (i && block.MinTick < previousBlockMaxTick) ||
-            !block.PayloadBytes || block.RecorderDeathCount > block.EventCount)
-            return false;
-        std::uint64_t categoryTotal = 0;
-        for (const auto count : block.CategoryCounts) categoryTotal += count;
-        if (categoryTotal != block.EventCount)
-            return false;
-        if (block.PayloadBytes > (std::numeric_limits<std::uint64_t>::max)() - totalPayloadBytes)
-            return false;
-        totalPayloadBytes += block.PayloadBytes;
-        expectedFirstEvent += block.EventCount;
-        previousBlockMaxTick = block.MaxTick;
-        blocks.push_back(std::move(block));
+        directoryCacheKey = PathKey(cacheFile);
+        cacheFileModified = ModifiedTime(cacheFile);
+        cachedDirectory = FindSearchDirectoryCache(
+            directoryCacheKey, bytes, cacheFileModified, header);
     }
-    if (expectedFirstEvent != header.EventCount || HashDirectory(blocks) != storedDirectoryHash)
+    catch (...)
+    {
         return false;
-    const auto payloadStart = stream.tellg();
-    if (payloadStart < std::streampos(0))
+    }
+
+    if (cachedDirectory)
+    {
+        payloadOffset = cachedDirectory->PayloadOffset;
+        totalPayloadBytes = cachedDirectory->PayloadBytes;
+        if (payloadOffset > bytes || totalPayloadBytes != bytes - payloadOffset ||
+            cachedDirectory->Blocks.size() !=
+                (header.EventCount + SearchBlockEventCount - 1) / SearchBlockEventCount)
+            return false;
+        blockEntries = &cachedDirectory->Blocks;
+        if (blockDiagnostics) ++blockDiagnostics->DirectoryCacheHits;
+    }
+    else
+    {
+        if (blockDiagnostics) ++blockDiagnostics->DirectoryCacheMisses;
+        // A directory miss is fully validated before it is eligible for reuse.
+        std::uint32_t blockCount = 0;
+        std::uint64_t storedDirectoryHash = 0;
+        if (!ReadValue(stream, blockCount) || !ReadValue(stream, storedDirectoryHash) ||
+            blockCount != (header.EventCount + SearchBlockEventCount - 1) / SearchBlockEventCount)
+            return false;
+        uncachedBlocks.reserve(blockCount);
+        std::uint64_t measuredPayloadBytes = 0;
+        std::uint32_t expectedFirstEvent = 0;
+        int previousBlockMaxTick = (std::numeric_limits<int>::min)();
+        for (std::uint32_t i = 0; i < blockCount; ++i)
+        {
+            EventBlockDirectoryEntry block;
+            if (!ReadBlockDirectoryEntry(stream, block) ||
+                block.FirstEvent != expectedFirstEvent ||
+                !block.EventCount || block.EventCount > SearchBlockEventCount ||
+                (i + 1 < blockCount && block.EventCount != SearchBlockEventCount) ||
+                block.MinTick > block.MaxTick || (i && block.MinTick < previousBlockMaxTick) ||
+                !block.PayloadBytes || block.RecorderDeathCount > block.EventCount)
+                return false;
+            std::uint64_t categoryTotal = 0;
+            for (const auto count : block.CategoryCounts) categoryTotal += count;
+            if (categoryTotal != block.EventCount)
+                return false;
+            if (block.PayloadBytes > (std::numeric_limits<std::uint64_t>::max)() - measuredPayloadBytes)
+                return false;
+            measuredPayloadBytes += block.PayloadBytes;
+            expectedFirstEvent += block.EventCount;
+            previousBlockMaxTick = block.MaxTick;
+            uncachedBlocks.push_back(std::move(block));
+        }
+        if (expectedFirstEvent != header.EventCount ||
+            HashDirectory(uncachedBlocks) != storedDirectoryHash)
+            return false;
+        const auto payloadStart = stream.tellg();
+        if (payloadStart < std::streampos(0))
+            return false;
+        payloadOffset = static_cast<std::uint64_t>(static_cast<std::streamoff>(payloadStart));
+        totalPayloadBytes = measuredPayloadBytes;
+        if (payloadOffset > bytes || totalPayloadBytes != bytes - payloadOffset)
+            return false;
+
+        // Caching is optional; a memory allocation failure must not invalidate
+        // an otherwise readable .didx file or interrupt this search.
+        try
+        {
+            auto directory = std::make_shared<ValidatedSearchDirectory>();
+            directory->Blocks = std::move(uncachedBlocks);
+            directory->PayloadOffset = payloadOffset;
+            directory->PayloadBytes = totalPayloadBytes;
+            cachedDirectory = std::move(directory);
+            blockEntries = &cachedDirectory->Blocks;
+            try
+            {
+                StoreSearchDirectoryCache(
+                    directoryCacheKey, cachedDirectory, bytes, cacheFileModified, header);
+            }
+            catch (...)
+            {
+                // Keep the validated directory locally even if LRU retention fails.
+            }
+        }
+        catch (...)
+        {
+            blockEntries = &uncachedBlocks;
+        }
+    }
+
+    if (!blockEntries)
         return false;
-    const auto payloadOffset = static_cast<std::uint64_t>(static_cast<std::streamoff>(payloadStart));
-    if (payloadOffset > bytes || totalPayloadBytes != bytes - payloadOffset)
+    const auto &blocks = *blockEntries;
+    stream.clear();
+    stream.seekg(static_cast<std::streamoff>(payloadOffset), std::ios::beg);
+    if (!stream)
         return false;
 
     std::vector<bool> selected(blocks.size(), true);
