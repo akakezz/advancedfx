@@ -125,37 +125,6 @@ std::size_t EstimateSearchResultPageMemory(const SearchBatch &batch,
 
 } // namespace
 
-void Library::RemoveSearchIndexCacheEntryLocked(const std::string &cacheKey)
-{
-    const auto found = m_SearchIndexCache.find(cacheKey);
-    if (found == m_SearchIndexCache.end()) return;
-    m_SearchIndexCacheBytes -= (std::min)(m_SearchIndexCacheBytes, found->second.EstimatedBytes);
-    m_SearchIndexLru.erase(found->second.LruPosition);
-    m_SearchIndexCache.erase(found);
-}
-
-void Library::RemoveSearchIndexCacheLocked(const std::string &fileKey)
-{
-    for (auto it = m_SearchIndexCache.begin(); it != m_SearchIndexCache.end(); )
-    {
-        if (it->second.SourceKey != fileKey)
-        {
-            ++it;
-            continue;
-        }
-        m_SearchIndexCacheBytes -= (std::min)(m_SearchIndexCacheBytes, it->second.EstimatedBytes);
-        m_SearchIndexLru.erase(it->second.LruPosition);
-        it = m_SearchIndexCache.erase(it);
-    }
-}
-
-void Library::ClearSearchIndexCacheLocked()
-{
-    m_SearchIndexCache.clear();
-    m_SearchIndexLru.clear();
-    m_SearchIndexCacheBytes = 0;
-}
-
 void Library::RemoveSearchResultPageCacheEntryLocked(const std::string &cacheKey)
 {
     const auto found = m_SearchResultPageCache.find(cacheKey);
@@ -188,10 +157,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     batch.Next = cursor;
     const auto searchStart = std::chrono::steady_clock::now();
     auto finish = [&]() {
-        {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            batch.Diagnostics.IndexCacheMemoryBytes = m_SearchIndexCacheBytes;
-        }
         batch.Diagnostics.TotalMilliseconds = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - searchStart).count());
@@ -270,7 +235,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     if (found != m_SearchResultPageCache.end())
                         m_SearchResultPageLru.splice(m_SearchResultPageLru.begin(),
                             m_SearchResultPageLru, found->second.LruPosition);
-                    cached.Diagnostics.IndexCacheMemoryBytes = m_SearchIndexCacheBytes;
                     cached.Diagnostics.TotalMilliseconds = static_cast<std::uint64_t>(
                         std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - searchStart).count());
@@ -291,10 +255,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     std::vector<SearchSourceStamp> sourceStamps;
     bool sourceStampCollectionFailed = false;
     auto finishAndCache = [&]() {
-        {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            batch.Diagnostics.IndexCacheMemoryBytes = m_SearchIndexCacheBytes;
-        }
         batch.Diagnostics.TotalMilliseconds = static_cast<std::uint64_t>(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - searchStart).count());
