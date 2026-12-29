@@ -5,12 +5,14 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <list>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -938,6 +940,7 @@ bool BuildSearchLookupIndex(const DemoTimeline::Index &index,
 {
     lookup = SearchLookupIndex{};
     bool collectText = true;
+    bool textIndexCleared = false;
     std::uint64_t textPostings = 0;
     std::uint64_t totalPostings = 0;
     static const char *const roles[] = {"attacker", "victim", "assister", "player"};
@@ -1015,7 +1018,7 @@ bool BuildSearchLookupIndex(const DemoTimeline::Index &index,
         for (const auto &term : eventTerms)
             lookup.Terms[term].push_back(eventIndex);
 
-        if (!collectText)
+        if (!collectText && !textIndexCleared)
         {
             // Once the text portion exceeds its conservative storage budget,
             // remove it entirely rather than persist incomplete postings that
@@ -1030,8 +1033,7 @@ bool BuildSearchLookupIndex(const DemoTimeline::Index &index,
                 else ++it;
             }
             textPostings = 0;
-            // Do not repeatedly perform the erase on later events.
-            collectText = false;
+            textIndexCleared = true;
         }
     }
 
