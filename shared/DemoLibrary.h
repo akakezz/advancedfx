@@ -130,10 +130,7 @@ struct SearchDiagnostics
     std::uint64_t DecodedBlockCacheMemoryBytes = 0;
     std::uint64_t CacheHeaderReadMilliseconds = 0;
     std::uint64_t FullIndexLoadMilliseconds = 0;
-    std::size_t IndexCacheHits = 0;
-    std::size_t IndexCacheMisses = 0;
     std::size_t ResultCacheHits = 0;
-    std::uint64_t IndexCacheMemoryBytes = 0;
     std::uint64_t TotalMilliseconds = 0;
 };
 
@@ -263,31 +260,6 @@ private:
     mutable bool m_NetworkDiagnosticsDirty = true;
     mutable NetworkDiagnosticsSummary m_NetworkDiagnostics;
     mutable std::map<std::string, std::pair<std::uint64_t, SuggestionCatalog>> m_AutocompleteCatalogs;
-    struct SearchIndexCacheEntry
-    {
-        std::shared_ptr<DemoTimeline::Index> Value;
-        std::uintmax_t SourceSize = 0;
-        std::int64_t SourceModified = 0;
-        std::uint64_t OptionsFingerprint = 0;
-        bool PlayerStatesLoaded = false;
-        bool Partial = false;
-        std::string SourceKey;
-        std::shared_ptr<const std::vector<std::uint32_t>> OriginalEventIndices;
-        std::size_t EstimatedBytes = 0;
-        std::list<std::string>::iterator LruPosition;
-    };
-    // Reuse parsed event indexes across different filter queries. Cache use is
-    // bounded by an estimated memory budget and validated against source identity
-    // and the active indexing profile before every reuse.
-    std::unordered_map<std::string, SearchIndexCacheEntry> m_SearchIndexCache;
-    std::list<std::string> m_SearchIndexLru;
-    std::size_t m_SearchIndexCacheBytes = 0;
-    // Remove every cached full/partial view belonging to one source demo.
-    void RemoveSearchIndexCacheLocked(const std::string &fileKey);
-    // Remove one exact LRU entry, whose key may include a block-filter signature.
-    void RemoveSearchIndexCacheEntryLocked(const std::string &cacheKey);
-    void ClearSearchIndexCacheLocked();
-
     struct SearchSourceStamp
     {
         std::filesystem::path File;
