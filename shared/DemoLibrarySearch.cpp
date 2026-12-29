@@ -651,46 +651,13 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             continue;
         }
 
-        // Index::Events is tick-sorted. Binary-search the inclusive tick window
-        // once per demo so out-of-range moments are never visited.
-        std::size_t tickBegin = 0, tickEnd = index->Events.size();
-        if (filters.MinTick >= 0)
-            tickBegin = static_cast<std::size_t>(std::lower_bound(index->Events.begin(), index->Events.end(),
-                filters.MinTick, [](const DemoTimeline::Event &event, int tick) { return event.Tick < tick; }) -
-                index->Events.begin());
-        if (filters.MaxTick >= 0)
-            tickEnd = static_cast<std::size_t>(std::upper_bound(index->Events.begin(), index->Events.end(),
-                filters.MaxTick, [](int tick, const DemoTimeline::Event &event) { return tick < event.Tick; }) -
-                index->Events.begin());
-        std::size_t cursorEventIndex = 0;
-        if (entryIndex == cursor.EntryIndex)
-        {
-            if (!originalEventIndices)
-                cursorEventIndex = (std::min)(cursor.EventIndex, index->Events.size());
-            else
-                cursorEventIndex = static_cast<std::size_t>(std::lower_bound(
-                    originalEventIndices->begin(), originalEventIndices->end(),
-                    static_cast<std::uint32_t>((std::min)(cursor.EventIndex,
-                        static_cast<std::size_t>((std::numeric_limits<std::uint32_t>::max)())))) -
-                    originalEventIndices->begin());
-        }
-        const std::size_t firstEvent = (std::max)(tickBegin, cursorEventIndex);
-        if (firstEvent >= tickEnd)
-        {
-            batch.Next.EntryIndex = entryIndex + 1;
-            batch.Next.EventIndex = 0;
-            continue;
-        }
-        for (std::size_t eventIndex = firstEvent; eventIndex < tickEnd; ++eventIndex)
-        {
-            const auto &event = index->Events[eventIndex];
-            const std::size_t sourceEventIndex = originalEventIndices
-                ? (*originalEventIndices)[eventIndex] : eventIndex;
+        auto processEvent = [&](const DemoTimeline::Event &event,
+                                 std::size_t sourceEventIndex) -> bool {
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= DemoTimeline::CategoryCount || !filters.Categories[category])
-                continue;
+                return false;
             if (filters.RecorderDeathsOnly && !event.RecorderDeath)
-                continue;
+                return false;
             if (!eventNeedle.empty())
             {
                 const auto *eventAlias = DemoTimeline::GetField(event, "event_alias");
@@ -699,7 +666,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 const bool matchesAlias = eventAlias && Internal::ContainsInsensitiveAscii(*eventAlias, eventNeedle);
                 const bool matchesReconstruction = reconstructedName &&
                     Internal::ContainsInsensitiveAscii(*reconstructedName, eventNeedle);
-                if (!matchesName && !matchesAlias && !matchesReconstruction) continue;
+                if (!matchesName && !matchesAlias && !matchesReconstruction) return false;
             }
             if (!weaponNeedle.empty())
             {
@@ -708,7 +675,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     "weapon", "weapon_name", "weapon_logclassname", "weapon_def_index", "projectile_weapon_id",
                     "deflection_weapon_id", "weaponid", "itemdefindex"
                 };
-                if (weaponValueNeedle.empty()) continue;
+                if (weaponValueNeedle.empty()) return false;
 
                 for (const char *fieldName : weaponFields)
                 {
@@ -739,13 +706,13 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                         break;
                     }
                 }
-                if (!foundWeapon) continue;
+                if (!foundWeapon) return false;
             }
             if (!DemoTimeline::MatchesRoleStateFilters(event, *index, "attacker", attackerClass, attackerTeam) ||
                 !DemoTimeline::MatchesRoleStateFilters(event, *index, "victim", victimClass, victimTeam) ||
                 !DemoTimeline::MatchesRoleStateFilters(event, *index, "assister", assisterClass, assisterTeam) ||
                 !DemoTimeline::MatchesRoleStateFilters(event, *index, "player", playerClass, playerTeam))
-                continue;
+                return false;
             auto fieldContains = [&](const char *name, const std::string &needle) {
                 if (needle.empty()) return true;
                 const auto *value = DemoTimeline::GetField(event, name);
@@ -754,23 +721,23 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             if (!fieldContains("attacker_name", attackerNeedle) ||
                 !fieldContains("victim_name", victimNeedle) ||
                 !fieldContains("assister_name", assisterNeedle))
-                continue;
+                return false;
             if (!specialKill.empty() && !DemoTimeline::MatchesSpecialKill(event, specialKill))
-                continue;
+                return false;
             if (!deathType.empty() && !DemoTimeline::MatchesDeathType(event, deathType))
-                continue;
+                return false;
             if (!deathCritical.empty() && !DemoTimeline::MatchesDeathCritical(event, deathCritical))
-                continue;
+                return false;
             if (!condition.empty() && !DemoTimeline::MatchesCondition(event, condition))
-                continue;
+                return false;
             if (!filters.Moment.empty() && !DemoTimeline::MatchesMoment(event, filters.Moment))
-                continue;
+                return false;
             if (filters.AirshotsOnly && !DemoTimeline::MatchesMoment(event, "airshot"))
-                continue;
+                return false;
             if (!medigunType.empty() &&
                 (!DemoTimeline::MatchesMoment(event, "medigun_charge_drop") ||
                  !DemoTimeline::MatchesMedigunType(event, medigunType)))
-                continue;
+                return false;
             if (!playerNeedle.empty())
             {
                 bool foundPlayer = false;
@@ -790,13 +757,12 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                             DemoTimeline::IsPlayerNameValue(field.Value) &&
                             Internal::ContainsInsensitiveAscii(field.Value, playerNeedle))
                         { foundPlayer = true; break; }
-                if (!foundPlayer)
-                    continue;
+                if (!foundPlayer) return false;
             }
             // General text matching is the broadest and most expensive test;
             // run it only after structured filters have narrowed the candidates.
             if (!textMatcher.Matches(event))
-                continue;
+                return false;
 
             SearchResult result;
             result.File = index->File;
@@ -808,19 +774,64 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             result.SourceModified = sourceModified;
             result.EventValue = event;
             batch.Results.push_back(std::move(result));
-            if (batch.Results.size() >= limit)
+            return batch.Results.size() >= limit;
+        };
+
+        for (std::size_t blockIndex = 0; blockIndex < decodedEventBlocks.size(); ++blockIndex)
+        {
+            const auto &blockView = decodedEventBlocks[blockIndex];
+            if (!blockView.Events || blockView.Events->empty()) continue;
+            const auto &blockEvents = *blockView.Events;
+
+            std::size_t tickBegin = 0;
+            std::size_t tickEnd = blockEvents.size();
+            if (filters.MinTick >= 0)
+                tickBegin = static_cast<std::size_t>(std::lower_bound(
+                    blockEvents.begin(), blockEvents.end(), filters.MinTick,
+                    [](const DemoTimeline::Event &event, int tick) { return event.Tick < tick; }) -
+                    blockEvents.begin());
+            if (filters.MaxTick >= 0)
+                tickEnd = static_cast<std::size_t>(std::upper_bound(
+                    blockEvents.begin(), blockEvents.end(), filters.MaxTick,
+                    [](int tick, const DemoTimeline::Event &event) { return tick < event.Tick; }) -
+                    blockEvents.begin());
+
+            std::size_t cursorLocalIndex = 0;
+            if (entryIndex == cursor.EntryIndex)
             {
-                batch.Next.EntryIndex = entryIndex;
-                batch.Next.EventIndex = sourceEventIndex + 1;
-                if (eventIndex + 1 >= tickEnd)
+                const std::size_t blockEndEventIndex =
+                    static_cast<std::size_t>(blockView.FirstEvent) + blockEvents.size();
+                if (cursor.EventIndex >= blockEndEventIndex)
+                    continue;
+                if (cursor.EventIndex > blockView.FirstEvent)
+                    cursorLocalIndex = cursor.EventIndex - blockView.FirstEvent;
+            }
+
+            const std::size_t firstLocalEvent = (std::max)(tickBegin, cursorLocalIndex);
+            for (std::size_t localIndex = firstLocalEvent; localIndex < tickEnd; ++localIndex)
+            {
+                const std::size_t sourceEventIndex =
+                    static_cast<std::size_t>(blockView.FirstEvent) + localIndex;
+                if (processEvent(blockEvents[localIndex], sourceEventIndex))
                 {
-                    batch.Next.EntryIndex = entryIndex + 1;
-                    batch.Next.EventIndex = 0;
+                    const bool endOfCurrentBlock = localIndex + 1 >= tickEnd;
+                    const bool endOfSelectedBlocks = blockIndex + 1 >= decodedEventBlocks.size();
+                    if (endOfCurrentBlock && endOfSelectedBlocks)
+                    {
+                        batch.Next.EntryIndex = entryIndex + 1;
+                        batch.Next.EventIndex = 0;
+                    }
+                    else
+                    {
+                        batch.Next.EntryIndex = entryIndex;
+                        batch.Next.EventIndex = sourceEventIndex + 1;
+                    }
+                    batch.Next.Complete = batch.Next.EntryIndex >= entries.size();
+                    return finishAndCache();
                 }
-                batch.Next.Complete = batch.Next.EntryIndex >= entries.size();
-                return finishAndCache();
             }
         }
+
         batch.Next.EntryIndex = entryIndex + 1;
         batch.Next.EventIndex = 0;
     }
