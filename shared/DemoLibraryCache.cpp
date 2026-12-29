@@ -1158,6 +1158,7 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
     const std::vector<EventBlockDirectoryEntry> *blockEntries = nullptr;
     std::uint64_t payloadOffset = 0;
     std::uint64_t totalPayloadBytes = 0;
+    std::uint64_t directoryHashFromFile = 0;
     std::string directoryCacheKey;
     std::int64_t cacheFileModified = 0;
     try
@@ -1220,6 +1221,7 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         if (expectedFirstEvent != header.EventCount ||
             HashDirectory(uncachedBlocks) != storedDirectoryHash)
             return false;
+        directoryHashFromFile = storedDirectoryHash;
         const auto payloadStart = stream.tellg();
         if (payloadStart < std::streampos(0))
             return false;
@@ -1227,6 +1229,12 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         totalPayloadBytes = measuredPayloadBytes;
         if (payloadOffset > bytes || totalPayloadBytes != bytes - payloadOffset)
             return false;
+        std::uint64_t nextPayloadOffset = payloadOffset;
+        for (auto &block : uncachedBlocks)
+        {
+            block.PayloadOffset = nextPayloadOffset;
+            nextPayloadOffset += block.PayloadBytes;
+        }
 
         // Caching is optional; a memory allocation failure must not invalidate
         // an otherwise readable .didx file or interrupt this search.
@@ -1236,6 +1244,7 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
             directory->Blocks = std::move(uncachedBlocks);
             directory->PayloadOffset = payloadOffset;
             directory->PayloadBytes = totalPayloadBytes;
+            directory->DirectoryHash = storedDirectoryHash;
             cachedDirectory = std::move(directory);
             blockEntries = &cachedDirectory->Blocks;
             try
