@@ -293,6 +293,9 @@ private:
         std::filesystem::path File;
         std::uintmax_t Size = 0;
         std::int64_t Modified = 0;
+        std::filesystem::path CacheFile;
+        std::uintmax_t CacheSize = 0;
+        std::int64_t CacheModified = 0;
     };
     struct SearchResultPageCacheEntry
     {
