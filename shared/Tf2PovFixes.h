@@ -89,11 +89,11 @@ inline bool IsPlayerConditionOverlayMaterial(const char *materialName)
 // Player-condition screen overlays are hidden only while HLAE replaces the
 // POV camera. Normal POV playback, live play, HLTV, and unrelated overlays
 // retain their native rendering.
-constexpr bool ShouldSuppressScreenOverlay(bool supportedGame, bool playingDemo, bool hltv,
-                                           bool localPlayer, bool independentCamera,
+constexpr bool ShouldSuppressScreenOverlay(bool fixEnabled, bool supportedGame, bool playingDemo,
+                                           bool hltv, bool localPlayer, bool independentCamera,
                                            bool playerConditionOverlay)
 {
-    return supportedGame && playingDemo && !hltv && localPlayer &&
+    return fixEnabled && supportedGame && playingDemo && !hltv && localPlayer &&
            independentCamera && playerConditionOverlay;
 }
 

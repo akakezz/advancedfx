@@ -2020,44 +2020,53 @@ TextMatcher::TextMatcher(const std::string &lowerNeedle)
 {
     for (char &c : m_Needle)
         if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
+
+    m_Prefix.assign(m_Needle.size(), 0);
+    for (std::size_t i = 1, matched = 0; i < m_Needle.size(); ++i)
+    {
+        while (matched && m_Needle[i] != m_Needle[matched])
+            matched = m_Prefix[matched - 1];
+        if (m_Needle[i] == m_Needle[matched])
+            ++matched;
+        m_Prefix[i] = matched;
+    }
 }
 
-bool TextMatcher::Matches(const Event &event)
+bool TextMatcher::Matches(const Event &event) const
 {
     if (m_Needle.empty()) return true;
 
-    std::size_t requiredCapacity = event.Name.size() + event.Summary.size() + 1;
-    for (const auto &field : event.Fields)
-        requiredCapacity += field.first.size() + field.second.size() + 2;
-    for (const auto &field : event.EnrichedFields)
-        requiredCapacity += field.Name.size() + field.Value.size() + 2;
-    if (requiredCapacity > m_Scratch.capacity())
-        m_Scratch.reserve(requiredCapacity);
-    m_Scratch.clear();
+    std::size_t matched = 0;
     bool havePart = false;
-    auto appendPart = [&](const std::string &part) {
-        if (havePart) m_Scratch.push_back(' ');
+    auto consume = [&](unsigned char value) {
+        if ('A' <= value && value <= 'Z')
+            value = static_cast<unsigned char>(value - 'A' + 'a');
+        const char c = static_cast<char>(value);
+        while (matched && c != m_Needle[matched])
+            matched = m_Prefix[matched - 1];
+        if (c == m_Needle[matched])
+            ++matched;
+        return matched == m_Needle.size();
+    };
+    auto consumePart = [&](const std::string &part) {
+        if (havePart && consume(' '))
+            return true;
         havePart = true;
-        m_Scratch.append(part);
+        for (unsigned char c : part)
+            if (consume(c))
+                return true;
+        return false;
     };
-    appendPart(event.Name);
-    appendPart(event.Summary);
-    auto appendFields = [&](const std::map<std::string, std::string> &fields) {
-        for (const auto &field : fields)
-        {
-            appendPart(field.first);
-            appendPart(field.second);
-        }
-    };
-    appendFields(event.Fields);
+
+    if (consumePart(event.Name) || consumePart(event.Summary))
+        return true;
+    for (const auto &field : event.Fields)
+        if (consumePart(field.first) || consumePart(field.second))
+            return true;
     for (const auto &field : event.EnrichedFields)
-    {
-        appendPart(field.Name);
-        appendPart(field.Value);
-    }
-    for (char &c : m_Scratch)
-        if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
-    return m_Scratch.find(m_Needle) != std::string::npos;
+        if (consumePart(field.Name) || consumePart(field.Value))
+            return true;
+    return false;
 }
 
 bool IsPlayerNameField(const std::string &field)

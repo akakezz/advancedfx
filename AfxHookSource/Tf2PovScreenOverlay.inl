@@ -62,6 +62,7 @@ void *g_Tf2LogicalScreenOverlayMaterial = nullptr;
 bool g_Tf2ScreenOverlayInitialized = false;
 bool g_Tf2ScreenOverlaySuppressed = false;
 bool g_Tf2ScreenOverlayHookInstalled = false;
+std::atomic_bool g_Tf2PovScreenOverlayEnabled{true};
 const char *g_Tf2ScreenOverlayStatus = "Not initialized.";
 
 bool Tf2PovScreenOverlayShouldSuppress(void *material)
@@ -75,6 +76,7 @@ bool Tf2PovScreenOverlayShouldSuppress(void *material)
 	const bool playerConditionOverlay = advancedfx::Tf2PovFixes::IsPlayerConditionOverlayMaterial(
 		Tf2PovScreenOverlayMaterialName(material));
 	return advancedfx::Tf2PovFixes::ShouldSuppressScreenOverlay(
+		g_Tf2PovScreenOverlayEnabled.load(std::memory_order_relaxed),
 		supportedGame, playingDemo, hltv, localPlayer,
 		g_Hook_VClient_RenderView.HasCameraOverride(), playerConditionOverlay);
 }
@@ -217,7 +219,7 @@ void Tf2PovScreenOverlayInstall()
 
 	g_Tf2ScreenOverlayHookInstalled = true;
 	g_Tf2ScreenOverlayStatus =
-		"Installed; recognized local-player condition materials are hidden only while an HLAE POV camera override is active.";
+		"Installed; recognized local-player condition materials are hidden when suppression is enabled and a camera override is active.";
 }
 
 void Tf2PovScreenOverlayUpdate()
@@ -236,6 +238,22 @@ void Tf2PovScreenOverlayUpdate()
 	g_Tf2ViewRenderSetScreenOverlay(g_Tf2ViewRenderInstance,
 		suppress ? nullptr : g_Tf2LogicalScreenOverlayMaterial);
 	g_Tf2ScreenOverlaySuppressed = suppress;
+}
+
+void Tf2PovScreenOverlaySetEnabled(bool enabled)
+{
+	g_Tf2PovScreenOverlayEnabled.store(enabled, std::memory_order_release);
+	Tf2PovScreenOverlayUpdate();
+}
+
+bool Tf2PovScreenOverlayEnabled()
+{
+	return g_Tf2PovScreenOverlayEnabled.load(std::memory_order_relaxed);
+}
+
+bool Tf2PovScreenOverlayAvailable()
+{
+	return g_Tf2ScreenOverlayHookInstalled;
 }
 
 const char *Tf2PovScreenOverlayStatus()

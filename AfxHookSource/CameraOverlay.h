@@ -21,6 +21,7 @@ enum class DemoFixPreference
 	Deathcam,
 	SniperPov,
 	NoStaticPropFade,
+	PovScreenOverlay,
 	PlayerInterpolation
 };
 void RememberDemoFixPreference(DemoFixPreference setting, double value);

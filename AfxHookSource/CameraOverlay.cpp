@@ -62,6 +62,9 @@ extern CommandSystem g_CommandSystem;
 extern bool GetCurrentDemoTick(int &);
 extern bool GetCurrentDemoTime(double &);
 extern bool GetDemoTickFromClientTime(double, double, int &);
+extern bool MirvFix_SetPovScreenOverlay(bool);
+extern bool MirvFix_GetPovScreenOverlay();
+extern bool MirvFix_PovScreenOverlayAvailable();
 namespace AfxHookSource
 {
 namespace CameraOverlay
@@ -2150,7 +2153,7 @@ static double g_ExportFps = 120;
 static bool g_OverlayPreferencesReady = false;
 static bool g_NoStaticPropFade = false;
 static bool g_DemoMute = false, g_DemoDeathcam = false, g_DemoSmooth = false;
-static bool g_DemoSniperPov = true;
+static bool g_DemoSniperPov = true, g_DemoPovScreenOverlay = true;
 static double g_DemoInterpolation = .1;
 static auto g_DemoFixAttempt = std::chrono::steady_clock::time_point{};
 static OverlayPathsSettings g_OverlayPaths;
@@ -2163,7 +2166,7 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	for (bool value : {g_ScenePlayerModels, g_SceneProjectiles, g_SceneWeapons, g_SceneCosmetics,
 	                   g_SceneRagdolls, g_SceneGibs, g_SceneBuildings, g_SceneProps, g_SceneSmoothAnimation,
 	                   g_SceneDrawModels.load(), g_ShowProjectWindow, g_ShowSettingsWindow, g_ShowSequencer, g_ShowCameraControl,
-	                   g_ShowCurveEditor, g_ShowEditorInspector, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_DemoSniperPov, g_NoStaticPropFade, g_DemoSmooth})
+	                   g_ShowCurveEditor, g_ShowEditorInspector, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_DemoPovScreenOverlay, g_DemoSniperPov, g_NoStaticPropFade, g_DemoSmooth})
 	{
 		if (value)
 			bits |= 1ull << bit;
@@ -2263,6 +2266,8 @@ void RememberDemoFixPreference(DemoFixPreference setting, double value)
 		g_DemoDeathcam = value != 0;
 	else if (setting == DemoFixPreference::SniperPov)
 		g_DemoSniperPov = value != 0;
+	else if (setting == DemoFixPreference::PovScreenOverlay)
+		g_DemoPovScreenOverlay = value != 0;
 	else
 	{
 		g_DemoSmooth = value >= .001 && value <= 1 && std::isfinite(value);
@@ -2292,6 +2297,8 @@ void PreferencesFrame()
 	g_DemoFixAttempt = now;
 	if (MirvFix_StaticPropFadeSupported() && g_NoStaticPropFade != MirvFix_GetNoStaticPropFade())
 		MirvFix_SetNoStaticPropFade(g_NoStaticPropFade);
+	if (g_DemoPovScreenOverlay != MirvFix_GetPovScreenOverlay())
+		MirvFix_SetPovScreenOverlay(g_DemoPovScreenOverlay);
 	MirvFix_ArmRecorderSoundMute(g_DemoMute);
 	if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
 		MirvFix_SetPovDeathcam(true);
@@ -2714,6 +2721,8 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 		option = &g_DemoDeathcam;
 	if (key == "FixSniperPov")
 		option = &g_DemoSniperPov;
+	if (key == "FixPovScreenOverlay")
+		option = &g_DemoPovScreenOverlay;
 	if (key == "FixSmoothMovement")
 		option = &g_DemoSmooth;
 	if (option)
@@ -2949,6 +2958,7 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("FixNoStaticPropFade=%d\n", int(g_NoStaticPropFade));
 	out_buf->appendf("FixDeathcam=%d\n", int(g_DemoDeathcam));
 	out_buf->appendf("FixSniperPov=%d\n", int(g_DemoSniperPov));
+	out_buf->appendf("FixPovScreenOverlay=%d\n", int(g_DemoPovScreenOverlay));
 	out_buf->appendf("FixSmoothMovement=%d\n", int(g_DemoSmooth));
 	out_buf->appendf("CacheBudgetMiB=%zu\nFixInterpolationSeconds=%.6f\n\n", SceneCacheBudgetBytes() / 1048576,
 	                 g_DemoInterpolation);
@@ -10952,11 +10962,19 @@ static void DrawDemoFixesPanel()
 				}
 				if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
 					TextSecondary("Saved; waiting for the TF2/TF2C observer hook.");
-				TextSecondary("Prevents POV death/freeze-camera effects from taking over the HLAE view.");
-				DrawOverlayHint("Uses roaming observer mode instead of entering the local freeze-cam state. The exact FreezeCam zoom sound is also filtered when the engine sound-start hook is available; other demo audio stays normal. Enable this before the player dies, then check mirv_fix povDeathcam status for sound-filter availability.");
+				TextSecondary("Prevents the POV deathcam from activating during demo playback.");
+				DrawOverlayHint("Uses roaming observer mode instead of entering the local deathcam or freeze-cam state. The exact FreezeCam zoom sound is also filtered when the engine sound-start hook is available; other demo audio stays normal. Enable this before the player dies, then check mirv_fix povDeathcam status for sound-filter availability.");
 				ImGui::Spacing();
-				TextSecondary("Camera-only player-condition overlay handling is automatic in TF2/TF2C POV demos.");
-				DrawOverlayHint("Recognized condition materials (burning, invulnerability, Jarate, bleed, stealth, gas and phase) are hidden only while HLAE overrides the camera. Other map env_screenoverlay materials, underwater rendering, the HUD and separate screen-space effects are left untouched.");
+				bool povScreenOverlay = g_DemoPovScreenOverlay;
+				if (ImGui::Checkbox("Suppress POV player-condition overlays", &povScreenOverlay))
+				{
+					RememberDemoFixPreference(DemoFixPreference::PovScreenOverlay, povScreenOverlay);
+					MirvFix_SetPovScreenOverlay(povScreenOverlay);
+				}
+				if (g_DemoPovScreenOverlay && !MirvFix_PovScreenOverlayAvailable())
+					TextSecondary("Saved; waiting for a compatible TF2/TF2C view renderer.");
+				TextSecondary("TF2/TF2C POV demos only; hides player-condition screen effects while a camera mode is active.");
+				DrawOverlayHint("Suppresses recognized local player-condition effects such as burning, invulnerability, Jarate, bleed, stealth, gas and phase. Map screen overlays, underwater rendering, the HUD and separate screen-space effects remain visible. Live play and HLTV are unaffected.");
 
 				bool sniperPov = g_DemoSniperPov;
 				if (ImGui::Checkbox("Sniper scoped world-model fix", &sniperPov))
@@ -13769,6 +13787,7 @@ bool wavAudio = Recording::WavAudioEnabled();
 					ImGui::GetNeoSequencerView(&visibleStart, &visibleEnd);
                     GetSequencerTimeline().MarkerContext = false;
                     DrawSequencerBookmarkRuler(MakeDemoLibraryOverlayContext(), visibleStart, visibleEnd);
+                    DrawWorkRangeTrack(s_seqEnd);
                     if (showEventsTrack)
                         DrawSequencerDemoEventsTrack(visibleStart, visibleEnd);
 					if (MirvCam_SequencePreviewActive() && !SceneCachePreviewActive())
@@ -13797,7 +13816,6 @@ bool wavAudio = Recording::WavAudioEnabled();
 					}
 					if (g_CancelGesture)
 						ImGui::NeoCancelSelection();
-					DrawWorkRangeTrack(s_seqEnd);
 					auto &document = g_Hook_VClient_RenderView.m_CamPaths;
 					size_t choosePath = document.GetCount();
 					// Cache (ticks <-> times <-> values)

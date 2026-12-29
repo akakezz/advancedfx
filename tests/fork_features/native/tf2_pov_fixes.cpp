@@ -48,17 +48,19 @@ int main()
               !ShouldSuppressDeathcam(true, true, false, true, RoamingObserverMode),
           "POI and roaming observer modes are preserved");
 
-    Check(ShouldSuppressScreenOverlay(true, true, false, true, true, true),
-          "Local player-condition overlays are suppressed for an HLAE POV camera");
-    Check(!ShouldSuppressScreenOverlay(true, true, false, true, false, true),
+    Check(ShouldSuppressScreenOverlay(true, true, true, false, true, true, true),
+          "Enabled suppression hides local player-condition overlays during POV camera modes");
+    Check(!ShouldSuppressScreenOverlay(false, true, true, false, true, true, true),
+          "Disabling the preference restores local player-condition overlays");
+    Check(!ShouldSuppressScreenOverlay(true, true, true, false, true, false, true),
           "The native POV camera retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(true, true, false, false, true, true),
+    Check(!ShouldSuppressScreenOverlay(true, true, true, false, false, true, true),
           "The native POV player's state is not substituted for other players");
-    Check(!ShouldSuppressScreenOverlay(true, false, false, true, true, true),
+    Check(!ShouldSuppressScreenOverlay(true, true, false, false, true, true, true),
           "Live gameplay retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(true, true, true, true, true, true),
+    Check(!ShouldSuppressScreenOverlay(true, true, true, true, true, true, true),
           "HLTV retains player-condition overlays");
-    Check(!ShouldSuppressScreenOverlay(false, true, false, true, true, true),
+    Check(!ShouldSuppressScreenOverlay(true, false, true, false, true, true, true),
           "Unsupported games retain player-condition overlays");
 
     Check(IsPlayerConditionOverlayMaterial("effects/imcookin") &&

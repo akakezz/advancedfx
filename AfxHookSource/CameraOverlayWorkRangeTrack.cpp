@@ -60,10 +60,10 @@ void WorkRangeTimelineTrack::Draw(int total, int &inTick, int &outTick, bool edi
 	if (total > 0 && !(in >= 0 && out > in))
 	{
 		const char *caption =
-			in < 0 && out < 0 ? "No work range set — use Set In / Set Out below"
-			: in >= 0 && out < 0 ? "In is set — set Out to complete the range"
-			: in < 0 && out >= 0 ? "Out is set — set In to complete the range"
-			: "In must be before Out";
+			in < 0 && out < 0 ? "No work range selected. Set In and Set Out above."
+			: in >= 0 && out < 0 ? "In is set. Set Out above to complete the range."
+			: in < 0 && out >= 0 ? "Out is set. Set In above to complete the range."
+			: "In must be before Out.";
 		ImGui::NeoTimelineSpan(0, total, IM_COL32(115, 120, 130, 32),
 			caption, nullptr, true, false, -1, false, false);
 	}

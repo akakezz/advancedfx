@@ -68,17 +68,17 @@ struct Event
 	std::map<std::string, std::string> Fields;
 	std::vector<EnrichedField> EnrichedFields;
 };
-// Reusable case-insensitive matcher over an event's name, summary, field names and values.
-// The temporary joined-text buffer is reused between events, not retained in the index.
+// Reusable case-insensitive matcher over the joined event text. The prefix table
+// is built once per query; Matches streams fields without per-event allocation.
 class TextMatcher
 {
 public:
     explicit TextMatcher(const std::string &lowerNeedle);
-    bool Matches(const Event &event);
+    bool Matches(const Event &event) const;
 
 private:
     std::string m_Needle;
-    std::string m_Scratch;
+    std::vector<std::size_t> m_Prefix;
 };
 // Return true for unresolved placeholders used in player-name fields.
 bool IsPlaceholderActorName(const std::string &value);

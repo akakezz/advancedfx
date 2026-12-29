@@ -5341,6 +5341,19 @@ void MirvFix_InitializeTf2Client(void *client)
 	g_Tf2FixClient = client;
 	Tf2PovScreenOverlayInstall();
 }
+bool MirvFix_SetPovScreenOverlay(bool enabled)
+{
+	Tf2PovScreenOverlaySetEnabled(enabled);
+	return true;
+}
+bool MirvFix_GetPovScreenOverlay()
+{
+	return Tf2PovScreenOverlayEnabled();
+}
+bool MirvFix_PovScreenOverlayAvailable()
+{
+	return Tf2PovScreenOverlayAvailable();
+}
 bool MirvFix_GetPovDeathcam()
 {
 	return g_Tf2PovDeathcam;
@@ -6824,19 +6837,29 @@ CON_COMMAND(mirv_fix, "Various fixes")
 				g_Tf2ObserverProxy ? "installed" : "not installed",
 				g_Tf2PovDeathcamSoundFilter.load(std::memory_order_relaxed) ? "active" : "unavailable", g_Tf2DeathcamBlocked,
 				g_Tf2DeathcamSoundsBlocked.load(std::memory_order_relaxed));
-			Tier0_Msg("Enable before death. Local TF2/TF2C POV death/freeze modes use roaming instead, allowing HLAE camera control "
-				"without freeze-frame/mixer entry and suppressing the FreezeCam zoom sample. Live play and STV pass through. If already frozen, seek before death after enabling.\n");
+			Tier0_Msg("Enable before death. Local TF2/TF2C POV death and freeze-cam modes are prevented; the FreezeCam zoom sample is filtered as well. Live play and STV pass through. If already frozen, seek before death after enabling.\n");
 			return;
 		}
 		// End TF2 POV deathcam command.
 
 		if (!_stricmp(cmd1, "povScreenOverlay"))
 		{
-			if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
-				Tier0_Warning("Usage: mirv_fix povScreenOverlay status\n");
-			Tier0_Msg("POV player screen-overlay hook: %s; current state: %s.\n",
-				g_Tf2ScreenOverlayHookInstalled ? "installed" : "unavailable",
-				g_Tf2ScreenOverlaySuppressed ? "hidden for HLAE camera" : "native");
+			if (argc == 3 && (!std::strcmp(args->ArgV(2), "0") || !std::strcmp(args->ArgV(2), "1")))
+			{
+				const bool enabled = args->ArgV(2)[0] == '1';
+				MirvFix_SetPovScreenOverlay(enabled);
+				AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+					AfxHookSource::CameraOverlay::DemoFixPreference::PovScreenOverlay, enabled);
+			}
+			else if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
+			{
+				Tier0_Msg("Usage: mirv_fix povScreenOverlay 0|1|status\n");
+				return;
+			}
+			Tier0_Msg("POV player-condition overlay suppression: %s; hook: %s; current state: %s.\n",
+				MirvFix_GetPovScreenOverlay() ? "enabled" : "disabled",
+				MirvFix_PovScreenOverlayAvailable() ? "installed" : "unavailable",
+				g_Tf2ScreenOverlaySuppressed ? "suppressed" : "visible");
 			Tier0_Msg("%s\n", Tf2PovScreenOverlayStatus());
 			return;
 		}
@@ -7326,8 +7349,8 @@ CON_COMMAND(mirv_fix, "Various fixes")
         "mirv_fix noStaticPropFade [...] - Disable static prop fading during demo playback (StaticPropMgrClient004).\n"
         "mirv_fix playerInterpolation [...] - TF2 demo player movement interpolation.\n"
 			  "mirv_fix recorderSounds [...] - Mute/restore recorder sounds in TF2 POV demos.\n"
-			  "mirv_fix povDeathcam [...] - Suppress recorder death/freeze camera visuals and the FreezeCam zoom sound in TF2 POV demos.\n"
-			  "mirv_fix povScreenOverlay status - Show HLAE camera-scoped POV player overlay status.\n"
+			  "mirv_fix povDeathcam [...] - Prevent the POV deathcam in TF2/TF2C demos.\n"
+			  "mirv_fix povScreenOverlay 0|1|status - Toggle player-condition screen effects during POV camera modes.\n"
 			  "mirv_fix sniperPov [...] - Keep the recorded local Sniper and owned wearables visible while scoped in TF2/TF2C POV demos.\n"
 			  "mirv_fix panoramaTiming [...]\n");
 	if(AFXADDR_GET(engine_HostError)) Tier0_Msg(

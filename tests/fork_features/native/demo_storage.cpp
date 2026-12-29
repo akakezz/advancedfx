@@ -820,7 +820,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             caseInsensitiveText, DemoLibrary::SearchCursor{}, 16);
         Check(caseInsensitiveResults.Results.size() == 1 &&
               caseInsensitiveResults.Results.front().EventValue.Tick == 100,
-              "Search text remains case-insensitive when using allocation-free substring matching");
+              "Search text remains case-insensitive with allocation-free streaming matching");
+
+        auto fieldBoundaryText = scopedSearch;
+        fieldBoundaryText.Text = "attacker_name Scout";
+        const auto fieldBoundaryResults = library.SearchNext(
+            fieldBoundaryText, DemoLibrary::SearchCursor{}, 16);
+        Check(fieldBoundaryResults.Results.size() == 1 &&
+              fieldBoundaryResults.Results.front().EventValue.Tick == 100,
+              "Streaming text matching preserves phrases across adjacent event fields");
 
         auto mapMismatch = scopedSearch;
         mapMismatch.Map = "cp_relink_test";
