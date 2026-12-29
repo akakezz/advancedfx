@@ -806,8 +806,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               "Human-readable weapon filters match weapon fields");
         DemoLibrary::SearchFilters numericWeaponFilter;
         numericWeaponFilter.Weapon = "#42";
-        Check(oneFilter(numericWeaponFilter).size() == 1,
-              "Prefixed numeric weapon filters match the complete raw identifier");
+        const auto numericWeaponBatch = library.SearchNext(
+            numericWeaponFilter, DemoLibrary::SearchCursor{}, 16);
+        Check(numericWeaponBatch.Results.size() == 1 &&
+              numericWeaponBatch.Diagnostics.LookupCandidates == 1,
+              "Prefixed numeric weapon filters use exact identifier postings");
         DemoLibrary::SearchFilters killIconFilter;
         killIconFilter.Weapon = "Deflect Rocket";
         Check(oneFilter(killIconFilter).empty(),
@@ -880,6 +883,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(victimStateBatch.Results.size() == 1 &&
               victimStateBatch.Results.front().EventValue.Tick == 100 &&
               victimStateBatch.Diagnostics.FullIndexLoads == 0 &&
+              victimStateBatch.Diagnostics.LookupCandidates == 1 &&
               victimStateBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
               victimStateBatch.Diagnostics.EventBlocksRead == 0,
               "A role-state search loads player snapshots from the cache header while reusing its decoded event block");
