@@ -117,7 +117,8 @@ std::size_t EstimateSearchResultPageMemory(const SearchBatch &batch,
             addString(field.Value);
         }
     }
-    add(sourceCount * sizeof(std::filesystem::path));
+    add(sourceCount * (sizeof(std::filesystem::path) +
+        sizeof(std::uintmax_t) + sizeof(std::int64_t)));
     add(sourcePathBytes);
     return bytes;
 }
