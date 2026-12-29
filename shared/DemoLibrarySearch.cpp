@@ -141,7 +141,7 @@ std::vector<std::string> BuildSearchLookupTerms(
     AddSearchTextLookupTerms(assisterNeedle, terms);
 
     if (!filters.Condition.empty())
-        terms.push_back("C:0"); // StatusEffects; MatchesCondition remains the final authority.
+        terms.push_back("COND"); // Includes derived condition-change records outside StatusEffects.
     if (!filters.SpecialKill.empty() || !deathType.empty() || !deathCritical.empty())
         terms.push_back("N:player_death");
     if (!deathType.empty())
@@ -621,13 +621,36 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                             candidateEventIndices.clear();
                             blockReadDiagnostics = CacheStorage::BlockReadDiagnostics{};
                             loadedCacheHeader = CacheStorage::CacheHeader{};
+                            const auto upgradedReadStart = std::chrono::steady_clock::now();
                             loaded = CacheStorage::ReadCacheFile(
                                 cacheFile, entry.File, index.get(), &loadedCacheHeader,
                                 optionsFingerprint, needsPlayerStates,
                                 &blockFilter, &candidateEventIndices,
                                 &blockReadDiagnostics, &decodedEventBlocks);
+                            batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
+                                std::chrono::duration_cast<std::chrono::milliseconds>(
+                                    std::chrono::steady_clock::now() - upgradedReadStart).count());
+                            batch.Diagnostics.EventBlocksRead += blockReadDiagnostics.BlocksRead;
+                            batch.Diagnostics.EventBlocksSkipped += blockReadDiagnostics.BlocksSkipped;
+                            batch.Diagnostics.EventsDecoded += blockReadDiagnostics.EventsDecoded;
+                            batch.Diagnostics.LookupCandidates += blockReadDiagnostics.LookupCandidates;
+                            batch.Diagnostics.DirectoryCacheHits += blockReadDiagnostics.DirectoryCacheHits;
+                            batch.Diagnostics.DirectoryCacheMisses += blockReadDiagnostics.DirectoryCacheMisses;
+                            batch.Diagnostics.DecodedBlockCacheHits += blockReadDiagnostics.DecodedBlockCacheHits;
+                            batch.Diagnostics.DecodedBlockCacheMisses += blockReadDiagnostics.DecodedBlockCacheMisses;
+                            batch.Diagnostics.DecodedBlockCacheMemoryBytes = (std::max)(
+                                batch.Diagnostics.DecodedBlockCacheMemoryBytes,
+                                blockReadDiagnostics.DecodedBlockCacheMemoryBytes);
                         }
                     }
+                }
+                if (!loaded)
+                {
+                    UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
+                                "Cached event index is missing, stale, unreadable, or the demo changed during search.");
+                    batch.Next.EntryIndex = entryIndex + 1;
+                    batch.Next.EventIndex = 0;
+                    continue;
                 }
             }
 
