@@ -1012,6 +1012,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               repeatedBlockTextBatch.Diagnostics.EventBlocksRead == 0 &&
               repeatedBlockTextBatch.Diagnostics.EventsDecoded == 0,
               "Repeating the same selective search reuses its decoded event block without disk reads or deserialization");
+        const auto repeatedBlockResultPage = library.SearchNext(
+            blockTextSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(repeatedBlockResultPage.Results.size() == 3 &&
+              repeatedBlockResultPage.Diagnostics.ResultCacheHits == 1 &&
+              repeatedBlockResultPage.Diagnostics.EntriesVisited == 0 &&
+              repeatedBlockResultPage.Diagnostics.FullIndexLoads == 0 &&
+              repeatedBlockResultPage.Diagnostics.EventBlocksRead == 0 &&
+              repeatedBlockResultPage.Diagnostics.EventsDecoded == 0,
+              "Repeating an identical search page returns its validated cached results without rescanning the library");
         Check(blockPage.Next.EventIndex == 15001 && !blockPage.Next.Complete,
               "A selective first page retains the original event ordinal in its continuation cursor");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
