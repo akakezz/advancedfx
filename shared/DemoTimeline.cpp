@@ -2688,12 +2688,11 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 				std::chrono::duration_cast<std::chrono::milliseconds>(
 					std::chrono::steady_clock::now() - nativeParseStart).count());
 		}
+		// Both the unified parser and the native-only fallback have completed
+		// their file traversal; subsequent work is index finalization and cache I/O.
+		progress.store(0.98f);
 		if (std::filesystem::last_write_time(file) != stamp || std::filesystem::file_size(file) != size)
 			throw std::runtime_error("Demo file changed while indexing");
-
-		reader.Result.NativeParseMilliseconds = static_cast<std::uint64_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(
-				std::chrono::steady_clock::now() - nativeParseStart).count());
 
 		if (options.EnableNetworkReconstruction)
 		{
