@@ -477,7 +477,7 @@ bool Library::DeleteCacheForFile(const std::filesystem::path &file, std::string 
         std::lock_guard<std::mutex> lock(m_Mutex);
         ++m_CatalogGeneration;
         m_NetworkDiagnosticsDirty = true;
-        ClearSearchIndexCacheLocked();
+        RemoveSearchIndexCacheLocked(CacheStorage::PathKey(file));
         for (auto &entry : m_Entries)
             if (CacheStorage::PathKey(entry.File) == CacheStorage::PathKey(file))
             {

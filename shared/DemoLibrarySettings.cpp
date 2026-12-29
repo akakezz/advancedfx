@@ -259,8 +259,7 @@ void Library::SetIndexOptions(const DemoTimeline::IndexOptions &options)
         m_IndexOptions = options;
         ++m_CatalogGeneration;
         m_NetworkDiagnosticsDirty = true;
-        m_SearchSessionIndex.reset();
-        m_SearchSessionFileKey.clear();
+        ClearSearchIndexCacheLocked();
     }
     SaveIndexOptions();
     StartRefresh();
