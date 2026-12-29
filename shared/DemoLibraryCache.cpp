@@ -1145,7 +1145,18 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
             result.Events.push_back(std::move(event));
         }
         if (!stream) return false;
-        if (blockDiagnostics) blockDiagnostics->EventsDecoded = result.Events.size();
+        if (blockDiagnostics)
+        {
+            blockDiagnostics->BlocksTotal = result.Events.empty() ? 0 : 1;
+            blockDiagnostics->BlocksRead = result.Events.empty() ? 0 : 1;
+            blockDiagnostics->EventsDecoded = result.Events.size();
+        }
+        if (decodedEventBlocks && !result.Events.empty())
+        {
+            auto events = std::make_shared<std::vector<DemoTimeline::Event>>(
+                std::move(result.Events));
+            decodedEventBlocks->push_back({0, std::move(events)});
+        }
         *index = std::move(result);
         return true;
     }
