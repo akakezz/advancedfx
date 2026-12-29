@@ -1003,18 +1003,19 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockPage.Diagnostics.EventsDecoded == 128 &&
               blockPage.Diagnostics.DirectoryCacheHits == 1 &&
               blockPage.Diagnostics.DirectoryCacheMisses == 0 &&
-              completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128 &&
-              blockPage.Diagnostics.IndexCacheMemoryBytes > partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
-              "A text-prefiltered search decodes one of 128 blocks and retains that partial index within the bounded LRU");
+              blockPage.Diagnostics.DecodedBlockCacheMisses == 1 &&
+              blockPage.Diagnostics.DecodedBlockCacheHits == 0 &&
+              blockPage.Diagnostics.DecodedBlockCacheMemoryBytes > 0 &&
+              completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128,
+              "A text-prefiltered search decodes one of 128 blocks and retains the decoded block in the shared LRU");
         const auto repeatedBlockTextBatch = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockTextBatch.Results.size() == 3 &&
-              repeatedBlockTextBatch.Diagnostics.IndexCacheHits == 1 &&
-              repeatedBlockTextBatch.Diagnostics.IndexCacheMisses == 0 &&
-              repeatedBlockTextBatch.Diagnostics.PartialIndexLoads == 0 &&
+              repeatedBlockTextBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
+              repeatedBlockTextBatch.Diagnostics.DecodedBlockCacheMisses == 0 &&
               repeatedBlockTextBatch.Diagnostics.EventBlocksRead == 0 &&
               repeatedBlockTextBatch.Diagnostics.EventsDecoded == 0,
-              "Repeating the same selective search reuses its decoded event block without disk reads or deserialization");
+              "A repeated selective search reuses the shared decoded block without disk reads or deserialization");
         const auto repeatedBlockResultPage = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockResultPage.Results.size() == 3 &&
@@ -1049,12 +1050,14 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(blockCombinedBatch.Results.size() == 3 &&
               blockCombinedBatch.Results.front().EventValue.Tick == 15000 &&
               blockCombinedBatch.Results.back().EventValue.Tick == 15002 &&
-              blockCombinedBatch.Diagnostics.EventBlocksRead == 1 &&
+              blockCombinedBatch.Diagnostics.EventBlocksRead == 0 &&
+              blockCombinedBatch.Diagnostics.EventsDecoded == 0 &&
               blockCombinedBatch.Diagnostics.EventBlocksSkipped == 127 &&
               blockCombinedBatch.Diagnostics.DirectoryCacheHits == 1 &&
               blockCombinedBatch.Diagnostics.DirectoryCacheMisses == 0 &&
-              blockCombinedBatch.Diagnostics.IndexCacheMemoryBytes > partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
-              "Combined free-text, attacker and victim prefilters retain events satisfying every search term");
+              blockCombinedBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
+              blockCombinedBatch.Diagnostics.DecodedBlockCacheMisses == 0,
+              "A different combination of text, attacker and victim filters reuses the overlapping decoded event block");
 
         auto absentBlockText = blockTextSearch;
         absentBlockText.Text = "not-present-needle";
@@ -1108,8 +1111,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockRecorderBatch.Diagnostics.EventBlocksRead == 1 &&
               blockRecorderBatch.Diagnostics.EventBlocksSkipped == 127 &&
               blockRecorderBatch.Diagnostics.DirectoryCacheMisses == 1 &&
-              blockRecorderBatch.Diagnostics.DirectoryCacheHits == 0,
-              "Rewriting a demo cache invalidates its old search directory before the next filter reads it");
+              blockRecorderBatch.Diagnostics.DirectoryCacheHits == 0 &&
+              blockRecorderBatch.Diagnostics.DecodedBlockCacheMisses == 1 &&
+              blockRecorderBatch.Diagnostics.DecodedBlockCacheHits == 0,
+              "Rewriting a demo cache invalidates its directory and decoded event blocks before the next search");
 
         const auto sourceModifiedBeforePageCheck = std::filesystem::last_write_time(blockSearchDemo);
         std::filesystem::last_write_time(blockSearchDemo,
