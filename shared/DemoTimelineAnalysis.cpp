@@ -852,18 +852,13 @@ void EnrichEvents(std::vector<Event> &events)
             "deflection_kill", "medic_pick"
         };
         event.EnrichedFields.clear();
-        std::size_t enrichedCount = 0;
+        auto native = event.Fields.begin();
         for (const auto &field : fields)
         {
-            const auto native = event.Fields.find(field.first);
-            if (native == event.Fields.end() || native->second != field.second)
-                ++enrichedCount;
-        }
-        event.EnrichedFields.reserve(enrichedCount);
-        for (const auto &field : fields)
-        {
-            const auto native = event.Fields.find(field.first);
-            if (native != event.Fields.end() && native->second == field.second)
+            while (native != event.Fields.end() && native->first < field.first)
+                ++native;
+            if (native != event.Fields.end() && native->first == field.first &&
+                native->second == field.second)
                 continue;
             const FieldLayer layer = derivedFieldNames.count(field.first)
                 ? FieldLayer::Derived : FieldLayer::Context;

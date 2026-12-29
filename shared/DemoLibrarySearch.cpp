@@ -170,6 +170,19 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             batch.Next.EventIndex = 0;
             continue;
         }
+        bool hasSelectedCategory = false;
+        for (std::size_t category = 0; category < DemoTimeline::CategoryCount; ++category)
+            if (filters.Categories[category] && entry.CategoryCounts[category] != 0)
+            {
+                hasSelectedCategory = true;
+                break;
+            }
+        if (!hasSelectedCategory || entry.EventCount == 0)
+        {
+            batch.Next.EntryIndex = entryIndex + 1;
+            batch.Next.EventIndex = 0;
+            continue;
+        }
         const auto demoName = entry.File.filename().u8string();
         if (!demoNeedle.empty() && !Internal::ContainsInsensitiveAscii(demoName, demoNeedle))
             continue;

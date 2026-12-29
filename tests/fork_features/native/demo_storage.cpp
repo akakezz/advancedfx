@@ -817,6 +817,17 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto deathOnly = oneFilter(categoryFilter);
         Check(deathOnly.size() == 1 && deathOnly.front().EventValue.Tick == 100,
               "Category filters isolate the selected event category");
+        DemoLibrary::SearchFilters absentCategoryFilter;
+        absentCategoryFilter.SourceRoot = sourceDirectory;
+        absentCategoryFilter.Demo = searchDemo.filename().u8string();
+        for (std::size_t i = 0; i < DemoTimeline::CategoryCount; ++i)
+            absentCategoryFilter.Categories[i] = i == static_cast<std::size_t>(DemoTimeline::Category::Round);
+        const auto absentCategoryBatch = library.SearchNext(
+            absentCategoryFilter, DemoLibrary::SearchCursor{}, 16);
+        Check(absentCategoryBatch.Results.empty() &&
+              absentCategoryBatch.Diagnostics.IndexCacheHits == 0 &&
+              absentCategoryBatch.Diagnostics.FullIndexLoads == 0,
+              "Category counts skip demos that cannot contain a selected event category");
         DemoLibrary::SearchFilters tickFilter;
         tickFilter.MinTick = 200;
         tickFilter.MaxTick = 200;

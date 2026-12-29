@@ -535,10 +535,61 @@ struct Reader
 			}
 			event.Fields[field.first] = value;
 		}
+		const auto &name = event.Name;
+		event.Kind = EventCategory(name);
+		observedType.Kind = event.Kind;
+
+		// These options only depend on the descriptor-decoded raw fields. Apply
+		// them before copying the entire field map into the enrichment scratch
+		// view so discarded high-frequency/routine events avoid that work.
+		auto rawNumber = [&](const char *key, long fallback = 0) -> long {
+			auto found = event.Fields.find(key);
+			if (found == event.Fields.end() || found->second.empty()) return fallback;
+			char *end = nullptr;
+			const long value = std::strtol(found->second.c_str(), &end, 10);
+			return end == found->second.c_str() || *end != '\0' ? fallback : value;
+		};
+		auto rawTruth = [&](const char *key) {
+			auto found = event.Fields.find(key);
+			if (found == event.Fields.end()) return false;
+			if (found->second == "true" || found->second == "yes" || found->second == "on") return true;
+			if (found->second == "false" || found->second == "no" || found->second == "off") return false;
+			return rawNumber(key) != 0;
+		};
+		if (event.Kind == Category::Building && name == "building_healed" &&
+		    !Options.IncludeRoutineHealing && rawNumber("amount") < 50)
+			return;
+		if (event.Kind == Category::Combat && name == "player_hurt" &&
+		    !Options.IncludeRoutineDamage && !rawTruth("crit") && !rawTruth("minicrit") &&
+		    !rawTruth("allseecrit") && rawNumber("custom") <= 0 && rawNumber("bonuseffect") <= 0 &&
+		    rawNumber("damageamount") < 50)
+			return;
+		if (event.Kind == Category::Support && name == "player_healed" &&
+		    !Options.IncludeRoutineHealing && rawNumber("amount") < 50)
+			return;
+		if (!Options.IncludeFrequentEvents && IsFrequentEvent(name))
+			return;
+
+		// Keep state-transition events internally even when their visible category
+		// is disabled. EnrichEvents needs them to reconstruct later player/building context;
+		// the final category filter removes them from the persisted index afterwards.
+		const bool stateTransition =
+			name == "player_death" ||
+			name == "rocket_jump" || name == "rocket_jump_landed" ||
+			name == "sticky_jump" || name == "sticky_jump_landed" ||
+			name == "air_dash" || name == "landed" ||
+			name == "rocketpack_launch" || name == "rocketpack_landed" ||
+			name == "parachute_deploy" || name == "player_rocketpack_pushed" ||
+			name == "player_builtobject" || name == "object_built" ||
+			name == "object_destroyed" || name == "object_removed" || name == "object_detonated";
+		const auto categoryIndex = static_cast<std::size_t>(event.Kind);
+		if (event.Kind != Category::Player && !stateTransition &&
+		    categoryIndex < CategoryCount && !Options.Categories[categoryIndex])
+			return;
+
 		// Work on a resolved scratch view. The descriptor-decoded values in
 		// event.Fields remain untouched and are persisted as the raw record.
 		auto f = event.Fields;
-		const auto &name = event.Name;
 		auto addPlayerName = [&](const char *idField, const char *nameField) {
 			auto id = f.find(idField);
 			if (id == f.end()) return;
@@ -670,8 +721,6 @@ struct Reader
 			}
 			return actor();
 		};
-		event.Kind = EventCategory(name);
-		observedType.Kind = event.Kind;
 		if (name == "player_death")
 		{
 			f["victim_name"] = Player(f["userid"]);
@@ -682,35 +731,6 @@ struct Reader
 			if (!f["weapon"].empty()) event.Summary += " (" + f["weapon"] + ")";
 			event.RecorderDeath = RecorderId > 0 && std::atoi(f["userid"].c_str()) == RecorderId;
 		}
-		if (event.Kind == Category::Building && name == "building_healed" &&
-		    !Options.IncludeRoutineHealing && number("amount") < 50)
-			return;
-		if (event.Kind == Category::Combat && name == "player_hurt" &&
-		    !Options.IncludeRoutineDamage && !truth("crit") && !truth("minicrit") &&
-		    !truth("allseecrit") && number("custom") <= 0 && number("bonuseffect") <= 0 &&
-		    number("damageamount") < 50)
-			return;
-		if (event.Kind == Category::Support && name == "player_healed" &&
-		    !Options.IncludeRoutineHealing && number("amount") < 50)
-			return;
-		if (!Options.IncludeFrequentEvents && IsFrequentEvent(name))
-			return;
-		// Keep state-transition events internally even when their visible category is
-		// disabled. EnrichEvents needs them to reconstruct later player/building context;
-		// the final category filter removes them from the persisted index afterwards.
-		const bool stateTransition =
-			name == "player_death" ||
-			name == "rocket_jump" || name == "rocket_jump_landed" ||
-			name == "sticky_jump" || name == "sticky_jump_landed" ||
-			name == "air_dash" || name == "landed" ||
-			name == "rocketpack_launch" || name == "rocketpack_landed" ||
-			name == "parachute_deploy" || name == "player_rocketpack_pushed" ||
-			name == "player_builtobject" || name == "object_built" ||
-			name == "object_destroyed" || name == "object_removed" || name == "object_detonated";
-		const auto categoryIndex = static_cast<std::size_t>(event.Kind);
-		if (event.Kind != Category::Player && !stateTransition &&
-		    categoryIndex < CategoryCount && !Options.Categories[categoryIndex])
-			return;
 
 		// Resolve event-specific user IDs into names. Some TF2 events use player-slot/entity
 		// indices instead; those are handled explicitly below through the userinfo mapping.
