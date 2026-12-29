@@ -1119,6 +1119,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockRecorderBatch.Diagnostics.DecodedBlockCacheMisses == 1 &&
               blockRecorderBatch.Diagnostics.DecodedBlockCacheHits == 0,
               "Rewriting a demo cache invalidates its directory and decoded event blocks before the next search");
+        const auto refreshedSearchPage = library.SearchNext(
+            blockTextSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(refreshedSearchPage.Results.size() == 3 &&
+              refreshedSearchPage.Diagnostics.ResultCacheHits == 0 &&
+              refreshedSearchPage.Diagnostics.DecodedBlockCacheHits == 1 &&
+              refreshedSearchPage.Diagnostics.DecodedBlockCacheMisses == 0 &&
+              refreshedSearchPage.Diagnostics.EventBlocksRead == 0 &&
+              refreshedSearchPage.Diagnostics.EventsDecoded == 0,
+              "A cache-file rewrite invalidates an old result page but the fresh decoded block remains reusable");
 
         const auto sourceModifiedBeforePageCheck = std::filesystem::last_write_time(blockSearchDemo);
         std::filesystem::last_write_time(blockSearchDemo,
