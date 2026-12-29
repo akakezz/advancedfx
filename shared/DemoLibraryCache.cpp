@@ -490,6 +490,18 @@ void RemoveSearchDirectoryCacheEntry(const std::string &key)
     SearchDirectoryCache.erase(found);
 }
 
+void InvalidateSearchDirectoryCacheForPath(const std::filesystem::path &cacheFile)
+{
+    try
+    {
+        RemoveSearchDirectoryCacheEntry(PathKey(cacheFile));
+    }
+    catch (...)
+    {
+        // Cache invalidation is best-effort; file identity checks remain authoritative.
+    }
+}
+
 std::shared_ptr<const ValidatedSearchDirectory> FindSearchDirectoryCache(
     const std::string &key, std::uintmax_t cacheFileSize, std::int64_t cacheFileModified,
     const CacheHeader &header)
@@ -1289,6 +1301,8 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
         std::filesystem::remove(temporary, removeError);
         return fail("Could not install the rekeyed cache: " + error.message());
     }
+    InvalidateSearchDirectoryCacheForPath(oldCacheFile);
+    InvalidateSearchDirectoryCacheForPath(newCacheFile);
     return true;
 }
 
@@ -1647,6 +1661,7 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
         std::filesystem::remove(temporary, error);
         return fail("Cannot rename the temporary cache file: " + error.message());
     }
+    InvalidateSearchDirectoryCacheForPath(cacheFile);
     return true;
 }
 
