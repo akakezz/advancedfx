@@ -920,7 +920,7 @@ std::string DecodedEventBlockCacheKey(const std::string &directoryKey,
                                     std::size_t blockIndex)
 {
     std::string key = directoryKey;
-    key.push_back('\\0');
+    key.push_back('\0');
     key += std::to_string(cacheFileSize);
     key.push_back(':');
     key += std::to_string(cacheFileModified);
