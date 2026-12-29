@@ -969,6 +969,13 @@ bool BuildSearchLookupIndex(const DemoTimeline::Index &index,
             eventTerms.insert("K:" + *value);
         if (const auto *value = DemoTimeline::GetField(event, "medigun_type"))
             eventTerms.insert("G:" + LowerLookupValue(*value));
+        static const char *const weaponIdentifierFields[] = {
+            "weapon_logclassname", "weapon_def_index", "projectile_weapon_id",
+            "deflection_weapon_id", "weaponid", "itemdefindex"
+        };
+        for (const auto *fieldName : weaponIdentifierFields)
+            if (const auto *value = DemoTimeline::GetField(event, fieldName))
+                eventTerms.insert("WID:" + LowerLookupValue(*value));
 
         for (const auto *role : roles)
             AddRoleLookupTerms(event, index, eventTerms, role);
