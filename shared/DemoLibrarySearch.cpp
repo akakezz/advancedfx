@@ -527,6 +527,15 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         {
             sourceSize = std::filesystem::file_size(entry.File);
             sourceModified = CacheStorage::ModifiedTime(entry.File);
+            try
+            {
+                sourceStamps.push_back({entry.File, sourceSize, sourceModified});
+            }
+            catch (...)
+            {
+                // A failed optional stamp allocation must not fail the search.
+                sourceStampCollectionFailed = true;
+            }
             const auto entryPathKey = CacheStorage::PathKey(entry.File);
             const auto fullCacheKey = SearchIndexCacheKey(entryPathKey, false);
             const auto partialCacheKey = SearchIndexCacheKey(entryPathKey, true, blockCacheSignature);
