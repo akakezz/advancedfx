@@ -679,6 +679,38 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             continue;
         }
 
+        // The lookup table returns source event ordinals. Apply exact tick
+        // boundaries now that only candidate blocks are decoded, so pagination
+        // does not stop on candidates beyond MaxTick.
+        if (filters.MinTick >= 0 || filters.MaxTick >= 0)
+        {
+            std::vector<std::uint32_t> tickFilteredCandidates;
+            tickFilteredCandidates.reserve(candidateEventIndices.size());
+            std::size_t tickBlockIndex = 0;
+            for (const auto sourceEventIndex : candidateEventIndices)
+            {
+                while (tickBlockIndex < decodedEventBlocks.size())
+                {
+                    const auto &candidateBlock = decodedEventBlocks[tickBlockIndex];
+                    const std::size_t blockEnd = static_cast<std::size_t>(candidateBlock.FirstEvent) +
+                        (candidateBlock.Events ? candidateBlock.Events->size() : 0);
+                    if (sourceEventIndex < blockEnd) break;
+                    ++tickBlockIndex;
+                }
+                if (tickBlockIndex >= decodedEventBlocks.size()) break;
+                const auto &candidateBlock = decodedEventBlocks[tickBlockIndex];
+                if (!candidateBlock.Events || sourceEventIndex < candidateBlock.FirstEvent)
+                    continue;
+                const std::size_t localIndex = sourceEventIndex - candidateBlock.FirstEvent;
+                if (localIndex >= candidateBlock.Events->size()) continue;
+                const int tick = (*candidateBlock.Events)[localIndex].Tick;
+                if ((filters.MinTick < 0 || tick >= filters.MinTick) &&
+                    (filters.MaxTick < 0 || tick <= filters.MaxTick))
+                    tickFilteredCandidates.push_back(sourceEventIndex);
+            }
+            candidateEventIndices.swap(tickFilteredCandidates);
+        }
+
         auto processEvent = [&](const DemoTimeline::Event &event) -> bool {
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= DemoTimeline::CategoryCount || !filters.Categories[category])
