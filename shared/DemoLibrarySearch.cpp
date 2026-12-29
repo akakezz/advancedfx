@@ -136,6 +136,8 @@ std::vector<std::string> BuildSearchLookupTerms(
     AddSearchTextLookupTerms(eventNeedle, terms);
     AddSearchTextLookupTerms(playerNeedle, terms);
     AddSearchTextLookupTerms(weaponValueNeedle, terms);
+    if (!filters.Weapon.empty() && filters.Weapon[0] == '#' && !weaponValueNeedle.empty())
+        terms.push_back("WID:" + Lower(weaponValueNeedle));
     AddSearchTextLookupTerms(attackerNeedle, terms);
     AddSearchTextLookupTerms(victimNeedle, terms);
     AddSearchTextLookupTerms(assisterNeedle, terms);
