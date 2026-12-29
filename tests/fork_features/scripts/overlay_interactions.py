@@ -52,6 +52,9 @@ preamble=r'''
 // Keep the extracted frame/update paths linkable while exercising their policy separately.
 void Tf2PovScreenOverlayInstall() {}
 void Tf2PovScreenOverlayUpdate() {}
+void Tf2PovScreenOverlaySetEnabled(bool) {}
+bool Tf2PovScreenOverlayEnabled() { return true; }
+bool Tf2PovScreenOverlayAvailable() { return true; }
 namespace advancedfx { namespace DemoTimeline {
 void EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &, std::atomic<float> &, bool) {}
 void EnrichNetworkEventContext(Index &) {}
@@ -319,6 +322,14 @@ void FixMessage(const char*f,va_list a){char b[2048];vsnprintf(b,sizeof(b),f,a);
 void Tier0_Msg(const char*f,...){va_list a;va_start(a,f);FixMessage(f,a);va_end(a);}
 void Tier0_Warning(const char*f,...){va_list a;va_start(a,f);FixMessage(f,a);va_end(a);}
 enum{SourceSdkVer_TF2=1,SourceSdkVer_TF2Classified=2};int g_SourceSdkVer=SourceSdkVer_TF2;
+// The extracted POV-deathcam implementation uses these globals from the
+// recorder StartSound hook, which is intentionally outside this headless fixture.
+std::atomic_bool g_Tf2PovDeathcamSoundFilter{false};
+std::atomic<DWORD> g_Tf2PovDeathcamSoundThread{0};
+std::atomic<unsigned long long> g_Tf2DeathcamSoundsBlocked{0};
+void *g_Tf2StartSound=nullptr;
+DWORD GetCurrentThreadId(){return 1;}
+bool Tf2InstallRecorderSoundHook(void*){return false;}
 struct FakeConVar{float Value=0,Maximum=-1;bool Writable=true;float GetFloat(){return Value;}void SetValue(float value){if(Writable)Value=Maximum<0?value:(std::min)(Maximum,value);}};
 struct FakeCvar{std::map<std::string,FakeConVar> Vars{{"cl_interpolate",{1}},{"cl_interp",{.015f}},{"cl_interp_ratio",{1}}};FakeConVar *FindVar(const char*name){auto it=Vars.find(name);return it==Vars.end()?nullptr:&it->second;}}fakeCvar;
 namespace AfxHookSource{namespace CameraOverlay{void NotifyDemoPlaybackFile(const char*);}}
