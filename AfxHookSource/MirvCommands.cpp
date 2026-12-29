@@ -4583,6 +4583,7 @@ struct Tf2StartSoundPrefix
 };
 static_assert(offsetof(Tf2StartSoundPrefix, Source) == 8, "StartSoundParams_t source ABI");
 static_assert(offsetof(Tf2StartSoundPrefix, Channel) == 12, "StartSoundParams_t channel ABI");
+static_assert(offsetof(Tf2StartSoundPrefix, Sfx) == 16, "StartSoundParams_t sfx ABI");
 static_assert(offsetof(Tf2StartSoundPrefix, Flags) == (sizeof(void *) == 8 ? 60 : 56),
               "StartSoundParams_t flags ABI");
 static_assert(offsetof(Tf2StartSoundPrefix, Pitch) == (sizeof(void *) == 8 ? 64 : 60),
