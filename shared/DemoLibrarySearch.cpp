@@ -83,16 +83,16 @@ std::string SearchBlockCacheSignature(const CacheStorage::SearchBlockFilter &fil
     std::string signature;
     signature.reserve(DemoTimeline::CategoryCount + filter.TextNeedles.size() * 24 + 32);
     for (bool selected : filter.Categories)
-        signature.push_back(selected ? '\\1' : '\\0');
+        signature.push_back(selected ? '\1' : '\0');
     signature += std::to_string(filter.MinTick);
-    signature.push_back('\\0');
+    signature.push_back('\0');
     signature += std::to_string(filter.MaxTick);
-    signature.push_back('\\0');
+    signature.push_back('\0');
     signature.push_back(filter.RecorderDeathsOnly ? '1' : '0');
     signature.push_back(needsPlayerStates ? 'S' : 'N');
     for (const auto &needle : filter.TextNeedles)
     {
-        signature.push_back('\\0');
+        signature.push_back('\0');
         signature += std::to_string(needle.size());
         signature.push_back(':');
         signature += needle;
@@ -104,7 +104,7 @@ std::string SearchIndexCacheKey(const std::string &fileKey, bool partial,
                                 const std::string &blockSignature = {})
 {
     std::string key = fileKey;
-    key.push_back('\\0');
+    key.push_back('\0');
     key.push_back(partial ? 'P' : 'F');
     if (partial) key += blockSignature;
     return key;
