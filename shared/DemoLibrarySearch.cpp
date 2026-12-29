@@ -581,8 +581,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             continue;
         }
 
-        auto processEvent = [&](const DemoTimeline::Event &event,
-                                 std::size_t sourceEventIndex) -> bool {
+        auto processEvent = [&](const DemoTimeline::Event &event) -> bool {
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= DemoTimeline::CategoryCount || !filters.Categories[category])
                 return false;
@@ -742,7 +741,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             {
                 const std::size_t sourceEventIndex =
                     static_cast<std::size_t>(blockView.FirstEvent) + localIndex;
-                if (processEvent(blockEvents[localIndex], sourceEventIndex))
+                if (processEvent(blockEvents[localIndex]))
                 {
                     const bool endOfCurrentBlock = localIndex + 1 >= tickEnd;
                     const bool endOfSelectedBlocks = blockIndex + 1 >= decodedEventBlocks.size();
