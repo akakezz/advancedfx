@@ -264,6 +264,9 @@ private:
         std::int64_t SourceModified = 0;
         std::uint64_t OptionsFingerprint = 0;
         bool PlayerStatesLoaded = false;
+        bool Partial = false;
+        std::string SourceKey;
+        std::shared_ptr<const std::vector<std::uint32_t>> OriginalEventIndices;
         std::size_t EstimatedBytes = 0;
         std::list<std::string>::iterator LruPosition;
     };
@@ -273,7 +276,10 @@ private:
     std::unordered_map<std::string, SearchIndexCacheEntry> m_SearchIndexCache;
     std::list<std::string> m_SearchIndexLru;
     std::size_t m_SearchIndexCacheBytes = 0;
+    // Remove every cached full/partial view belonging to one source demo.
     void RemoveSearchIndexCacheLocked(const std::string &fileKey);
+    // Remove one exact LRU entry, whose key may include a block-filter signature.
+    void RemoveSearchIndexCacheEntryLocked(const std::string &cacheKey);
     void ClearSearchIndexCacheLocked();
     // StartIndexing, Cancel, Poll and Progress are controlled by the owning
     // UI thread. The worker consumes immutable inputs and communicates through
