@@ -271,9 +271,11 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             {
                 index = std::make_shared<DemoTimeline::Index>();
                 const auto indexStart = std::chrono::steady_clock::now();
+                CacheStorage::CacheHeader loadedCacheHeader;
+                const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, entry.File);
                 const bool loaded = CacheStorage::ReadCacheFile(
-                    CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File,
-                    index.get(), nullptr, optionsFingerprint, needsPlayerStates,
+                    cacheFile, entry.File, index.get(), &loadedCacheHeader,
+                    optionsFingerprint, needsPlayerStates,
                     &blockFilter, &originalEventIndices, &blockReadDiagnostics);
                 batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
                     std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -294,6 +296,26 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     continue;
                 }
                 loadedFromDisk = true;
+
+                // Existing cache versions remain readable, but only version 27
+                // has searchable block directories. Promote a legacy cache once
+                // without reparsing the source demo or losing player-state data.
+                if (loadedCacheHeader.Version < CacheStorage::CacheVersion)
+                {
+                    if (needsPlayerStates)
+                    {
+                        std::string ignoredFailure;
+                        CacheStorage::WriteCacheFile(cacheFile, *index, &ignoredFailure);
+                    }
+                    else
+                    {
+                        // The initial lightweight read intentionally skipped
+                        // player snapshots. LoadCached performs the one-time
+                        // full-state upgrade before subsequent searches become
+                        // block-selective.
+                        LoadCached(entry.File, *index, true);
+                    }
+                }
             }
 
             if (!mapNeedle.empty() && !Internal::ContainsInsensitiveAscii(index->Map, mapNeedle))

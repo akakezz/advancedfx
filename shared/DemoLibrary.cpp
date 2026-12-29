@@ -1115,7 +1115,7 @@ bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index 
     const auto cacheFile = CacheStorage::CacheFile(directory, file);
     if (!CacheStorage::ReadCacheFile(cacheFile, file, &out, &header, fingerprint, retainPlayerStates))
         return false;
-    // Versions 20 through 25 remain readable when their index fingerprint still
+    // Versions 20 through 26 remain readable when their index fingerprint still
     // matches. Rewrite a compatible cache in the current format without reparsing.
     if (retainPlayerStates && header.Version < CacheStorage::CacheVersion)
     {

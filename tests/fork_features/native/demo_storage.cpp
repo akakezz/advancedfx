@@ -1072,7 +1072,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
 
         // A version-26 cache fixture protects compatibility with libraries
         // indexed before version 27 introduced block-local dictionaries.
-        const auto legacyDemo = root / "legacy-v26.dem";
+        const auto legacyDemo = sourceDirectory / "zz-legacy-v26-search.dem";
         WriteText(legacyDemo, "legacy cache compatibility source");
         const auto legacyCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, legacyDemo);
         {
@@ -1099,15 +1099,20 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
                 DemoLibrary::CacheStorage::Canonical(legacyDemo)));
             writeString("cp_legacy");
             writeString("legacy-recorder");
-            const int legacyTicks = 0;
+            const int legacyTicks = 10;
             const double legacyInterval = 1.0 / 66.0;
-            const std::uint32_t legacyEvents = 0;
+            const std::uint32_t legacyEvents = 1;
             writeValue(legacyTicks);
             writeValue(legacyInterval);
             writeValue(legacyEvents);
             for (std::size_t i = 0; i < DemoTimeline::CategoryCount; ++i)
-                writeValue(std::uint32_t(0));
-            writeValue(std::uint32_t(0)); // event type count
+                writeValue(std::uint32_t(i == static_cast<std::size_t>(DemoTimeline::Category::Deaths) ? 1 : 0));
+            writeValue(std::uint32_t(1)); // event type count
+            writeString("player_death");
+            writeValue(static_cast<std::uint8_t>(DemoTimeline::Category::Deaths));
+            writeValue(std::uint32_t(1));
+            writeValue(std::uint32_t(1));
+            writeValue(std::uint8_t(1));
             writeValue(std::uint8_t(0)); // entity state parsed
             for (int i = 0; i < 10; ++i)
                 writeValue(std::uint32_t(0)); // entity diagnostics
@@ -1119,16 +1124,45 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             writeValue(std::uint32_t(0)); // player name count
             writeValue(std::uint32_t(0)); // weapon value count
             writeValue(std::uint32_t(0)); // condition value count
-            legacyStream.put(char(1)); // one-entry front-coded dictionary
-            legacyStream.put(char(0)); // empty prefix
-            legacyStream.put(char(0)); // empty string suffix
+            // Version 26 stores one front-coded file-wide dictionary followed
+            // by the compact event records (tick, flags, IDs, field counts).
+            legacyStream.put(char(3)); // dictionary strings: empty, summary, event name
+            legacyStream.put(char(0)); legacyStream.put(char(0));
+            legacyStream.put(char(0)); legacyStream.put(char(18));
+            legacyStream.write("Legacy cache event", 18);
+            legacyStream.put(char(0)); legacyStream.put(char(12));
+            legacyStream.write("player_death", 12);
+            legacyStream.put(char(10)); // zig-zag tick 5
+            legacyStream.put(char(0x86)); // Deaths category + recorder-death flag
+            legacyStream.put(char(2)); // event-name dictionary ID
+            legacyStream.put(char(1)); // summary dictionary ID
+            legacyStream.put(char(0)); // raw field count
+            legacyStream.put(char(0)); // enriched field count
             Check(bool(legacyStream), "The version-26 compatibility fixture is fully written");
         }
         DemoTimeline::Index legacyIndex;
         Check(DemoLibrary::CacheStorage::ReadCacheFile(
                   legacyCache, legacyDemo, &legacyIndex, nullptr, options.Fingerprint()) &&
-              legacyIndex.Events.empty() && legacyIndex.Map == "cp_legacy",
+              legacyIndex.Events.size() == 1 && legacyIndex.Events.front().Tick == 5 &&
+              legacyIndex.Events.front().Name == "player_death" &&
+              legacyIndex.Events.front().Summary == "Legacy cache event" &&
+              legacyIndex.Events.front().RecorderDeath && legacyIndex.Map == "cp_legacy",
               "Version-26 caches remain readable after the version-27 block-format change");
+
+        library.Refresh();
+        DemoLibrary::SearchFilters legacyUpgradeSearch;
+        legacyUpgradeSearch.Demo = legacyDemo.filename().u8string();
+        legacyUpgradeSearch.SourceRoot = sourceDirectory;
+        legacyUpgradeSearch.Text = "Legacy cache event";
+        const auto upgradedLegacyResults = library.SearchNext(
+            legacyUpgradeSearch, DemoLibrary::SearchCursor{}, 16);
+        DemoLibrary::CacheStorage::CacheHeader upgradedLegacyHeader;
+        Check(upgradedLegacyResults.Results.size() == 1 &&
+              upgradedLegacyResults.Results.front().EventValue.Tick == 5 &&
+              DemoLibrary::CacheStorage::ReadCacheFile(
+                  legacyCache, legacyDemo, nullptr, &upgradedLegacyHeader, options.Fingerprint()) &&
+              upgradedLegacyHeader.Version == DemoLibrary::CacheStorage::CacheVersion,
+              "Searching a version-26 library cache upgrades it in place to version 27 without reparsing the demo");
 
         const auto eventCatalog = library.EventCatalog(sourceDirectory);
         Check(std::any_of(eventCatalog.begin(), eventCatalog.end(), [](const DemoTimeline::EventTypeInfo &item) {

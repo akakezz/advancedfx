@@ -79,8 +79,8 @@ struct SearchBlockFilter
     int MinTick = -1;
     int MaxTick = -1;
     bool RecorderDeathsOnly = false;
-    // Only broad free-text search is safe for the text prefilter. All other
-    // structured filters remain authoritative checks against decoded events.
+    // Substring filters whose matching values are represented in indexed
+    // event text. Other structured filters remain authoritative after decoding.
     std::vector<std::string> TextNeedles;
 };
 
