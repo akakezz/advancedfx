@@ -198,6 +198,7 @@ void Library::LoadIndexOptions()
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_IndexOptions = options;
     ++m_CatalogGeneration;
+    ClearSearchResultPageCacheLocked();
     m_NetworkDiagnosticsDirty = true;
 }
 
@@ -258,6 +259,7 @@ void Library::SetIndexOptions(const DemoTimeline::IndexOptions &options)
         if (m_IndexOptions.Fingerprint() == options.Fingerprint()) return;
         m_IndexOptions = options;
         ++m_CatalogGeneration;
+        ClearSearchResultPageCacheLocked();
         m_NetworkDiagnosticsDirty = true;
         ClearSearchIndexCacheLocked();
     }
