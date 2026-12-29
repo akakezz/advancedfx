@@ -9,8 +9,10 @@
 #include <memory>
 #include <cstdint>
 #include <map>
+#include <list>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -119,6 +121,9 @@ struct SearchDiagnostics
     std::size_t FullIndexLoads = 0;
     std::uint64_t CacheHeaderReadMilliseconds = 0;
     std::uint64_t FullIndexLoadMilliseconds = 0;
+    std::size_t IndexCacheHits = 0;
+    std::size_t IndexCacheMisses = 0;
+    std::uint64_t IndexCacheMemoryBytes = 0;
     std::uint64_t TotalMilliseconds = 0;
 };
 
@@ -246,12 +251,23 @@ private:
     mutable bool m_NetworkDiagnosticsDirty = true;
     mutable NetworkDiagnosticsSummary m_NetworkDiagnostics;
     mutable std::map<std::string, std::pair<std::uint64_t, SuggestionCatalog>> m_AutocompleteCatalogs;
-    std::shared_ptr<DemoTimeline::Index> m_SearchSessionIndex;
-    // Parsed payloads are independent of query filters; reuse only when source
-    // identity and current indexing options still match.
-    std::string m_SearchSessionFileKey;
-    std::uintmax_t m_SearchSessionSourceSize = 0;
-    std::int64_t m_SearchSessionSourceModified = 0;
+    struct SearchIndexCacheEntry
+    {
+        std::shared_ptr<DemoTimeline::Index> Value;
+        std::uintmax_t SourceSize = 0;
+        std::int64_t SourceModified = 0;
+        std::uint64_t OptionsFingerprint = 0;
+        std::size_t EstimatedBytes = 0;
+        std::list<std::string>::iterator LruPosition;
+    };
+    // Reuse parsed event indexes across different filter queries. Cache use is
+    // bounded by an estimated memory budget and validated against source identity
+    // and the active indexing profile before every reuse.
+    std::unordered_map<std::string, SearchIndexCacheEntry> m_SearchIndexCache;
+    std::list<std::string> m_SearchIndexLru;
+    std::size_t m_SearchIndexCacheBytes = 0;
+    void RemoveSearchIndexCacheLocked(const std::string &fileKey);
+    void ClearSearchIndexCacheLocked();
     // StartIndexing, Cancel, Poll and Progress are controlled by the owning
     // UI thread. The worker consumes immutable inputs and communicates through
     // the shared cancellation/progress atomics and m_Mutex; do not call these

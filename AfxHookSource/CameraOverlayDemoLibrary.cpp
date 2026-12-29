@@ -4974,11 +4974,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (g_DemoLibraryUi.LastSearchDiagnostics.TotalMilliseconds)
     {
         const auto &stats = g_DemoLibraryUi.LastSearchDiagnostics;
-        TextSecondary("Search work: %zu entries visited | %zu map-header checks | %zu full index loads | %llu ms header reads / %llu ms full reads / %llu ms total",
-            stats.EntriesVisited, stats.CacheHeaderReads, stats.FullIndexLoads,
+        TextSecondary("Search work: %zu entries | %zu disk index loads | %zu parsed-index cache hits / %zu misses | %llu ms header reads / %llu ms index reads / %llu ms total",
+            stats.EntriesVisited, stats.FullIndexLoads, stats.IndexCacheHits, stats.IndexCacheMisses,
             static_cast<unsigned long long>(stats.CacheHeaderReadMilliseconds),
             static_cast<unsigned long long>(stats.FullIndexLoadMilliseconds),
             static_cast<unsigned long long>(stats.TotalMilliseconds));
+        TextSecondary("Parsed-index cache: %.1f MiB / 128 MiB estimated memory",
+            double(stats.IndexCacheMemoryBytes) / (1024.0 * 1024.0));
     }
         ImGui::EndTabItem();
     }
