@@ -4552,6 +4552,9 @@ struct Tf2MutedSound
 };
 bool g_Tf2RecorderSoundMute = false;
 std::atomic_bool g_Tf2RecorderMuteArmed{false};
+std::atomic_bool g_Tf2PovDeathcamSoundFilter{false};
+std::atomic<DWORD> g_Tf2PovDeathcamSoundThread{0};
+std::atomic<unsigned long long> g_Tf2DeathcamSoundsBlocked{0};
 void *g_Tf2RecorderSound = nullptr;
 Tf2ActiveSoundList g_Tf2RecorderSoundList;
 std::map<int, Tf2MutedSound> g_Tf2MutedSounds;
@@ -4614,8 +4617,37 @@ bool Tf2RecorderSoundOwned(int source, int recorder)
 	}
 	return false;
 }
+bool Tf2StartSoundIsFreezeCam(void *params)
+{
+	if (!params)
+		return false;
+	void *sfx = nullptr;
+	std::memcpy(&sfx, static_cast<const char *>(params) + offsetof(Tf2StartSoundPrefix, Sfx),
+	            sizeof(sfx));
+	if (!sfx)
+		return false;
+	void **vtable = *static_cast<void ***>(sfx);
+	if (!vtable || !vtable[0])
+		return false;
+#ifdef _WIN64
+	using GetName = const char *(*)(void *);
+#else
+	using GetName = const char *(__thiscall *)(void *);
+#endif
+	const char *name = reinterpret_cast<GetName>(vtable[0])(sfx);
+	return advancedfx::Tf2PovFixes::IsFreezeCamSoundName(name);
+}
 int __cdecl Tf2RecorderStartSound(void *params)
 {
+	// Exact-sample filtering is separate from recorder-owned audio mute.
+	// Query demo state only on the thread that armed the POV deathcam fix.
+	if (params && g_Tf2PovDeathcamSoundFilter.load(std::memory_order_relaxed) &&
+	    g_Tf2PovDeathcamSoundThread.load(std::memory_order_relaxed) == GetCurrentThreadId() &&
+	    Tf2RecorderSoundPov() && Tf2StartSoundIsFreezeCam(params))
+	{
+		g_Tf2DeathcamSoundsBlocked.fetch_add(1, std::memory_order_relaxed);
+		return 0;
+	}
 	auto targets = std::atomic_load(&g_Tf2RecorderSoundTargets);
 	if (params &&
 	    (targets || (g_Tf2RecorderMuteArmed.load() && GetCurrentThreadId() == g_Tf2RecorderSoundThread)))
@@ -5316,6 +5348,8 @@ bool MirvFix_SetPovDeathcam(bool enabled)
 {
 	if (!enabled)
 	{
+		g_Tf2PovDeathcamSoundFilter.store(false, std::memory_order_release);
+		g_Tf2PovDeathcamSoundThread.store(0, std::memory_order_relaxed);
 		g_Tf2PovDeathcam = false;
 		return true;
 	}
@@ -5367,8 +5401,24 @@ bool MirvFix_SetPovDeathcam(bool enabled)
 			return false;
 		}
 	}
+	// Reuse the TF2/TF2C StartSound hook used by recorder sound mute. It
+	// exposes the exact CSfxTable sample before an audible channel is started.
+	if (!g_Tf2StartSound)
+	{
+		void *sound = g_AppSystemFactory ? g_AppSystemFactory("IEngineSoundClient003", nullptr) : nullptr;
+		if (!sound || !Tf2InstallRecorderSoundHook(sound))
+		{
+			Tier0_Warning("POV deathcam: the TF2/TF2C sound-start hook is unavailable; suppression was not enabled.\\n");
+			return false;
+		}
+	}
 	if (!g_Tf2PovDeathcam)
+	{
 		g_Tf2DeathcamBlocked = 0;
+		g_Tf2DeathcamSoundsBlocked.store(0, std::memory_order_relaxed);
+	}
+	g_Tf2PovDeathcamSoundThread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+	g_Tf2PovDeathcamSoundFilter.store(true, std::memory_order_release);
 	g_Tf2PovDeathcam = true;
 	return true;
 }
@@ -6768,8 +6818,11 @@ CON_COMMAND(mirv_fix, "Various fixes")
 			}
 			else if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
 				Tier0_Warning("Usage: mirv_fix povDeathcam 0|1|status\n");
-			Tier0_Msg("POV deathcam suppression: %s; proxy %s; blocked updates %u.\n",
-				g_Tf2PovDeathcam ? "enabled" : "disabled", g_Tf2ObserverProxy ? "installed" : "not installed", g_Tf2DeathcamBlocked);
+			Tier0_Msg("POV deathcam suppression: %s; observer proxy %s; sound hook %s; blocked observer updates %u; blocked FreezeCam sounds %llu.\\n",
+				g_Tf2PovDeathcam ? "enabled" : "disabled",
+				g_Tf2ObserverProxy ? "installed" : "not installed",
+				g_Tf2StartSound ? "installed" : "not installed", g_Tf2DeathcamBlocked,
+				g_Tf2DeathcamSoundsBlocked.load(std::memory_order_relaxed));
 			Tier0_Msg("Enable before death. Local TF2/TF2C POV death/freeze modes use roaming instead, allowing HLAE camera control "
 				"without freeze-frame/mixer entry. Live play and STV pass through. If already frozen, seek before death after enabling.\n");
 			return;

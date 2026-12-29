@@ -32,6 +32,17 @@ int main()
           "Other players' observer modes are unaffected");
     Check(!ShouldSuppressDeathcam(false, true, false, true, DeathcamObserverMode),
           "Unsupported games are unaffected");
+    Check(IsFreezeCamSoundName("misc/freeze_cam.wav") &&
+              IsFreezeCamSoundName("MISC/FREEZE_CAM.WAV") &&
+              IsFreezeCamSoundName("!misc/freeze_cam.wav") &&
+              IsFreezeCamSoundName("sound/misc/freeze_cam.wav"),
+          "The exact FreezeCam sample is recognized across case and sound prefixes");
+    Check(!IsFreezeCamSoundName("misc/freeze_cam_snapshot.wav") &&
+              !IsFreezeCamSoundName("other/freeze_cam.wav") &&
+              !IsFreezeCamSoundName("misc/other.wav") &&
+              !IsFreezeCamSoundName(nullptr),
+          "Only the exact FreezeCam sample is selected for suppression");
+
     Check(!ShouldSuppressDeathcam(true, true, false, true, 6) &&
               !ShouldSuppressDeathcam(true, true, false, true, RoamingObserverMode),
           "POI and roaming observer modes are preserved");

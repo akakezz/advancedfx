@@ -10,6 +10,34 @@ inline constexpr int DeathcamObserverMode = 1;
 inline constexpr int FreezeCamObserverMode = 2;
 inline constexpr int RoamingObserverMode = 7;
 
+// CSfxTable::getname() may return a sample decorated with Source sound
+// characters. Match only the FreezeCam sample itself, never a similar asset.
+inline bool IsFreezeCamSoundName(const char *soundName)
+{
+    if (!soundName) return false;
+    while (*soundName == '!' || *soundName == '#' || *soundName == '*' ||
+           *soundName == '@' || *soundName == '>' || *soundName == '^' ||
+           *soundName == '<' || *soundName == ')' || *soundName == '?')
+        ++soundName;
+    if ((soundName[0] == 's' || soundName[0] == 'S') &&
+        (soundName[1] == 'o' || soundName[1] == 'O') &&
+        (soundName[2] == 'u' || soundName[2] == 'U') &&
+        (soundName[3] == 'n' || soundName[3] == 'N') &&
+        (soundName[4] == 'd' || soundName[4] == 'D') &&
+        (soundName[5] == '/' || soundName[5] == '\\'))
+        soundName += 6;
+    static constexpr char expected[] = "misc/freeze_cam.wav";
+    for (int i = 0; expected[i]; ++i)
+    {
+        unsigned char actual = static_cast<unsigned char>(soundName[i]);
+        const unsigned char wanted = static_cast<unsigned char>(expected[i]);
+        if (actual == '\\') actual = '/';
+        if (actual >= 'A' && actual <= 'Z') actual = static_cast<unsigned char>(actual - 'A' + 'a');
+        if (actual != wanted) return false;
+    }
+    return soundName[sizeof(expected) - 1] == '\\0';
+}
+
 // Keep the deathcam fix limited to the local player in a TF2/TF2C POV demo.
 constexpr bool ShouldSuppressDeathcam(bool supportedGame, bool playingDemo, bool hltv,
                                       bool localPlayer, int observerMode)
