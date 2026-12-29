@@ -232,7 +232,8 @@ private:
     void UpdateEntry(const std::filesystem::path &file, EntryState state,
                      std::size_t eventCount = 0, const std::string &map = std::string(),
                      const std::string &error = std::string(),
-                     std::size_t knownEntryIndex = static_cast<std::size_t>(-1));
+                     std::size_t knownEntryIndex = static_cast<std::size_t>(-1),
+                     const DemoTimeline::Index *indexedIndex = nullptr);
     void IndexFiles(const std::vector<std::filesystem::path> &files,
                     const std::vector<std::size_t> &entryIndices,
                     const std::shared_ptr<std::atomic_bool> &cancel,
