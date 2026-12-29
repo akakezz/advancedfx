@@ -854,18 +854,21 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         auto mapMismatch = scopedSearch;
         mapMismatch.Map = "cp_relink_test";
         const auto mapMismatchBatch = library.SearchNext(mapMismatch, DemoLibrary::SearchCursor{}, 16);
-        Check(mapMismatchBatch.Results.empty() && mapMismatchBatch.Diagnostics.IndexCacheHits == 1 &&
+        Check(mapMismatchBatch.Results.empty() &&
               mapMismatchBatch.Diagnostics.CacheHeaderReads == 0 &&
-              mapMismatchBatch.Diagnostics.FullIndexLoads == 0,
-              "A non-matching map filter reuses the parsed index without rereading its cache header or event payload");
+              mapMismatchBatch.Diagnostics.FullIndexLoads == 0 &&
+              mapMismatchBatch.Diagnostics.EventBlocksRead == 0,
+              "A non-matching map filter is rejected from the refreshed catalogue without opening event payloads");
 
         auto mapMatch = scopedSearch;
         mapMatch.Map = "CP_TEST";
         const auto mapMatchBatch = library.SearchNext(mapMatch, DemoLibrary::SearchCursor{}, 16);
-        Check(mapMatchBatch.Results.size() == 3 && mapMatchBatch.Diagnostics.IndexCacheHits == 1 &&
+        Check(mapMatchBatch.Results.size() == 3 &&
               mapMatchBatch.Diagnostics.CacheHeaderReads == 0 &&
-              mapMatchBatch.Diagnostics.FullIndexLoads == 0,
-              "A matching map filter searches the already-parsed index without additional cache reads");
+              mapMatchBatch.Diagnostics.FullIndexLoads == 0 &&
+              mapMatchBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
+              mapMatchBatch.Diagnostics.EventBlocksRead == 0,
+              "A matching map filter reuses the demo's cached decoded event block");
 
         auto victimStateSearch = scopedSearch;
         victimStateSearch.VictimClass = "soldier";
@@ -873,9 +876,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             victimStateSearch, DemoLibrary::SearchCursor{}, 16);
         Check(victimStateBatch.Results.size() == 1 &&
               victimStateBatch.Results.front().EventValue.Tick == 100 &&
-              victimStateBatch.Diagnostics.FullIndexLoads == 1 &&
-              victimStateBatch.Diagnostics.IndexCacheMisses == 1,
-              "A role-state search reloads the full snapshot payload after an ordinary search used a lightweight cached index");
+              victimStateBatch.Diagnostics.FullIndexLoads == 0 &&
+              victimStateBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
+              victimStateBatch.Diagnostics.EventBlocksRead == 0,
+              "A role-state search loads player snapshots from the cache header while reusing its decoded event block");
 
         auto boundedSearch = scopedSearch;
         boundedSearch.MinTick = 100;
@@ -900,11 +904,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(reusedIndexBatch.Results.size() == 1 &&
               reusedIndexBatch.Results.front().EventValue.Tick == 200 &&
               reusedIndexBatch.Diagnostics.FullIndexLoads == 0 &&
-              reusedIndexBatch.Diagnostics.IndexCacheHits == 1 &&
-              reusedIndexBatch.Diagnostics.IndexCacheMisses == 0 &&
-              reusedIndexBatch.Diagnostics.IndexCacheMemoryBytes > 0 &&
-              reusedIndexBatch.Diagnostics.IndexCacheMemoryBytes <= 128u * 1024u * 1024u,
-              "Different filter queries reuse the bounded parsed-index cache while source identity and indexing options still match");
+              reusedIndexBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
+              reusedIndexBatch.Diagnostics.DecodedBlockCacheMisses == 0 &&
+              reusedIndexBatch.Diagnostics.EventBlocksRead == 0 &&
+              reusedIndexBatch.Diagnostics.EventsDecoded == 0,
+              "Different filter queries reuse the same decoded event block without rereading or deserializing it");
         page = library.SearchNext(scopedSearch, page.Next, 1);
         Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 200 &&
               page.Next.EventIndex == 2,
