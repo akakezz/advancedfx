@@ -21,6 +21,106 @@ using Internal::IsWeaponSuggestionValue;
 using Internal::Lower;
 
 constexpr std::size_t SearchIndexCacheBudgetBytes = 128u * 1024u * 1024u;
+constexpr std::size_t SearchResultPageCacheBudgetBytes = 32u * 1024u * 1024u;
+
+void AppendSearchCacheKeyPart(std::string &key, const std::string &value)
+{
+    key += std::to_string(value.size());
+    key.push_back(':');
+    key += value;
+    key.push_back('\\0');
+}
+
+std::string SearchResultPageCacheKey(const SearchFilters &filters,
+                                     const SearchCursor &cursor,
+                                     std::size_t limit,
+                                     std::uint64_t catalogGeneration)
+{
+    std::string key;
+    key.reserve(256);
+    AppendSearchCacheKeyPart(key, filters.Text);
+    AppendSearchCacheKeyPart(key, filters.Demo);
+    AppendSearchCacheKeyPart(key, filters.SourceRoot.empty()
+        ? std::string() : CacheStorage::PathKey(filters.SourceRoot));
+    AppendSearchCacheKeyPart(key, filters.Map);
+    AppendSearchCacheKeyPart(key, filters.Event);
+    AppendSearchCacheKeyPart(key, filters.Player);
+    AppendSearchCacheKeyPart(key, filters.Weapon);
+    AppendSearchCacheKeyPart(key, filters.AttackerClass);
+    AppendSearchCacheKeyPart(key, filters.VictimClass);
+    AppendSearchCacheKeyPart(key, filters.AssisterClass);
+    AppendSearchCacheKeyPart(key, filters.AttackerTeam);
+    AppendSearchCacheKeyPart(key, filters.VictimTeam);
+    AppendSearchCacheKeyPart(key, filters.AssisterTeam);
+    AppendSearchCacheKeyPart(key, filters.SpecialKill);
+    AppendSearchCacheKeyPart(key, filters.DeathType);
+    AppendSearchCacheKeyPart(key, filters.DeathCritical);
+    AppendSearchCacheKeyPart(key, filters.Condition);
+    AppendSearchCacheKeyPart(key, filters.MedigunType);
+    AppendSearchCacheKeyPart(key, filters.Moment);
+    AppendSearchCacheKeyPart(key, filters.PlayerClass);
+    AppendSearchCacheKeyPart(key, filters.PlayerTeam);
+    AppendSearchCacheKeyPart(key, filters.Attacker);
+    AppendSearchCacheKeyPart(key, filters.Victim);
+    AppendSearchCacheKeyPart(key, filters.Assister);
+    for (bool selected : filters.Categories)
+        key.push_back(selected ? '1' : '0');
+    key.push_back(filters.AirshotsOnly ? '1' : '0');
+    key.push_back(filters.RecorderDeathsOnly ? '1' : '0');
+    key += std::to_string(filters.MinTick);
+    key.push_back(':');
+    key += std::to_string(filters.MaxTick);
+    key.push_back(':');
+    key += std::to_string(cursor.EntryIndex);
+    key.push_back(':');
+    key += std::to_string(cursor.EventIndex);
+    key.push_back(cursor.Complete ? '1' : '0');
+    key += std::to_string(limit);
+    key.push_back(':');
+    key += std::to_string(catalogGeneration);
+    return key;
+}
+
+std::size_t EstimateSearchResultPageMemory(const SearchBatch &batch,
+                                           std::size_t sourceCount,
+                                           std::size_t sourcePathBytes)
+{
+    std::size_t bytes = sizeof(batch);
+    const auto add = [&](std::size_t amount) {
+        if (amount > (std::numeric_limits<std::size_t>::max)() - bytes)
+            bytes = (std::numeric_limits<std::size_t>::max)();
+        else
+            bytes += amount;
+    };
+    const auto addString = [&](const std::string &value) {
+        add(value.capacity() + 1);
+    };
+    add(batch.Results.capacity() * sizeof(SearchResult));
+    for (const auto &result : batch.Results)
+    {
+        addString(result.File.u8string());
+        addString(result.SourceRoot.u8string());
+        addString(result.Map);
+        addString(result.EventValue.Name);
+        addString(result.EventValue.Summary);
+        add(result.EventValue.Fields.size() *
+            (sizeof(std::pair<const std::string, std::string>) + 4 * sizeof(void *)));
+        for (const auto &field : result.EventValue.Fields)
+        {
+            addString(field.first);
+            addString(field.second);
+        }
+        add(result.EventValue.EnrichedFields.capacity() * sizeof(DemoTimeline::EnrichedField));
+        for (const auto &field : result.EventValue.EnrichedFields)
+        {
+            addString(field.Name);
+            addString(field.Value);
+        }
+    }
+    add(sourceCount * sizeof(std::filesystem::path));
+    add(sourcePathBytes);
+    return bytes;
+}
 
 std::size_t EstimateSearchIndexMemory(const DemoTimeline::Index &index)
 {
