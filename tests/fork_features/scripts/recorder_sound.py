@@ -23,6 +23,7 @@ preamble = r'''
 DEMO_FIX_PREFERENCE_ENUM
 namespace AfxHookSource{namespace CameraOverlay{void RememberDemoFixPreference(DemoFixPreference,double){}}}
 #include <algorithm>
+#include "shared/Tf2PovFixes.h"
 #include <atomic>
 #include <memory>
 #include <cmath>
