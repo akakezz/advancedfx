@@ -825,8 +825,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto absentCategoryBatch = library.SearchNext(
             absentCategoryFilter, DemoLibrary::SearchCursor{}, 16);
         Check(absentCategoryBatch.Results.empty() &&
-              absentCategoryBatch.Diagnostics.IndexCacheHits == 0 &&
-              absentCategoryBatch.Diagnostics.FullIndexLoads == 0,
+              absentCategoryBatch.Diagnostics.FullIndexLoads == 0 &&
+              absentCategoryBatch.Diagnostics.EventBlocksRead == 0,
               "Category counts skip demos that cannot contain a selected event category");
         DemoLibrary::SearchFilters tickFilter;
         tickFilter.MinTick = 200;
