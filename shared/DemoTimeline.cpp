@@ -1809,13 +1809,23 @@ void ReconcileNetworkDerivedEvents(Index &index)
     // many unrelated native events does not multiply the reconciliation work.
     // string_view keys refer to stable Event::Name storage for this function's
     // duration; the Events vector is not resized until the reconciliation pass ends.
-    std::unordered_map<std::string_view, std::map<int, std::vector<std::size_t>>> nativeByNameAndTick;
+    const bool eventsTickSorted = std::is_sorted(index.Events.begin(), index.Events.end(),
+        [](const Event &a, const Event &b) { return a.Tick < b.Tick; });
+    std::unordered_map<std::string_view, std::vector<std::size_t>> nativeByName;
     for (std::size_t i = 0; i < index.Events.size(); ++i)
     {
         const Event &event = index.Events[i];
         if (event.Name.compare(0, 8, "derived_") != 0)
-            nativeByNameAndTick[std::string_view(event.Name)][event.Tick].push_back(i);
+            nativeByName[std::string_view(event.Name)].push_back(i);
     }
+    // The production input is already tick-sorted. Preserve correctness for
+    // direct callers too, whose event vectors may not yet have been ordered.
+    if (!eventsTickSorted)
+        for (auto &entry : nativeByName)
+            std::stable_sort(entry.second.begin(), entry.second.end(), [&](std::size_t a, std::size_t b) {
+                return index.Events[a].Tick < index.Events[b].Tick;
+            });
+
     std::uint32_t merged = 0;
     constexpr int tickTolerance = 2;
     std::vector<std::size_t> candidates;
@@ -1826,33 +1836,40 @@ void ReconcileNetworkDerivedEvents(Index &index)
         if (derived.Name.compare(0, 8, "derived_") != 0) continue;
 
         const auto nativeNames = NativeNamesForDerivedEvent(derived);
+        candidates.clear();
+        for (std::size_t nameIndex = 0; nameIndex < nativeNames.Count; ++nameIndex)
+        {
+            const auto byName = nativeByName.find(nativeNames.Names[nameIndex]);
+            if (byName == nativeByName.end()) continue;
+            const auto first = std::lower_bound(byName->second.begin(), byName->second.end(),
+                derived.Tick - tickTolerance, [&](std::size_t eventIndex, int tick) {
+                    return index.Events[eventIndex].Tick < tick;
+                });
+            const auto last = std::upper_bound(first, byName->second.end(),
+                derived.Tick + tickTolerance, [&](int tick, std::size_t eventIndex) {
+                    return tick < index.Events[eventIndex].Tick;
+                });
+            candidates.insert(candidates.end(), first, last);
+        }
+        // Preserve the former tick-offset then native-event order. The original
+        // event position breaks ties between corroborating events at the same tick.
+        std::sort(candidates.begin(), candidates.end(), [&](std::size_t a, std::size_t b) {
+            const int tickA = index.Events[a].Tick;
+            const int tickB = index.Events[b].Tick;
+            return tickA != tickB ? tickA < tickB : a < b;
+        });
+
         std::size_t bestNativeIndex = index.Events.size();
         int bestTickDistance = tickTolerance + 1;
-        for (int tickOffset = -tickTolerance; tickOffset <= tickTolerance; ++tickOffset)
+        for (const std::size_t nativeIndex : candidates)
         {
-            candidates.clear();
-            for (std::size_t nameIndex = 0; nameIndex < nativeNames.Count; ++nameIndex)
+            if (matchedNative[nativeIndex]) continue;
+            if (!NativeCorroborates(derived, index.Events[nativeIndex])) continue;
+            const int tickDistance = std::abs(derived.Tick - index.Events[nativeIndex].Tick);
+            if (tickDistance < bestTickDistance)
             {
-                const auto byName = nativeByNameAndTick.find(nativeNames.Names[nameIndex]);
-                if (byName == nativeByNameAndTick.end()) continue;
-                const auto byTick = byName->second.find(derived.Tick + tickOffset);
-                if (byTick == byName->second.end()) continue;
-                candidates.insert(candidates.end(), byTick->second.begin(), byTick->second.end());
-            }
-            // Preserve the old by-tick iteration order: among same-tick native
-            // events, earlier positions in the already tick-sorted Events array
-            // win when multiple records corroborate equally well.
-            std::sort(candidates.begin(), candidates.end());
-            for (const std::size_t nativeIndex : candidates)
-            {
-                if (matchedNative[nativeIndex]) continue;
-                if (!NativeCorroborates(derived, index.Events[nativeIndex])) continue;
-                const int tickDistance = std::abs(derived.Tick - index.Events[nativeIndex].Tick);
-                if (tickDistance < bestTickDistance)
-                {
-                    bestTickDistance = tickDistance;
-                    bestNativeIndex = nativeIndex;
-                }
+                bestTickDistance = tickDistance;
+                bestNativeIndex = nativeIndex;
             }
         }
         if (bestNativeIndex == index.Events.size()) continue;
@@ -1873,8 +1890,7 @@ void ReconcileNetworkDerivedEvents(Index &index)
     // Reconciliation only annotates native events and removes matched derived
     // events. Preserve the existing chronological order; sort only if callers
     // supplied an index that was not already ordered.
-    if (!std::is_sorted(index.Events.begin(), index.Events.end(),
-        [](const Event &a, const Event &b) { return a.Tick < b.Tick; }))
+    if (!eventsTickSorted)
         std::stable_sort(index.Events.begin(), index.Events.end(), [](const Event &a, const Event &b) {
             return a.Tick < b.Tick;
         });
@@ -2461,24 +2477,13 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			if (count && !stream.read(reinterpret_cast<char *>(destination), static_cast<std::streamsize>(count)))
 				throw std::runtime_error("Truncated demo file");
 		};
-		auto skipBytes = [&](size_t count) {
-			const auto position = stream.tellg();
-			if (position < 0)
-				throw std::runtime_error("Cannot seek in demo file");
-			const auto offset = static_cast<std::uint64_t>(static_cast<std::streamoff>(position));
-			if (offset > size || count > size - offset)
-				throw std::runtime_error("Truncated demo file");
-			stream.seekg(static_cast<std::streamoff>(count), std::ios::cur);
-			if (!stream)
-				throw std::runtime_error("Cannot seek in demo file");
-		};
 		auto readByte = [&]() {
-			unsigned char value = 0;
+			unsigned char value;
 			readExact(&value, 1);
 			return value;
 		};
 		auto readU32 = [&]() {
-			std::array<unsigned char, 4> value{};
+			std::array<unsigned char, 4> value;
 			readExact(value.data(), value.size());
 			return LE(value.data());
 		};
@@ -2522,7 +2527,8 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			{
 			case 1:
 			case 2: {
-				skipBytes(84);
+				std::array<unsigned char, 84> ignoredHeader;
+				readExact(ignoredHeader.data(), ignoredHeader.size());
 				auto packet = bytes(readU32());
 				reader.Packet(Bits(packet), tick);
 				break;
@@ -2530,7 +2536,7 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 			case 3:
 				break;
 			case 5:
-				skipBytes(4);
+				(void)readU32();
 				[[fallthrough]];
 			case 4:
 			case 6:
