@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <istream>
+#include <memory>
 #include <ostream>
 #include <type_traits>
 #include <string>
@@ -84,14 +85,24 @@ struct SearchBlockFilter
     std::vector<std::string> TextNeedles;
 };
 
+struct DecodedEventBlock
+{
+    std::uint32_t FirstEvent = 0;
+    std::shared_ptr<const std::vector<DemoTimeline::Event>> Events;
+};
+
 struct BlockReadDiagnostics
 {
     std::size_t BlocksTotal = 0;
+    // BlocksRead counts actual .didx payload reads; cache hits are separate.
     std::size_t BlocksRead = 0;
     std::size_t BlocksSkipped = 0;
     std::size_t EventsDecoded = 0;
     std::size_t DirectoryCacheHits = 0;
     std::size_t DirectoryCacheMisses = 0;
+    std::size_t DecodedBlockCacheHits = 0;
+    std::size_t DecodedBlockCacheMisses = 0;
+    std::uint64_t DecodedBlockCacheMemoryBytes = 0;
     bool Partial = false;
 };
 
@@ -111,7 +122,8 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
                    bool retainPlayerStates = true,
                    const SearchBlockFilter *blockFilter = nullptr,
                    std::vector<std::uint32_t> *eventIndices = nullptr,
-                   BlockReadDiagnostics *blockDiagnostics = nullptr);
+                   BlockReadDiagnostics *blockDiagnostics = nullptr,
+                   std::vector<DecodedEventBlock> *decodedEventBlocks = nullptr);
 // Rewrites only the cached source-path header and copies the indexed payload byte-for-byte.
 // Returns false unless the old header identity, indexing options, and moved file fingerprint agree.
 bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
