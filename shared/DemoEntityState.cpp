@@ -716,7 +716,7 @@ public:
 			fields.emplace_back(event.descriptor->keys[i].name, std::move(value));
 		}
 		const Event *nativeEvent = m_NativeEventSink->AddGameEvent(
-			static_cast<int>(state.demo_tick()), event.descriptor->name, fields);
+			static_cast<int>(state.demo_tick()), event.descriptor->name, std::move(fields));
 		if (nativeEvent) OnNativeEvent(*nativeEvent);
 	}
 
