@@ -790,6 +790,27 @@ int main()
             Check(airborneIndex.EntityStateParsed,
                   airborneIndex.EntityStateError.empty() ? "Airborne fixture network pass succeeds" :
                   airborneIndex.EntityStateError.c_str());
+            const auto combinedHurtCount = std::count_if(
+                airborneIndex.Events.begin(), airborneIndex.Events.end(),
+                [](const auto &event) { return event.Name == "player_hurt"; });
+            const auto combinedDeathCount = std::count_if(
+                airborneIndex.Events.begin(), airborneIndex.Events.end(),
+                [](const auto &event) { return event.Name == "player_death"; });
+            Check(combinedHurtCount == std::count(nativeTrace.Names.begin(), nativeTrace.Names.end(), "player_hurt") &&
+                  combinedDeathCount == std::count(nativeTrace.Names.begin(), nativeTrace.Names.end(), "player_death"),
+                  "The single-pass library index preserves every native hurt and death event decoded by the parser");
+            const auto namedNativeDeath = std::find_if(
+                airborneIndex.Events.begin(), airborneIndex.Events.end(), [](const auto &event) {
+                    return event.Name == "player_death" &&
+                        advancedfx::DemoTimeline::GetField(event, "customkill") &&
+                        *advancedfx::DemoTimeline::GetField(event, "customkill") == "1";
+                });
+            Check(namedNativeDeath != airborneIndex.Events.end() &&
+                  advancedfx::DemoTimeline::GetField(*namedNativeDeath, "victim_name") &&
+                  *advancedfx::DemoTimeline::GetField(*namedNativeDeath, "victim_name") == "Soldier" &&
+                  advancedfx::DemoTimeline::GetField(*namedNativeDeath, "attacker_name") &&
+                  *advancedfx::DemoTimeline::GetField(*namedNativeDeath, "attacker_name") == "Pyro",
+                  "The single-pass native event path preserves player identities from userinfo callbacks");
 
             auto findHurt = [&](int attackerUserId, int damage, int tick)
                 -> const advancedfx::DemoTimeline::Event * {
