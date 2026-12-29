@@ -2688,6 +2688,16 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 				std::chrono::duration_cast<std::chrono::milliseconds>(
 					std::chrono::steady_clock::now() - nativeParseStart).count());
 		}
+		if (options.EnableNetworkReconstruction && !combinedParserSucceeded)
+		{
+			// Preserve the original two-pass compatibility path when collecting
+			// native events through the entity parser failed. The manual reader
+			// above has already restored native events; retry entity reconstruction
+			// without the native sink so the old behavior is retained.
+			reader.Result.EntityStateError.clear();
+			EnrichEntityState(file, reader.Result, cancel, progress,
+				options.CollectPropertyCoverageDiagnostics, nullptr);
+		}
 		// Both the unified parser and the native-only fallback have completed
 		// their file traversal; subsequent work is index finalization and cache I/O.
 		progress.store(0.98f);
