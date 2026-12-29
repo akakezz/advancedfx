@@ -81,21 +81,27 @@ std::string SearchResultPageCacheKey(const SearchFilters &filters,
 }
 
 
-void AddSearchTextLookupTerms(const std::string &value, std::vector<std::string> &terms)
+void AddSearchTrigramTerms(const std::string &value, const char *prefix,
+                             std::vector<std::string> &terms)
 {
     if (value.size() < 3) return;
     const auto lowered = Lower(value);
     for (std::size_t i = 0; i + 2 < lowered.size(); ++i)
-    {
-        std::string key(1, 'T');
-        for (std::size_t j = 0; j < 3; ++j)
-        {
-            unsigned char c = static_cast<unsigned char>(lowered[i + j]);
-            if ('A' <= c && c <= 'Z') c = static_cast<unsigned char>(c - 'A' + 'a');
-            key.push_back(static_cast<char>(c));
-        }
-        terms.push_back(std::move(key));
-    }
+        terms.push_back(std::string(prefix) + lowered.substr(i, 3));
+}
+
+void AddSearchTextLookupTerms(const std::string &value, std::vector<std::string> &terms)
+{
+    AddSearchTrigramTerms(value, "T", terms);
+}
+
+std::string CompactWeaponLookupValue(std::string value)
+{
+    value = Lower(std::move(value));
+    value.erase(std::remove_if(value.begin(), value.end(), [](unsigned char c) {
+        return c == ' ' || c == '_' || c == '-' || c == '\\t';
+    }), value.end());
+    return value;
 }
 
 void AddRoleLookupTerm(std::vector<std::string> &terms, const char *role,
@@ -135,9 +141,13 @@ std::vector<std::string> BuildSearchLookupTerms(
     AddSearchTextLookupTerms(textNeedle, terms);
     AddSearchTextLookupTerms(eventNeedle, terms);
     AddSearchTextLookupTerms(playerNeedle, terms);
-    AddSearchTextLookupTerms(weaponValueNeedle, terms);
-    if (!filters.Weapon.empty() && filters.Weapon[0] == '#' && !weaponValueNeedle.empty())
-        terms.push_back("WID:" + Lower(weaponValueNeedle));
+    if (!filters.Weapon.empty() && filters.Weapon[0] == '#')
+    {
+        if (!weaponValueNeedle.empty())
+            terms.push_back("WID:" + Lower(weaponValueNeedle));
+    }
+    else
+        AddSearchTrigramTerms(CompactWeaponLookupValue(weaponValueNeedle), "WN:", terms);
     AddSearchTextLookupTerms(attackerNeedle, terms);
     AddSearchTextLookupTerms(victimNeedle, terms);
     AddSearchTextLookupTerms(assisterNeedle, terms);
@@ -461,7 +471,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     if (!textNeedle.empty()) blockFilter.TextNeedles.push_back(textNeedle);
     if (!eventNeedle.empty()) blockFilter.TextNeedles.push_back(eventNeedle);
     if (!playerNeedle.empty()) blockFilter.TextNeedles.push_back(playerNeedle);
-    if (!weaponValueNeedle.empty()) blockFilter.TextNeedles.push_back(weaponValueNeedle);
     if (!attackerNeedle.empty()) blockFilter.TextNeedles.push_back(attackerNeedle);
     if (!victimNeedle.empty()) blockFilter.TextNeedles.push_back(victimNeedle);
     if (!assisterNeedle.empty()) blockFilter.TextNeedles.push_back(assisterNeedle);
