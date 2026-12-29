@@ -90,6 +90,8 @@ struct BlockReadDiagnostics
     std::size_t BlocksRead = 0;
     std::size_t BlocksSkipped = 0;
     std::size_t EventsDecoded = 0;
+    std::size_t DirectoryCacheHits = 0;
+    std::size_t DirectoryCacheMisses = 0;
     bool Partial = false;
 };
 
