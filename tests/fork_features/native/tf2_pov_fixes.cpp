@@ -36,7 +36,7 @@ int main()
               IsFreezeCamSoundName("MISC/FREEZE_CAM.WAV") &&
               IsFreezeCamSoundName("!misc/freeze_cam.wav") &&
               IsFreezeCamSoundName("sound/misc/freeze_cam.wav") &&
-              IsFreezeCamSoundName("sound\\\\misc\\\\freeze_cam.wav"),
+              IsFreezeCamSoundName("sound\\misc\\freeze_cam.wav"),
           "The exact FreezeCam sample is recognized across case and sound prefixes");
     Check(!IsFreezeCamSoundName("misc/freeze_cam_snapshot.wav") &&
               !IsFreezeCamSoundName("other/freeze_cam.wav") &&

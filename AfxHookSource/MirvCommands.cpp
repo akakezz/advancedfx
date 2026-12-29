@@ -6811,7 +6811,7 @@ CON_COMMAND(mirv_fix, "Various fixes")
 			if (argc == 3 && (!std::strcmp(args->ArgV(2), "0") || !std::strcmp(args->ArgV(2), "1")))
 			{
 				if (!MirvFix_SetPovDeathcam(!std::strcmp(args->ArgV(2), "1")))
-					Tier0_Warning("POV deathcam fix unavailable: requires TF2/TF2C VClient017 observer receive tables and a successful proxy hook.\n");
+					Tier0_Warning("POV deathcam fix unavailable: requires TF2/TF2C VClient017 observer receive tables, the proxy hook, and the engine sound-start hook.\n");
 				else
 					AfxHookSource::CameraOverlay::RememberDemoFixPreference(
 					    AfxHookSource::CameraOverlay::DemoFixPreference::Deathcam,
@@ -7326,7 +7326,7 @@ CON_COMMAND(mirv_fix, "Various fixes")
         "mirv_fix noStaticPropFade [...] - Disable static prop fading during demo playback (StaticPropMgrClient004).\n"
         "mirv_fix playerInterpolation [...] - TF2 demo player movement interpolation.\n"
 			  "mirv_fix recorderSounds [...] - Mute/restore recorder sounds in TF2 POV demos.\n"
-			  "mirv_fix povDeathcam [...] - Suppress recorder death/freeze camera in TF2 POV demos.\n"
+			  "mirv_fix povDeathcam [...] - Suppress recorder death/freeze camera visuals and the FreezeCam zoom sound in TF2 POV demos.\n"
 			  "mirv_fix povScreenOverlay status - Show HLAE camera-scoped POV player overlay status.\n"
 			  "mirv_fix sniperPov [...] - Keep the recorded local Sniper and owned wearables visible while scoped in TF2/TF2C POV demos.\n"
 			  "mirv_fix panoramaTiming [...]\n");
