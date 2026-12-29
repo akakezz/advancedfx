@@ -9,7 +9,9 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <list>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string_view>
 #include <system_error>
@@ -447,6 +449,114 @@ struct EventBlockDirectoryEntry
     std::array<std::uint64_t, SearchBloomWordCount> TextBloom{};
     std::uint32_t PayloadBytes = 0;
 };
+
+constexpr std::size_t SearchDirectoryCacheBudgetBytes = 32u * 1024u * 1024u;
+
+struct ValidatedSearchDirectory
+{
+    std::vector<EventBlockDirectoryEntry> Blocks;
+    std::uint64_t PayloadOffset = 0;
+    std::uint64_t PayloadBytes = 0;
+};
+
+struct SearchDirectoryCacheEntry
+{
+    std::shared_ptr<const ValidatedSearchDirectory> Value;
+    std::uintmax_t CacheFileSize = 0;
+    std::int64_t CacheFileModified = 0;
+    std::uint64_t SourceSize = 0;
+    std::int64_t SourceModified = 0;
+    std::uint64_t OptionsFingerprint = 0;
+    std::uint32_t Version = 0;
+    std::uint32_t EventCount = 0;
+    std::size_t EstimatedBytes = 0;
+    std::list<std::string>::iterator LruPosition;
+};
+
+// Search metadata is independent of the selected filters. Keep recently used,
+// fully validated directories so a new query can evaluate block predicates in
+// memory instead of rereading every per-block bloom filter from disk.
+std::unordered_map<std::string, SearchDirectoryCacheEntry> SearchDirectoryCache;
+std::list<std::string> SearchDirectoryLru;
+std::size_t SearchDirectoryCacheBytes = 0;
+
+void RemoveSearchDirectoryCacheEntry(const std::string &key)
+{
+    const auto found = SearchDirectoryCache.find(key);
+    if (found == SearchDirectoryCache.end()) return;
+    SearchDirectoryCacheBytes -= (std::min)(
+        SearchDirectoryCacheBytes, found->second.EstimatedBytes);
+    SearchDirectoryLru.erase(found->second.LruPosition);
+    SearchDirectoryCache.erase(found);
+}
+
+std::shared_ptr<const ValidatedSearchDirectory> FindSearchDirectoryCache(
+    const std::string &key, std::uintmax_t cacheFileSize, std::int64_t cacheFileModified,
+    const CacheHeader &header)
+{
+    const auto found = SearchDirectoryCache.find(key);
+    if (found == SearchDirectoryCache.end()) return {};
+    const auto &entry = found->second;
+    if (entry.CacheFileSize == cacheFileSize &&
+        entry.CacheFileModified == cacheFileModified &&
+        entry.SourceSize == header.SourceSize &&
+        entry.SourceModified == header.SourceModified &&
+        entry.OptionsFingerprint == header.OptionsFingerprint &&
+        entry.Version == header.Version &&
+        entry.EventCount == header.EventCount &&
+        entry.Value)
+    {
+        SearchDirectoryLru.splice(SearchDirectoryLru.begin(), SearchDirectoryLru,
+                                  entry.LruPosition);
+        return entry.Value;
+    }
+    RemoveSearchDirectoryCacheEntry(key);
+    return {};
+}
+
+void StoreSearchDirectoryCache(
+    const std::string &key, const std::shared_ptr<const ValidatedSearchDirectory> &directory,
+    std::uintmax_t cacheFileSize, std::int64_t cacheFileModified, const CacheHeader &header)
+{
+    if (!directory) return;
+    const std::size_t estimatedBytes = sizeof(ValidatedSearchDirectory) +
+        directory->Blocks.capacity() * sizeof(EventBlockDirectoryEntry);
+    if (estimatedBytes > SearchDirectoryCacheBudgetBytes) return;
+
+    RemoveSearchDirectoryCacheEntry(key);
+    while (SearchDirectoryCacheBytes > SearchDirectoryCacheBudgetBytes - estimatedBytes &&
+           !SearchDirectoryLru.empty())
+    {
+        const auto oldestKey = SearchDirectoryLru.back();
+        RemoveSearchDirectoryCacheEntry(oldestKey);
+    }
+
+    SearchDirectoryLru.push_front(key);
+    try
+    {
+        SearchDirectoryCacheEntry entry;
+        entry.Value = directory;
+        entry.CacheFileSize = cacheFileSize;
+        entry.CacheFileModified = cacheFileModified;
+        entry.SourceSize = header.SourceSize;
+        entry.SourceModified = header.SourceModified;
+        entry.OptionsFingerprint = header.OptionsFingerprint;
+        entry.Version = header.Version;
+        entry.EventCount = header.EventCount;
+        entry.EstimatedBytes = estimatedBytes;
+        entry.LruPosition = SearchDirectoryLru.begin();
+        const auto inserted = SearchDirectoryCache.emplace(key, std::move(entry));
+        if (inserted.second)
+            SearchDirectoryCacheBytes += estimatedBytes;
+        else
+            SearchDirectoryLru.pop_front();
+    }
+    catch (...)
+    {
+        SearchDirectoryLru.pop_front();
+        throw;
+    }
+}
 
 std::uint64_t HashDirectory(const std::vector<EventBlockDirectoryEntry> &blocks)
 {
