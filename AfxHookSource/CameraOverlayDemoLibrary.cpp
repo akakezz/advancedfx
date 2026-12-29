@@ -4974,13 +4974,16 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (g_DemoLibraryUi.LastSearchDiagnostics.TotalMilliseconds)
     {
         const auto &stats = g_DemoLibraryUi.LastSearchDiagnostics;
-        TextSecondary("Search work: %zu entries | %zu disk index loads | %zu parsed-index cache hits / %zu misses | %llu ms header reads / %llu ms index reads / %llu ms total",
-            stats.EntriesVisited, stats.FullIndexLoads, stats.IndexCacheHits, stats.IndexCacheMisses,
+        TextSecondary("Search work: %zu demos visited | %zu event blocks read / %zu skipped | %zu events decoded | %llu ms header reads / %llu ms block reads / %llu ms total",
+            stats.EntriesVisited, stats.EventBlocksRead, stats.EventBlocksSkipped, stats.EventsDecoded,
             static_cast<unsigned long long>(stats.CacheHeaderReadMilliseconds),
             static_cast<unsigned long long>(stats.FullIndexLoadMilliseconds),
             static_cast<unsigned long long>(stats.TotalMilliseconds));
-        TextSecondary("Parsed-index cache: %.1f MiB / 128 MiB estimated memory",
-            double(stats.IndexCacheMemoryBytes) / (1024.0 * 1024.0));
+        TextSecondary("Search reuse: decoded blocks %zu hits / %zu misses | directories %zu hits / %zu misses | %.1f MiB / 48 MiB decoded-block cache | %zu result-page hits",
+            stats.DecodedBlockCacheHits, stats.DecodedBlockCacheMisses,
+            stats.DirectoryCacheHits, stats.DirectoryCacheMisses,
+            double(stats.DecodedBlockCacheMemoryBytes) / (1024.0 * 1024.0),
+            stats.ResultCacheHits);
     }
         ImGui::EndTabItem();
     }
