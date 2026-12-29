@@ -977,6 +977,18 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               "A full version-27 cache read round-trips all blocks and verifies their directories");
         library.Refresh();
 
+        DemoLibrary::SearchFilters noBlockCategorySearch;
+        noBlockCategorySearch.Demo = blockSearchDemo.filename().u8string();
+        noBlockCategorySearch.SourceRoot = sourceDirectory;
+        for (std::size_t i = 0; i < DemoTimeline::CategoryCount; ++i)
+            noBlockCategorySearch.Categories[i] =
+                i == static_cast<std::size_t>(DemoTimeline::Category::Round);
+        const auto partialIndexCacheBaseline = library.SearchNext(
+            noBlockCategorySearch, DemoLibrary::SearchCursor{}, 16);
+        Check(partialIndexCacheBaseline.Results.empty() &&
+              partialIndexCacheBaseline.Diagnostics.FullIndexLoads == 0,
+              "A category absent from every block can be rejected without loading the event index");
+
         DemoLibrary::SearchFilters blockTextSearch;
         blockTextSearch.Demo = blockSearchDemo.filename().u8string();
         blockTextSearch.SourceRoot = sourceDirectory;
@@ -988,7 +1000,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockPage.Diagnostics.EventBlocksRead == 1 &&
               blockPage.Diagnostics.EventBlocksSkipped == 127 &&
               blockPage.Diagnostics.EventsDecoded == 128 &&
-              completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128,
+              completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128 &&
+              blockPage.Diagnostics.IndexCacheMemoryBytes == partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
               "A text-prefiltered search decodes one of 128 blocks (a 128x reduction in event decoding)");
         Check(blockPage.Next.EventIndex == 15001 && !blockPage.Next.Complete,
               "A selective first page retains the original event ordinal in its continuation cursor");
@@ -1016,7 +1029,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockCombinedBatch.Results.front().EventValue.Tick == 15000 &&
               blockCombinedBatch.Results.back().EventValue.Tick == 15002 &&
               blockCombinedBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockCombinedBatch.Diagnostics.EventBlocksSkipped == 127,
+              blockCombinedBatch.Diagnostics.EventBlocksSkipped == 127 &&
+              blockCombinedBatch.Diagnostics.IndexCacheMemoryBytes == partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
               "Combined free-text, attacker and victim prefilters retain events satisfying every search term");
 
         auto absentBlockText = blockTextSearch;
