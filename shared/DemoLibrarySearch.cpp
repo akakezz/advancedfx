@@ -99,7 +99,7 @@ std::string CompactWeaponLookupValue(std::string value)
 {
     value = Lower(std::move(value));
     value.erase(std::remove_if(value.begin(), value.end(), [](unsigned char c) {
-        return c == ' ' || c == '_' || c == '-' || c == '\\t';
+        return c == ' ' || c == '_' || c == '-' || c == '\t';
     }), value.end());
     return value;
 }
