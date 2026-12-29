@@ -953,11 +953,28 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             blockEvent.Summary = tick >= 270 && tick <= 272
                 ? "Rare phrase appears in this block" : "Ordinary filler record";
             blockEvent.Fields = {{"player_name", "Scout"}, {"payload", "common event data"}};
+            if (tick >= 270 && tick <= 272)
+            {
+                blockEvent.Fields["attacker_name"] = "Scout";
+                blockEvent.Fields["victim_name"] = "Soldier";
+            }
             blockEvent.RecorderDeath = tick == 271;
             blockIndex.Events.push_back(std::move(blockEvent));
         }
         Check(library.SaveCached(blockIndex, &error),
               ("A 300-event synthetic index can be written as multiple searchable blocks: " + error).c_str());
+        DemoTimeline::Index completeBlockIndex;
+        DemoLibrary::CacheStorage::BlockReadDiagnostics completeBlockDiagnostics;
+        Check(DemoLibrary::CacheStorage::ReadCacheFile(
+                  DemoLibrary::CacheStorage::CacheFile(cacheDirectory, blockSearchDemo),
+                  blockSearchDemo, &completeBlockIndex, nullptr, options.Fingerprint(),
+                  true, nullptr, nullptr, &completeBlockDiagnostics) &&
+              completeBlockIndex.Events.size() == 300 &&
+              completeBlockDiagnostics.BlocksTotal == 3 &&
+              completeBlockDiagnostics.BlocksRead == 3 &&
+              completeBlockDiagnostics.EventsDecoded == 300 &&
+              !completeBlockDiagnostics.Partial,
+              "A full version-27 cache read round-trips all blocks and verifies their directories");
         library.Refresh();
 
         DemoLibrary::SearchFilters blockTextSearch;
@@ -985,6 +1002,21 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
         Check(blockPage.Results.empty() && blockPage.Next.Complete,
               "Selective pagination completes after scanning the remainder of its matching block");
+
+        DemoLibrary::SearchFilters blockCombinedSearch;
+        blockCombinedSearch.Demo = blockSearchDemo.filename().u8string();
+        blockCombinedSearch.SourceRoot = sourceDirectory;
+        blockCombinedSearch.Text = "rare phrase";
+        blockCombinedSearch.Attacker = "Scout";
+        blockCombinedSearch.Victim = "Soldier";
+        const auto blockCombinedBatch = library.SearchNext(
+            blockCombinedSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(blockCombinedBatch.Results.size() == 3 &&
+              blockCombinedBatch.Results.front().EventValue.Tick == 270 &&
+              blockCombinedBatch.Results.back().EventValue.Tick == 272 &&
+              blockCombinedBatch.Diagnostics.EventBlocksRead == 1 &&
+              blockCombinedBatch.Diagnostics.EventBlocksSkipped == 2,
+              "Combined free-text, attacker and victim prefilters retain events satisfying every search term");
 
         auto absentBlockText = blockTextSearch;
         absentBlockText.Text = "not-present-needle";
