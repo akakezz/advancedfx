@@ -61,7 +61,7 @@ constexpr std::uint32_t MaxPlayerStateChanges = 1000000;
 constexpr std::uint32_t MaxEntityPropertyStats = 64;
 constexpr std::uint32_t MaxSuggestionValues = 65536;
 constexpr std::uint32_t MaxDictionaryStrings = 2000000;
-constexpr std::uint64_t MaxCacheBytes = 128ull * 1024ull * 1024ull;
+constexpr std::uint64_t MaxCacheBytes = 256ull * 1024ull * 1024ull;
 const char CacheMagic[8] = {'H', 'L', 'A', 'E', 'I', 'D', 'X', '1'};
 std::mutex CacheIoMutex;
 
