@@ -480,8 +480,9 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 batch.Diagnostics.DirectoryCacheMisses += blockReadDiagnostics.DirectoryCacheMisses;
                 batch.Diagnostics.DecodedBlockCacheHits += blockReadDiagnostics.DecodedBlockCacheHits;
                 batch.Diagnostics.DecodedBlockCacheMisses += blockReadDiagnostics.DecodedBlockCacheMisses;
-                batch.Diagnostics.DecodedBlockCacheMemoryBytes =
-                    blockReadDiagnostics.DecodedBlockCacheMemoryBytes;
+                batch.Diagnostics.DecodedBlockCacheMemoryBytes = (std::max)(
+                    batch.Diagnostics.DecodedBlockCacheMemoryBytes,
+                    blockReadDiagnostics.DecodedBlockCacheMemoryBytes);
                 if (loaded && blockReadDiagnostics.BlocksRead)
                 {
                     if (blockReadDiagnostics.Partial)
