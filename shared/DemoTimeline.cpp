@@ -393,7 +393,7 @@ struct Table
 	unsigned Maximum = 0;
 	int FixedBits = -1;
 };
-struct Reader
+struct Reader : NativeEventSink
 {
 	Index Result;
 	IndexOptions Options;
@@ -404,23 +404,97 @@ struct Reader
 	std::map<int, std::string> Players;
 	std::map<int, int> PlayerUserIds;
 	int RecorderId = -1;
+	void ResetUserInfo() override
+	{
+		PlayerUserIds.clear();
+	}
+	void UpdateUserInfo(int entityIndex, int id, const std::string &name) override
+	{
+		if (entityIndex > 0) PlayerUserIds.erase(entityIndex);
+		if (id <= 0 || name.empty()) return;
+		if (Players.size() >= 65536 && !Players.count(id))
+			throw std::runtime_error("Too many demo player identities");
+		Players[id] = name;
+		if (entityIndex > 0) PlayerUserIds[entityIndex] = id;
+		if (name == Result.Recorder)
+			RecorderId = id;
+	}
+	void RemoveUserInfo(int entityIndex) override
+	{
+		if (entityIndex > 0) PlayerUserIds.erase(entityIndex);
+	}
+	void SetTickInterval(double interval) override
+	{
+		if (interval > 0.0) Result.Interval = interval;
+	}
+	void AddEventDescriptor(const std::string &name) override
+	{
+		auto &observed = ObservedEventTypes[name];
+		observed.Name = name;
+		observed.Kind = EventCategory(name);
+		observed.DescriptorDemoCount = 1;
+	}
 	void User(const std::vector<unsigned char> &data, int playerIndex = -1)
 	{
-		if (playerIndex > 0) PlayerUserIds.erase(playerIndex);
 		if (data.size() < 36)
+		{
+			RemoveUserInfo(playerIndex);
 			return;
+		}
 		int id = int(LE(data.data() + 32));
 		std::string name(reinterpret_cast<const char *>(data.data()), 32);
 		name.resize(name.find('\0') == std::string::npos ? name.size() : name.find('\0'));
-		if (id > 0 && !name.empty())
+		UpdateUserInfo(playerIndex, id, name);
+	}
+	void FinishNativeEvents() override
+	{
+		// Some demos deliver/refresh userinfo after the associated game event.
+		// Resolve movement actor IDs once more against the complete player table
+		// rather than permanently keeping the name lookup result from that tick.
+		for (auto &event : Result.Events)
 		{
-			if (Players.size() >= 65536 && !Players.count(id))
-				throw std::runtime_error("Too many demo player identities");
-			Players[id] = name;
-			if (playerIndex > 0) PlayerUserIds[playerIndex] = id;
-			if (name == Result.Recorder)
-				RecorderId = id;
+			if (event.Kind != Category::Movement)
+				continue;
+
+			const std::string *idField = GetField(event, "userid");
+			if (!idField) idField = GetField(event, "user_id");
+			if (!idField) idField = GetField(event, "player_userid");
+			if (idField)
+			{
+				char *end = nullptr;
+				const long id = std::strtol(idField->c_str(), &end, 10);
+				if (end != idField->c_str() && *end == '\0' && id > 0 && id <= 65535)
+				{
+					auto player = Players.find(static_cast<int>(id));
+					if (player != Players.end() && !player->second.empty() &&
+					    player->second != "?" && player->second != "Player ?" &&
+					    player->second != "Unknown")
+					{
+						auto resolvedName = std::find_if(event.EnrichedFields.begin(), event.EnrichedFields.end(),
+						[](const EnrichedField &field) {
+							return field.Layer == FieldLayer::Context && field.Name == "player_name";
+						});
+						if (resolvedName == event.EnrichedFields.end())
+							event.EnrichedFields.push_back({"player_name", player->second, FieldLayer::Context});
+						else
+							resolvedName->Value = player->second;
+					}
+				}
+			}
+			for (auto field = event.EnrichedFields.begin(); field != event.EnrichedFields.end(); )
+			{
+				const bool nameField = field->Name.size() >= 5 &&
+					field->Name.compare(field->Name.size() - 5, 5, "_name") == 0;
+				if (field->Layer == FieldLayer::Context && nameField && IsPlaceholderActorName(field->Value))
+					field = event.EnrichedFields.erase(field);
+				else
+					++field;
+			}
+			event.Summary = DisplaySummary(event);
 		}
+		std::stable_sort(Result.Events.begin(), Result.Events.end(),
+		                 [](const Event &a, const Event &b) { return a.Tick < b.Tick; });
+		EnrichEvents(Result.Events);
 	}
 	std::string Player(const std::string &id)
 	{
@@ -496,12 +570,8 @@ struct Reader
 		auto definition = Definitions.find(id);
 		if (definition == Definitions.end())
 			throw std::runtime_error("Game event has no descriptor");
-		Event event;
-		event.Tick = tick;
-		event.Name = definition->second.Name;
-		auto &observedType = ObservedEventTypes[event.Name];
-		observedType.Name = event.Name;
-		if (observedType.SeenCount < UINT32_MAX) ++observedType.SeenCount;
+		std::vector<std::pair<std::string, std::string>> fields;
+		fields.reserve(definition->second.Fields.size());
 		for (const auto &field : definition->second.Fields)
 		{
 			std::string value;
@@ -534,8 +604,21 @@ struct Reader
 			default:
 				throw std::runtime_error("Unknown event field type");
 			}
-			event.Fields[field.first] = value;
+			fields.emplace_back(field.first, std::move(value));
 		}
+		AddGameEvent(tick, definition->second.Name, fields);
+	}
+	const Event *AddGameEvent(int tick, const std::string &eventName,
+	                          const std::vector<std::pair<std::string, std::string>> &fields) override
+	{
+		Event event;
+		event.Tick = tick;
+		event.Name = eventName;
+		for (const auto &field : fields)
+			event.Fields[field.first] = field.second;
+		auto &observedType = ObservedEventTypes[event.Name];
+		observedType.Name = event.Name;
+		if (observedType.SeenCount < UINT32_MAX) ++observedType.SeenCount;
 		const auto &name = event.Name;
 		event.Kind = EventCategory(name);
 		observedType.Kind = event.Kind;
@@ -559,17 +642,17 @@ struct Reader
 		};
 		if (event.Kind == Category::Building && name == "building_healed" &&
 		    !Options.IncludeRoutineHealing && rawNumber("amount") < 50)
-			return;
+			return nullptr;
 		if (event.Kind == Category::Combat && name == "player_hurt" &&
 		    !Options.IncludeRoutineDamage && !rawTruth("crit") && !rawTruth("minicrit") &&
 		    !rawTruth("allseecrit") && rawNumber("custom") <= 0 && rawNumber("bonuseffect") <= 0 &&
 		    rawNumber("damageamount") < 50)
-			return;
+			return nullptr;
 		if (event.Kind == Category::Support && name == "player_healed" &&
 		    !Options.IncludeRoutineHealing && rawNumber("amount") < 50)
-			return;
+			return nullptr;
 		if (!Options.IncludeFrequentEvents && IsFrequentEvent(name))
-			return;
+			return nullptr;
 
 		// Keep state-transition events internally even when their visible category
 		// is disabled. EnrichEvents needs them to reconstruct later player/building context;
@@ -586,7 +669,7 @@ struct Reader
 		const auto categoryIndex = static_cast<std::size_t>(event.Kind);
 		if (event.Kind != Category::Player && !stateTransition &&
 		    categoryIndex < CategoryCount && !Options.Categories[categoryIndex])
-			return;
+			return nullptr;
 
 		// Work on a resolved scratch view. The descriptor-decoded values in
 		// event.Fields remain untouched and are persisted as the raw record.
@@ -1253,7 +1336,9 @@ struct Reader
 			if (Result.Events.size() >= 250000)
 				throw std::runtime_error("Event index exceeds 250000 entries");
 			Result.Events.push_back(std::move(event));
+			return &Result.Events.back();
 		}
+		return nullptr;
 	}
 	void Packet(Bits b, int tick)
 	{
