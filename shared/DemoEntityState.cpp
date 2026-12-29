@@ -1866,6 +1866,8 @@ bool EnrichEntityState(const std::filesystem::path &file, Index &index,
 		}
 		else
 			parser.run(handlers);
+		if (nativeEventSink && !parser.ended_with_stop())
+			throw std::runtime_error("Demo ended without a Stop frame.");
 		parserCompleted = true;
 		index.EntityParseMilliseconds = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
 			std::chrono::steady_clock::now() - parseStart).count());
