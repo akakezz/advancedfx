@@ -1144,48 +1144,74 @@ void BuildCandidatePositions(const SearchLookupIndex &lookup,
                              std::vector<std::uint32_t> &candidates)
 {
     candidates.clear();
-    bool initialized = false;
-    // Category is an OR across selected categories.
+    std::vector<const std::vector<std::uint32_t> *> categoryLists;
+    categoryLists.reserve(DemoTimeline::CategoryCount);
     for (std::size_t category = 0; category < filter.Categories.size(); ++category)
     {
         if (!filter.Categories[category]) continue;
         const auto found = lookup.Terms.find("C:" + std::to_string(category));
-        if (found == lookup.Terms.end()) continue;
-        if (!initialized)
-        {
-            candidates = found->second;
-            initialized = true;
-        }
-        else
-        {
-            std::vector<std::uint32_t> merged;
-            merged.reserve(candidates.size() + found->second.size());
-            std::set_union(candidates.begin(), candidates.end(),
-                found->second.begin(), found->second.end(), std::back_inserter(merged));
-            candidates.swap(merged);
-        }
+        if (found != lookup.Terms.end())
+            categoryLists.push_back(&found->second);
     }
-    if (!initialized)
-    {
-        candidates.clear();
-        return;
-    }
+    if (categoryLists.empty()) return;
 
-    if (filter.RecorderDeathsOnly)
-    {
-        const auto found = lookup.Terms.find("RD");
-        if (found == lookup.Terms.end()) { candidates.clear(); return; }
-        IntersectSortedPositions(candidates, found->second);
-    }
-
+    // Start with the narrowest AND constraint (usually a text trigram) rather
+    // than first materializing a union of nearly every selected category.
+    std::vector<const std::vector<std::uint32_t> *> constraints;
+    constraints.reserve(filter.LookupTerms.size() + (filter.RecorderDeathsOnly ? 1u : 0u));
     for (const auto &key : filter.LookupTerms)
     {
         if (key.size() == 4 && key[0] == 'T' && !lookup.TextComplete)
             continue;
         const auto found = lookup.Terms.find(key);
-        if (found == lookup.Terms.end()) { candidates.clear(); return; }
-        IntersectSortedPositions(candidates, found->second);
-        if (candidates.empty()) return;
+        if (found == lookup.Terms.end()) return;
+        constraints.push_back(&found->second);
+    }
+    if (filter.RecorderDeathsOnly)
+    {
+        const auto found = lookup.Terms.find("RD");
+        if (found == lookup.Terms.end()) return;
+        constraints.push_back(&found->second);
+    }
+
+    if (constraints.empty())
+    {
+        // An unqualified search genuinely needs the selected category union.
+        for (const auto *positions : categoryLists)
+        {
+            if (candidates.empty())
+                candidates = *positions;
+            else
+            {
+                std::vector<std::uint32_t> merged;
+                merged.reserve(candidates.size() + positions->size());
+                std::set_union(candidates.begin(), candidates.end(),
+                    positions->begin(), positions->end(), std::back_inserter(merged));
+                candidates.swap(merged);
+            }
+        }
+    }
+    else
+    {
+        const auto smallest = std::min_element(constraints.begin(), constraints.end(),
+            [](const auto *left, const auto *right) { return left->size() < right->size(); });
+        candidates = **smallest;
+        for (const auto *constraint : constraints)
+        {
+            if (constraint == *smallest) continue;
+            IntersectSortedPositions(candidates, *constraint);
+            if (candidates.empty()) return;
+        }
+
+        // Category is an OR constraint. Apply it to the narrowed candidate
+        // stream using binary searches instead of allocating a large union.
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+            [&](std::uint32_t position) {
+                for (const auto *category : categoryLists)
+                    if (std::binary_search(category->begin(), category->end(), position))
+                        return false;
+                return true;
+            }), candidates.end());
     }
 
     candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
