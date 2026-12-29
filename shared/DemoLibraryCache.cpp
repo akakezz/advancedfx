@@ -1257,12 +1257,30 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
     if (!blockEntries)
         return false;
     const auto &blocks = *blockEntries;
+    std::vector<bool> selected(blocks.size(), true);
+    std::size_t selectedEventCount = 0;
+    std::size_t skippedBlocks = 0;
+    for (std::size_t i = 0; i < blocks.size(); ++i)
+    {
+        selected[i] = !blockFilter || BlockMatchesSearch(blocks[i], *blockFilter);
+        if (selected[i]) selectedEventCount += blocks[i].EventCount;
+        else ++skippedBlocks;
+    }
+    const bool partial = skippedBlocks != 0;
+    if (blockDiagnostics)
+    {
+        blockDiagnostics->BlocksTotal = blocks.size();
+        blockDiagnostics->BlocksSkipped = skippedBlocks;
+        blockDiagnostics->Partial = partial;
+    }
     if (decodedEventBlocks)
-        decodedEventBlocks->reserve(blocks.size());
+        decodedEventBlocks->reserve(blocks.size() - skippedBlocks);
     else
         result.Events.reserve(selectedEventCount);
     if (eventIndices && partial) eventIndices->reserve(selectedEventCount);
 
+    const std::uint64_t directoryHash = cachedDirectory
+        ? cachedDirectory->DirectoryHash : directoryHashFromFile;
     for (std::size_t blockIndex = 0; blockIndex < blocks.size(); ++blockIndex)
     {
         const auto &block = blocks[blockIndex];
@@ -1272,8 +1290,7 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         if (decodedEventBlocks)
         {
             const auto decodedKey = DecodedEventBlockCacheKey(
-                directoryCacheKey, bytes, cacheFileModified,
-                cachedDirectory ? cachedDirectory->DirectoryHash : 0, blockIndex);
+                directoryCacheKey, bytes, cacheFileModified, directoryHash, blockIndex);
             auto decoded = FindDecodedEventBlock(decodedKey);
             if (decoded)
             {
@@ -1303,14 +1320,23 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         }
         else
         {
-            if (!DecodeEventBlock(stream, block, header.Version,
-                *reinterpret_cast<std::shared_ptr<const std::vector<DemoTimeline::Event>> *>(nullptr)))
+            std::shared_ptr<const std::vector<DemoTimeline::Event>> decoded;
+            if (!DecodeEventBlock(stream, block, header.Version, decoded))
                 return false;
+            result.Events.insert(result.Events.end(), decoded->begin(), decoded->end());
+            if (blockDiagnostics)
+            {
+                ++blockDiagnostics->BlocksRead;
+                blockDiagnostics->EventsDecoded += decoded->size();
+            }
+            if (eventIndices && partial)
+                for (std::uint32_t local = 0; local < block.EventCount; ++local)
+                    eventIndices->push_back(block.FirstEvent + local);
         }
     }
     if (blockDiagnostics)
         blockDiagnostics->DecodedBlockCacheMemoryBytes = DecodedEventBlockCacheBytes;
-    if (!stream && !decodedEventBlocks)
+    if (!decodedEventBlocks && !stream)
         return false;
     if (!decodedEventBlocks && !partial && result.Events.size() != header.EventCount)
         return false;
