@@ -5408,7 +5408,7 @@ bool MirvFix_SetPovDeathcam(bool enabled)
 		void *sound = g_AppSystemFactory ? g_AppSystemFactory("IEngineSoundClient003", nullptr) : nullptr;
 		if (!sound || !Tf2InstallRecorderSoundHook(sound))
 		{
-			Tier0_Warning("POV deathcam: the TF2/TF2C sound-start hook is unavailable; suppression was not enabled.\\n");
+			Tier0_Warning("POV deathcam: the TF2/TF2C sound-start hook is unavailable; suppression was not enabled.\n");
 			return false;
 		}
 	}
@@ -6818,13 +6818,13 @@ CON_COMMAND(mirv_fix, "Various fixes")
 			}
 			else if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
 				Tier0_Warning("Usage: mirv_fix povDeathcam 0|1|status\n");
-			Tier0_Msg("POV deathcam suppression: %s; observer proxy %s; sound hook %s; blocked observer updates %u; blocked FreezeCam sounds %llu.\\n",
+			Tier0_Msg("POV deathcam suppression: %s; observer proxy %s; sound hook %s; blocked observer updates %u; blocked FreezeCam sounds %llu.\n",
 				g_Tf2PovDeathcam ? "enabled" : "disabled",
 				g_Tf2ObserverProxy ? "installed" : "not installed",
 				g_Tf2StartSound ? "installed" : "not installed", g_Tf2DeathcamBlocked,
 				g_Tf2DeathcamSoundsBlocked.load(std::memory_order_relaxed));
 			Tier0_Msg("Enable before death. Local TF2/TF2C POV death/freeze modes use roaming instead, allowing HLAE camera control "
-				"without freeze-frame/mixer entry. Live play and STV pass through. If already frozen, seek before death after enabling.\n");
+				"without freeze-frame/mixer entry and suppressing the FreezeCam zoom sample. Live play and STV pass through. If already frozen, seek before death after enabling.\n");
 			return;
 		}
 		// End TF2 POV deathcam command.

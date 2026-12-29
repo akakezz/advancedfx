@@ -42,7 +42,7 @@ inline bool IsFreezeCamSoundName(const char *soundName)
         if (actual >= 'A' && actual <= 'Z') actual = static_cast<unsigned char>(actual - 'A' + 'a');
         if (actual != wanted) return false;
     }
-    return soundName[sizeof(expected) - 1] == '\\0';
+    return soundName[sizeof(expected) - 1] == 0;
 }
 
 // Keep the deathcam fix limited to the local player in a TF2/TF2C POV demo.
