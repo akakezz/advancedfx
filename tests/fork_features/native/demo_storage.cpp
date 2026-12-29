@@ -559,8 +559,8 @@ void TestLibraryFolderRelink(const std::filesystem::path &root)
 void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
-    Check(DemoLibrary::CacheStorage::CacheVersion == 27u,
-          "The Demo Library .didx cache format uses version 27 for searchable event blocks");
+    Check(DemoLibrary::CacheStorage::CacheVersion == 28u,
+          "The Demo Library .didx cache format uses version 28 for persisted inverted search lookups");
     const auto sourceDirectory = root / "library-source";
     const auto nestedSourceDirectory = sourceDirectory / "tf2c";
     const auto demo = sourceDirectory / "cache-source.dem";
@@ -778,8 +778,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         };
         DemoLibrary::SearchFilters textFilter;
         textFilter.Text = "Scout wins first duel";
-        Check(oneFilter(textFilter).size() == 1,
-              "Text matching filters indexed event summaries");
+        const auto textLookupBatch = library.SearchNext(
+            DemoLibrary::SearchFilters{textFilter}, DemoLibrary::SearchCursor{}, 16);
+        Check(textLookupBatch.Results.size() == 1 &&
+              textLookupBatch.Diagnostics.LookupCandidates == 1,
+              "The persisted trigram lookup resolves a unique text hit before event predicates run");
         DemoLibrary::SearchFilters eventFilter;
         eventFilter.Event = "object_deflected";
         const auto deflectResults = oneFilter(eventFilter);
@@ -1004,6 +1007,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockPage.Diagnostics.FullIndexLoads == 0 &&
               blockPage.Diagnostics.EventBlocksRead == 1 &&
               blockPage.Diagnostics.EventBlocksSkipped == 127 &&
+              blockPage.Diagnostics.LookupCandidates == 3 &&
               blockPage.Diagnostics.EventsDecoded == 128 &&
               blockPage.Diagnostics.DirectoryCacheHits == 1 &&
               blockPage.Diagnostics.DirectoryCacheMisses == 0 &&
@@ -1011,7 +1015,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockPage.Diagnostics.DecodedBlockCacheHits == 0 &&
               blockPage.Diagnostics.DecodedBlockCacheMemoryBytes > 0 &&
               completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128,
-              "A text-prefiltered search decodes one of 128 blocks and retains the decoded block in the shared LRU");
+              "An inverted text lookup narrows candidates before decoding one shared 128-event block");
         const auto repeatedBlockTextBatch = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockTextBatch.Results.size() == 3 &&
@@ -1238,7 +1242,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               DemoLibrary::CacheStorage::ReadCacheFile(
                   legacyCache, legacyDemo, nullptr, &upgradedLegacyHeader, options.Fingerprint()) &&
               upgradedLegacyHeader.Version == DemoLibrary::CacheStorage::CacheVersion,
-              "Searching a version-26 library cache upgrades it in place to version 27 without reparsing the demo");
+              "Searching a version-26 library cache upgrades it in place to version 28 without reparsing the demo");
 
         const auto eventCatalog = library.EventCatalog(sourceDirectory);
         Check(std::any_of(eventCatalog.begin(), eventCatalog.end(), [](const DemoTimeline::EventTypeInfo &item) {
