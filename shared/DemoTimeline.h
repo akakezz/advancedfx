@@ -79,7 +79,7 @@ public:
     virtual ~NativeEventSink() = default;
     virtual void AddEventDescriptor(const std::string &name) = 0;
     virtual const Event *AddGameEvent(int tick, const std::string &name,
-        const std::vector<std::pair<std::string, std::string>> &fields) = 0;
+        std::vector<std::pair<std::string, std::string>> &&fields) = 0;
     virtual void ResetUserInfo() = 0;
     virtual void UpdateUserInfo(int entityIndex, int userId, const std::string &name) = 0;
     virtual void RemoveUserInfo(int entityIndex) = 0;
