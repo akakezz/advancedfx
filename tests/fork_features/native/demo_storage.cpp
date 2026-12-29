@@ -1001,8 +1001,17 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockPage.Diagnostics.EventBlocksSkipped == 127 &&
               blockPage.Diagnostics.EventsDecoded == 128 &&
               completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128 &&
-              blockPage.Diagnostics.IndexCacheMemoryBytes == partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
-              "A text-prefiltered search decodes one of 128 blocks (a 128x reduction in event decoding)");
+              blockPage.Diagnostics.IndexCacheMemoryBytes > partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
+              "A text-prefiltered search decodes one of 128 blocks and retains that partial index within the bounded LRU");
+        const auto repeatedBlockTextBatch = library.SearchNext(
+            blockTextSearch, DemoLibrary::SearchCursor{}, 16);
+        Check(repeatedBlockTextBatch.Results.size() == 3 &&
+              repeatedBlockTextBatch.Diagnostics.IndexCacheHits == 1 &&
+              repeatedBlockTextBatch.Diagnostics.IndexCacheMisses == 0 &&
+              repeatedBlockTextBatch.Diagnostics.PartialIndexLoads == 0 &&
+              repeatedBlockTextBatch.Diagnostics.EventBlocksRead == 0 &&
+              repeatedBlockTextBatch.Diagnostics.EventsDecoded == 0,
+              "Repeating the same selective search reuses its decoded event block without disk reads or deserialization");
         Check(blockPage.Next.EventIndex == 15001 && !blockPage.Next.Complete,
               "A selective first page retains the original event ordinal in its continuation cursor");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
@@ -1030,7 +1039,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockCombinedBatch.Results.back().EventValue.Tick == 15002 &&
               blockCombinedBatch.Diagnostics.EventBlocksRead == 1 &&
               blockCombinedBatch.Diagnostics.EventBlocksSkipped == 127 &&
-              blockCombinedBatch.Diagnostics.IndexCacheMemoryBytes == partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
+              blockCombinedBatch.Diagnostics.IndexCacheMemoryBytes > partialIndexCacheBaseline.Diagnostics.IndexCacheMemoryBytes,
               "Combined free-text, attacker and victim prefilters retain events satisfying every search term");
 
         auto absentBlockText = blockTextSearch;
