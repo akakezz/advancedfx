@@ -1096,6 +1096,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockTickBatch.Diagnostics.EventBlocksSkipped == 127,
               "Block tick bounds narrow the read to blocks intersecting the inclusive search window");
 
+        Check(library.SaveCached(blockIndex, &error),
+              ("Rewriting a cached demo succeeds before checking directory-cache invalidation: " + error).c_str());
         auto blockRecorderSearch = blockTextSearch;
         blockRecorderSearch.Text.clear();
         blockRecorderSearch.RecorderDeathsOnly = true;
@@ -1104,8 +1106,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(blockRecorderBatch.Results.size() == 1 &&
               blockRecorderBatch.Results.front().EventValue.Tick == 15001 &&
               blockRecorderBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockRecorderBatch.Diagnostics.EventBlocksSkipped == 127,
-              "Recorder-death counts skip blocks that cannot contain recorder death events");
+              blockRecorderBatch.Diagnostics.EventBlocksSkipped == 127 &&
+              blockRecorderBatch.Diagnostics.DirectoryCacheMisses == 1 &&
+              blockRecorderBatch.Diagnostics.DirectoryCacheHits == 0,
+              "Rewriting a demo cache invalidates its old search directory before the next filter reads it");
 
         const auto sourceModifiedBeforePageCheck = std::filesystem::last_write_time(blockSearchDemo);
         std::filesystem::last_write_time(blockSearchDemo,
