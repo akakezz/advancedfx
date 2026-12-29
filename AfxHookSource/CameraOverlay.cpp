@@ -10953,7 +10953,7 @@ static void DrawDemoFixesPanel()
 				if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
 					TextSecondary("Saved; waiting for the TF2/TF2C observer and sound hooks.");
 				TextSecondary("Prevents POV death/freeze-camera effects from taking over the HLAE view.");
-				DrawOverlayHint("Uses roaming observer mode instead of entering the local freeze-cam state and suppresses the exact FreezeCam zoom sound. Other demo audio stays on the normal mix. Enable this before the player dies.");
+				DrawOverlayHint("Uses roaming observer mode instead of entering the local freeze-cam state. The exact FreezeCam zoom sound is also filtered when the engine sound-start hook is available; other demo audio stays normal. Enable this before the player dies, then check mirv_fix povDeathcam status for sound-filter availability.");
 				ImGui::Spacing();
 				TextSecondary("Camera-only player-condition overlay handling is automatic in TF2/TF2C POV demos.");
 				DrawOverlayHint("Recognized condition materials (burning, invulnerability, Jarate, bleed, stealth, gas and phase) are hidden only while HLAE overrides the camera. Other map env_screenoverlay materials, underwater rendering, the HUD and separate screen-space effects are left untouched.");
