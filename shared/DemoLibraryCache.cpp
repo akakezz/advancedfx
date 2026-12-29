@@ -1061,8 +1061,10 @@ bool WriteSearchLookupIndex(std::ostream &stream, const SearchLookupIndex &looku
     stream.write(SearchLookupMagic, sizeof(SearchLookupMagic));
     const std::uint8_t textComplete = lookup.TextComplete ? 1 : 0;
     const auto termCount = static_cast<std::uint32_t>(lookup.Terms.size());
+    const auto lookupHash = HashSearchLookupIndex(lookup);
     if (!WriteValue(stream, SearchLookupFormatVersion) ||
-        !WriteValue(stream, textComplete) || !WriteValue(stream, termCount))
+        !WriteValue(stream, textComplete) || !WriteValue(stream, termCount) ||
+        !WriteValue(stream, lookupHash))
         return false;
 
     for (const auto &term : lookup.Terms)
@@ -1089,12 +1091,14 @@ bool ReadSearchLookupIndex(std::istream &stream, std::uint32_t eventCount,
 {
     char magic[sizeof(SearchLookupMagic)]{};
     std::uint32_t version = 0, termCount = 0;
+    std::uint64_t expectedHash = 0;
     std::uint8_t textComplete = 0;
     if (!stream.read(magic, sizeof(magic)) ||
         std::memcmp(magic, SearchLookupMagic, sizeof(magic)) ||
         !ReadValue(stream, version) || version != SearchLookupFormatVersion ||
         !ReadValue(stream, textComplete) || textComplete > 1 ||
-        !ReadValue(stream, termCount) || termCount > MaxSearchLookupTerms)
+        !ReadValue(stream, termCount) || termCount > MaxSearchLookupTerms ||
+        !ReadValue(stream, expectedHash))
         return false;
 
     SearchLookupIndex decoded;
@@ -1131,8 +1135,36 @@ bool ReadSearchLookupIndex(std::istream &stream, std::uint32_t eventCount,
         }
         previousTerm = std::move(key);
     }
+    if (HashSearchLookupIndex(decoded) != expectedHash)
+        return false;
     lookup = std::move(decoded);
     return true;
+}
+
+std::uint64_t HashSearchLookupIndex(const SearchLookupIndex &lookup)
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    const auto addBytes = [&](const void *data, std::size_t size) {
+        const auto *bytes = static_cast<const unsigned char *>(data);
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            hash ^= bytes[i];
+            hash *= 1099511628211ull;
+        }
+    };
+    const std::uint8_t textComplete = lookup.TextComplete ? 1 : 0;
+    addBytes(&textComplete, sizeof(textComplete));
+    for (const auto &term : lookup.Terms)
+    {
+        const auto keySize = static_cast<std::uint32_t>(term.first.size());
+        const auto postingCount = static_cast<std::uint32_t>(term.second.size());
+        addBytes(&keySize, sizeof(keySize));
+        addBytes(term.first.data(), term.first.size());
+        addBytes(&postingCount, sizeof(postingCount));
+        for (const auto position : term.second)
+            addBytes(&position, sizeof(position));
+    }
+    return hash;
 }
 
 void IntersectSortedPositions(std::vector<std::uint32_t> &left,
