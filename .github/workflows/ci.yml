@@ -108,7 +108,7 @@ on:
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
 
 jobs:
   build:
@@ -144,3 +144,12 @@ jobs:
 
       - name: Run all portable cinematic C++ tests
         run: ctest --test-dir build-demo-storage-tests -C Release -R 'camera_core|sequencer_core|scene_cache_core|demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_seek_state_regressions|demo_entity_state_parser_regressions|sampler_core|camera_motion_core|campath_visualization|tf2_sniper_pov_conditions|tf2_pov_demo_fixes' --output-on-failure
+
+  recorder-sound-regressions:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run portable TF2 recorder sound regression harness
+        run: python3 tests/fork_features/scripts/recorder_sound.py
