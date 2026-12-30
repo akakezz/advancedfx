@@ -109,6 +109,8 @@ struct SearchResult
     double Interval = 1.0 / 66.0;
     std::uintmax_t SourceSize = 0;
     std::int64_t SourceModified = 0;
+    std::uint32_t EventIndex = 0;
+    std::string DisplaySummary;
     DemoTimeline::Event EventValue;
 };
 
@@ -124,6 +126,7 @@ struct SearchDiagnostics
     std::size_t EventBlocksSkipped = 0;
     std::size_t EventsDecoded = 0;
     std::size_t LookupCandidates = 0;
+    std::size_t SearchRowsExamined = 0;
     std::size_t DirectoryCacheHits = 0;
     std::size_t DirectoryCacheMisses = 0;
     std::size_t DecodedBlockCacheHits = 0;
@@ -141,6 +144,19 @@ struct SearchBatch
     SearchCursor Next;
     SearchDiagnostics Diagnostics;
 };
+
+// Immutable, hydrated search data for one indexed demo. It contains only the
+// compact event columns needed by search and the persisted posting lists.
+struct SearchCatalogItem
+{
+    int TotalTicks = 0;
+    double Interval = 1.0 / 66.0;
+    std::vector<DemoTimeline::SearchEventRow> Rows;
+    std::map<std::string, std::vector<std::uint32_t>> LookupTerms;
+    bool TextLookupComplete = false;
+    DemoTimeline::Index RoleIndex; // PlayerStates only; no full Events payload.
+};
+using SearchCatalog = std::unordered_map<std::string, std::shared_ptr<const SearchCatalogItem>>;
 
 // Aggregate diagnostics read from the indexed cache headers. These are counts
 // across the indexed library, not per-demo event records.
@@ -227,7 +243,7 @@ public:
 
     bool LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out,
                     bool retainPlayerStates = true) const;
-    bool SaveCached(const DemoTimeline::Index &index, std::string *failureReason = nullptr) const;
+    bool SaveCached(const DemoTimeline::Index &index, std::string *failureReason = nullptr);
     std::filesystem::path CacheDirectory() const;
 
 private:
@@ -254,6 +270,7 @@ private:
     std::vector<std::filesystem::path> m_Roots;
     std::unordered_set<std::string> m_DisabledIndexFiles;
     std::vector<Entry> m_Entries;
+    std::shared_ptr<const SearchCatalog> m_SearchCatalog = std::make_shared<const SearchCatalog>();
     DemoTimeline::IndexOptions m_IndexOptions;
     std::uint64_t m_CatalogGeneration = 1;
     mutable std::map<std::string,

@@ -480,6 +480,10 @@ bool Library::DeleteCacheForFile(const std::filesystem::path &file, std::string 
         ++m_CatalogGeneration;
         ClearSearchResultPageCacheLocked();
         m_NetworkDiagnosticsDirty = true;
+        auto updatedSearchCatalog = std::make_shared<SearchCatalog>(
+            m_SearchCatalog ? *m_SearchCatalog : SearchCatalog{});
+        updatedSearchCatalog->erase(CacheStorage::PathKey(file));
+        m_SearchCatalog = std::move(updatedSearchCatalog);
         for (auto &entry : m_Entries)
             if (CacheStorage::PathKey(entry.File) == CacheStorage::PathKey(file))
             {
@@ -644,6 +648,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
         rootKeys.emplace_back(root, CacheStorage::PathKey(root));
 
     std::map<std::string, Entry> discovered;
+    std::map<std::string, std::shared_ptr<const SearchCatalogItem>> discoveredSearchCatalog;
     std::map<std::string, std::size_t> discoveredRootKeyLengths;
     for (const auto &root : roots)
     {
@@ -696,11 +701,48 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
                 const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, entry.File);
                 if (CacheStorage::ReadCacheFile(cacheFile, entry.File, nullptr, &header, optionsFingerprint))
                 {
-                    entry.State = EntryState::Indexed;
-                    entry.EventCount = header.EventCount;
-                    entry.Map = header.Map;
-                    entry.CategoryCounts = header.CategoryCounts;
-                    entry.CacheBytes = std::filesystem::file_size(cacheFile);
+                    std::vector<DemoTimeline::SearchEventRow> rows;
+                    CacheStorage::SearchLookupIndex lookup;
+                    CacheStorage::CacheHeader searchHeader;
+                    bool searchRowsReady = CacheStorage::ReadSearchRows(
+                        cacheFile, entry.File, rows, lookup, &searchHeader, optionsFingerprint);
+                    if (!searchRowsReady)
+                    {
+                        // Upgrade older/corrupt search-row sections from their indexed
+                        // event records. This does not reparse the original .dem file.
+                        DemoTimeline::Index upgradeIndex;
+                        CacheStorage::CacheHeader upgradeHeader;
+                        if (CacheStorage::ReadCacheFile(cacheFile, entry.File, &upgradeIndex,
+                                &upgradeHeader, optionsFingerprint) &&
+                            CacheStorage::WriteCacheFile(cacheFile, upgradeIndex, nullptr))
+                        {
+                            searchRowsReady = CacheStorage::ReadSearchRows(
+                                cacheFile, entry.File, rows, lookup, &searchHeader, optionsFingerprint);
+                        }
+                    }
+                    if (searchRowsReady)
+                    {
+                        entry.State = EntryState::Indexed;
+                        entry.EventCount = searchHeader.EventCount;
+                        entry.Map = searchHeader.Map;
+                        entry.CategoryCounts = searchHeader.CategoryCounts;
+                        entry.CacheBytes = std::filesystem::file_size(cacheFile);
+                        auto catalogItem = std::make_shared<SearchCatalogItem>();
+                        catalogItem->TotalTicks = searchHeader.TotalTicks;
+                        catalogItem->Interval = searchHeader.Interval;
+                        catalogItem->Rows = std::move(rows);
+                        catalogItem->LookupTerms = std::move(lookup.Terms);
+                        catalogItem->TextLookupComplete = lookup.TextComplete;
+                        catalogItem->RoleIndex.PlayerStates = std::move(searchHeader.PlayerStates);
+                        catalogItem->RoleIndex.TotalTicks = catalogItem->TotalTicks;
+                        catalogItem->RoleIndex.Interval = catalogItem->Interval;
+                        discoveredSearchCatalog.emplace(entryKey, std::move(catalogItem));
+                    }
+                    else
+                    {
+                        entry.State = EntryState::Stale;
+                        entry.Error = "The cached index could not provide a valid search catalogue; re-index this demo.";
+                    }
                 }
                 else
                 {
@@ -767,6 +809,15 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
         publishedEntries.reserve(merged.size());
         for (auto &item : merged)
             publishedEntries.emplace_back(std::move(item.second));
+        auto publishedSearchCatalog = std::make_shared<SearchCatalog>();
+        for (const auto &entry : publishedEntries)
+        {
+            if (entry.State != EntryState::Indexed) continue;
+            const auto key = CacheStorage::PathKey(entry.File);
+            const auto found = discoveredSearchCatalog.find(key);
+            if (found != discoveredSearchCatalog.end())
+                publishedSearchCatalog->emplace(key, found->second);
+        }
 
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
@@ -774,6 +825,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
                 continue;
 
             m_Entries.swap(publishedEntries);
+            m_SearchCatalog = std::move(publishedSearchCatalog);
             ++m_CatalogGeneration;
             ClearSearchResultPageCacheLocked();
             m_NetworkDiagnosticsDirty = true;
@@ -1125,14 +1177,43 @@ bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index 
     return true;
 }
 
-bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureReason) const
+bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureReason)
 {
     std::filesystem::path directory;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         directory = m_CacheDirectory;
     }
-    return CacheStorage::WriteCacheFile(CacheStorage::CacheFile(directory, index.File), index, failureReason);
+    const auto cacheFile = CacheStorage::CacheFile(directory, index.File);
+    if (!CacheStorage::WriteCacheFile(cacheFile, index, failureReason))
+        return false;
+
+    std::vector<DemoTimeline::SearchEventRow> rows;
+    CacheStorage::SearchLookupIndex lookup;
+    CacheStorage::CacheHeader header;
+    if (!CacheStorage::ReadSearchRows(cacheFile, index.File, rows, lookup, &header))
+    {
+        if (failureReason) *failureReason = "The cache was written, but its search catalogue could not be loaded.";
+        return false;
+    }
+    auto item = std::make_shared<SearchCatalogItem>();
+    item->TotalTicks = header.TotalTicks;
+    item->Interval = header.Interval;
+    item->Rows = std::move(rows);
+    item->LookupTerms = std::move(lookup.Terms);
+    item->TextLookupComplete = lookup.TextComplete;
+    item->RoleIndex.PlayerStates = std::move(header.PlayerStates);
+    item->RoleIndex.TotalTicks = item->TotalTicks;
+    item->RoleIndex.Interval = item->Interval;
+    const auto key = CacheStorage::PathKey(index.File);
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    auto updatedSearchCatalog = std::make_shared<SearchCatalog>(
+        m_SearchCatalog ? *m_SearchCatalog : SearchCatalog{});
+    (*updatedSearchCatalog)[key] = std::move(item);
+    m_SearchCatalog = std::move(updatedSearchCatalog);
+    ++m_CatalogGeneration;
+    ClearSearchResultPageCacheLocked();
+    return true;
 }
 
 std::filesystem::path Library::CacheDirectory() const
