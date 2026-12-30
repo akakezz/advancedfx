@@ -277,16 +277,15 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         return finish();
 
     std::vector<Entry> entries;
-    std::filesystem::path cacheDirectory;
-    std::uint64_t optionsFingerprint = 0;
+    std::shared_ptr<const SearchCatalog> searchCatalog;
     std::uint64_t catalogGeneration = 0;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         entries = m_Entries;
-        cacheDirectory = m_CacheDirectory;
-        optionsFingerprint = m_IndexOptions.Fingerprint();
+        searchCatalog = m_SearchCatalog;
         catalogGeneration = m_CatalogGeneration;
     }
+    if (!searchCatalog) return finish();
     std::string resultPageCacheKey;
     bool resultPageCacheEnabled = true;
     try
@@ -426,7 +425,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     };
 
     const auto textNeedle = Lower(filters.Text);
-    DemoTimeline::TextMatcher textMatcher(textNeedle);
     const auto demoNeedle = Lower(filters.Demo);
     const auto sourceRootKey = filters.SourceRoot.empty() ? std::string() : CacheStorage::PathKey(filters.SourceRoot);
     const auto mapNeedle = Lower(filters.Map);
@@ -459,9 +457,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
     const auto attackerNeedle = Lower(filters.Attacker);
     const auto victimNeedle = Lower(filters.Victim);
     const auto assisterNeedle = Lower(filters.Assister);
-    const bool needsPlayerStates = !attackerClass.empty() || !victimClass.empty() ||
-        !assisterClass.empty() || !playerClass.empty() || !attackerTeam.empty() ||
-        !victimTeam.empty() || !assisterTeam.empty() || !playerTeam.empty();
     CacheStorage::SearchBlockFilter blockFilter;
     for (std::size_t category = 0; category < DemoTimeline::CategoryCount; ++category)
         blockFilter.Categories[category] = filters.Categories[category];
@@ -479,16 +474,11 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         deathType, deathCritical, Lower(filters.Moment), medigunType,
         attackerClass, victimClass, assisterClass, playerClass,
         attackerTeam, victimTeam, assisterTeam, playerTeam);
-    std::vector<CacheStorage::DecodedEventBlock> decodedEventBlocks;
     std::vector<std::uint32_t> candidateEventIndices;
-    CacheStorage::BlockReadDiagnostics blockReadDiagnostics;
     const auto firstEntry = (std::min)(cursor.EntryIndex, entries.size());
     for (std::size_t entryIndex = firstEntry; entryIndex < entries.size(); ++entryIndex)
     {
         ++batch.Diagnostics.EntriesVisited;
-        decodedEventBlocks.clear();
-        candidateEventIndices.clear();
-        blockReadDiagnostics = CacheStorage::BlockReadDiagnostics{};
         const auto &entry = entries[entryIndex];
         if (entry.State != EntryState::Indexed)
         {
@@ -496,14 +486,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             batch.Next.EventIndex = 0;
             continue;
         }
-        bool hasSelectedCategory = false;
-        for (std::size_t category = 0; category < DemoTimeline::CategoryCount; ++category)
-            if (filters.Categories[category] && entry.CategoryCounts[category] != 0)
-            {
-                hasSelectedCategory = true;
-                break;
-            }
-        if (!hasSelectedCategory || entry.EventCount == 0)
+        if (entry.EventCount == 0)
         {
             batch.Next.EntryIndex = entryIndex + 1;
             batch.Next.EventIndex = 0;
@@ -512,217 +495,41 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         const auto demoName = entry.File.filename().u8string();
         if (!demoNeedle.empty() && !Internal::ContainsInsensitiveAscii(demoName, demoNeedle))
             continue;
-        // Scope by the exact canonical configured root, never by a folder-name
-        // substring (for example, TF2 must not match TF2C).
-        if (!sourceRootKey.empty() && CacheStorage::PathKey(entry.SourceRoot) != sourceRootKey)
-            continue;
-
-        std::uintmax_t sourceSize = 0;
-        std::int64_t sourceModified = 0;
-        std::shared_ptr<DemoTimeline::Index> index;
-        try
+        // Source roots are canonicalized during refresh; matching here never touches the filesystem.
+        if (!sourceRootKey.empty() && entry.SourceRoot != filters.SourceRoot.lexically_normal())
         {
-            sourceSize = std::filesystem::file_size(entry.File);
-            sourceModified = CacheStorage::ModifiedTime(entry.File);
-            const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, entry.File);
-            const auto cacheFileSize = std::filesystem::file_size(cacheFile);
-            const auto cacheFileModified = CacheStorage::ModifiedTime(cacheFile);
-            try
-            {
-                sourceStamps.push_back({entry.File, sourceSize, sourceModified,
-                    cacheFile, cacheFileSize, cacheFileModified});
-            }
-            catch (...)
-            {
-                // A failed optional stamp allocation must not fail the search.
-                sourceStampCollectionFailed = true;
-            }
-            if (!mapNeedle.empty())
-            {
-                // Refresh already carries the validated map name in each indexed
-                // entry. Use it first so a map-only mismatch does not reopen the
-                // cache header on every query.
-                if (!entry.Map.empty())
-                {
-                    if (!Internal::ContainsInsensitiveAscii(entry.Map, mapNeedle))
-                    {
-                        batch.Next.EntryIndex = entryIndex + 1;
-                        batch.Next.EventIndex = 0;
-                        continue;
-                    }
-                }
-                else
-                {
-                    CacheStorage::CacheHeader header;
-                    const auto headerStart = std::chrono::steady_clock::now();
-                    ++batch.Diagnostics.CacheHeaderReads;
-                    const bool headerValid = CacheStorage::ReadCacheFile(
-                        CacheStorage::CacheFile(cacheDirectory, entry.File), entry.File,
-                        nullptr, &header, optionsFingerprint);
-                    batch.Diagnostics.CacheHeaderReadMilliseconds += static_cast<std::uint64_t>(
-                        std::chrono::duration_cast<std::chrono::milliseconds>(
-                            std::chrono::steady_clock::now() - headerStart).count());
-                    if (!headerValid)
-                    {
-                        UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
-                                    "Cached event index is missing, stale, unreadable, or the demo changed during search.");
-                        batch.Next.EntryIndex = entryIndex + 1;
-                        batch.Next.EventIndex = 0;
-                        continue;
-                    }
-                    if (!Internal::ContainsInsensitiveAscii(header.Map, mapNeedle))
-                    {
-                        batch.Next.EntryIndex = entryIndex + 1;
-                        batch.Next.EventIndex = 0;
-                        continue;
-                    }
-                }
-            }
-
-            index = std::make_shared<DemoTimeline::Index>();
-            {
-                
-                const auto indexStart = std::chrono::steady_clock::now();
-                CacheStorage::CacheHeader loadedCacheHeader;
-                bool loaded = CacheStorage::ReadCacheFile(
-                    cacheFile, entry.File, index.get(), &loadedCacheHeader,
-                    optionsFingerprint, needsPlayerStates,
-                    &blockFilter, &candidateEventIndices, &blockReadDiagnostics, &decodedEventBlocks);
-                batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - indexStart).count());
-                batch.Diagnostics.EventBlocksRead += blockReadDiagnostics.BlocksRead;
-                batch.Diagnostics.EventBlocksSkipped += blockReadDiagnostics.BlocksSkipped;
-                batch.Diagnostics.EventsDecoded += blockReadDiagnostics.EventsDecoded;
-                batch.Diagnostics.LookupCandidates += blockReadDiagnostics.LookupCandidates;
-                batch.Diagnostics.DirectoryCacheHits += blockReadDiagnostics.DirectoryCacheHits;
-                batch.Diagnostics.DirectoryCacheMisses += blockReadDiagnostics.DirectoryCacheMisses;
-                batch.Diagnostics.DecodedBlockCacheHits += blockReadDiagnostics.DecodedBlockCacheHits;
-                batch.Diagnostics.DecodedBlockCacheMisses += blockReadDiagnostics.DecodedBlockCacheMisses;
-                batch.Diagnostics.DecodedBlockCacheMemoryBytes = (std::max)(
-                    batch.Diagnostics.DecodedBlockCacheMemoryBytes,
-                    blockReadDiagnostics.DecodedBlockCacheMemoryBytes);
-                if (loaded && blockReadDiagnostics.BlocksRead)
-                {
-                    if (blockReadDiagnostics.Partial)
-                        ++batch.Diagnostics.PartialIndexLoads;
-                    else
-                        ++batch.Diagnostics.FullIndexLoads;
-                }
-                if (!loaded)
-                {
-                    UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
-                                "Cached event index is missing, stale, unreadable, or the demo changed during search.");
-                    batch.Next.EntryIndex = entryIndex + 1;
-                    batch.Next.EventIndex = 0;
-                    continue;
-                }
-                // Promote older caches from their stored event records, never by
-                // reparsing the original demo. Version 28 adds the persistent
-                // inverted lookup table; reread once so this very query can use it.
-                if (loaded && loadedCacheHeader.Version < CacheStorage::CacheVersion)
-                {
-                    DemoTimeline::Index upgradeIndex;
-                    if (LoadCached(entry.File, upgradeIndex, true))
-                    {
-                        std::string upgradeError;
-                        if (SaveCached(upgradeIndex, &upgradeError))
-                        {
-                            index = std::make_shared<DemoTimeline::Index>();
-                            candidateEventIndices.clear();
-                            blockReadDiagnostics = CacheStorage::BlockReadDiagnostics{};
-                            loadedCacheHeader = CacheStorage::CacheHeader{};
-                            const auto upgradedReadStart = std::chrono::steady_clock::now();
-                            loaded = CacheStorage::ReadCacheFile(
-                                cacheFile, entry.File, index.get(), &loadedCacheHeader,
-                                optionsFingerprint, needsPlayerStates,
-                                &blockFilter, &candidateEventIndices,
-                                &blockReadDiagnostics, &decodedEventBlocks);
-                            batch.Diagnostics.FullIndexLoadMilliseconds += static_cast<std::uint64_t>(
-                                std::chrono::duration_cast<std::chrono::milliseconds>(
-                                    std::chrono::steady_clock::now() - upgradedReadStart).count());
-                            batch.Diagnostics.EventBlocksRead += blockReadDiagnostics.BlocksRead;
-                            batch.Diagnostics.EventBlocksSkipped += blockReadDiagnostics.BlocksSkipped;
-                            batch.Diagnostics.EventsDecoded += blockReadDiagnostics.EventsDecoded;
-                            batch.Diagnostics.LookupCandidates += blockReadDiagnostics.LookupCandidates;
-                            batch.Diagnostics.DirectoryCacheHits += blockReadDiagnostics.DirectoryCacheHits;
-                            batch.Diagnostics.DirectoryCacheMisses += blockReadDiagnostics.DirectoryCacheMisses;
-                            batch.Diagnostics.DecodedBlockCacheHits += blockReadDiagnostics.DecodedBlockCacheHits;
-                            batch.Diagnostics.DecodedBlockCacheMisses += blockReadDiagnostics.DecodedBlockCacheMisses;
-                            batch.Diagnostics.DecodedBlockCacheMemoryBytes = (std::max)(
-                                batch.Diagnostics.DecodedBlockCacheMemoryBytes,
-                                blockReadDiagnostics.DecodedBlockCacheMemoryBytes);
-                        }
-                    }
-                }
-                if (!loaded)
-                {
-                    UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
-                                "Cached event index is missing, stale, unreadable, or the demo changed during search.");
-                    batch.Next.EntryIndex = entryIndex + 1;
-                    batch.Next.EventIndex = 0;
-                    continue;
-                }
-            }
-
-            if (!mapNeedle.empty() && !Internal::ContainsInsensitiveAscii(index->Map, mapNeedle))
+            // Keep the existing case-insensitive Windows/path normalization semantics as a fallback.
+            if (CacheStorage::PathKey(entry.SourceRoot) != sourceRootKey)
             {
                 batch.Next.EntryIndex = entryIndex + 1;
                 batch.Next.EventIndex = 0;
                 continue;
             }
-            if (sourceSize != std::filesystem::file_size(entry.File) || sourceModified != CacheStorage::ModifiedTime(entry.File))
-            {
-                UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
-                            "The demo changed while its event index was being searched.");
-                batch.Next.EntryIndex = entryIndex + 1;
-                batch.Next.EventIndex = 0;
-                continue;
-            }
-
         }
-        catch (...)
+        if (!mapNeedle.empty() && !Internal::ContainsInsensitiveAscii(entry.Map, mapNeedle))
         {
-            UpdateEntry(entry.File, EntryState::Stale, 0, std::string(),
-                        "Cached event index is unavailable or the demo file could not be checked.");
             batch.Next.EntryIndex = entryIndex + 1;
             batch.Next.EventIndex = 0;
             continue;
         }
 
-        // The lookup table returns source event ordinals. Apply exact tick
-        // boundaries now that only candidate blocks are decoded, so pagination
-        // does not stop on candidates beyond MaxTick.
-        if (filters.MinTick >= 0 || filters.MaxTick >= 0)
+        const auto catalogFound = searchCatalog->find(CacheStorage::PathKey(entry.File));
+        if (catalogFound == searchCatalog->end() || !catalogFound->second ||
+            catalogFound->second->Rows.size() != entry.EventCount)
         {
-            std::vector<std::uint32_t> tickFilteredCandidates;
-            tickFilteredCandidates.reserve(candidateEventIndices.size());
-            std::size_t tickBlockIndex = 0;
-            for (const auto sourceEventIndex : candidateEventIndices)
-            {
-                while (tickBlockIndex < decodedEventBlocks.size())
-                {
-                    const auto &candidateBlock = decodedEventBlocks[tickBlockIndex];
-                    const std::size_t blockEnd = static_cast<std::size_t>(candidateBlock.FirstEvent) +
-                        (candidateBlock.Events ? candidateBlock.Events->size() : 0);
-                    if (sourceEventIndex < blockEnd) break;
-                    ++tickBlockIndex;
-                }
-                if (tickBlockIndex >= decodedEventBlocks.size()) break;
-                const auto &candidateBlock = decodedEventBlocks[tickBlockIndex];
-                if (!candidateBlock.Events || sourceEventIndex < candidateBlock.FirstEvent)
-                    continue;
-                const std::size_t localIndex = sourceEventIndex - candidateBlock.FirstEvent;
-                if (localIndex >= candidateBlock.Events->size()) continue;
-                const int tick = (*candidateBlock.Events)[localIndex].Tick;
-                if ((filters.MinTick < 0 || tick >= filters.MinTick) &&
-                    (filters.MaxTick < 0 || tick <= filters.MaxTick))
-                    tickFilteredCandidates.push_back(sourceEventIndex);
-            }
-            candidateEventIndices.swap(tickFilteredCandidates);
+            batch.Next.EntryIndex = entryIndex + 1;
+            batch.Next.EventIndex = 0;
+            continue;
         }
+        const auto &catalogItem = *catalogFound->second;
+        const DemoTimeline::Index *index = &catalogItem.RoleIndex;
+        candidateEventIndices.clear();
+        CacheStorage::BuildSearchCandidatePositions(catalogItem.Lookup, blockFilter,
+            static_cast<std::uint32_t>(catalogItem.Rows.size()), candidateEventIndices);
+        batch.Diagnostics.LookupCandidates += candidateEventIndices.size();
 
-        auto processEvent = [&](const DemoTimeline::Event &event) -> bool {
+        auto processEvent = [&](const DemoTimeline::SearchEventRow &row) -> bool {
+            const auto &event = row.EventValue;
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= DemoTimeline::CategoryCount || !filters.Categories[category])
                 return false;
@@ -831,23 +638,24 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             }
             // General text matching is the broadest and most expensive test;
             // run it only after structured filters have narrowed the candidates.
-            if (!textMatcher.Matches(event))
+            if (!textNeedle.empty() && row.SearchText.find(textNeedle) == std::string::npos)
                 return false;
 
             SearchResult result;
-            result.File = index->File;
+            result.File = entry.File;
             result.SourceRoot = entry.SourceRoot;
-            result.Map = index->Map;
-            result.TotalTicks = index->TotalTicks;
-            result.Interval = index->Interval;
-            result.SourceSize = sourceSize;
-            result.SourceModified = sourceModified;
+            result.Map = entry.Map;
+            result.TotalTicks = catalogItem.TotalTicks;
+            result.Interval = catalogItem.Interval;
+            result.SourceSize = entry.Size;
+            result.SourceModified = entry.Modified;
+            result.EventIndex = row.EventIndex;
+            result.DisplaySummary = row.DisplaySummary;
             result.EventValue = event;
             batch.Results.push_back(std::move(result));
             return batch.Results.size() >= limit;
         };
 
-        std::size_t blockIndex = 0;
         const std::size_t firstCandidate = entryIndex == cursor.EntryIndex
             ? static_cast<std::size_t>(std::lower_bound(candidateEventIndices.begin(),
                 candidateEventIndices.end(), cursor.EventIndex) - candidateEventIndices.begin())
@@ -856,28 +664,15 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
              candidateIndex < candidateEventIndices.size(); ++candidateIndex)
         {
             const std::size_t sourceEventIndex = candidateEventIndices[candidateIndex];
-            while (blockIndex < decodedEventBlocks.size())
-            {
-                const auto &candidateBlock = decodedEventBlocks[blockIndex];
-                const std::size_t blockEnd = static_cast<std::size_t>(candidateBlock.FirstEvent) +
-                    (candidateBlock.Events ? candidateBlock.Events->size() : 0);
-                if (sourceEventIndex < blockEnd) break;
-                ++blockIndex;
-            }
-            if (blockIndex >= decodedEventBlocks.size()) break;
-
-            const auto &blockView = decodedEventBlocks[blockIndex];
-            if (!blockView.Events || sourceEventIndex < blockView.FirstEvent)
-                continue;
-            const std::size_t localIndex = sourceEventIndex - blockView.FirstEvent;
-            if (localIndex >= blockView.Events->size())
-                continue;
-            const auto &event = (*blockView.Events)[localIndex];
+            if (sourceEventIndex >= catalogItem.Rows.size()) continue;
+            const auto &row = catalogItem.Rows[sourceEventIndex];
+            ++batch.Diagnostics.SearchRowsExamined;
+            const auto &event = row.EventValue;
             if ((filters.MinTick >= 0 && event.Tick < filters.MinTick) ||
                 (filters.MaxTick >= 0 && event.Tick > filters.MaxTick))
                 continue;
 
-            if (processEvent(event))
+            if (processEvent(row))
             {
                 const bool endOfCandidates = candidateIndex + 1 >= candidateEventIndices.size();
                 if (endOfCandidates)
@@ -894,7 +689,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                 return finishAndCache();
             }
         }
-
         batch.Next.EntryIndex = entryIndex + 1;
         batch.Next.EventIndex = 0;
     }
