@@ -664,7 +664,6 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
 
     std::map<std::string, Entry> discovered;
     std::map<std::string, std::shared_ptr<const SearchCatalogItem>> discoveredSearchCatalog;
-    std::map<std::string, std::size_t> discoveredRootKeyLengths;
     for (const auto &root : roots)
     {
         if (cancel && cancel->load())
@@ -695,6 +694,12 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
             entry.File = CacheStorage::Canonical(it->path());
             const auto entryKey = CacheStorage::PathKeyFromCanonical(entry.File);
             entry.SearchKey = entryKey;
+            // The best matching root is selected from the complete configured
+            // root list below. Overlapping root scans therefore discover the
+            // same canonical demo with identical provenance; do not hydrate its
+            // cache and compact search rows more than once.
+            if (discovered.find(entryKey) != discovered.end())
+                continue;
             std::size_t bestRootKeyLength = 0;
             std::string bestRootKey;
             for (const auto &candidateRoot : rootKeys)
@@ -814,14 +819,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
                 entry.State = EntryState::Failed;
                 entry.Error = e.what();
             }
-            auto existing = discovered.find(entryKey);
-            auto existingRootLength = discoveredRootKeyLengths.find(entryKey);
-            if (existing == discovered.end() || bestRootKeyLength >
-                (existingRootLength == discoveredRootKeyLengths.end() ? 0 : existingRootLength->second))
-            {
-                discovered[entryKey] = std::move(entry);
-                discoveredRootKeyLengths[entryKey] = bestRootKeyLength;
-            }
+            discovered.emplace(entryKey, std::move(entry));
         }
     }
 
