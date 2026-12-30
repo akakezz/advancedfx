@@ -37,6 +37,9 @@ struct Entry
     // provenance on the entry avoids flattening different game installations
     // into an indistinguishable list.
     std::filesystem::path SourceRoot;
+    // Precomputed canonical lookup keys keep filesystem canonicalization out of search.
+    std::string SearchKey;
+    std::string SourceRootKey;
     // Disabled entries remain visible/searchable when already indexed, but
     // are excluded from future indexing batches until explicitly re-enabled.
     bool IndexEnabled = true;

@@ -496,15 +496,11 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         if (!demoNeedle.empty() && !Internal::ContainsInsensitiveAscii(demoName, demoNeedle))
             continue;
         // Source roots are canonicalized during refresh; matching here never touches the filesystem.
-        if (!sourceRootKey.empty() && entry.SourceRoot != filters.SourceRoot.lexically_normal())
+        if (!sourceRootKey.empty() && entry.SourceRootKey != sourceRootKey)
         {
-            // Keep the existing case-insensitive Windows/path normalization semantics as a fallback.
-            if (CacheStorage::PathKey(entry.SourceRoot) != sourceRootKey)
-            {
-                batch.Next.EntryIndex = entryIndex + 1;
-                batch.Next.EventIndex = 0;
-                continue;
-            }
+            batch.Next.EntryIndex = entryIndex + 1;
+            batch.Next.EventIndex = 0;
+            continue;
         }
         if (!mapNeedle.empty() && !Internal::ContainsInsensitiveAscii(entry.Map, mapNeedle))
         {
@@ -513,7 +509,7 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             continue;
         }
 
-        const auto catalogFound = searchCatalog->find(CacheStorage::PathKey(entry.File));
+        const auto catalogFound = searchCatalog->find(entry.SearchKey);
         if (catalogFound == searchCatalog->end() || !catalogFound->second ||
             catalogFound->second->Rows.size() != entry.EventCount)
         {
@@ -526,6 +522,31 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         candidateEventIndices.clear();
         CacheStorage::BuildSearchCandidatePositions(catalogItem.Lookup, blockFilter,
             static_cast<std::uint32_t>(catalogItem.Rows.size()), candidateEventIndices);
+        // Event rows are stored in tick order. Trim ordinal postings to the inclusive
+        // range with two binary searches rather than walking candidates outside it.
+        const auto &rows = catalogItem.Rows;
+        std::size_t minEventIndex = 0;
+        std::size_t maxEventIndex = rows.size();
+        if (filters.MinTick >= 0)
+        {
+            minEventIndex = static_cast<std::size_t>(std::lower_bound(rows.begin(), rows.end(), filters.MinTick,
+                [](const DemoTimeline::SearchEventRow &row, int tick) {
+                    return row.EventValue.Tick < tick;
+                }) - rows.begin());
+        }
+        if (filters.MaxTick >= 0)
+        {
+            maxEventIndex = static_cast<std::size_t>(std::upper_bound(rows.begin(), rows.end(), filters.MaxTick,
+                [](int tick, const DemoTimeline::SearchEventRow &row) {
+                    return tick < row.EventValue.Tick;
+                }) - rows.begin());
+        }
+        auto candidateBegin = std::lower_bound(candidateEventIndices.begin(), candidateEventIndices.end(),
+            static_cast<std::uint32_t>(minEventIndex));
+        auto candidateEnd = std::lower_bound(candidateBegin, candidateEventIndices.end(),
+            static_cast<std::uint32_t>(maxEventIndex));
+        candidateEventIndices.erase(candidateEnd, candidateEventIndices.end());
+        candidateEventIndices.erase(candidateEventIndices.begin(), candidateBegin);
         batch.Diagnostics.LookupCandidates += candidateEventIndices.size();
 
         auto processEvent = [&](const DemoTimeline::SearchEventRow &row) -> bool {
@@ -668,9 +689,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             const auto &row = catalogItem.Rows[sourceEventIndex];
             ++batch.Diagnostics.SearchRowsExamined;
             const auto &event = row.EventValue;
-            if ((filters.MinTick >= 0 && event.Tick < filters.MinTick) ||
-                (filters.MaxTick >= 0 && event.Tick > filters.MaxTick))
-                continue;
 
             if (processEvent(row))
             {

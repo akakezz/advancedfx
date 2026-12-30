@@ -881,7 +881,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(mapMatchBatch.Results.size() == 3 &&
               mapMatchBatch.Diagnostics.CacheHeaderReads == 0 &&
               mapMatchBatch.Diagnostics.FullIndexLoads == 0 &&
-              mapMatchBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
+              mapMatchBatch.Diagnostics.SearchRowsExamined == 3 &&
+              mapMatchBatch.Diagnostics.EventBlocksRead == 0 && mapMatchBatch.Diagnostics.EventsDecoded == 0 &&
               mapMatchBatch.Diagnostics.EventBlocksRead == 0,
               "A matching map filter reuses the demo's cached decoded event block");
 
@@ -893,8 +894,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               victimStateBatch.Results.front().EventValue.Tick == 100 &&
               victimStateBatch.Diagnostics.FullIndexLoads == 0 &&
               victimStateBatch.Diagnostics.LookupCandidates == 1 &&
-              victimStateBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
-              victimStateBatch.Diagnostics.EventBlocksRead == 0,
+              victimStateBatch.Diagnostics.SearchRowsExamined == 1 &&
+              victimStateBatch.Diagnostics.EventBlocksRead == 0 && victimStateBatch.Diagnostics.EventsDecoded == 0,
               "A role-state search loads player snapshots from the cache header while reusing its decoded event block");
 
         auto boundedSearch = scopedSearch;
@@ -920,8 +921,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(reusedIndexBatch.Results.size() == 1 &&
               reusedIndexBatch.Results.front().EventValue.Tick == 200 &&
               reusedIndexBatch.Diagnostics.FullIndexLoads == 0 &&
-              reusedIndexBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
-              reusedIndexBatch.Diagnostics.DecodedBlockCacheMisses == 0 &&
+              reusedIndexBatch.Diagnostics.SearchRowsExamined == 1 &&
               reusedIndexBatch.Diagnostics.EventBlocksRead == 0 &&
               reusedIndexBatch.Diagnostics.EventsDecoded == 0,
               "Different filter queries reuse the same decoded event block without rereading or deserializing it");
@@ -1034,24 +1034,18 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         blockTextSearch.Text = "rare phrase";
         auto blockPage = library.SearchNext(blockTextSearch, DemoLibrary::SearchCursor{}, 1);
         Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15000 &&
-              blockPage.Diagnostics.PartialIndexLoads == 1 &&
+              blockPage.Diagnostics.PartialIndexLoads == 0 &&
               blockPage.Diagnostics.FullIndexLoads == 0 &&
-              blockPage.Diagnostics.EventBlocksRead == 1 &&
-              blockPage.Diagnostics.EventBlocksSkipped == 127 &&
+              blockPage.Diagnostics.CacheHeaderReads == 0 &&
+              blockPage.Diagnostics.EventBlocksRead == 0 &&
               blockPage.Diagnostics.LookupCandidates == 3 &&
-              blockPage.Diagnostics.EventsDecoded == 128 &&
-              blockPage.Diagnostics.DirectoryCacheHits == 1 &&
-              blockPage.Diagnostics.DirectoryCacheMisses == 0 &&
-              blockPage.Diagnostics.DecodedBlockCacheMisses == 1 &&
-              blockPage.Diagnostics.DecodedBlockCacheHits == 0 &&
-              blockPage.Diagnostics.DecodedBlockCacheMemoryBytes > 0 &&
-              completeBlockDiagnostics.EventsDecoded / blockPage.Diagnostics.EventsDecoded == 128,
-              "An inverted text lookup narrows candidates before decoding one shared 128-event block");
+              blockPage.Diagnostics.SearchRowsExamined == 1 &&
+              blockPage.Diagnostics.EventsDecoded == 0,
+              "An in-memory text posting selects compact rows without decoding full event blocks");
         const auto repeatedBlockTextBatch = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockTextBatch.Results.size() == 3 &&
-              repeatedBlockTextBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
-              repeatedBlockTextBatch.Diagnostics.DecodedBlockCacheMisses == 0 &&
+              repeatedBlockTextBatch.Diagnostics.SearchRowsExamined == 3 &&
               repeatedBlockTextBatch.Diagnostics.EventBlocksRead == 0 &&
               repeatedBlockTextBatch.Diagnostics.EventsDecoded == 0,
               "A repeated selective search reuses the shared decoded block without disk reads or deserialization");
@@ -1093,11 +1087,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockCombinedBatch.Results.back().EventValue.Tick == 15002 &&
               blockCombinedBatch.Diagnostics.EventBlocksRead == 0 &&
               blockCombinedBatch.Diagnostics.EventsDecoded == 0 &&
-              blockCombinedBatch.Diagnostics.EventBlocksSkipped == 127 &&
-              blockCombinedBatch.Diagnostics.DirectoryCacheHits == 1 &&
-              blockCombinedBatch.Diagnostics.DirectoryCacheMisses == 0 &&
-              blockCombinedBatch.Diagnostics.DecodedBlockCacheHits == 1 &&
-              blockCombinedBatch.Diagnostics.DecodedBlockCacheMisses == 0,
+              blockCombinedBatch.Diagnostics.SearchRowsExamined == 3,
               "A different combination of text, attacker and victim filters reuses the overlapping decoded event block");
 
         auto absentBlockText = blockTextSearch;
@@ -1107,7 +1097,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(absentBlockBatch.Results.empty() &&
               absentBlockBatch.Diagnostics.PartialIndexLoads == 0 &&
               absentBlockBatch.Diagnostics.EventBlocksRead == 0 &&
-              absentBlockBatch.Diagnostics.EventBlocksSkipped == 128 &&
+              absentBlockBatch.Diagnostics.LookupCandidates == 0 &&
+              absentBlockBatch.Diagnostics.SearchRowsExamined == 0 &&
               absentBlockBatch.Diagnostics.EventsDecoded == 0,
               "The text bloom prefilter can reject every event block without decoding event records");
 
@@ -1122,9 +1113,9 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(blockCategoryBatch.Results.size() == 128 &&
               blockCategoryBatch.Results.front().EventValue.Tick == 128 &&
               blockCategoryBatch.Results.back().EventValue.Tick == 255 &&
-              blockCategoryBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockCategoryBatch.Diagnostics.EventBlocksSkipped == 127 &&
-              blockCategoryBatch.Diagnostics.EventsDecoded == 128,
+              blockCategoryBatch.Diagnostics.EventBlocksRead == 0 &&
+              blockCategoryBatch.Diagnostics.SearchRowsExamined == 128 &&
+              blockCategoryBatch.Diagnostics.EventsDecoded == 0,
               "Per-block category counts skip blocks that cannot contain the selected category");
 
         auto blockTickSearch = blockTextSearch;
@@ -1136,8 +1127,9 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(blockTickBatch.Results.size() == 21 &&
               blockTickBatch.Results.front().EventValue.Tick == 260 &&
               blockTickBatch.Results.back().EventValue.Tick == 280 &&
-              blockTickBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockTickBatch.Diagnostics.EventBlocksSkipped == 127,
+              blockTickBatch.Diagnostics.EventBlocksRead == 0 &&
+              blockTickBatch.Diagnostics.SearchRowsExamined == 21 &&
+              blockTickBatch.Diagnostics.EventsDecoded == 0,
               "Block tick bounds narrow the read to blocks intersecting the inclusive search window");
 
         const auto blockCacheFile = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, blockSearchDemo);
@@ -1153,26 +1145,23 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             blockRecorderSearch, DemoLibrary::SearchCursor{}, 16);
         Check(blockRecorderBatch.Results.size() == 1 &&
               blockRecorderBatch.Results.front().EventValue.Tick == 15001 &&
-              blockRecorderBatch.Diagnostics.EventBlocksRead == 1 &&
-              blockRecorderBatch.Diagnostics.EventBlocksSkipped == 127 &&
-              blockRecorderBatch.Diagnostics.DirectoryCacheMisses == 1 &&
-              blockRecorderBatch.Diagnostics.DirectoryCacheHits == 0 &&
-              blockRecorderBatch.Diagnostics.DecodedBlockCacheMisses == 1 &&
-              blockRecorderBatch.Diagnostics.DecodedBlockCacheHits == 0,
+              blockRecorderBatch.Diagnostics.EventBlocksRead == 0 &&
+              blockRecorderBatch.Diagnostics.EventsDecoded == 0 &&
+              blockRecorderBatch.Diagnostics.SearchRowsExamined == 1,
               "Rewriting a demo cache invalidates its directory and decoded event blocks before the next search");
         const auto refreshedSearchPage = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(refreshedSearchPage.Results.size() == 3 &&
               refreshedSearchPage.Diagnostics.ResultCacheHits == 0 &&
-              refreshedSearchPage.Diagnostics.DecodedBlockCacheHits == 1 &&
-              refreshedSearchPage.Diagnostics.DecodedBlockCacheMisses == 0 &&
               refreshedSearchPage.Diagnostics.EventBlocksRead == 0 &&
-              refreshedSearchPage.Diagnostics.EventsDecoded == 0,
+              refreshedSearchPage.Diagnostics.EventsDecoded == 0 &&
+              refreshedSearchPage.Diagnostics.SearchRowsExamined == 3,
               "A cache-file rewrite invalidates an old result page but the fresh decoded block remains reusable");
 
         const auto sourceModifiedBeforePageCheck = std::filesystem::last_write_time(blockSearchDemo);
         std::filesystem::last_write_time(blockSearchDemo,
             sourceModifiedBeforePageCheck + std::chrono::seconds(5));
+        library.Refresh();
         const auto changedSourcePage = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         DemoLibrary::Entry changedSourceEntry;

@@ -263,6 +263,8 @@ bool Library::RelinkFolder(const std::filesystem::path &oldFolder,
         const auto oldState = entry.State;
         entry.File = newFile;
         entry.SourceRoot = newSourceRoot;
+        entry.SearchKey = newFileKey;
+        entry.SourceRootKey = CacheStorage::PathKey(newSourceRoot);
         fsError.clear();
         const bool exists = std::filesystem::is_regular_file(newFile, fsError) && !fsError;
         if (!exists)
@@ -679,6 +681,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
             Entry entry;
             entry.File = CacheStorage::Canonical(it->path());
             const auto entryKey = CacheStorage::PathKey(entry.File);
+            entry.SearchKey = entryKey;
             std::size_t bestRootKeyLength = 0;
             for (const auto &candidateRoot : rootKeys)
             {
@@ -692,6 +695,8 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
                     entry.SourceRoot = candidateRoot.first;
                 }
             }
+            entry.SourceRootKey = entry.SourceRoot.empty()
+                ? std::string() : CacheStorage::PathKey(entry.SourceRoot);
             entry.IndexEnabled = disabledFiles.count(entryKey) == 0;
             try
             {
@@ -1025,6 +1030,9 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
     if (target)
     {
         auto &entry = *target;
+        entry.SearchKey = fileKey;
+        entry.SourceRootKey = entry.SourceRoot.empty()
+            ? std::string() : CacheStorage::PathKey(entry.SourceRoot);
         entry.State = state;
         entry.EventCount = eventCount;
         if (!indexedMap.empty()) entry.Map = indexedMap;
