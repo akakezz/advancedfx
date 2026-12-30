@@ -1423,7 +1423,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const std::uint32_t legacySearchRowsBytes = 1;
         appendLegacyValue(legacySearchRowsBytes);
         legacyV29Sections.push_back(char(0xa5)); // skipped opaque v29 row payload
-        legacyV29Bytes.insert(legacyV29Bytes.size() - 12, legacyV29Sections);
+        legacyV29Bytes.append(legacyV29Sections);
         const std::uint32_t legacyV29Version = 29;
         std::memcpy(legacyV29Bytes.data() + 8, &legacyV29Version, sizeof(legacyV29Version));
         {
