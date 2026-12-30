@@ -4518,8 +4518,8 @@ void New_HostError(const char * fmt, ...) {
 	va_end(args);
 }
 
-// TF2 POV recorder sound mute and spatialization. Use the versioned engine
-// sound and Tool Framework interfaces; leave native sound entities intact.
+// TF2 POV recorder sound mute. The spatialization override uses the Tool Framework
+// interface to retain native player entity sound positioning.
 namespace
 {
 struct Tf2ActiveSound
