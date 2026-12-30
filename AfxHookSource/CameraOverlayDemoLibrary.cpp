@@ -4513,6 +4513,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ImGui::TableSetupColumn("EVENT", ImGuiTableColumnFlags_WidthFixed, 420.0f);
             ImGui::TableSetupScrollFreeze(0, 1);
             ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            ImGui::TableSetColumnIndex(0);
             TextSecondary("MAP"); ImGui::TableNextColumn();
             TextSecondary("SOURCE FOLDER"); ImGui::TableNextColumn();
             TextSecondary("DEMO FILE"); ImGui::TableNextColumn();
@@ -4525,6 +4526,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
                 {
                     ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
                     const auto &result = ui.Results[std::size_t(i)];
                     const auto mapName = result.Map.empty() ? std::string("(unknown)") : result.Map;
                     const auto filename = result.File.filename().u8string();
