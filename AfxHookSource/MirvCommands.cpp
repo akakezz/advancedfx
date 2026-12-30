@@ -4804,7 +4804,7 @@ int __cdecl Tf2RecorderStartSound(void *params)
 				auto *bytes = static_cast<unsigned char *>(params);
 				bool staticSound = false;
 				std::memcpy(&staticSound, bytes + offsetof(Tf2StartSoundPrefix, StaticSound), sizeof(staticSound));
-				if (!staticSound)
+				if (!staticSound && !(flags & (4 | 32)))
 				{
 					std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Origin), snapshot->PlayerOrigin,
 					            sizeof(snapshot->PlayerOrigin));
