@@ -213,6 +213,7 @@ std::size_t EstimateSearchResultPageMemory(const SearchBatch &batch,
         addString(result.Map);
         addString(result.EventValue.Name);
         addString(result.EventValue.Summary);
+        addString(result.DisplaySummary);
         add(result.EventValue.Fields.size() *
             (sizeof(std::pair<const std::string, std::string>) + 4 * sizeof(void *)));
         for (const auto &field : result.EventValue.Fields)
@@ -541,12 +542,21 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
                     return tick < row.EventValue.Tick;
                 }) - rows.begin());
         }
-        auto candidateBegin = std::lower_bound(candidateEventIndices.begin(), candidateEventIndices.end(),
-            static_cast<std::uint32_t>(minEventIndex));
-        auto candidateEnd = std::lower_bound(candidateBegin, candidateEventIndices.end(),
-            static_cast<std::uint32_t>(maxEventIndex));
-        candidateEventIndices.erase(candidateEnd, candidateEventIndices.end());
-        candidateEventIndices.erase(candidateEventIndices.begin(), candidateBegin);
+        if (maxEventIndex <= minEventIndex)
+        {
+            candidateEventIndices.clear();
+        }
+        else
+        {
+            const auto candidateBegin = std::lower_bound(candidateEventIndices.begin(), candidateEventIndices.end(),
+                static_cast<std::uint32_t>(minEventIndex));
+            const auto candidateEnd = std::lower_bound(candidateBegin, candidateEventIndices.end(),
+                static_cast<std::uint32_t>(maxEventIndex));
+            const auto beginOffset = static_cast<std::size_t>(candidateBegin - candidateEventIndices.begin());
+            const auto endOffset = static_cast<std::size_t>(candidateEnd - candidateEventIndices.begin());
+            candidateEventIndices.erase(candidateEventIndices.begin() + endOffset, candidateEventIndices.end());
+            candidateEventIndices.erase(candidateEventIndices.begin(), candidateEventIndices.begin() + beginOffset);
+        }
         batch.Diagnostics.LookupCandidates += candidateEventIndices.size();
 
         auto processEvent = [&](const DemoTimeline::SearchEventRow &row) -> bool {

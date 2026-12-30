@@ -898,6 +898,14 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               victimStateBatch.Diagnostics.EventBlocksRead == 0 && victimStateBatch.Diagnostics.EventsDecoded == 0,
               "A role-state search resolves class filters from the preloaded player-state snapshot");
 
+        auto emptyTickWindow = scopedSearch;
+        emptyTickWindow.MinTick = 300;
+        emptyTickWindow.MaxTick = 200;
+        const auto emptyTickPage = library.SearchNext(
+            emptyTickWindow, DemoLibrary::SearchCursor{}, 16);
+        Check(emptyTickPage.Results.empty() && emptyTickPage.Diagnostics.SearchRowsExamined == 0,
+              "A reversed tick window produces no candidates without examining search rows");
+
         auto boundedSearch = scopedSearch;
         boundedSearch.MinTick = 100;
         boundedSearch.MaxTick = 200;
