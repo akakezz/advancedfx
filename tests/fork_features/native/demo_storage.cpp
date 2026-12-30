@@ -1086,6 +1086,19 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               std::filesystem::file_size(blockSearchSidecar) > std::string("invalid search sidecar fixture").size(),
               "An invalid search sidecar is rebuilt from the authoritative event blocks and replaced");
 
+        Check(DemoLibrary::CacheStorage::WriteCacheFile(blockSearchCache, blockIndex, nullptr) &&
+              !std::filesystem::exists(blockSearchSidecar),
+              "Rewriting the authoritative event cache invalidates its compact search sidecar");
+        std::vector<std::string> rewrittenSearchStrings;
+        std::vector<DemoTimeline::SearchFieldRef> rewrittenSearchFields;
+        std::vector<DemoTimeline::SearchEventRow> rewrittenSearchRows;
+        Check(DemoLibrary::CacheStorage::ReadSearchRows(
+                  blockSearchCache, blockSearchDemo, rewrittenSearchStrings, rewrittenSearchFields,
+                  rewrittenSearchRows, nullptr, options.Fingerprint()) &&
+              rewrittenSearchRows.size() == blockIndex.Events.size() &&
+              std::filesystem::is_regular_file(blockSearchSidecar),
+              "A missing sidecar is regenerated from the rewritten authoritative event cache");
+
         const auto compactSearchView = DemoTimeline::MakeSearchEventView(
             persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields);
         const auto compactRoundTrip = DemoTimeline::MaterializeSearchEvent(compactSearchView);
