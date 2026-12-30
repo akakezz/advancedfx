@@ -1593,7 +1593,11 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         return false;
     }
 
-    if (metadata) *metadata = header;
+    if (metadata)
+    {
+        if (index) *metadata = header;
+        else *metadata = std::move(header);
+    }
     if (!index) return true;
 
     DemoTimeline::Index result;
