@@ -559,8 +559,8 @@ void TestLibraryFolderRelink(const std::filesystem::path &root)
 void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
-    Check(DemoLibrary::CacheStorage::CacheVersion == 28u,
-          "The Demo Library .didx cache format uses version 28 for persisted inverted search lookups");
+    Check(DemoLibrary::CacheStorage::CacheVersion == 29u,
+          "The Demo Library .didx cache format uses version 29 for persisted compact search rows");
     const auto sourceDirectory = root / "library-source";
     const auto nestedSourceDirectory = sourceDirectory / "tf2c";
     const auto demo = sourceDirectory / "cache-source.dem";
@@ -1272,7 +1272,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               DemoLibrary::CacheStorage::ReadCacheFile(
                   legacyCache, legacyDemo, nullptr, &upgradedLegacyHeader, options.Fingerprint()) &&
               upgradedLegacyHeader.Version == DemoLibrary::CacheStorage::CacheVersion,
-              "Searching a version-26 library cache upgrades it in place to version 29 without reparsing the demo");
+              "Refreshing a version-26 library cache upgrades it in place to version 29 without reparsing the demo");
 
         const auto eventCatalog = library.EventCatalog(sourceDirectory);
         Check(std::any_of(eventCatalog.begin(), eventCatalog.end(), [](const DemoTimeline::EventTypeInfo &item) {
