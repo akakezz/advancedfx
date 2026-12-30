@@ -4912,12 +4912,12 @@ bool Tf2RecorderSoundOwned(int source, int recorder)
 int __cdecl Tf2RecorderStartSound(void *params)
 {
 	auto targets = std::atomic_load(&g_Tf2RecorderSoundTargets);
-	const DWORD threadId = GetCurrentThreadId();
 	const bool trace = g_Tf2RecorderSoundTraceEnabled.load(std::memory_order_relaxed);
-	const bool muteCheck = targets ||
-	                      (g_Tf2RecorderMuteArmed.load() && threadId == g_Tf2RecorderSoundThread);
-	if (params && (trace || muteCheck))
+	const bool muteArmed = g_Tf2RecorderMuteArmed.load();
+	if (params && (trace || targets || muteArmed))
 	{
+		const DWORD threadId = GetCurrentThreadId();
+		const bool muteCheck = targets || (muteArmed && threadId == g_Tf2RecorderSoundThread);
 		int source, channel, flags;
 		std::memcpy(&source, static_cast<const char *>(params) + offsetof(Tf2StartSoundPrefix, Source), sizeof(source));
 		std::memcpy(&channel, static_cast<const char *>(params) + offsetof(Tf2StartSoundPrefix, Channel), sizeof(channel));
