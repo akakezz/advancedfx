@@ -475,8 +475,10 @@ void TestLibraryFolderRelink(const std::filesystem::path &root)
     WaitForRefresh(library);
 
     library.SetEntryIndexEnabled(oldDemo, false);
-    Check(library.SaveCached(makeIndex(oldDemo, "Parent root event"), &error),
-          "The parent demo cache can be created before moving its folder");
+    std::array<std::uint32_t, DemoTimeline::CategoryCount> parentCategoryCounts{};
+    Check(library.SaveCached(makeIndex(oldDemo, "Parent root event"), &error, &parentCategoryCounts) &&
+          parentCategoryCounts[static_cast<std::size_t>(DemoTimeline::Category::Combat)] == 1,
+          "The cache writer returns correct category totals from its block-directory pass");
     Check(library.SaveCached(makeIndex(oldNestedDemo, "Nested TF2C event"), &error),
           "The nested demo cache can be created before moving its folder");
     Check(library.SaveCached(makeIndex(oldChangedDemo, "Changed source event"), &error),
@@ -487,8 +489,9 @@ void TestLibraryFolderRelink(const std::filesystem::path &root)
 
     DemoLibrary::Entry before;
     Check(library.FindEntry(oldDemo, before) && before.State == DemoLibrary::EntryState::Indexed &&
-          !before.IndexEnabled,
-          "The parent demo is indexed and has an explicit per-demo indexing exclusion before moving");
+          !before.IndexEnabled &&
+          before.CategoryCounts[static_cast<std::size_t>(DemoTimeline::Category::Combat)] == 1,
+          "The parent demo's header category totals survive refresh with its indexing exclusion");
 
     const auto oldDemoCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, oldDemo);
     const auto oldNestedCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, oldNestedDemo);

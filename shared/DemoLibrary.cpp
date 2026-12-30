@@ -996,8 +996,10 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
             else
             {
                 std::string cacheError;
-                if (SaveCached(index, &cacheError))
-                    UpdateEntry(file, EntryState::Indexed, index.Events.size(), index.Map, std::string(), entryIndex, &index);
+                std::array<std::uint32_t, DemoTimeline::CategoryCount> categoryCounts{};
+                if (SaveCached(index, &cacheError, &categoryCounts))
+                    UpdateEntry(file, EntryState::Indexed, index.Events.size(), index.Map, std::string(),
+                        entryIndex, &index, &categoryCounts);
                 else
                     UpdateEntry(file, EntryState::Failed, 0, std::string(), cacheError.empty()
                         ? "Could not write the persistent event index (unspecified cache error)." : cacheError, entryIndex);
@@ -1026,7 +1028,8 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
 
 void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
                           std::size_t eventCount, const std::string &map, const std::string &error,
-                          std::size_t knownEntryIndex, const DemoTimeline::Index *indexedIndex)
+                          std::size_t knownEntryIndex, const DemoTimeline::Index *indexedIndex,
+                          const std::array<std::uint32_t, DemoTimeline::CategoryCount> *indexedCategoryCounts)
 {
     std::filesystem::path cacheDirectory;
     std::uint64_t fingerprint = 0;
@@ -1043,11 +1046,14 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
     if (state == EntryState::Indexed && indexedIndex)
     {
         indexedMap = indexedIndex->Map;
-        for (const auto &event : indexedIndex->Events)
-        {
-            const auto category = static_cast<std::size_t>(event.Kind);
-            if (category < categoryCounts.size()) ++categoryCounts[category];
-        }
+        if (indexedCategoryCounts)
+            categoryCounts = *indexedCategoryCounts;
+        else
+            for (const auto &event : indexedIndex->Events)
+            {
+                const auto category = static_cast<std::size_t>(event.Kind);
+                if (category < categoryCounts.size()) ++categoryCounts[category];
+            }
         std::error_code ec;
         const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, file);
         cacheBytes = std::filesystem::file_size(cacheFile, ec);
@@ -1084,7 +1090,7 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
         target = &m_Entries[knownEntryIndex];
     else
         for (auto &entry : m_Entries)
-            if (CacheStorage::PathKey(entry.File) == fileKey)
+            if ((entry.SearchKey.empty() ? CacheStorage::PathKey(entry.File) : entry.SearchKey) == fileKey)
             {
                 target = &entry;
                 break;
@@ -1259,7 +1265,8 @@ bool Library::LoadEventAt(const std::filesystem::path &file, std::uint32_t event
         eventIndex, tick, eventName, out, fingerprint);
 }
 
-bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureReason)
+bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureReason,
+                         std::array<std::uint32_t, DemoTimeline::CategoryCount> *categoryCountsOut)
 {
     std::filesystem::path directory;
     {
@@ -1267,7 +1274,8 @@ bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureR
         directory = m_CacheDirectory;
     }
     const auto cacheFile = CacheStorage::CacheFile(directory, index.File);
-    if (!CacheStorage::WriteCacheFile(cacheFile, index, failureReason))
+    std::array<std::uint32_t, DemoTimeline::CategoryCount> categoryCounts{};
+    if (!CacheStorage::WriteCacheFile(cacheFile, index, failureReason, &categoryCounts))
         return false;
 
     auto item = std::make_shared<SearchCatalogItem>();
@@ -1290,7 +1298,8 @@ bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureR
     (*updatedSearchCatalog)[key] = std::move(item);
     m_SearchCatalog = std::move(updatedSearchCatalog);
     ++m_CatalogGeneration;
-    
+    if (categoryCountsOut) *categoryCountsOut = categoryCounts;
+
     return true;
 }
 

@@ -164,7 +164,8 @@ bool BuildSearchRows(const DemoTimeline::Index &index,
                      std::vector<DemoTimeline::SearchFieldRef> &fields,
                      std::vector<DemoTimeline::SearchEventRow> &rows);
 bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
-                    std::string *failureReason);
+                    std::string *failureReason,
+                    std::array<std::uint32_t, DemoTimeline::CategoryCount> *categoryCounts = nullptr);
 
 } // namespace CacheStorage
 } // namespace DemoLibrary

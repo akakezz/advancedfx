@@ -265,7 +265,8 @@ public:
                     bool retainPlayerStates = true) const;
     bool LoadEventAt(const std::filesystem::path &file, std::uint32_t eventIndex,
                      int tick, const std::string &eventName, DemoTimeline::Event &out) const;
-    bool SaveCached(const DemoTimeline::Index &index, std::string *failureReason = nullptr);
+    bool SaveCached(const DemoTimeline::Index &index, std::string *failureReason = nullptr,
+                    std::array<std::uint32_t, DemoTimeline::CategoryCount> *categoryCounts = nullptr);
     std::filesystem::path CacheDirectory() const;
 
 private:
@@ -279,7 +280,8 @@ private:
                      std::size_t eventCount = 0, const std::string &map = std::string(),
                      const std::string &error = std::string(),
                      std::size_t knownEntryIndex = static_cast<std::size_t>(-1),
-                     const DemoTimeline::Index *indexedIndex = nullptr);
+                     const DemoTimeline::Index *indexedIndex = nullptr,
+                     const std::array<std::uint32_t, DemoTimeline::CategoryCount> *indexedCategoryCounts = nullptr);
     void IndexFiles(const std::vector<std::filesystem::path> &files,
                     const std::vector<std::size_t> &entryIndices,
                     const std::shared_ptr<std::atomic_bool> &cancel,

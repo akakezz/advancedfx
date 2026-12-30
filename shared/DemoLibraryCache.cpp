@@ -796,13 +796,20 @@ bool BuildEventBlockDirectory(const std::vector<DemoTimeline::Event> &events,
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= block.CategoryCounts.size())
             {
-                if (failureReason) *failureReason = "An event has an invalid category while preparing search blocks.";
+                if (failureReason) *failureReason =
+                    "Event " + std::to_string(eventIndex) + " (" + event.Name + ") has an invalid category.";
                 return false;
             }
             ++block.CategoryCounts[category];
+            for (const auto &field : event.EnrichedFields)
+                if (static_cast<std::uint8_t>(field.Layer) >
+                    static_cast<std::uint8_t>(DemoTimeline::FieldLayer::Derived))
+                {
+                    if (failureReason) *failureReason =
+                        "Event " + event.Name + " has an invalid enriched-field layer.";
+                    return false;
+                }
             if (event.RecorderDeath) ++block.RecorderDeathCount;
-            // Version 30 no longer persists text Bloom filters; search scans the
-        // compact in-memory event rows directly.
         }
     }
     return true;
@@ -1949,7 +1956,8 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
 }
 
 bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
-                    std::string *failureReason)
+                    std::string *failureReason,
+                    std::array<std::uint32_t, DemoTimeline::CategoryCount> *categoryCountsOut)
 {
     std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
     const auto cacheWriteStart = std::chrono::steady_clock::now();
@@ -1978,19 +1986,16 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
     catch (const std::exception &e) { return fail(std::string("Cannot read source demo timestamp: ") + e.what()); }
     catch (...) { return fail("Cannot read source demo timestamp."); }
 
+    // Build the block directory once and derive header category totals from
+    // its per-block counts. This replaces a second full event validation/count
+    // pass; the builder also validates enriched-field layers in that traversal.
+    std::vector<EventBlockDirectoryEntry> blocks;
+    if (!BuildEventBlockDirectory(index.Events, blocks, failureReason))
+        return false;
     std::array<std::uint32_t, DemoTimeline::CategoryCount> categoryCounts{};
-    for (std::size_t eventIndex = 0; eventIndex < index.Events.size(); ++eventIndex)
-    {
-        const auto &event = index.Events[eventIndex];
-        const auto category = static_cast<std::size_t>(event.Kind);
-        if (category >= categoryCounts.size())
-            return fail("Event " + std::to_string(eventIndex) + " (" + event.Name + ") has an invalid category.");
-        ++categoryCounts[category];
-        for (const auto &field : event.EnrichedFields)
-            if (static_cast<std::uint8_t>(field.Layer) >
-                static_cast<std::uint8_t>(DemoTimeline::FieldLayer::Derived))
-                return fail("Event " + event.Name + " has an invalid enriched-field layer.");
-    }
+    for (const auto &block : blocks)
+        for (std::size_t category = 0; category < categoryCounts.size(); ++category)
+            categoryCounts[category] += block.CategoryCounts[category];
 
     auto temporary = cacheFile;
     temporary += ".tmp";
@@ -2111,13 +2116,6 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
     if (!WriteStringVector(stream, index.PlayerNames) || !WriteStringVector(stream, index.WeaponValues) ||
         !WriteStringVector(stream, index.ConditionValues))
         return failTemp("Failed while writing player/weapon/condition suggestion lists.");
-    std::vector<EventBlockDirectoryEntry> blocks;
-    if (!BuildEventBlockDirectory(index.Events, blocks, failureReason))
-    {
-        stream.close();
-        std::filesystem::remove(temporary, error);
-        return false;
-    }
     const auto blockCount = static_cast<std::uint32_t>(blocks.size());
     if (!WriteValue(stream, blockCount))
         return failTemp("Failed while writing the cache search-block count.");
@@ -2303,6 +2301,7 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
         return fail("Cannot rename the temporary cache file: " + error.message());
     }
     InvalidateSearchDirectoryCacheForPath(cacheFile);
+    if (categoryCountsOut) *categoryCountsOut = categoryCounts;
     return true;
 }
 
