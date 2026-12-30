@@ -3595,7 +3595,20 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         if (ImGui::Button("Cancel batch"))
             library.Cancel();
         const auto current = library.CurrentFile();
-        ImGui::ProgressBar(library.Progress(), ImVec2(-1, 0), current.empty() ? "Indexing demos..." : current.c_str());
+        const char *progressLabel = current.empty() ? "Indexing demos..." : current.c_str();
+        ImGui::ProgressBar(library.Progress(), ImVec2(-1, 0), "");
+        const ImVec2 progressMin = ImGui::GetItemRectMin();
+        const ImVec2 progressMax = ImGui::GetItemRectMax();
+        const ImVec2 progressTextSize = ImGui::CalcTextSize(progressLabel);
+        ImDrawList *progressDrawList = ImGui::GetWindowDrawList();
+        progressDrawList->PushClipRect(progressMin, progressMax, true);
+        progressDrawList->AddText(
+            ImVec2((progressMin.x + progressMax.x - progressTextSize.x) * 0.5f,
+                   (progressMin.y + progressMax.y - progressTextSize.y) * 0.5f),
+            ImGui::GetColorU32(ImGuiCol_Text), progressLabel);
+        progressDrawList->PopClipRect();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", progressLabel);
         ImGui::Text("Completed %zu of %zu demos", library.CompletedCount(), library.TotalCount());
     }
 
@@ -4410,27 +4423,42 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::Text("%zu results", ui.Results.size());
         ImGui::SameLine();
         TextSecondary("Single-click to select; double-click to seek.");
-        if (ImGui::BeginChild("Demo library results", ImVec2(0, 210), true, ImGuiWindowFlags_HorizontalScrollbar))
+        const float resultsAvailableHeight = ImGui::GetContentRegionAvail().y;
+        const float resultsSplitterHeight = 7.0f;
+        const float minimumResultsHeight = 88.0f;
+        const float minimumInspectorHeight = 110.0f;
+        const float footerReserveHeight = 56.0f;
+        const float verticalItemSpacing = ImGui::GetStyle().ItemSpacing.y;
+        const float maximumResultsHeight = (std::max)(minimumResultsHeight,
+            resultsAvailableHeight - minimumInspectorHeight - footerReserveHeight -
+            resultsSplitterHeight - 2.0f * verticalItemSpacing);
+        auto &savedResultsHeight = context.OverlayPaths.demoLibrary.SearchResultsHeight;
+        float resultsHeight = std::clamp(savedResultsHeight, minimumResultsHeight, maximumResultsHeight);
+        if (ImGui::BeginTable("DemoLibraryResultColumns", 6,
+                ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuter,
+                ImVec2(0.0f, resultsHeight)))
         {
-            const float width = ImGui::GetContentRegionAvail().x;
-            ImGui::Columns(6, "DemoLibraryResultColumns", false);
-            ImGui::SetColumnWidth(0, width * 0.14f);
-            ImGui::SetColumnWidth(1, width * 0.15f);
-            ImGui::SetColumnWidth(2, width * 0.23f);
-            ImGui::SetColumnWidth(3, width * 0.08f);
-            ImGui::SetColumnWidth(4, width * 0.10f);
-            TextSecondary("MAP"); ImGui::NextColumn();
-            TextSecondary("SOURCE FOLDER"); ImGui::NextColumn();
-            TextSecondary("DEMO FILE"); ImGui::NextColumn();
-            TextSecondary("TICK"); ImGui::NextColumn();
-            TextSecondary("TYPE"); ImGui::NextColumn();
-            TextSecondary("EVENT"); ImGui::NextColumn();
-            ImGui::Separator();
+            ImGui::TableSetupColumn("MAP", ImGuiTableColumnFlags_WidthFixed, 125.0f);
+            ImGui::TableSetupColumn("SOURCE FOLDER", ImGuiTableColumnFlags_WidthFixed, 190.0f);
+            ImGui::TableSetupColumn("DEMO FILE", ImGuiTableColumnFlags_WidthFixed, 220.0f);
+            ImGui::TableSetupColumn("TICK", ImGuiTableColumnFlags_WidthFixed, 72.0f);
+            ImGui::TableSetupColumn("TYPE", ImGuiTableColumnFlags_WidthFixed, 125.0f);
+            ImGui::TableSetupColumn("EVENT", ImGuiTableColumnFlags_WidthFixed, 420.0f);
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            TextSecondary("MAP"); ImGui::TableNextColumn();
+            TextSecondary("SOURCE FOLDER"); ImGui::TableNextColumn();
+            TextSecondary("DEMO FILE"); ImGui::TableNextColumn();
+            TextSecondary("TICK"); ImGui::TableNextColumn();
+            TextSecondary("TYPE"); ImGui::TableNextColumn();
+            TextSecondary("EVENT");
             ImGuiListClipper clipper;
             clipper.Begin(int(g_DemoLibraryUi.Results.size()));
             while (clipper.Step())
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
                 {
+                    ImGui::TableNextRow();
                     const auto &result = ui.Results[std::size_t(i)];
                     const auto mapName = result.Map.empty() ? std::string("(unknown)") : result.Map;
                     const auto filename = result.File.filename().u8string();
@@ -4450,18 +4478,18 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                             ActivateDemoSearchResult(context, true);
                     }
-                    ImGui::NextColumn();
+                    ImGui::TableNextColumn();
                     const auto sourceFolder = DemoLibraryUniqueSourceFolderLabel(result.SourceRoot, searchRoots);
                     TextSecondary("%s", sourceFolder.empty() ? result.SourceRoot.u8string().c_str() : sourceFolder.c_str());
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", result.SourceRoot.u8string().c_str());
-                    ImGui::NextColumn();
+                    ImGui::TableNextColumn();
                     TextSecondary("%s", filename.c_str());
-                    ImGui::NextColumn();
+                    ImGui::TableNextColumn();
                     ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.42f, 1.0f), "%d", result.EventValue.Tick);
-                    ImGui::NextColumn();
+                    ImGui::TableNextColumn();
                     ImGui::TextColored(DemoLibraryCategoryColor(result.EventValue.Kind), "%s",
                                        DemoLibraryCategoryName(result.EventValue.Kind));
-                    ImGui::NextColumn();
+                    ImGui::TableNextColumn();
                     const std::string displaySummary = advancedfx::DemoTimeline::DisplaySummary(result.EventValue);
                     ImGui::Text("%s - %s", DemoLibraryEventDisplayName(result.EventValue.Name).c_str(), displaySummary.c_str());
                     if (ImGui::IsItemHovered())
@@ -4606,12 +4634,52 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         ImGui::PopStyleColor();
                         ImGui::PopStyleVar();
                     }
-                    ImGui::NextColumn();
                     ImGui::PopID();
                 }
-            ImGui::Columns(1);
+            ImGui::EndTable();
         }
-        ImGui::EndChild();
+        ImGui::InvisibleButton("##demo_library_results_splitter",
+            ImVec2(ImGui::GetContentRegionAvail().x, resultsSplitterHeight));
+        const bool resultsSplitterHovered = ImGui::IsItemHovered();
+        const bool resultsSplitterActive = ImGui::IsItemActive();
+        if (resultsSplitterHovered || resultsSplitterActive)
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        const ImVec2 resultsSplitterMin = ImGui::GetItemRectMin();
+        const ImVec2 resultsSplitterMax = ImGui::GetItemRectMax();
+        const ImU32 resultsSplitterColor = ImGui::GetColorU32(
+            resultsSplitterActive ? ImGuiCol_SeparatorActive
+                : resultsSplitterHovered ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator);
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            ImVec2(resultsSplitterMin.x, (resultsSplitterMin.y + resultsSplitterMax.y) * 0.5f - 1.0f),
+            ImVec2(resultsSplitterMax.x, (resultsSplitterMin.y + resultsSplitterMax.y) * 0.5f + 1.0f),
+            resultsSplitterColor);
+        if (resultsSplitterHovered)
+            ImGui::SetTooltip("Drag to resize the event results and selected-event panels.");
+        static bool resultsSplitterWasActive = false;
+        static bool resultsSplitterChanged = false;
+        if (resultsSplitterActive)
+        {
+            const float nextHeight = std::clamp(resultsHeight + ImGui::GetIO().MouseDelta.y,
+                minimumResultsHeight, maximumResultsHeight);
+            if (std::abs(nextHeight - savedResultsHeight) > 0.1f)
+            {
+                savedResultsHeight = nextHeight;
+                resultsHeight = nextHeight;
+                resultsSplitterChanged = true;
+            }
+            resultsSplitterWasActive = true;
+        }
+        else if (resultsSplitterWasActive)
+        {
+            resultsSplitterWasActive = false;
+            if (resultsSplitterChanged)
+            {
+                ImGui::MarkIniSettingsDirty();
+                if (context.SaveOverlayPreferences)
+                    context.SaveOverlayPreferences();
+            }
+            resultsSplitterChanged = false;
+        }
         const bool haveSelectedEvent = ui.SelectedResult >= 0 &&
             static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size();
         if (ImGui::BeginChild("##demo_selected_event_inspector", ImVec2(0, -56), true))

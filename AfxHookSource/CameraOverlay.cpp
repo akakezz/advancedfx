@@ -2230,6 +2230,8 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	mixValue(g_OverlayPaths.recordPassMask);
 	mixValue(g_OverlayPaths.recordPassBackground);
 	mixValue(static_cast<std::uint64_t>(std::lround(g_OverlayPaths.graphSideRailWidth * 10.0f)));
+	mixValue(static_cast<std::uint64_t>(std::lround(
+		g_OverlayPaths.demoLibrary.SearchResultsHeight * 10.0f)));
 	mixText(g_RecordFps);
 	mixText(g_OverlayPaths.recordFolderTemplate);
 	mixText(g_OverlayPaths.recordVideoFileTemplate);
@@ -2386,6 +2388,15 @@ static bool OverlayPaths_ReadDemoLibraryLine(OverlayPathsSettings *settings,
 	const std::string &key, const std::string &value)
 {
 	auto &d = settings->demoLibrary;
+	if (key == "DemoLibrarySearchResultsHeight")
+	{
+		char *end = nullptr;
+		errno = 0;
+		const float height = std::strtof(value.c_str(), &end);
+		if (!errno && end != value.c_str() && !*end && std::isfinite(height))
+			d.SearchResultsHeight = std::clamp(height, 72.0f, 1200.0f);
+		return true;
+	}
 	std::string *targetText = nullptr;
 	if (key == "DemoLibraryQuery") targetText = &d.Query;
 	else if (key == "DemoLibraryDemoFilter") targetText = &d.DemoFilter;
@@ -2979,6 +2990,7 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	                 "DemoLibrarySelectedResultSummaryHash=%llu\n",
 		d.SelectedResultFile.c_str(), d.SelectedResultSourceRoot.c_str(),
 		d.SelectedResultName.c_str(), d.SelectedResultTick, d.SelectedResultSummaryHash);
+	out_buf->appendf("DemoLibrarySearchResultsHeight=%.1f\n", d.SearchResultsHeight);
 	out_buf->appendf("DemoLibrarySequencerEventSearch=%s\nDemoLibrarySequencerEventCondition=%s\n"
 	                 "DemoLibrarySequencerEventPlayerName=%s\nDemoLibrarySequencerEventAttackerName=%s\n"
 	                 "DemoLibrarySequencerEventVictimName=%s\nDemoLibrarySequencerEventAssisterName=%s\n",
@@ -12056,8 +12068,7 @@ void Draw()
 				DrawOverlayTooltip("An automatic recovery copy of unsaved campath work is available. Use Project tools to inspect or restore it.");
 		}
 	}
-	if (ImGui::BeginChild("##studio_workspace_scroll", ImVec2(0, 0), false,
-		ImGuiWindowFlags_AlwaysVerticalScrollbar))
+	if (ImGui::BeginChild("##studio_workspace_scroll", ImVec2(0, 0), false))
 	{
 	if (BeginMainTabBar("##hlae_tabs"))
 	{
