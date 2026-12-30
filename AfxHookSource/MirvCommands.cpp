@@ -5021,8 +5021,12 @@ bool MirvFix_SetRecorderSoundPosition(bool enabled)
 	{
 		g_Tf2RecorderSoundPositionEnabled.store(false, std::memory_order_relaxed);
 		if (!g_Tf2RecorderSoundTraceEnabled.load(std::memory_order_relaxed))
+		{
 			std::atomic_store(&g_Tf2RecorderSoundTraceSnapshot,
 			                  std::shared_ptr<const Tf2RecorderSoundTraceSnapshot>{});
+			g_Tf2RecorderSoundTraceStatus =
+			    "Position override disabled; pending stop requests remain covered until POV playback ends.";
+		}
 		return true;
 	}
 	if (g_Tf2RecorderSoundPositionEnabled.load(std::memory_order_relaxed))
@@ -5048,7 +5052,7 @@ bool MirvFix_SetRecorderSoundPosition(bool enabled)
 		return false;
 	}
 	g_Tf2RecorderSoundTraceStatus =
-	    "Player-origin override enabled for non-static sounds from the POV player's entity index.";
+	    "3D source override enabled for non-static sounds from the exact POV-player entity source.";
 	return true;
 }
 bool Tf2RecorderSoundQuery()
