@@ -1051,30 +1051,32 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         std::vector<DemoTimeline::SearchFieldRef> persistedSearchFields;
         std::vector<DemoTimeline::SearchEventRow> persistedSearchRows;
         DemoLibrary::CacheStorage::CacheHeader persistedSearchHeader;
-        Check(DemoLibrary::CacheStorage::ReadSearchRows(
-                  blockSearchCache, blockSearchDemo, persistedSearchStrings, persistedSearchFields, persistedSearchRows,
-                  &persistedSearchHeader, options.Fingerprint()) &&
-              persistedSearchRows.size() == blockIndex.Events.size() &&
-              persistedSearchRows[15000].EventIndex == 15000 &&
-              persistedSearchRows[15000].Tick == 15000 &&
-              persistedSearchStrings[persistedSearchRows[15000].NameId] == "block_probe" &&
-              persistedSearchStrings[persistedSearchRows[15000].SummaryId].find("rare phrase") != std::string::npos &&
-              DemoTimeline::TextMatcher("rare phrase").Matches(
-                  DemoTimeline::MakeSearchEventView(persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields)) &&
-              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
-                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "attacker_name") != nullptr &&
-              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
-                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "attached_entity_name") != nullptr &&
-              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
-                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "shooter_class") != nullptr &&
-              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
-                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "shooter_life_state") != nullptr &&
-              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
-                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "attached_entity_airborne") != nullptr &&
-              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
-                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "payload") != nullptr &&
-              persistedSearchHeader.PlayerStates.size() == blockIndex.PlayerStates.size(),
-              "Version-30 sidecar loading preserves the compact rows, searchable fields, and player-state metadata");
+        const bool persistedSearchRowsLoaded = DemoLibrary::CacheStorage::ReadSearchRows(
+            blockSearchCache, blockSearchDemo, persistedSearchStrings, persistedSearchFields,
+            persistedSearchRows, &persistedSearchHeader, options.Fingerprint());
+        Check(persistedSearchRowsLoaded,
+              "Version-30 compact search rows load from the sidecar or rebuild from the authoritative event cache");
+        Check(persistedSearchRows.size() == blockIndex.Events.size(),
+              "The persisted compact search row count matches the indexed event count");
+        Check(persistedSearchRows[15000].EventIndex == 15000 &&
+              persistedSearchRows[15000].Tick == 15000,
+              "The persisted compact row retains the correct event index and tick");
+        Check(persistedSearchStrings[persistedSearchRows[15000].NameId] == "block_probe" &&
+              persistedSearchStrings[persistedSearchRows[15000].SummaryId].find("rare phrase") != std::string::npos,
+              "The persisted compact row retains its event name and summary strings");
+        const auto persistedSearchView = DemoTimeline::MakeSearchEventView(
+            persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields);
+        Check(DemoTimeline::TextMatcher("rare phrase").Matches(persistedSearchView),
+              "Text matching works against the persisted compact search row");
+        Check(DemoTimeline::GetField(persistedSearchView, "attacker_name") != nullptr &&
+              DemoTimeline::GetField(persistedSearchView, "attached_entity_name") != nullptr &&
+              DemoTimeline::GetField(persistedSearchView, "shooter_class") != nullptr &&
+              DemoTimeline::GetField(persistedSearchView, "shooter_life_state") != nullptr &&
+              DemoTimeline::GetField(persistedSearchView, "attached_entity_airborne") != nullptr &&
+              DemoTimeline::GetField(persistedSearchView, "payload") != nullptr,
+              "The persisted compact search row retains all indexed raw and enriched fields");
+        Check(persistedSearchHeader.PlayerStates.size() == blockIndex.PlayerStates.size(),
+              "The sidecar read retains the Demo Library role-state metadata");
 
         WriteText(blockSearchSidecar, "invalid search sidecar fixture");
         std::vector<std::string> rebuiltSearchStrings;
