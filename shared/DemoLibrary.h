@@ -295,6 +295,7 @@ private:
     std::unordered_set<std::string> m_DisabledIndexFiles;
     std::vector<Entry> m_Entries;
     std::shared_ptr<const SearchCatalog> m_SearchCatalog = std::make_shared<const SearchCatalog>();
+    bool m_SearchCatalogReady = true;
     DemoTimeline::IndexOptions m_IndexOptions;
     std::uint64_t m_CatalogGeneration = 1;
     mutable std::map<std::string,

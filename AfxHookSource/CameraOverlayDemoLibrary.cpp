@@ -4090,11 +4090,12 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     }
     DrawDemoLibraryAccentLabel("EVENT SEARCH", demoLibraryAccent,
         "Query completed indexes and browse recorded event types");
-    // Keep the two fill-height column children bounded by the workspace viewport.
-    // An auto-fit table makes their requested height depend on the outer scroll
-    // region's remaining space, which can feed back into its content height as
-    // the user scrolls.
+    // Keep the table and both column children on one fixed viewport height.
+    // Auto-sizing the children from remaining content can make the right pane's
+    // scroll extent change while it is being scrolled.
     const float eventSearchLayoutHeight = (std::max)(1.0f, ImGui::GetContentRegionAvail().y);
+    const float eventSearchColumnHeight = (std::max)(1.0f,
+        eventSearchLayoutHeight - 2.0f * ImGui::GetStyle().CellPadding.y);
     if (!ImGui::BeginTable("##demo_event_search_layout", 2,
                            ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
                            ImVec2(0.0f, eventSearchLayoutHeight)))
@@ -4106,7 +4107,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     ImGui::TableSetupColumn("Results and inspector", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
-    ImGui::BeginChild("##demo_event_filters", ImVec2(0, 0), false);
+    ImGui::BeginChild("##demo_event_filters", ImVec2(0.0f, eventSearchColumnHeight), false);
     TextSecondary("Text matches event names, summaries and indexed fields within the selected scope.");
     TextSecondary("Search scope");
     ImGui::SameLine(120.0f);
@@ -4392,7 +4393,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
 
     ImGui::EndChild();
     ImGui::TableSetColumnIndex(1);
-    ImGui::BeginChild("##demo_event_results_inspector", ImVec2(0, 0), false);
+    ImGui::BeginChild("##demo_event_results_inspector", ImVec2(0.0f, eventSearchColumnHeight), false);
     const bool searchRunning = ui.SearchWorker.valid() &&
         ui.SearchWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
     const bool invalidTickRange = ui.MinTick >= 0 && ui.MaxTick >= 0 && ui.MinTick > ui.MaxTick;
@@ -4506,6 +4507,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             resultsSplitterHeight - 2.0f * verticalItemSpacing);
         auto &savedResultsHeight = context.OverlayPaths.demoLibrary.SearchResultsHeight;
         float resultsHeight = std::clamp(savedResultsHeight, minimumResultsHeight, maximumResultsHeight);
+        const float inspectorHeight = (std::max)(minimumInspectorHeight,
+            resultsAvailableHeight - resultsHeight - resultsSplitterHeight -
+            footerReserveHeight - 2.0f * verticalItemSpacing);
         if (ImGui::BeginTable("DemoLibraryResultColumns", 6,
                 ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
                 ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuter,
@@ -4771,7 +4775,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         }
         const bool haveSelectedEvent = ui.SelectedResult >= 0 &&
             static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size();
-        if (ImGui::BeginChild("##demo_selected_event_inspector", ImVec2(0, -56), true))
+        if (ImGui::BeginChild("##demo_selected_event_inspector", ImVec2(0.0f, inspectorHeight), true))
         {
             if (haveSelectedEvent)
             {

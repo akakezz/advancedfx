@@ -472,6 +472,13 @@ bool Library::DeleteCacheForFile(const std::filesystem::path &file, std::string 
         if (errorText) *errorText = "Could not delete cache file: " + error.message();
         return false;
     }
+    error.clear();
+    std::filesystem::remove(CacheStorage::SearchRowsCacheFile(cacheFile), error);
+    if (error)
+    {
+        if (errorText) *errorText = "Could not delete compact search sidecar: " + error.message();
+        return false;
+    }
     (void)removed; // An already absent cache is also a successful clear operation.
     EntryState newState = EntryState::Missing;
     error.clear();
@@ -653,7 +660,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
     {
         const auto key = entry.SearchKey.empty()
             ? CacheStorage::PathKey(entry.File) : entry.SearchKey;
-        previousEntriesByKey.emplace(key, std::move(entry));
+        previousEntriesByKey.emplace(key, entry);
     }
     // PathKey() canonicalizes through the filesystem. Normalize configured
     // roots once, not once per root for every discovered demo.
@@ -732,92 +739,53 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
                     catch (...) { cacheStampReady = false; }
                 }
 
-                // An unchanged source/cache/options tuple can reuse the existing
-                // immutable item. This avoids re-reading every row and prevents
-                // old/new copies of the entire catalogue during refresh.
-                const auto oldEntry = previousEntriesByKey.find(entryKey);
-                const auto oldItem = previousSearchCatalog
-                    ? previousSearchCatalog->find(entryKey) : SearchCatalog::const_iterator{};
-                const bool reusable = cacheStampReady &&
-                    oldEntry != previousEntriesByKey.end() &&
-                    oldEntry->second.State == EntryState::Indexed &&
-                    oldEntry->second.Size == entry.Size &&
-                    oldEntry->second.Modified == entry.Modified &&
-                    oldEntry->second.CacheBytes == cacheBytes &&
-                    oldEntry->second.CacheModified == cacheModified &&
-                    previousSearchCatalog && oldItem != previousSearchCatalog->end() &&
-                    oldItem->second && oldItem->second->OptionsFingerprint == optionsFingerprint;
-                if (reusable)
+                CacheStorage::CacheHeader cacheHeader;
+                const bool cacheHeaderReady = cacheStampReady &&
+                    CacheStorage::ReadCacheFile(cacheFile, entry.File, nullptr, &cacheHeader,
+                        optionsFingerprint, false);
+                if (cacheHeaderReady)
                 {
+                    // Publish source/cache metadata as soon as the lightweight header
+                    // validates. Compact search rows are hydrated in a later pass.
                     entry.State = EntryState::Indexed;
-                    entry.EventCount = oldEntry->second.EventCount;
-                    entry.Map = oldEntry->second.Map;
-                    entry.CategoryCounts = oldEntry->second.CategoryCounts;
+                    entry.EventCount = cacheHeader.EventCount;
+                    entry.Map = cacheHeader.Map;
+                    entry.CategoryCounts = cacheHeader.CategoryCounts;
                     entry.CacheBytes = cacheBytes;
                     entry.CacheModified = cacheModified;
-                    discoveredSearchCatalog.emplace(entryKey, oldItem->second);
+
+                    const auto oldEntry = previousEntriesByKey.find(entryKey);
+                    const auto oldItem = previousSearchCatalog
+                        ? previousSearchCatalog->find(entryKey) : SearchCatalog::const_iterator{};
+                    const bool reusable = oldEntry != previousEntriesByKey.end() &&
+                        oldEntry->second.State == EntryState::Indexed &&
+                        oldEntry->second.Size == entry.Size &&
+                        oldEntry->second.Modified == entry.Modified &&
+                        oldEntry->second.CacheBytes == cacheBytes &&
+                        oldEntry->second.CacheModified == cacheModified &&
+                        previousSearchCatalog && oldItem != previousSearchCatalog->end() &&
+                        oldItem->second &&
+                        oldItem->second->OptionsFingerprint == optionsFingerprint;
+                    if (reusable)
+                        discoveredSearchCatalog.emplace(entryKey, oldItem->second);
                 }
                 else
                 {
-                    std::vector<std::string> strings;
-                    std::vector<DemoTimeline::SearchFieldRef> fields;
-                    std::vector<DemoTimeline::SearchEventRow> rows;
-                    CacheStorage::CacheHeader searchHeader;
-                    bool searchRowsReady = CacheStorage::ReadSearchRows(
-                        cacheFile, entry.File, strings, fields, rows, &searchHeader, optionsFingerprint);
-                    if (!searchRowsReady)
-                    {
-                        // Upgrade older compatible cache formats from their cached
-                        // event payloads. This does not reparse the original .dem.
-                        DemoTimeline::Index upgradeIndex;
-                        CacheStorage::CacheHeader upgradeHeader;
-                        if (CacheStorage::ReadCacheFile(cacheFile, entry.File, &upgradeIndex,
-                                &upgradeHeader, optionsFingerprint) &&
-                            CacheStorage::WriteCacheFile(cacheFile, upgradeIndex, nullptr))
-                        {
-                            searchRowsReady = CacheStorage::BuildSearchRows(
-                                upgradeIndex, strings, fields, rows);
-                            std::vector<DemoTimeline::PlayerStateSnapshot>().swap(
-                                upgradeHeader.PlayerStates);
-                            searchHeader = std::move(upgradeHeader);
-                            searchHeader.PlayerStates = std::move(upgradeIndex.PlayerStates);
-                        }
-                    }
-                    if (searchRowsReady)
-                    {
-                        entry.State = EntryState::Indexed;
-                        entry.EventCount = searchHeader.EventCount;
-                        entry.Map = searchHeader.Map;
-                        entry.CategoryCounts = searchHeader.CategoryCounts;
-                        std::error_code sizeError;
-                        entry.CacheBytes = std::filesystem::file_size(cacheFile, sizeError);
-                        try { entry.CacheModified = CacheStorage::ModifiedTime(cacheFile); }
-                        catch (...) { entry.CacheModified = 0; }
-                        auto catalogItem = std::make_shared<SearchCatalogItem>();
-                        catalogItem->TotalTicks = searchHeader.TotalTicks;
-                        catalogItem->Interval = searchHeader.Interval;
-                        catalogItem->OptionsFingerprint = searchHeader.OptionsFingerprint;
-                        catalogItem->Strings = std::move(strings);
-                        catalogItem->Fields = std::move(fields);
-                        catalogItem->Rows = std::move(rows);
-                        catalogItem->RoleIndex.PlayerStates = std::move(searchHeader.PlayerStates);
-                        catalogItem->RoleIndex.TotalTicks = catalogItem->TotalTicks;
-                        catalogItem->RoleIndex.Interval = catalogItem->Interval;
-                        discoveredSearchCatalog.emplace(entryKey, std::move(catalogItem));
-                    }
-                    else
-                    {
-                        entry.State = std::filesystem::exists(cacheFile)
-                            ? EntryState::Stale : EntryState::Discovered;
-                        if (entry.State == EntryState::Stale)
-                            entry.Error = "The cached index could not provide a valid compact search catalogue; re-index this demo.";
-                    }
+                    entry.State = std::filesystem::exists(cacheFile)
+                        ? EntryState::Stale : EntryState::Discovered;
+                    if (entry.State == EntryState::Stale)
+                        entry.Error = "The cached index header could not be validated; re-index this demo.";
                 }
             }
             catch (const std::exception &e)
             {
                 entry.State = EntryState::Failed;
                 entry.Error = e.what();
+            }
+            catch (...)
+            {
+                entry.State = EntryState::Failed;
+                entry.Error = "Unexpected error while discovering this demo.";
             }
             discovered.emplace(entryKey, std::move(entry));
         }
@@ -826,70 +794,191 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
     if (cancel && cancel->load())
         return;
 
-    // Catalogue discovery may involve thousands of recursive filesystem
-    // entries. Prepare the merged, path-keyed snapshot outside m_Mutex so UI
-    // readers never wait for weakly_canonical() or an O(n^2) vector merge.
-    // If a concurrent catalogue mutation occurs, take a fresh snapshot and
-    // rebuild rather than publishing over newer state.
-    for (;;)
-    {
-        std::vector<Entry> previousEntries;
-        std::unordered_set<std::string> disabledFiles;
-        std::uint64_t expectedGeneration = 0;
+    auto publishSnapshot = [&](bool searchCatalogReady) {
+        // Catalogue discovery may involve thousands of recursive filesystem
+        // entries. Prepare the merged, path-keyed snapshot outside m_Mutex so UI
+        // readers never wait for weakly_canonical() or an O(n^2) vector merge.
+        // If a concurrent catalogue mutation occurs, rebuild against its snapshot.
+        for (;;)
         {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            previousEntries = m_Entries;
-            disabledFiles = m_DisabledIndexFiles;
-            expectedGeneration = m_CatalogGeneration;
-        }
-
-        std::map<std::string, Entry> merged;
-        for (auto &old : previousEntries)
-        {
-            const auto key = old.SearchKey.empty() ? CacheStorage::PathKey(old.File) : old.SearchKey;
-            if (discovered.find(key) == discovered.end())
+            std::vector<Entry> previousEntries;
+            std::unordered_set<std::string> disabledFiles;
+            std::uint64_t expectedGeneration = 0;
             {
-                old.State = EntryState::Missing;
-                old.Error.clear();
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                previousEntries = m_Entries;
+                disabledFiles = m_DisabledIndexFiles;
+                expectedGeneration = m_CatalogGeneration;
             }
-            merged.emplace(key, std::move(old));
+
+            std::map<std::string, Entry> merged;
+            for (auto &old : previousEntries)
+            {
+                const auto key = old.SearchKey.empty() ? CacheStorage::PathKey(old.File) : old.SearchKey;
+                if (discovered.find(key) == discovered.end())
+                {
+                    old.State = EntryState::Missing;
+                    old.Error.clear();
+                }
+                merged.emplace(key, std::move(old));
+            }
+
+            for (const auto &item : discovered)
+            {
+                Entry entry = item.second;
+                entry.IndexEnabled = disabledFiles.count(item.first) == 0;
+                merged[item.first] = std::move(entry);
+            }
+
+            std::vector<Entry> publishedEntries;
+            publishedEntries.reserve(merged.size());
+            for (auto &item : merged)
+                publishedEntries.emplace_back(std::move(item.second));
+            auto publishedSearchCatalog = std::make_shared<SearchCatalog>();
+            for (const auto &entry : publishedEntries)
+            {
+                if (entry.State != EntryState::Indexed) continue;
+                const auto key = entry.SearchKey.empty() ? CacheStorage::PathKey(entry.File) : entry.SearchKey;
+                const auto found = discoveredSearchCatalog.find(key);
+                if (found != discoveredSearchCatalog.end())
+                    publishedSearchCatalog->emplace(key, found->second);
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(m_Mutex);
+                if (m_CatalogGeneration != expectedGeneration)
+                    continue;
+
+                m_Entries.swap(publishedEntries);
+                m_SearchCatalog = std::move(publishedSearchCatalog);
+                m_SearchCatalogReady = searchCatalogReady;
+                ++m_CatalogGeneration;
+
+                m_NetworkDiagnosticsDirty = true;
+            }
+            break;
         }
+    };
 
-        for (const auto &item : discovered)
+    // The visible demo list only depends on directory entries and cache headers.
+    // Publish it before rebuilding any missing compact search sidecars.
+    publishSnapshot(false);
+
+    auto restorePreviousSnapshot = [&]() {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (!m_SearchCatalogReady)
         {
-            Entry entry = item.second;
-            entry.IndexEnabled = disabledFiles.count(item.first) == 0;
-            merged[item.first] = std::move(entry);
-        }
-
-        std::vector<Entry> publishedEntries;
-        publishedEntries.reserve(merged.size());
-        for (auto &item : merged)
-            publishedEntries.emplace_back(std::move(item.second));
-        auto publishedSearchCatalog = std::make_shared<SearchCatalog>();
-        for (const auto &entry : publishedEntries)
-        {
-            if (entry.State != EntryState::Indexed) continue;
-            const auto key = entry.SearchKey.empty() ? CacheStorage::PathKey(entry.File) : entry.SearchKey;
-            const auto found = discoveredSearchCatalog.find(key);
-            if (found != discoveredSearchCatalog.end())
-                publishedSearchCatalog->emplace(key, found->second);
-        }
-
-        {
-            std::lock_guard<std::mutex> lock(m_Mutex);
-            if (m_CatalogGeneration != expectedGeneration)
-                continue;
-
-            m_Entries.swap(publishedEntries);
-            m_SearchCatalog = std::move(publishedSearchCatalog);
+            m_Entries = previousRefreshEntries;
+            m_SearchCatalog = previousSearchCatalog
+                ? previousSearchCatalog : std::make_shared<const SearchCatalog>();
+            m_SearchCatalogReady = true;
             ++m_CatalogGeneration;
-            
             m_NetworkDiagnosticsDirty = true;
         }
-        break;
+    };
+
+    try
+    {
+        for (auto &item : discovered)
+        {
+            if (cancel && cancel->load())
+            {
+                restorePreviousSnapshot();
+                return;
+            }
+
+            Entry &entry = item.second;
+            if (entry.State != EntryState::Indexed ||
+                discoveredSearchCatalog.find(item.first) != discoveredSearchCatalog.end())
+                continue;
+
+            try
+            {
+                const auto cacheFile = CacheStorage::CacheFile(cacheDirectory, entry.File);
+                std::vector<std::string> strings;
+                std::vector<DemoTimeline::SearchFieldRef> fields;
+                std::vector<DemoTimeline::SearchEventRow> rows;
+                CacheStorage::CacheHeader searchHeader;
+                bool searchRowsReady = CacheStorage::ReadSearchRows(
+                    cacheFile, entry.File, strings, fields, rows, &searchHeader, optionsFingerprint);
+                if (!searchRowsReady)
+                {
+                    // Upgrade older compatible cache formats from their cached
+                    // event payloads. This does not reparse the original .dem.
+                    DemoTimeline::Index upgradeIndex;
+                    CacheStorage::CacheHeader upgradeHeader;
+                    if (CacheStorage::ReadCacheFile(cacheFile, entry.File, &upgradeIndex,
+                            &upgradeHeader, optionsFingerprint) &&
+                        CacheStorage::WriteCacheFile(cacheFile, upgradeIndex, nullptr))
+                    {
+                        searchRowsReady = CacheStorage::BuildSearchRows(
+                            upgradeIndex, strings, fields, rows);
+                        if (searchRowsReady)
+                            CacheStorage::WriteSearchRows(cacheFile, entry.File,
+                                strings, fields, rows, nullptr, optionsFingerprint);
+                        std::vector<DemoTimeline::PlayerStateSnapshot>().swap(
+                            upgradeHeader.PlayerStates);
+                        searchHeader = std::move(upgradeHeader);
+                        searchHeader.PlayerStates = std::move(upgradeIndex.PlayerStates);
+                    }
+                }
+                if (searchRowsReady)
+                {
+                    entry.State = EntryState::Indexed;
+                    entry.EventCount = searchHeader.EventCount;
+                    entry.Map = searchHeader.Map;
+                    entry.CategoryCounts = searchHeader.CategoryCounts;
+                    std::error_code sizeError;
+                    entry.CacheBytes = std::filesystem::file_size(cacheFile, sizeError);
+                    try { entry.CacheModified = CacheStorage::ModifiedTime(cacheFile); }
+                    catch (...) { entry.CacheModified = 0; }
+                    auto catalogItem = std::make_shared<SearchCatalogItem>();
+                    catalogItem->TotalTicks = searchHeader.TotalTicks;
+                    catalogItem->Interval = searchHeader.Interval;
+                    catalogItem->OptionsFingerprint = searchHeader.OptionsFingerprint;
+                    catalogItem->Strings = std::move(strings);
+                    catalogItem->Fields = std::move(fields);
+                    catalogItem->Rows = std::move(rows);
+                    catalogItem->RoleIndex.PlayerStates = std::move(searchHeader.PlayerStates);
+                    catalogItem->RoleIndex.TotalTicks = catalogItem->TotalTicks;
+                    catalogItem->RoleIndex.Interval = catalogItem->Interval;
+                    discoveredSearchCatalog.emplace(item.first, std::move(catalogItem));
+                }
+                else
+                {
+                    entry.State = std::filesystem::exists(cacheFile)
+                        ? EntryState::Stale : EntryState::Discovered;
+                    if (entry.State == EntryState::Stale)
+                        entry.Error = "The cached index could not provide a valid compact search catalogue; re-index this demo.";
+                }
+            }
+            catch (const std::exception &e)
+            {
+                entry.State = EntryState::Failed;
+                entry.Error = e.what();
+            }
+            catch (...)
+            {
+                entry.State = EntryState::Failed;
+                entry.Error = "Unexpected error while loading this demo's search catalogue.";
+            }
+        }
     }
-}
+    catch (...)
+    {
+        restorePreviousSnapshot();
+        throw;
+    }
+
+    if (cancel && cancel->load())
+    {
+        restorePreviousSnapshot();
+        return;
+    }
+
+    // Search is enabled only after every indexed demo has either hydrated
+    // successfully or been marked stale/failed in the final published snapshot.
+    publishSnapshot(true);
 
 bool Library::StartIndexing()
 {
@@ -1288,6 +1377,10 @@ bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureR
         if (failureReason) *failureReason = "The cache was written, but its compact search catalogue could not be built.";
         return false;
     }
+    // The sidecar is an optimization: keep the current session searchable even
+    // when the filesystem cannot persist it; the next refresh can rebuild it.
+    CacheStorage::WriteSearchRows(cacheFile, index.File, item->Strings, item->Fields,
+        item->Rows, nullptr, index.OptionsFingerprint);
     item->RoleIndex.PlayerStates = index.PlayerStates;
     item->RoleIndex.TotalTicks = item->TotalTicks;
     item->RoleIndex.Interval = item->Interval;

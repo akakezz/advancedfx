@@ -106,12 +106,14 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
 
     std::vector<Entry> entries;
     std::shared_ptr<const SearchCatalog> searchCatalog;
+    bool searchCatalogReady = false;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         entries = m_Entries;
         searchCatalog = m_SearchCatalog;
+        searchCatalogReady = m_SearchCatalogReady;
     }
-    if (!searchCatalog) return finish();
+    if (!searchCatalogReady || !searchCatalog) return finish();
     const auto sourceRootKey = filters.SourceRoot.empty()
         ? std::string() : CacheStorage::PathKey(filters.SourceRoot);
     const auto textNeedle = Lower(filters.Text);
