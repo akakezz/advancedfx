@@ -791,6 +791,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         };
         DemoLibrary::SearchFilters textFilter;
         textFilter.Text = "Scout wins first duel";
+        textFilter.Demo = searchDemo.filename().u8string();
+        textFilter.SourceRoot = sourceDirectory;
         const auto textLookupBatch = library.SearchNext(
             textFilter, DemoLibrary::SearchCursor{}, 16);
         Check(textLookupBatch.Results.size() == 1 &&
