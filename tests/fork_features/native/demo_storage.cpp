@@ -1073,8 +1073,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(repeatedBlockTextBatch.Results.size() == 3 &&
               repeatedBlockTextBatch.Diagnostics.SearchRowsExamined == 3 &&
               repeatedBlockTextBatch.Diagnostics.EventBlocksRead == 0 &&
-              repeatedBlockTextBatch.Diagnostics.EventsDecoded == 0,
-              "A repeated selective search evaluates in-memory search rows without disk reads or deserialization");
+              repeatedBlockTextBatch.Diagnostics.EventsDecoded == 0 &&
+              &repeatedBlockTextBatch.Results.front().EventValue() ==
+                  &blockPage.Results.front().EventValue(),
+              "Search results reference the shared catalogue rows without copying event field maps");
         const auto repeatedBlockResultPage = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockResultPage.Results.size() == 3 &&
@@ -1082,8 +1084,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               repeatedBlockResultPage.Diagnostics.EntriesVisited == 0 &&
               repeatedBlockResultPage.Diagnostics.FullIndexLoads == 0 &&
               repeatedBlockResultPage.Diagnostics.EventBlocksRead == 0 &&
-              repeatedBlockResultPage.Diagnostics.EventsDecoded == 0,
-              "Repeating an identical search page returns its validated cached results without rescanning the library");
+              repeatedBlockResultPage.Diagnostics.EventsDecoded == 0 &&
+              &repeatedBlockResultPage.Results.front().EventValue() ==
+                  &blockPage.Results.front().EventValue(),
+              "Repeated search pages reuse the same immutable catalogue row references");
         Check(blockPage.Next.EventIndex == 15001 && !blockPage.Next.Complete,
               "A selective first page retains the original event ordinal in its continuation cursor");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
