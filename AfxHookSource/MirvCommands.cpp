@@ -4590,6 +4590,7 @@ struct Tf2RecorderSoundTraceSnapshot
 {
 	int DemoTick = -1;
 	int Player = 0;
+	std::set<int> OwnedSources;
 	float PlayerOrigin[3]{};
 };
 struct Tf2RecorderSoundTraceRecord
@@ -4658,6 +4659,33 @@ bool Tf2RecorderSoundTraceUpdate()
 	}
 	auto snapshot = std::make_shared<Tf2RecorderSoundTraceSnapshot>();
 	snapshot->Player = player;
+	snapshot->OwnedSources.insert(player);
+	// Sound sources can be the POV player's weapon/viewmodel rather than the
+	// player entity itself. Build the ownership set here on the game thread so
+	// the sound callback only needs a read-only membership test.
+	if (auto *clientTools = CClientToolsTf2::Instance())
+	{
+		if (auto *iface = clientTools->GetClientTools())
+		{
+			int count = 0;
+			for (auto entity = iface->FirstEntity(); entity && count++ < 8192; entity = iface->NextEntity(entity))
+			{
+				const int sourceIndex = iface->GetEntIndex(entity);
+				if (sourceIndex <= 0 || sourceIndex >= 2048)
+					continue;
+				auto owner = entity;
+				for (int depth = 0; depth < 16 && owner; ++depth)
+				{
+					if (iface->GetEntIndex(owner) == player)
+					{
+						snapshot->OwnedSources.insert(sourceIndex);
+						break;
+					}
+					owner = iface->GetOwnerEntity(owner);
+				}
+			}
+		}
+	}
 	if (auto *demoInfo = g_VEngineClient->GetDemoInfoEx())
 		snapshot->DemoTick = demoInfo->GetDemoPlaybackTick();
 	std::memcpy(snapshot->PlayerOrigin, origin, sizeof(snapshot->PlayerOrigin));
@@ -4671,7 +4699,7 @@ void Tf2RecorderSoundTraceCapture(const void *params, int source, int channel, i
 	if (!params)
 		return;
 	auto snapshot = std::atomic_load(&g_Tf2RecorderSoundTraceSnapshot);
-	if (!snapshot || source != snapshot->Player)
+	if (!snapshot || !snapshot->OwnedSources.count(source))
 		return;
 	const auto *bytes = static_cast<const unsigned char *>(params);
 	Tf2RecorderSoundTraceRecord record{};
@@ -4799,7 +4827,7 @@ int __cdecl Tf2RecorderStartSound(void *params)
 		if (positionOverride)
 		{
 			auto snapshot = std::atomic_load(&g_Tf2RecorderSoundTraceSnapshot);
-			if (snapshot && source == snapshot->Player)
+			if (snapshot && snapshot->OwnedSources.count(source))
 			{
 				auto *bytes = static_cast<unsigned char *>(params);
 				bool staticSound = false;
