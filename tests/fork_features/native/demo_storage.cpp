@@ -995,7 +995,25 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               completeBlockDiagnostics.EventsDecoded == 16384 &&
               completeBlockDiagnostics.DirectoryCacheMisses == 1 &&
               !completeBlockDiagnostics.Partial,
-              "A full version-27 cache read round-trips all blocks and verifies their directories");
+              "A full version-29 cache read round-trips all blocks and verifies their directories");
+        std::vector<DemoTimeline::SearchEventRow> persistedSearchRows;
+        DemoLibrary::CacheStorage::SearchLookupIndex persistedSearchLookup;
+        DemoLibrary::CacheStorage::CacheHeader persistedSearchHeader;
+        Check(DemoLibrary::CacheStorage::ReadSearchRows(
+                  DemoLibrary::CacheStorage::CacheFile(cacheDirectory, blockSearchDemo),
+                  blockSearchDemo, persistedSearchRows, persistedSearchLookup,
+                  &persistedSearchHeader, options.Fingerprint()) &&
+              persistedSearchRows.size() == blockIndex.Events.size() &&
+              persistedSearchRows[15000].EventIndex == 15000 &&
+              persistedSearchRows[15000].EventValue.Tick == 15000 &&
+              persistedSearchRows[15000].DisplaySummary ==
+                  DemoTimeline::DisplaySummary(blockIndex.Events[15000]) &&
+              persistedSearchRows[15000].SearchText.find("rare phrase") != std::string::npos &&
+              persistedSearchRows[15000].EventValue.Fields.count("attacker_name") == 1 &&
+              persistedSearchRows[15000].EventValue.Fields.count("payload") == 0 &&
+              persistedSearchLookup.Terms.count("N:block_probe") == 1 &&
+              persistedSearchHeader.PlayerStates.size() == blockIndex.PlayerStates.size(),
+              "Version-29 caches expose compact search rows and postings without decoding event blocks");
         library.Refresh();
 
         DemoLibrary::SearchFilters noBlockCategorySearch;
@@ -1257,7 +1275,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               DemoLibrary::CacheStorage::ReadCacheFile(
                   legacyCache, legacyDemo, nullptr, &upgradedLegacyHeader, options.Fingerprint()) &&
               upgradedLegacyHeader.Version == DemoLibrary::CacheStorage::CacheVersion,
-              "Searching a version-26 library cache upgrades it in place to version 28 without reparsing the demo");
+              "Searching a version-26 library cache upgrades it in place to version 29 without reparsing the demo");
 
         const auto eventCatalog = library.EventCatalog(sourceDirectory);
         Check(std::any_of(eventCatalog.begin(), eventCatalog.end(), [](const DemoTimeline::EventTypeInfo &item) {

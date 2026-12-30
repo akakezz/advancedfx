@@ -1871,8 +1871,9 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
             std::uint32_t searchRowsBytes = 0;
             if (!ReadValue(stream, searchRowsBytes)) return false;
             const auto rowsStart = stream.tellg();
-            if (rowsStart < std::streampos(0) ||
-                searchRowsBytes > bytes - static_cast<std::uint64_t>(static_cast<std::streamoff>(rowsStart)))
+            if (rowsStart < std::streampos(0)) return false;
+            const auto rowsOffset = static_cast<std::uint64_t>(static_cast<std::streamoff>(rowsStart));
+            if (rowsOffset > bytes || searchRowsBytes > bytes - rowsOffset)
                 return false;
             stream.seekg(static_cast<std::streamoff>(searchRowsBytes), std::ios::cur);
             if (!stream) return false;
