@@ -25,6 +25,9 @@ namespace AfxHookSource{namespace CameraOverlay{void RememberDemoFixPreference(D
 #include <algorithm>
 #include <atomic>
 #include <memory>
+#include <mutex>
+#include <filesystem>
+#include <iomanip>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -40,6 +43,7 @@ namespace AfxHookSource{namespace CameraOverlay{void RememberDemoFixPreference(D
 #include <strings.h>
 #define __cdecl
 using DWORD=unsigned long;DWORD soundThread=1;DWORD GetCurrentThreadId(){return soundThread;}
+unsigned long long fakeClock=1000;unsigned long long GetTickCount64(){return fakeClock++;}
 #define __thiscall
 #define _stricmp strcasecmp
 #define Tier0_Msg printf
@@ -48,19 +52,43 @@ struct Alloc { int Frees=0; void Free(void*p){++Frees;free(p);} } alloc;
 namespace SOURCESDK { namespace L4D2 { Alloc *g_pMemAlloc=&alloc; } }
 enum {SourceSdkVer_TF2=1,SourceSdkVer_TF2Classified=2};
 int g_SourceSdkVer=SourceSdkVer_TF2;
+struct DemoInfo {int Tick=128;int GetDemoPlaybackTick(){return Tick;}} demoInfo;
 struct Engine {
  bool Playing=true,Hltv=false,Loading=false;int Local=1;
  bool IsPlayingDemo(){return Playing;}bool IsHLTV(){return Hltv;}
  bool IsDrawingLoadingImage(){return Loading;}int GetLocalPlayer(){return Local;}
+ DemoInfo*GetDemoInfoEx(){return &demoInfo;}
 } engine, *g_VEngineClient=&engine;
-struct Entity {int Index;Entity*Owner=nullptr;};
-Entity player{1},other{2},weapon{3,&player},viewmodel{4,&weapon},nonNetwork{0,&player};
+struct Vec3 {float x=0,y=0,z=0;};
+struct Entity {
+ int Index;Entity*Owner=nullptr;Vec3 Origin{};const char*Classname="entity";
+ bool Player=false,ViewModel=false,ViewModelOrAttachment=false,Weapon=false;
+ Entity(int index,Entity*owner=nullptr):Index(index),Owner(owner){}
+};
+Entity player(1),other(2),weapon(3,&player),viewmodel(4,&weapon),nonNetwork(0,&player);
 std::vector<Entity*> entities{&player,&other,&weapon,&viewmodel,&nonNetwork};
 struct Tools {
  Entity*FirstEntity(){return entities.empty()?nullptr:entities.front();}
  Entity*NextEntity(Entity*e){auto i=std::find(entities.begin(),entities.end(),e);return i!=entities.end()&&++i!=entities.end()?*i:nullptr;}
  int GetEntIndex(Entity*e){return e->Index;}Entity*GetOwnerEntity(Entity*e){return e->Owner;}
+ size_t GetToolHandleForEntityByIndex(int index){for(auto*e:entities)if(e->Index==index)return reinterpret_cast<size_t>(e);return 0;}
+ bool IsValidHandle(size_t handle){return handle!=0;}
+ const char*GetClassname(size_t handle){return reinterpret_cast<Entity*>(handle)->Classname;}
+ Vec3 GetAbsOrigin(size_t handle){return reinterpret_cast<Entity*>(handle)->Origin;}
+ bool IsPlayer(Entity*e){return e&&e->Player;}
+ bool IsViewModel(Entity*e){return e&&e->ViewModel;}
+ bool IsViewModelOrAttachment(Entity*e){return e&&e->ViewModelOrAttachment;}
+ bool IsWeapon(Entity*e){return e&&e->Weapon;}
 } tools;
+struct EntitySetup {
+ EntitySetup(){
+  player.Player=true;player.Classname="class C_TFPlayer";player.Origin={10,20,30};
+  other.Player=true;other.Classname="class C_TFPlayer";other.Origin={100,200,300};
+  weapon.Classname="tf_weapon_test";weapon.Weapon=true;weapon.Origin={11,21,31};
+  viewmodel.Classname="viewmodel";viewmodel.ViewModel=true;viewmodel.ViewModelOrAttachment=true;
+  viewmodel.Origin={12,22,32};
+ }
+} entitySetup;
 bool toolsAvailable=true;
 struct CClientToolsTf2 {
  static CClientToolsTf2*Instance(){static CClientToolsTf2 t;return toolsAvailable?&t:nullptr;}
@@ -134,6 +162,9 @@ namespace { bool Tf2InstallRecorderSoundHook(void*){if(!hookAvailable)return fal
 int Emit(int source,int channel=2,int flags=0,bool ambient=false,int pitch=100){
  char p[96]{};p[0]=ambient;memcpy(p+8,&source,4);memcpy(p+12,&channel,4);
  void*sfx=(void*)0x100;float volume=.8f;int level=75;
+ float origin[3]={7,8,9},direction[3]={0,1,0};
+ memcpy(p+(sizeof(void*)==8?24:20),origin,sizeof(origin));
+ memcpy(p+(sizeof(void*)==8?36:32),direction,sizeof(direction));
  memcpy(p+16,&sfx,sizeof(sfx));p[sizeof(void*)==8?48:44]=1;
  memcpy(p+(sizeof(void*)==8?52:48),&volume,4);memcpy(p+(sizeof(void*)==8?56:52),&level,4);
  memcpy(p+(sizeof(void*)==8?60:56),&flags,4);memcpy(p+(sizeof(void*)==8?64:60),&pitch,4);
@@ -206,7 +237,57 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(MirvFix_SetRecorderSoundMute(true),"enable before playback end");engine.Playing=false;MirvFix_RecorderSoundUpdate();
  Check(!MirvFix_GetRecorderSoundMute()&&g_Tf2MutedSounds.empty(),"playback end restores and clears state");
  engine.Playing=true;badQuery=true;Check(!MirvFix_SetRecorderSoundMute(true)&&!MirvFix_GetRecorderSoundMute(),"failed query cannot report an enabled mute");
- puts("Recorder sound mute tests passed");return 0;
+ // DEMO-005 diagnostic trace: start parameters and world positions are observed, never rewritten.
+ badQuery=false;MirvFix_SetRecorderSoundMute(false);MirvFix_ArmRecorderSoundMute(false);
+ const int traceStarts=starts,traceWrites=writes;
+ Check(MirvFix_SetRecorderSoundTrace(true),"trace enables in a TF2/TF2C POV demo");
+ Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"trace does not enable or adjust the mute filter");
+ Check(Emit(1)==77&&Emit(3)==77&&Emit(4)==77&&Emit(2)==77&&Emit(-1)==77,
+       "trace forwards player, weapon, viewmodel, other-player and dynamic sentinel starts");
+ Check(Emit(-1,6,0,true)==77&&Emit(0)==77&&Emit(999)==77,"trace forwards static ambient, world and untracked starts");
+ Check(starts==traceStarts+8,"all diagnostic and ignored starts reach native playback");
+ Check(g_Tf2RecorderSoundTraceCount.load()==5,"only player-owned and dynamic sentinel sounds are captured");
+ const auto &playerRecord=g_Tf2RecorderSoundTraceRecords[0];
+ Check(playerRecord.SnapshotDemoTick==demoInfo.Tick&&playerRecord.LocalPlayer==1,
+       "trace records demo tick and local player");
+ Check(playerRecord.SourceFound&&playerRecord.SourceRootPlayer==1&&(playerRecord.SourceFlags&Tf2TraceEntityPlayer),
+       "player source is associated with its entity");
+ Check(playerRecord.HasLocalPlayerOrigin&&playerRecord.LocalPlayerOrigin[0]==10&&
+       playerRecord.LocalPlayerOrigin[1]==20&&playerRecord.LocalPlayerOrigin[2]==30,
+       "trace records local player world origin");
+ Check(playerRecord.HasViewModelOrigin&&playerRecord.ViewModelIndex==4&&
+       playerRecord.ViewModelOrigin[0]==12&&playerRecord.ViewModelOrigin[1]==22&&
+       playerRecord.ViewModelOrigin[2]==32,"trace records owned viewmodel world origin");
+ const auto &weaponRecord=g_Tf2RecorderSoundTraceRecords[1];
+ Check(weaponRecord.SourceRootPlayer==1&&(weaponRecord.SourceFlags&Tf2TraceEntityWeapon)&&
+       weaponRecord.SourceOrigin[0]==11,"weapon source resolves to its own world origin");
+ const auto &viewmodelRecord=g_Tf2RecorderSoundTraceRecords[2];
+ Check(viewmodelRecord.SourceRootPlayer==1&&(viewmodelRecord.SourceFlags&Tf2TraceEntityViewModel)&&
+       viewmodelRecord.SourceOrigin[2]==32,"viewmodel source is identified independently");
+ const auto &otherRecord=g_Tf2RecorderSoundTraceRecords[3];
+ Check(otherRecord.SourceRootPlayer==2&&otherRecord.HasRootPlayerOrigin&&otherRecord.RootPlayerOrigin[0]==100,
+       "other player origin is available for comparison");
+ const auto &sentinelRecord=g_Tf2RecorderSoundTraceRecords[4];
+ Check(sentinelRecord.Source==-1&&!sentinelRecord.SourceFound&&sentinelRecord.SoundOrigin[0]==7&&
+       sentinelRecord.SoundDirection[1]==1,"dynamic sentinel start preserves explicit origin and direction");
+ Check(MirvFix_SetRecorderSoundTrace(false),"trace stops without clearing its samples");
+ const auto stoppedCount=g_Tf2RecorderSoundTraceCount.load();
+ Check(Emit(1)==77&&g_Tf2RecorderSoundTraceCount.load()==stoppedCount,"stopped trace captures nothing");
+ std::string tracePath;
+ Check(Tf2RecorderSoundTraceDump(tracePath),"trace exports CSV");
+ std::ifstream traceFile(tracePath);std::string traceHeader;std::getline(traceFile,traceHeader);
+ Check(traceHeader.find("snapshot_demo_tick")!=std::string::npos&&
+       traceHeader.find("viewmodel_origin_x")!=std::string::npos,"CSV includes event and world-position fields");
+ traceFile.close();std::remove(tracePath.c_str());
+ Check(MirvFix_SetRecorderSoundTrace(true),"trace restarts");
+ for(size_t i=0;i<g_Tf2RecorderSoundTraceCapacity+8;++i)
+  Check(Emit(1)==77,"bounded trace never changes native playback");
+ Check(g_Tf2RecorderSoundTraceCount.load()==g_Tf2RecorderSoundTraceCapacity&&
+       g_Tf2RecorderSoundTraceDropped.load()>=8,"trace storage is bounded and overflow is counted");
+ Check(Tf2RecorderSoundTraceDump(tracePath),"bounded trace exports");
+ std::remove(tracePath.c_str());
+ Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"trace never changes mute state or sound volumes");
+ puts("Recorder sound mute and diagnostic trace tests passed");return 0;
 }catch(const std::exception&e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
 '''
 with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
