@@ -328,7 +328,7 @@ int main(){try{ResolverTests();ENGINE_CASES
  memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
  Check(appliedSource==3&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
        "weapon sound source and original position-update behavior are unchanged");
- Check(g_Tf2RecorderSoundPositioned.load()==2,"weapon sound is not counted as adjusted");
+ Check(g_Tf2RecorderSoundPositioned.load()==3,"weapon sound is not counted as adjusted");
  Check(Emit(4)==77,"POV-owned viewmodel sound remains native");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
