@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <istream>
 #include <memory>
+#include <map>
 #include <ostream>
 #include <type_traits>
 #include <string>
@@ -18,7 +19,7 @@ namespace DemoLibrary
 {
 namespace CacheStorage
 {
-inline constexpr std::uint32_t CacheVersion = 28;
+inline constexpr std::uint32_t CacheVersion = 29;
 
 template <typename T>
 bool WriteValue(std::ostream &stream, const T &value)
@@ -72,6 +73,12 @@ struct CacheHeader
     std::string EntityStateError;
     std::vector<DemoTimeline::PlayerStateSnapshot> PlayerStates;
     std::vector<std::string> PlayerNames, WeaponValues, ConditionValues;
+};
+
+struct SearchLookupIndex
+{
+    bool TextComplete = false;
+    std::map<std::string, std::vector<std::uint32_t>> Terms;
 };
 
 struct SearchBlockFilter
@@ -136,6 +143,18 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
                      const std::filesystem::path &newSource,
                      std::uint64_t expectedOptionsFingerprint,
                      std::string *failureReason = nullptr);
+// Read the compact search rows and per-demo posting lists without decoding the
+// original event blocks. This is intended for one-time catalogue hydration.
+bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                    std::vector<DemoTimeline::SearchEventRow> &rows,
+                    SearchLookupIndex &lookup, CacheHeader *metadata = nullptr,
+                    std::uint64_t expectedOptionsFingerprint = 0);
+void BuildSearchRows(const DemoTimeline::Index &index,
+                     std::vector<DemoTimeline::SearchEventRow> &rows);
+void BuildSearchCandidatePositions(const SearchLookupIndex &lookup,
+                                   const SearchBlockFilter &filter,
+                                   std::uint32_t eventCount,
+                                   std::vector<std::uint32_t> &candidates);
 bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
                     std::string *failureReason);
 

@@ -69,6 +69,15 @@ struct Event
 	std::map<std::string, std::string> Fields;
 	std::vector<EnrichedField> EnrichedFields;
 };
+// Lightweight, persisted event metadata used by Demo Library search. The full
+// event payload remains in the cache and is loaded only for inspection.
+struct SearchEventRow
+{
+    std::uint32_t EventIndex = 0;
+    Event EventValue;
+    std::string SearchText;
+    std::string DisplaySummary;
+};
  
 // Receives native game events while the network-state parser is already
 // traversing the demo. The sink preserves the existing native event
