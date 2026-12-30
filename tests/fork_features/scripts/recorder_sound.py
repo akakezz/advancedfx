@@ -265,13 +265,15 @@ int main(){try{ResolverTests();ENGINE_CASES
  const int traceStarts=starts,traceWrites=writes;
  Check(MirvFix_SetRecorderSoundTrace(true),"trace starts on TF2 POV playback and resolves the recorded player");
  Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"trace does not enable recorder mute or adjust volume");
- Check(Emit(1)==77&&Emit(3)==77&&Emit(2)==77&&Emit(-1)==77&&Emit(-1,6,0,true)==77&&Emit(0)==77,
-       "trace leaves all sound starts unchanged");
- Check(starts==traceStarts+6,"all local, child, other-player, sentinel, ambient and world starts reach native playback");
- Check(g_Tf2RecorderSoundTraceCount.load()==1,"trace captures only the exact POV player source");
+ Check(Emit(1)==77&&Emit(3)==77&&Emit(1,6,0,true)==77&&Emit(2)==77&&Emit(-1)==77&&Emit(-1,6,0,true)==77&&Emit(0)==77,
+       "trace leaves dynamic, static, child, other-player, sentinel, ambient and world starts unchanged");
+ Check(starts==traceStarts+7,"all local, static-local, child, other-player, sentinel, ambient and world starts reach native playback");
+ Check(g_Tf2RecorderSoundTraceCount.load()==2,"trace captures dynamic and static sounds from the POV player");
  const auto &record=g_Tf2RecorderSoundTraceRecords[0];
  Check(record.Source==1&&record.Player==1&&record.DemoTick==demoInfo.Tick,
        "trace records the POV player index and current demo tick");
+ Check(g_Tf2RecorderSoundTraceRecords[1].Source==1&&g_Tf2RecorderSoundTraceRecords[1].StaticSound,
+       "trace retains the static-channel flag for the second player sound");
  Check(record.SoundOrigin[0]==7&&record.SoundOrigin[1]==8&&record.SoundOrigin[2]==9,
        "trace preserves the sound's native explicit origin");
  Check(record.PlayerOrigin[0]==10&&record.PlayerOrigin[1]==20&&record.PlayerOrigin[2]==30,
@@ -312,6 +314,14 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(appliedOrigin[0]==40&&appliedOrigin[1]==50&&appliedOrigin[2]==60,
        "subsequent player sound uses the updated world origin");
  Check(g_Tf2RecorderSoundPositioned.load()==2,"refreshed player start is counted");
+ // Static-channel sounds from the POV player should also follow its world origin.
+ Check(Emit(1,6,0,true)==77,"static-channel POV-player sound reaches native playback");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==-3&&appliedOrigin[0]==40&&appliedOrigin[1]==50&&appliedOrigin[2]==60&&!appliedUpdatePositions,
+       "static-channel POV-player sound uses the synthetic source and current world origin");
+ Check(g_Tf2RecorderSoundPositioned.load()==3,"static-channel POV-player sound is counted");
  Check(Emit(3)==77,"POV-owned weapon sound remains native");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
@@ -331,7 +341,7 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Emit(1,2,4)==77&&Emit(1,2,32)==77,"positioned stop/change requests reach native playback");
  Check(nativeStartSources[nativeStartSources.size()-2]==-3&&nativeStartSources.back()==-3,
        "start-path stop/change requests use the synthetic source while enabled");
- Check(g_Tf2RecorderSoundPositioned.load()==2,"stop/change requests are not counted as positioned starts");
+ Check(g_Tf2RecorderSoundPositioned.load()==3,"stop/change requests are not counted as positioned starts");
  const size_t beforeApiStop=nativeStartSources.size();
  StopSoundThroughEngine(1,2);
  Check(apiStopSources.size()==1&&apiStopSources[0]==1&&nativeStartSources.size()==beforeApiStop+1&&
