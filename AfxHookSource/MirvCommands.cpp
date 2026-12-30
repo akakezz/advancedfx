@@ -4819,6 +4819,10 @@ void Tf2RecorderSoundTraceCapture(const void *params, int source, int channel, i
 		g_Tf2RecorderSoundTraceDropped.fetch_add(1, std::memory_order_relaxed);
 		return;
 	}
+	// A stop/dump may have raced with this callback while it copied the
+	// snapshot. Do not append a late sample to an already stopped capture.
+	if (!g_Tf2RecorderSoundTraceEnabled.load(std::memory_order_relaxed))
+		return;
 	const size_t index = g_Tf2RecorderSoundTraceCount.load(std::memory_order_relaxed);
 	if (index >= g_Tf2RecorderSoundTraceCapacity)
 	{
