@@ -4615,7 +4615,7 @@ struct Tf2RecorderSoundTraceRecord
 	int SnapshotDemoTick = -1, LocalPlayer = 0;
 	bool StaticSound = false;
 	int Source = 0, Channel = 0;
-	uintptr_t Sfx = 0;
+	std::uintptr_t Sfx = 0;
 	float SoundOrigin[3]{}, SoundDirection[3]{};
 	bool UpdatePositions = false;
 	float Volume = 0;
