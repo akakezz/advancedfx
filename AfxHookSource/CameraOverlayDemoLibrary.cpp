@@ -4090,8 +4090,14 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     }
     DrawDemoLibraryAccentLabel("EVENT SEARCH", demoLibraryAccent,
         "Query completed indexes and browse recorded event types");
+    // Keep the two fill-height column children bounded by the workspace viewport.
+    // An auto-fit table makes their requested height depend on the outer scroll
+    // region's remaining space, which can feed back into its content height as
+    // the user scrolls.
+    const float eventSearchLayoutHeight = (std::max)(1.0f, ImGui::GetContentRegionAvail().y);
     if (!ImGui::BeginTable("##demo_event_search_layout", 2,
-                           ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+                           ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
+                           ImVec2(0.0f, eventSearchLayoutHeight)))
     {
         ImGui::EndTabItem();
         return;
