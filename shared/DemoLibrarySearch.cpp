@@ -31,6 +31,7 @@ void AppendSearchCacheKeyPart(std::string &key, const std::string &value)
 }
 
 std::string SearchResultPageCacheKey(const SearchFilters &filters,
+                                     const std::string &sourceRootKey,
                                      const SearchCursor &cursor,
                                      std::size_t limit,
                                      std::uint64_t catalogGeneration)
@@ -39,8 +40,7 @@ std::string SearchResultPageCacheKey(const SearchFilters &filters,
     key.reserve(256);
     AppendSearchCacheKeyPart(key, filters.Text);
     AppendSearchCacheKeyPart(key, filters.Demo);
-    AppendSearchCacheKeyPart(key, filters.SourceRoot.empty()
-        ? std::string() : CacheStorage::PathKey(filters.SourceRoot));
+    AppendSearchCacheKeyPart(key, sourceRootKey);
     AppendSearchCacheKeyPart(key, filters.Map);
     AppendSearchCacheKeyPart(key, filters.Event);
     AppendSearchCacheKeyPart(key, filters.Player);
@@ -287,11 +287,13 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
         catalogGeneration = m_CatalogGeneration;
     }
     if (!searchCatalog) return finish();
+    const auto sourceRootKey = filters.SourceRoot.empty()
+        ? std::string() : CacheStorage::PathKey(filters.SourceRoot);
     std::string resultPageCacheKey;
     bool resultPageCacheEnabled = true;
     try
     {
-        resultPageCacheKey = SearchResultPageCacheKey(filters, cursor, limit, catalogGeneration);
+        resultPageCacheKey = SearchResultPageCacheKey(filters, sourceRootKey, cursor, limit, catalogGeneration);
     }
     catch (...)
     {
@@ -427,7 +429,6 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
 
     const auto textNeedle = Lower(filters.Text);
     const auto demoNeedle = Lower(filters.Demo);
-    const auto sourceRootKey = filters.SourceRoot.empty() ? std::string() : CacheStorage::PathKey(filters.SourceRoot);
     const auto mapNeedle = Lower(filters.Map);
     const auto eventNeedle = Lower(filters.Event);
     const auto playerNeedle = Lower(filters.Player);

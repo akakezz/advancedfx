@@ -5000,19 +5000,15 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     DrawDemoCollectionsPanel(context, roots, entries, selectedSearchResult);
     if (!g_DemoLibraryUi.SearchStatus.empty())
         ImGui::TextWrapped("%s", g_DemoLibraryUi.SearchStatus.c_str());
-    if (g_DemoLibraryUi.LastSearchDiagnostics.TotalMilliseconds)
+    if (g_DemoLibraryUi.LastSearchDiagnostics.EntriesVisited ||
+        g_DemoLibraryUi.LastSearchDiagnostics.SearchRowsExamined ||
+        g_DemoLibraryUi.LastSearchDiagnostics.ResultCacheHits)
     {
         const auto &stats = g_DemoLibraryUi.LastSearchDiagnostics;
-        TextSecondary("Search work: %zu demos visited | %zu lookup candidates | %zu event blocks read / %zu skipped | %zu events decoded | %llu ms header fallbacks / %llu ms cache reads / %llu ms total",
-            stats.EntriesVisited, stats.LookupCandidates, stats.EventBlocksRead, stats.EventBlocksSkipped, stats.EventsDecoded,
-            static_cast<unsigned long long>(stats.CacheHeaderReadMilliseconds),
-            static_cast<unsigned long long>(stats.FullIndexLoadMilliseconds),
+        TextSecondary("Search work: %zu demos visited | %zu posting candidates | %zu rows examined | %llu ms total",
+            stats.EntriesVisited, stats.LookupCandidates, stats.SearchRowsExamined,
             static_cast<unsigned long long>(stats.TotalMilliseconds));
-        TextSecondary("Search reuse: decoded blocks %zu hits / %zu misses | directories %zu hits / %zu misses | %.1f MiB / 48 MiB decoded-block cache | %zu result-page hits",
-            stats.DecodedBlockCacheHits, stats.DecodedBlockCacheMisses,
-            stats.DirectoryCacheHits, stats.DirectoryCacheMisses,
-            double(stats.DecodedBlockCacheMemoryBytes) / (1024.0 * 1024.0),
-            stats.ResultCacheHits);
+        TextSecondary("Search reuse: %zu result-page cache hits", stats.ResultCacheHits);
     }
         ImGui::EndTabItem();
     }
