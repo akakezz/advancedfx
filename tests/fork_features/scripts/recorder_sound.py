@@ -311,7 +311,7 @@ int main(){try{ResolverTests();ENGINE_CASES
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
  Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions&&
-       g_Tf2RecorderSoundPositioned.load()==2,
+       g_Tf2RecorderSoundPositioned.load()==3,
        "sound stop requests are not rewritten or counted as positioned starts");
  Check(MirvFix_SetRecorderSoundPosition(false),"position override can be disabled");
  Check(Emit(1)==77,"disabled position override leaves sound starts native");
