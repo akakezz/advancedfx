@@ -16,11 +16,8 @@ native = (root / 'AfxHookSource/MirvCommands.cpp').read_text()
 code = native[native.index('// TF2 POV recorder sound mute.'):native.index('// End TF2 POV recorder sound mute.')]
 platform_a=code.index('// Platform-specific resolver')
 platform_b=code.index('// End platform-specific recorder sound resolver.')
-resolver=code[code.index('void *Tf2FindStartSound('):code.index('#if defined(_M_IX86)', code.index('void *Tf2FindStartSound('))]
-stop_hook_start=code.index('#if defined(_M_IX86)', code.index('void *Tf2FindStartSound('))
-stop_hook_end=code.index('bool Tf2InstallRecorderSoundHook(', stop_hook_start)
-stop_hook=code[stop_hook_start:stop_hook_end]
-code=code[:platform_a]+'bool Tf2InstallRecorderSoundHook(void *);\n'+stop_hook+code[platform_b:]
+resolver=code[code.index('void *Tf2FindStartSound('):code.index('bool Tf2InstallRecorderSoundHook(')]
+code=code[:platform_a]+'bool Tf2InstallRecorderSoundHook(void *);\n'+code[platform_b:]
 command = native[native.index('// TF2 recorder sound command.'):native.index('// End TF2 recorder sound command.')]
 preamble = r'''
 DEMO_FIX_PREFERENCE_ENUM
@@ -164,7 +161,7 @@ void ResolverTests(){
 test = r'''
 std::vector<Tf2ActiveSound> sounds;
 unsigned char lastStartParams[96]{};
-std::vector<int> nativeStartSources, nativeStopSources;
+std::vector<int> nativeStartSources, apiStopSources;
 void*table[18]={};
 struct SoundInterface{void**Vtable=table;}soundInterface;
 bool interfaceAvailable=true,badQuery=false,hookAvailable=true;int queries=0,writes=0,starts=0;
@@ -177,8 +174,7 @@ int Start(void*params){
  }
  return 77;
 }
-void Stop(void*,int source,int channel,const char*){nativeStopSources.push_back(source);}
-namespace { bool Tf2InstallRecorderSoundHook(void*){if(!hookAvailable)return false;g_Tf2StartSound=Start;g_Tf2StopSound=Stop;return true;} }
+namespace { bool Tf2InstallRecorderSoundHook(void*){if(!hookAvailable)return false;g_Tf2StartSound=Start;return true;} }
 // Native emitter layout: flags precede pitch. Populate both, including normal pitch 100.
 int Emit(int source,int channel=2,int flags=0,bool ambient=false,int pitch=100){
  char p[96]{};p[0]=ambient;memcpy(p+8,&source,4);memcpy(p+12,&channel,4);
@@ -190,6 +186,12 @@ int Emit(int source,int channel=2,int flags=0,bool ambient=false,int pitch=100){
  memcpy(p+(sizeof(void*)==8?52:48),&volume,4);memcpy(p+(sizeof(void*)==8?56:52),&level,4);
  memcpy(p+(sizeof(void*)==8?60:56),&flags,4);memcpy(p+(sizeof(void*)==8?64:60),&pitch,4);
  return Tf2RecorderStartSound(p);
+}
+// Mirrors CEngineSoundClient::StopSound: it emits a regular StartSoundParams_t
+// request with the stop flag, which the lower-level hook can remap.
+void StopSoundThroughEngine(int source,int channel){
+ apiStopSources.push_back(source);
+ Emit(source,channel,32,false,100);
 }
 void Query(void*,Tf2ActiveSoundList&list){
  ++queries;
@@ -322,9 +324,11 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(nativeStartSources[nativeStartSources.size()-2]==-3&&nativeStartSources.back()==-3,
        "start-path stop/change requests use the synthetic source while enabled");
  Check(g_Tf2RecorderSoundPositioned.load()==1,"stop/change requests are not counted as positioned starts");
- nativeStopSources.clear();Tf2RecorderStopSound(&soundInterface,1,2,"test.wav");
- Check(nativeStopSources.size()==2&&nativeStopSources[0]==1&&nativeStopSources[1]==-3,
-       "IEngineSound StopSound mirrors POV-player stops to the synthetic source");
+ const size_t beforeApiStop=nativeStartSources.size();
+ StopSoundThroughEngine(1,2);
+ Check(apiStopSources.size()==1&&apiStopSources[0]==1&&nativeStartSources.size()==beforeApiStop+1&&
+       nativeStartSources.back()==-3,
+       "IEngineSound StopSound reaches the synthetic source through its StartSound stop event");
  Check(MirvFix_SetRecorderSoundPosition(false),"position override can be disabled");
  Check(Emit(1)==77,"disabled position override preserves native player start behavior");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
@@ -337,9 +341,11 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(nativeStartSources.size()==beforeDisabledStops+2&&nativeStartSources[beforeDisabledStops]==1&&
        nativeStartSources[beforeDisabledStops+1]==-3,
        "disabled mode mirrors stop/change requests to clear previously remapped sounds");
- nativeStopSources.clear();Tf2RecorderStopSound(&soundInterface,1,2,"test.wav");
- Check(nativeStopSources.size()==2&&nativeStopSources[0]==1&&nativeStopSources[1]==-3,
-       "StopSound continues to clear both identities after disabling positioning");
+ const size_t beforeApiStopDisabled=nativeStartSources.size();
+ StopSoundThroughEngine(1,2);
+ Check(apiStopSources.size()==2&&nativeStartSources.size()==beforeApiStopDisabled+2&&
+       nativeStartSources[beforeApiStopDisabled]==1&&nativeStartSources[beforeApiStopDisabled+1]==-3,
+       "StopSound clears both native and synthetic identities after disabling positioning");
  puts("Recorder sound mute, POV trace and position override tests passed");return 0;
 }catch(const std::exception&e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
 '''
