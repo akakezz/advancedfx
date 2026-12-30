@@ -19,7 +19,7 @@ namespace DemoLibrary
 {
 namespace CacheStorage
 {
-inline constexpr std::uint32_t CacheVersion = 29;
+inline constexpr std::uint32_t CacheVersion = 30;
 
 template <typename T>
 bool WriteValue(std::ostream &stream, const T &value)
@@ -143,23 +143,23 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
                      const std::filesystem::path &newSource,
                      std::uint64_t expectedOptionsFingerprint,
                      std::string *failureReason = nullptr);
-// Read the compact search rows and per-demo posting lists without decoding the
-// original event blocks. This is intended for one-time catalogue hydration.
+// Build an interned, compact search representation from the cached event payload.
+// The rows remain in memory only; the full event blocks are the sole persisted copy.
 bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                    std::vector<std::string> &strings,
+                    std::vector<DemoTimeline::SearchFieldRef> &fields,
                     std::vector<DemoTimeline::SearchEventRow> &rows,
-                    SearchLookupIndex &lookup, CacheHeader *metadata = nullptr,
+                    CacheHeader *metadata = nullptr,
                     std::uint64_t expectedOptionsFingerprint = 0);
 // Load only the cached block containing a selected event for the details inspector.
 bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
                  std::uint32_t eventIndex, int tick, const std::string &eventName,
                  DemoTimeline::Event &event,
                  std::uint64_t expectedOptionsFingerprint = 0);
-void BuildSearchRows(const DemoTimeline::Index &index,
+bool BuildSearchRows(const DemoTimeline::Index &index,
+                     std::vector<std::string> &strings,
+                     std::vector<DemoTimeline::SearchFieldRef> &fields,
                      std::vector<DemoTimeline::SearchEventRow> &rows);
-void BuildSearchCandidatePositions(const SearchLookupIndex &lookup,
-                                   const SearchBlockFilter &filter,
-                                   std::uint32_t eventCount,
-                                   std::vector<std::uint32_t> &candidates);
 bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
                     std::string *failureReason);
 

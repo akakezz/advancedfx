@@ -1322,7 +1322,7 @@ static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, b
 
     if (seek && ui.PendingSeek && ui.PendingFile == canonicalFile)
     {
-        ui.PendingTick = result.EventValue().Tick;
+        ui.PendingTick = result.EventTick();
         ui.PendingSeekLeadIn = true;
         ui.PendingSeekRequiresIndex = true;
         ui.PendingSeekWaitFrames = 0;
@@ -1357,7 +1357,7 @@ static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, b
         activePlayback == canonicalFile && activeIndex == canonicalFile &&
         TimelineMatchesDemo(context))
     {
-        const int targetTick = (std::max)(0, result.EventValue().Tick - (std::max)(0, timeline.EventLeadTicks));
+        const int targetTick = (std::max)(0, result.EventTick() - (std::max)(0, timeline.EventLeadTicks));
         if (context.TryGoToDemoTick(targetTick))
         {
             ui.SearchStatus = "Sought to the selected event.";
@@ -1367,7 +1367,7 @@ static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, b
         // temporarily unavailable (for example during a playback transition).
         ui.PendingSeek = true;
         ui.PendingFile = canonicalFile;
-        ui.PendingTick = result.EventValue().Tick;
+        ui.PendingTick = result.EventTick();
         ui.PendingSeekLeadIn = true;
         ui.PendingSeekRequiresIndex = true;
         ui.PendingSeekWaitFrames = 0;
@@ -1387,7 +1387,7 @@ static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, b
     NotifyDemoPlaybackFile(path.c_str());
     ui.PendingSeek = seek;
     ui.PendingFile = canonicalFile;
-    ui.PendingTick = result.EventValue().Tick;
+    ui.PendingTick = result.EventTick();
     ui.PendingSeekLeadIn = true;
     ui.PendingSeekRequiresIndex = true;
     ui.PendingSeekWaitFrames = seek ? 2 : 0;
@@ -2005,10 +2005,10 @@ void CaptureDemoLibraryOverlaySettings(const DemoLibraryOverlayContext &context)
 		const auto &selectedResult = ui.Results[static_cast<std::size_t>(ui.SelectedResult)];
 		capturePath(saved.SelectedResultFile, selectedResult.File);
 		capturePath(saved.SelectedResultSourceRoot, selectedResult.SourceRoot);
-		captureText(saved.SelectedResultName, selectedResult.EventValue().Name.c_str());
-		captureInt(saved.SelectedResultTick, selectedResult.EventValue().Tick);
+		captureText(saved.SelectedResultName, selectedResult.EventName().c_str());
+		captureInt(saved.SelectedResultTick, selectedResult.EventTick());
 		captureUnsigned(saved.SelectedResultSummaryHash,
-			DemoLibrarySettingsStringHash(selectedResult.EventValue().Summary));
+			DemoLibrarySettingsStringHash(selectedResult.EventSummary()));
 		ui.RestoreSelectedResult = false;
 	}
 	else if (!ui.RestoreSelectedResult)
@@ -2931,8 +2931,8 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     {
         AddDemoCollectionReference(ui.SelectedCollectionId, selectedSearchResult->File,
             selectedSearchResult->SourceRoot, advancedfx::DemoCollections::ReferenceKind::Moment,
-            advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent, selectedSearchResult->EventValue().Tick,
-            ui.NewMomentEndTick, DemoLibraryEventDisplayName(selectedSearchResult->EventValue().Name) +
+            advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent, selectedSearchResult->EventTick(),
+            ui.NewMomentEndTick, DemoLibraryEventDisplayName(selectedSearchResult->EventName()) +
                 " - " + selectedSearchResult->DisplaySummary(),
             selectedSearchResult->Map, selectedSearchResult->TotalTicks, selectedSearchResult->Interval);
         ui.NewMomentEndTick = -1;
@@ -4423,9 +4423,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     auto selected = std::find_if(ui.Results.begin(), ui.Results.end(), [&](const auto &result) {
                         return result.File.u8string() == savedSelection.SelectedResultFile &&
                             result.SourceRoot.u8string() == savedSelection.SelectedResultSourceRoot &&
-                            result.EventValue().Tick == savedSelection.SelectedResultTick &&
-                            result.EventValue().Name == savedSelection.SelectedResultName &&
-                            DemoLibrarySettingsStringHash(result.EventValue().Summary) ==
+                            result.EventTick() == savedSelection.SelectedResultTick &&
+                            result.EventName() == savedSelection.SelectedResultName &&
+                            DemoLibrarySettingsStringHash(result.EventSummary()) ==
                                 savedSelection.SelectedResultSummaryHash;
                     });
                     if (selected != ui.Results.end())
@@ -4521,24 +4521,25 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ImGui::NextColumn();
                     TextSecondary("%s", filename.c_str());
                     ImGui::NextColumn();
-                    ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.42f, 1.0f), "%d", result.EventValue().Tick);
+                    ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.42f, 1.0f), "%d", result.EventTick());
                     ImGui::NextColumn();
-                    ImGui::TextColored(DemoLibraryCategoryColor(result.EventValue().Kind), "%s",
-                                       DemoLibraryCategoryName(result.EventValue().Kind));
+                    ImGui::TextColored(DemoLibraryCategoryColor(result.EventKind()), "%s",
+                                       DemoLibraryCategoryName(result.EventKind()));
                     ImGui::NextColumn();
                     const std::string &displaySummary = result.DisplaySummary();
-                    ImGui::Text("%s - %s", DemoLibraryEventDisplayName(result.EventValue().Name).c_str(), displaySummary.c_str());
+                    ImGui::Text("%s - %s", DemoLibraryEventDisplayName(result.EventName()).c_str(), displaySummary.c_str());
                     if (ImGui::IsItemHovered())
                     {
+                        const auto eventView = result.EventView();
                         auto findField = [&](const std::string &key) -> const std::string * {
-                            return advancedfx::DemoTimeline::GetField(result.EventValue(), key);
+                            return advancedfx::DemoTimeline::GetField(eventView, key);
                         };
                         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
                         ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.075f, 0.085f, 0.105f, 0.98f));
                         ImGui::BeginTooltip();
-                        ImGui::TextUnformatted(DemoLibraryEventDisplayName(result.EventValue().Name).c_str());
-                        TextSecondary("%s", result.EventValue().Name.c_str());
-                        ImGui::TextColored(ImVec4(0.55f, 0.78f, 1.0f, 1.0f), "%s", result.EventValue().Name.c_str());
+                        ImGui::TextUnformatted(DemoLibraryEventDisplayName(result.EventName()).c_str());
+                        TextSecondary("%s", result.EventName().c_str());
+                        ImGui::TextColored(ImVec4(0.55f, 0.78f, 1.0f, 1.0f), "%s", result.EventName().c_str());
                         ImGui::Separator();
                         ImGui::TextWrapped("%s", displaySummary.c_str());
                         static const char *const contextRoles[] = {
@@ -4626,10 +4627,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         for (const char *key : {"weapon_def_index", "projectileType", "projectile_weapon_id", "deflection_weapon_id", "projectile_entindex", "deflected_object_entindex", "num_hit", "num_direct_hit"})
                             if (const auto *value = findField(key))
                                 ImGui::Text("%s: %s", key, value->c_str());
-                        if (std::any_of(result.EventValue().EnrichedFields.begin(), result.EventValue().EnrichedFields.end(),
-                                [](const advancedfx::DemoTimeline::EnrichedField &field) {
-                                    return field.Layer == advancedfx::DemoTimeline::FieldLayer::Derived;
-                                }))
+                        if (result.HasDerivedFields())
                         {
                             ImGui::Separator();
                             TextSecondary("INTERPRETATIONS");
@@ -4646,25 +4644,41 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                             };
                             for (const auto &entry : interpretedLabels)
                             {
-                                const auto *found = advancedfx::DemoTimeline::GetDerivedField(result.EventValue(), entry.first);
+                                const auto *found = advancedfx::DemoTimeline::GetDerivedField(eventView, entry.first);
                                 if (!found || *found != "1") continue;
                                 ImGui::TextUnformatted(entry.second);
                             }
-                            if (const auto *kill = advancedfx::DemoTimeline::GetDerivedField(result.EventValue(), "special_kill"))
+                            if (const auto *kill = advancedfx::DemoTimeline::GetDerivedField(eventView, "special_kill"))
                                 ImGui::Text("Kill type: %s", kill->c_str());
-                            if (const auto *medigunType = advancedfx::DemoTimeline::GetField(result.EventValue(), "medigun_type"))
+                            if (const auto *medigunType = advancedfx::DemoTimeline::GetField(eventView, "medigun_type"))
                                 ImGui::Text("Medigun type: %s", medigunType->c_str());
-                            if (const auto *segments = advancedfx::DemoTimeline::GetField(result.EventValue(), "vaccinator_charge_segments_ready"))
+                            if (const auto *segments = advancedfx::DemoTimeline::GetField(eventView, "vaccinator_charge_segments_ready"))
                                 ImGui::Text("Vaccinator charge segments ready: %s", segments->c_str());
-                            if (const auto *resist = advancedfx::DemoTimeline::GetField(result.EventValue(), "vaccinator_resist_type"))
+                            if (const auto *resist = advancedfx::DemoTimeline::GetField(eventView, "vaccinator_resist_type"))
                                 ImGui::Text("Vaccinator resistance: %s", resist->c_str());
                         }
-                        if (!result.EventValue().Fields.empty())
+                        bool hasRawFields = false;
+                        if (eventView.Strings && eventView.Fields)
+                        {
+                            const auto fieldEnd = static_cast<std::size_t>(eventView.FirstField) + eventView.FieldCount;
+                            for (std::size_t fieldIndex = eventView.FirstField; fieldIndex < fieldEnd; ++fieldIndex)
+                                if ((*eventView.Fields)[fieldIndex].Layer == 0xff)
+                                { hasRawFields = true; break; }
+                        }
+                        if (hasRawFields)
                         {
                             ImGui::Separator();
                             TextSecondary("RAW RECORDED FIELDS");
-                            for (const auto &field : result.EventValue().Fields)
-                                ImGui::Text("%s: %s", field.first.c_str(), field.second.c_str());
+                            const auto fieldEnd = static_cast<std::size_t>(eventView.FirstField) + eventView.FieldCount;
+                            for (std::size_t fieldIndex = eventView.FirstField; fieldIndex < fieldEnd; ++fieldIndex)
+                            {
+                                const auto &field = (*eventView.Fields)[fieldIndex];
+                                if (field.Layer != 0xff || field.NameId >= eventView.Strings->size() ||
+                                    field.ValueId >= eventView.Strings->size())
+                                    continue;
+                                ImGui::Text("%s: %s", (*eventView.Strings)[field.NameId].c_str(),
+                                    (*eventView.Strings)[field.ValueId].c_str());
+                            }
                         }
                         ImGui::EndTooltip();
                         ImGui::PopStyleColor();
@@ -4699,7 +4713,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ui.SearchInspectorStatus.clear();
                     auto fullEvent = std::make_shared<advancedfx::DemoTimeline::Event>();
                     if (GetDemoLibrary().LoadEventAt(selectedEvent.File, selectedEvent.EventIndex,
-                            selectedEvent.EventValue().Tick, selectedEvent.EventValue().Name, *fullEvent))
+                            selectedEvent.EventTick(), selectedEvent.EventName(), *fullEvent))
                         ui.SearchInspectorEvent = std::move(fullEvent);
                     else
                         ui.SearchInspectorStatus = "Full event details are unavailable; showing compact search fields.";
@@ -4721,8 +4735,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             const auto &selectedEvent = ui.Results[static_cast<std::size_t>(ui.SelectedResult)];
             DrawDemoCollectionQuickAdd("event",
                 selectedEvent.File, selectedEvent.SourceRoot,
-                selectedEvent.EventValue().Tick,
-                DemoLibraryEventDisplayName(selectedEvent.EventValue().Name) + " - " +
+                selectedEvent.EventTick(),
+                DemoLibraryEventDisplayName(selectedEvent.EventName()) + " - " +
                     selectedEvent.DisplaySummary(),
                 selectedEvent.Map, selectedEvent.TotalTicks, selectedEvent.Interval,
                 advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent);
@@ -5001,14 +5015,12 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     if (!g_DemoLibraryUi.SearchStatus.empty())
         ImGui::TextWrapped("%s", g_DemoLibraryUi.SearchStatus.c_str());
     if (g_DemoLibraryUi.LastSearchDiagnostics.EntriesVisited ||
-        g_DemoLibraryUi.LastSearchDiagnostics.SearchRowsExamined ||
-        g_DemoLibraryUi.LastSearchDiagnostics.ResultCacheHits)
+        g_DemoLibraryUi.LastSearchDiagnostics.SearchRowsExamined)
     {
         const auto &stats = g_DemoLibraryUi.LastSearchDiagnostics;
-        TextSecondary("Search work: %zu demos visited | %zu posting candidates | %zu rows examined | %llu ms total",
-            stats.EntriesVisited, stats.LookupCandidates, stats.SearchRowsExamined,
+        TextSecondary("Search scan: %zu demos visited | %zu rows examined | %llu ms total",
+            stats.EntriesVisited, stats.SearchRowsExamined,
             static_cast<unsigned long long>(stats.TotalMilliseconds));
-        TextSecondary("Search reuse: %zu result-page cache hits", stats.ResultCacheHits);
     }
         ImGui::EndTabItem();
     }

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <map>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -69,16 +70,41 @@ struct Event
 	std::map<std::string, std::string> Fields;
 	std::vector<EnrichedField> EnrichedFields;
 };
-// Lightweight, persisted event metadata used by Demo Library search. The full
-// event payload remains in the cache and is loaded only for inspection.
+// Compact, persisted event metadata. Strings are interned once per demo; rows
+// and fields refer to them by 32-bit IDs. The full event payload remains separate.
+struct SearchFieldRef
+{
+    std::uint32_t NameId = 0;
+    std::uint32_t ValueId = 0;
+    std::uint8_t Layer = 0xff; // 0xff = native field; otherwise FieldLayer.
+};
 struct SearchEventRow
 {
     std::uint32_t EventIndex = 0;
-    Event EventValue;
-    std::string SearchText;
-    std::string DisplaySummary;
+    int Tick = 0;
+    Category Kind = Category::Player;
+    bool RecorderDeath = false;
+    std::uint32_t NameId = 0;
+    std::uint32_t SummaryId = 0;
+    std::uint32_t FirstField = 0;
+    std::uint32_t FieldCount = 0;
 };
- 
+struct SearchEventView
+{
+    int Tick = 0;
+    Category Kind = Category::Player;
+    bool RecorderDeath = false;
+    std::string_view Name;
+    std::string_view Summary;
+    const std::vector<std::string> *Strings = nullptr;
+    const std::vector<SearchFieldRef> *Fields = nullptr;
+    std::uint32_t FirstField = 0;
+    std::uint32_t FieldCount = 0;
+};
+SearchEventView MakeSearchEventView(const SearchEventRow &row,
+    const std::vector<std::string> &strings, const std::vector<SearchFieldRef> &fields);
+Event MaterializeSearchEvent(const SearchEventView &event);
+
 // Receives native game events while the network-state parser is already
 // traversing the demo. The sink preserves the existing native event
 // interpretation without requiring a second pass over the recording.
@@ -102,6 +128,7 @@ class TextMatcher
 public:
     explicit TextMatcher(const std::string &lowerNeedle);
     bool Matches(const Event &event) const;
+    bool Matches(const SearchEventView &event) const;
 
 private:
     std::string m_Needle;
@@ -116,10 +143,14 @@ bool IsPlayerNameValue(const std::string &value);
 // Return a canonical user-facing summary for movement and compact condition
 // events, independent of stale or intentionally omitted cached summary strings.
 std::string DisplaySummary(const Event &event);
+std::string DisplaySummary(const SearchEventView &event);
 // Look up a field across native, contextual and interpreted data, in that order.
 const std::string *GetField(const Event &event, const std::string &name);
 const std::string *GetContextField(const Event &event, const std::string &name);
 const std::string *GetDerivedField(const Event &event, const std::string &name);
+const std::string *GetField(const SearchEventView &event, const std::string &name);
+const std::string *GetContextField(const SearchEventView &event, const std::string &name);
+const std::string *GetDerivedField(const SearchEventView &event, const std::string &name);
 struct Index;
 struct PlayerStateSnapshot
 {
@@ -138,16 +169,24 @@ const PlayerStateSnapshot *FindPlayerStateAt(const std::vector<PlayerStateSnapsh
 // network player-state snapshot at the event tick when context is missing.
 bool MatchesRoleStateFilters(const Event &event, const Index &index, const char *role,
                              const std::string &classFilter, const std::string &teamFilter);
+bool MatchesRoleStateFilters(const SearchEventView &event, const Index &index, const char *role,
+                             const std::string &classFilter, const std::string &teamFilter);
 // A special-kill match is valid only for a player_death record.
 bool MatchesSpecialKill(const Event &event, const std::string &specialKill);
+bool MatchesSpecialKill(const SearchEventView &event, const std::string &specialKill);
 // Match a user-facing condition name (e.g. Jarate or Gas Passer) without
 // requiring knowledge of derived_player_condition_changed.
 bool MatchesCondition(const Event &event, const std::string &condition);
+bool MatchesCondition(const SearchEventView &event, const std::string &condition);
 // Match a normalized player-death cause or critical classification.
 bool MatchesDeathType(const Event &event, const std::string &deathType);
+bool MatchesDeathType(const SearchEventView &event, const std::string &deathType);
 bool MatchesDeathCritical(const Event &event, const std::string &criticalType);
+bool MatchesDeathCritical(const SearchEventView &event, const std::string &criticalType);
 bool MatchesMedigunType(const Event &event, const std::string &medigunType);
+bool MatchesMedigunType(const SearchEventView &event, const std::string &medigunType);
 bool MatchesMoment(const Event &event, const std::string &moment);
+bool MatchesMoment(const SearchEventView &event, const std::string &moment);
 struct EntityPropertyStat
 {
     std::string Name;

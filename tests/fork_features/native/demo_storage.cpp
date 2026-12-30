@@ -762,13 +762,13 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         scopedSearch.SourceRoot = sourceDirectory;
         const auto allSearchResults = library.Search(scopedSearch, 16);
         Check(allSearchResults.size() == 3 &&
-              allSearchResults[0].EventValue().Tick == 100 &&
-              allSearchResults[1].EventValue().Tick == 200 &&
-              allSearchResults[2].EventValue().Tick == 300,
+              allSearchResults[0].EventTick() == 100 &&
+              allSearchResults[1].EventTick() == 200 &&
+              allSearchResults[2].EventTick() == 300,
               "Search returns every matching event in stable tick order");
 
         const auto convenienceResults = library.Search("Pyro reflects a rocket", 16);
-        Check(convenienceResults.size() == 1 && convenienceResults.front().EventValue().Tick == 300,
+        Check(convenienceResults.size() == 1 && convenienceResults.front().EventTick() == 300,
               "The text-query convenience overload uses the same production search implementation");
 
         auto oneFilter = [&](DemoLibrary::SearchFilters filters) {
@@ -781,12 +781,12 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto textLookupBatch = library.SearchNext(
             textFilter, DemoLibrary::SearchCursor{}, 16);
         Check(textLookupBatch.Results.size() == 1 &&
-              textLookupBatch.Diagnostics.LookupCandidates == 1,
-              "The persisted trigram lookup resolves a unique text hit before event predicates run");
+              textLookupBatch.Diagnostics.SearchRowsExamined == 3,
+              "A direct compact-row scan resolves text matches without decoding event payload blocks");
         DemoLibrary::SearchFilters eventFilter;
         eventFilter.Event = "object_deflected";
         const auto deflectResults = oneFilter(eventFilter);
-        Check(deflectResults.size() == 1 && deflectResults.front().EventValue().Tick == 300,
+        Check(deflectResults.size() == 1 && deflectResults.front().EventTick() == 300,
               "Event-name filters match native event names");
         DemoLibrary::SearchFilters playerFilter;
         playerFilter.Player = "Pyro";
@@ -811,15 +811,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto compactWeaponBatch = library.SearchNext(
             compactWeaponFilter, DemoLibrary::SearchCursor{}, 16);
         Check(compactWeaponBatch.Results.size() == 1 &&
-              compactWeaponBatch.Diagnostics.LookupCandidates == 1,
-              "Weapon lookup postings preserve space-insensitive matching without scanning unrelated events");
+              compactWeaponBatch.Diagnostics.SearchRowsExamined == 3,
+              "Direct compact-row scans preserve space-insensitive weapon matching");
         DemoLibrary::SearchFilters numericWeaponFilter;
         numericWeaponFilter.Weapon = "#42";
         const auto numericWeaponBatch = library.SearchNext(
             numericWeaponFilter, DemoLibrary::SearchCursor{}, 16);
         Check(numericWeaponBatch.Results.size() == 1 &&
-              numericWeaponBatch.Diagnostics.LookupCandidates == 1,
-              "Prefixed numeric weapon filters use exact identifier postings");
+              numericWeaponBatch.Diagnostics.SearchRowsExamined == 3,
+              "Prefixed numeric weapon filters retain exact identifier matching during a compact-row scan");
         DemoLibrary::SearchFilters killIconFilter;
         killIconFilter.Weapon = "Deflect Rocket";
         Check(oneFilter(killIconFilter).empty(),
@@ -830,7 +830,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             if (i != static_cast<std::size_t>(DemoTimeline::Category::Deaths))
                 categoryFilter.Categories[i] = false;
         const auto deathOnly = oneFilter(categoryFilter);
-        Check(deathOnly.size() == 1 && deathOnly.front().EventValue().Tick == 100,
+        Check(deathOnly.size() == 1 && deathOnly.front().EventTick() == 100,
               "Category filters isolate the selected event category");
         DemoLibrary::SearchFilters absentCategoryFilter;
         absentCategoryFilter.SourceRoot = sourceDirectory;
@@ -847,7 +847,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         tickFilter.MinTick = 200;
         tickFilter.MaxTick = 200;
         const auto tickMatch = oneFilter(tickFilter);
-        Check(tickMatch.size() == 1 && tickMatch.front().EventValue().Tick == 200,
+        Check(tickMatch.size() == 1 && tickMatch.front().EventTick() == 200,
               "Inclusive min/max tick filters select the matching event");
 
         auto caseInsensitiveText = scopedSearch;
@@ -855,7 +855,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto caseInsensitiveResults = library.SearchNext(
             caseInsensitiveText, DemoLibrary::SearchCursor{}, 16);
         Check(caseInsensitiveResults.Results.size() == 1 &&
-              caseInsensitiveResults.Results.front().EventValue().Tick == 100,
+              caseInsensitiveResults.Results.front().EventTick() == 100,
               "Search text remains case-insensitive with allocation-free streaming matching");
 
         auto fieldBoundaryText = scopedSearch;
@@ -863,7 +863,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto fieldBoundaryResults = library.SearchNext(
             fieldBoundaryText, DemoLibrary::SearchCursor{}, 16);
         Check(fieldBoundaryResults.Results.size() == 1 &&
-              fieldBoundaryResults.Results.front().EventValue().Tick == 100,
+              fieldBoundaryResults.Results.front().EventTick() == 100,
               "Streaming text matching preserves phrases across adjacent event fields");
 
         auto mapMismatch = scopedSearch;
@@ -891,12 +891,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto victimStateBatch = library.SearchNext(
             victimStateSearch, DemoLibrary::SearchCursor{}, 16);
         Check(victimStateBatch.Results.size() == 1 &&
-              victimStateBatch.Results.front().EventValue().Tick == 100 &&
+              victimStateBatch.Results.front().EventTick() == 100 &&
               victimStateBatch.Diagnostics.FullIndexLoads == 0 &&
-              victimStateBatch.Diagnostics.LookupCandidates == 1 &&
-              victimStateBatch.Diagnostics.SearchRowsExamined == 1 &&
+              victimStateBatch.Diagnostics.SearchRowsExamined == 3 &&
               victimStateBatch.Diagnostics.EventBlocksRead == 0 && victimStateBatch.Diagnostics.EventsDecoded == 0,
-              "A role-state search resolves class filters from the preloaded player-state snapshot");
+              "A role-state scan resolves class filters from the preloaded player-state snapshot");
 
         auto emptyTickWindow = scopedSearch;
         emptyTickWindow.MinTick = 300;
@@ -910,16 +909,16 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         boundedSearch.MinTick = 100;
         boundedSearch.MaxTick = 200;
         auto boundedPage = library.SearchNext(boundedSearch, DemoLibrary::SearchCursor{}, 1);
-        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventValue().Tick == 100 &&
+        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventTick() == 100 &&
               boundedPage.Next.EventIndex == 1,
               "Tick-window pagination begins at the first event inside the inclusive range");
         boundedPage = library.SearchNext(boundedSearch, boundedPage.Next, 1);
-        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventValue().Tick == 200 &&
+        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventTick() == 200 &&
               boundedPage.Next.EventIndex == 0,
               "Tick-window pagination advances past the range without visiting later events");
 
         auto page = library.SearchNext(scopedSearch, DemoLibrary::SearchCursor{}, 1);
-        Check(page.Results.size() == 1 && page.Results.front().EventValue().Tick == 100 &&
+        Check(page.Results.size() == 1 && page.Results.front().EventTick() == 100 &&
               page.Next.EventIndex == 1 && !page.Next.Complete,
               "The first paginated search call returns one event and a continuation cursor");
         auto differentQuery = scopedSearch;
@@ -927,18 +926,18 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto reusedIndexBatch = library.SearchNext(
             differentQuery, DemoLibrary::SearchCursor{}, 16);
         Check(reusedIndexBatch.Results.size() == 1 &&
-              reusedIndexBatch.Results.front().EventValue().Tick == 200 &&
+              reusedIndexBatch.Results.front().EventTick() == 200 &&
               reusedIndexBatch.Diagnostics.FullIndexLoads == 0 &&
-              reusedIndexBatch.Diagnostics.SearchRowsExamined == 1 &&
+              reusedIndexBatch.Diagnostics.SearchRowsExamined == 3 &&
               reusedIndexBatch.Diagnostics.EventBlocksRead == 0 &&
               reusedIndexBatch.Diagnostics.EventsDecoded == 0,
               "Different filter queries reuse the hydrated search catalogue");
         page = library.SearchNext(scopedSearch, page.Next, 1);
-        Check(page.Results.size() == 1 && page.Results.front().EventValue().Tick == 200 &&
+        Check(page.Results.size() == 1 && page.Results.front().EventTick() == 200 &&
               page.Next.EventIndex == 2,
               "The search cursor resumes at the next event without rescanning the first page");
         page = library.SearchNext(scopedSearch, page.Next, 1);
-        Check(page.Results.size() == 1 && page.Results.front().EventValue().Tick == 300,
+        Check(page.Results.size() == 1 && page.Results.front().EventTick() == 300,
               "The final matching event is returned on the third search page");
         if (!page.Next.Complete)
         {
@@ -1008,35 +1007,65 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               completeBlockDiagnostics.EventsDecoded == 16384 &&
               completeBlockDiagnostics.DirectoryCacheMisses == 1 &&
               !completeBlockDiagnostics.Partial,
-              "A full version-29 cache read round-trips all blocks and verifies their directories");
+              "A full version-30 cache read round-trips all blocks and verifies their directories");
+        auto sameEnrichedFields = [](const std::vector<DemoTimeline::EnrichedField> &left,
+                                     const std::vector<DemoTimeline::EnrichedField> &right) {
+            if (left.size() != right.size()) return false;
+            for (std::size_t i = 0; i < left.size(); ++i)
+                if (left[i].Name != right[i].Name || left[i].Value != right[i].Value ||
+                    left[i].Layer != right[i].Layer)
+                    return false;
+            return true;
+        };
         DemoTimeline::Event selectedFullEvent;
         Check(library.LoadEventAt(blockSearchDemo, 15000, 15000,
                   blockIndex.Events[15000].Name, selectedFullEvent) &&
               selectedFullEvent.Tick == blockIndex.Events[15000].Tick &&
-              selectedFullEvent.Fields == blockIndex.Events[15000].Fields,
-              "Selecting a search result loads its complete event from the containing cache block");
+              selectedFullEvent.Name == blockIndex.Events[15000].Name &&
+              selectedFullEvent.Summary == blockIndex.Events[15000].Summary &&
+              selectedFullEvent.Fields == blockIndex.Events[15000].Fields &&
+              sameEnrichedFields(selectedFullEvent.EnrichedFields, blockIndex.Events[15000].EnrichedFields),
+              "Selecting a search result loads every raw and enriched field from the authoritative cache block");
+        std::vector<std::string> persistedSearchStrings;
+        std::vector<DemoTimeline::SearchFieldRef> persistedSearchFields;
         std::vector<DemoTimeline::SearchEventRow> persistedSearchRows;
-        DemoLibrary::CacheStorage::SearchLookupIndex persistedSearchLookup;
         DemoLibrary::CacheStorage::CacheHeader persistedSearchHeader;
         Check(DemoLibrary::CacheStorage::ReadSearchRows(
                   DemoLibrary::CacheStorage::CacheFile(cacheDirectory, blockSearchDemo),
-                  blockSearchDemo, persistedSearchRows, persistedSearchLookup,
+                  blockSearchDemo, persistedSearchStrings, persistedSearchFields, persistedSearchRows,
                   &persistedSearchHeader, options.Fingerprint()) &&
               persistedSearchRows.size() == blockIndex.Events.size() &&
               persistedSearchRows[15000].EventIndex == 15000 &&
-              persistedSearchRows[15000].EventValue.Tick == 15000 &&
-              persistedSearchRows[15000].DisplaySummary ==
-                  DemoTimeline::DisplaySummary(blockIndex.Events[15000]) &&
-              persistedSearchRows[15000].SearchText.find("rare phrase") != std::string::npos &&
-              persistedSearchRows[15000].EventValue.Fields.count("attacker_name") == 1 &&
-              persistedSearchRows[15000].EventValue.Fields.count("attached_entity_name") == 1 &&
-              persistedSearchRows[15000].EventValue.Fields.count("shooter_class") == 1 &&
-              persistedSearchRows[15000].EventValue.Fields.count("shooter_life_state") == 1 &&
-              persistedSearchRows[15000].EventValue.Fields.count("attached_entity_airborne") == 1 &&
-              persistedSearchRows[15000].EventValue.Fields.count("payload") == 0 &&
-              persistedSearchLookup.Terms.count("N:block_probe") == 1 &&
+              persistedSearchRows[15000].Tick == 15000 &&
+              persistedSearchStrings[persistedSearchRows[15000].NameId] == "block_probe" &&
+              persistedSearchStrings[persistedSearchRows[15000].SummaryId].find("rare phrase") != std::string::npos &&
+              DemoTimeline::TextMatcher("rare phrase").Matches(
+                  DemoTimeline::MakeSearchEventView(persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields)) &&
+              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
+                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "attacker_name") != nullptr &&
+              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
+                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "attached_entity_name") != nullptr &&
+              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
+                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "shooter_class") != nullptr &&
+              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
+                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "shooter_life_state") != nullptr &&
+              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
+                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "attached_entity_airborne") != nullptr &&
+              DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
+                  persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "payload") != nullptr &&
               persistedSearchHeader.PlayerStates.size() == blockIndex.PlayerStates.size(),
-              "Version-29 caches expose compact search rows and postings without decoding event blocks");
+              "Version-30 refresh hydration interns strings and preserves all searchable fields from the cached events");
+
+        const auto compactSearchView = DemoTimeline::MakeSearchEventView(
+            persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields);
+        const auto compactRoundTrip = DemoTimeline::MaterializeSearchEvent(compactSearchView);
+        Check(compactRoundTrip.Tick == blockIndex.Events[15000].Tick &&
+              compactRoundTrip.Name == blockIndex.Events[15000].Name &&
+              compactRoundTrip.Summary == blockIndex.Events[15000].Summary &&
+              compactRoundTrip.Fields == blockIndex.Events[15000].Fields &&
+              sameEnrichedFields(compactRoundTrip.EnrichedFields, blockIndex.Events[15000].EnrichedFields),
+              "Compact search-row materialization preserves every raw and enriched event field");
+
         library.Refresh();
 
         DemoLibrary::SearchFilters noBlockCategorySearch;
@@ -1056,53 +1085,66 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         blockTextSearch.SourceRoot = sourceDirectory;
         blockTextSearch.Text = "rare phrase";
         auto blockPage = library.SearchNext(blockTextSearch, DemoLibrary::SearchCursor{}, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue().Tick == 15000 &&
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventTick() == 15000 &&
+              !blockPage.Results.front().EventData &&
               blockPage.Diagnostics.PartialIndexLoads == 0 &&
               blockPage.Diagnostics.FullIndexLoads == 0 &&
               blockPage.Diagnostics.CacheHeaderReads == 0 &&
               blockPage.Diagnostics.EventBlocksRead == 0 &&
-              blockPage.Diagnostics.LookupCandidates == 3 &&
-              blockPage.Diagnostics.SearchRowsExamined == 1 &&
+              blockPage.Diagnostics.LookupCandidates == 0 &&
+              blockPage.Diagnostics.SearchRowsExamined == 15001 &&
               blockPage.Results.front().EventIndex == 15000 &&
               blockPage.Results.front().DisplaySummary() ==
                   DemoTimeline::DisplaySummary(blockIndex.Events[15000]) &&
+              !blockPage.Results.front().EventData &&
               blockPage.Diagnostics.EventsDecoded == 0,
-              "An in-memory text posting selects compact rows without decoding full event blocks");
+              "A direct text scan selects matching compact rows without event-block I/O during the query");
         const auto repeatedBlockTextBatch = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockTextBatch.Results.size() == 3 &&
-              repeatedBlockTextBatch.Diagnostics.SearchRowsExamined == 3 &&
+              repeatedBlockTextBatch.Diagnostics.SearchRowsExamined == blockIndex.Events.size() &&
               repeatedBlockTextBatch.Diagnostics.EventBlocksRead == 0 &&
               repeatedBlockTextBatch.Diagnostics.EventsDecoded == 0 &&
-              &repeatedBlockTextBatch.Results.front().EventValue() ==
-                  &blockPage.Results.front().EventValue(),
-              "Search results reference the shared catalogue rows without copying event field maps");
+              repeatedBlockTextBatch.Results.front().EventTick() ==
+                  blockPage.Results.front().EventTick() &&
+              !repeatedBlockTextBatch.Results.front().EventData,
+              "Search results remain lightweight catalogue references until full details are requested");
         const auto repeatedBlockResultPage = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockResultPage.Results.size() == 3 &&
-              repeatedBlockResultPage.Diagnostics.ResultCacheHits == 1 &&
-              repeatedBlockResultPage.Diagnostics.EntriesVisited == 0 &&
+              repeatedBlockResultPage.Diagnostics.EntriesVisited == 1 &&
+              repeatedBlockResultPage.Diagnostics.SearchRowsExamined == blockIndex.Events.size() &&
               repeatedBlockResultPage.Diagnostics.FullIndexLoads == 0 &&
               repeatedBlockResultPage.Diagnostics.EventBlocksRead == 0 &&
               repeatedBlockResultPage.Diagnostics.EventsDecoded == 0 &&
-              &repeatedBlockResultPage.Results.front().EventValue() ==
-                  &blockPage.Results.front().EventValue(),
-              "Repeated search pages reuse the same immutable catalogue row references");
+              repeatedBlockResultPage.Results.front().EventTick() ==
+                  blockPage.Results.front().EventTick() &&
+              !repeatedBlockResultPage.Results.front().EventData,
+              "Repeated queries scan the compact catalogue without a separate result-page cache");
+        const auto catalogBeforeUnchangedRefresh = blockPage.Results.front().CatalogItem;
+        library.Refresh();
+        const auto reusedRefreshPage = library.SearchNext(
+            blockTextSearch, DemoLibrary::SearchCursor{}, 1);
+        Check(reusedRefreshPage.Results.size() == 1 &&
+              reusedRefreshPage.Results.front().CatalogItem == catalogBeforeUnchangedRefresh &&
+              !reusedRefreshPage.Results.front().EventData,
+              "Refreshing unchanged source and cache stamps reuses the existing immutable catalogue item");
         Check(blockPage.Next.EventIndex == 15001 && !blockPage.Next.Complete,
               "A selective first page retains the original event ordinal in its continuation cursor");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue().Tick == 15001 &&
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventTick() == 15001 &&
               blockPage.Next.EventIndex == 15002,
               "Selective pagination resumes at the next original event without duplicates");
         const auto finalCandidateEntry = blockPage.Next.EntryIndex;
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue().Tick == 15002 &&
-              blockPage.Next.EntryIndex == finalCandidateEntry + 1 &&
-              blockPage.Next.EventIndex == 0,
-              "Selective pagination preserves event order and advances past the completed source");
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventTick() == 15002 &&
+              blockPage.Next.EntryIndex == finalCandidateEntry &&
+              blockPage.Next.EventIndex == 15003,
+              "Selective pagination preserves event order and resumes the compact-row scan after the last hit");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
-        Check(blockPage.Results.empty() && blockPage.Next.Complete,
-              "Selective pagination completes after scanning the remainder of its matching block");
+        Check(blockPage.Results.empty() && blockPage.Next.Complete &&
+              blockPage.Diagnostics.SearchRowsExamined == blockIndex.Events.size() - 15003,
+              "The final selective page completes after scanning the remaining compact rows");
 
         DemoLibrary::SearchFilters blockCombinedSearch;
         blockCombinedSearch.Demo = blockSearchDemo.filename().u8string();
@@ -1113,11 +1155,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockCombinedBatch = library.SearchNext(
             blockCombinedSearch, DemoLibrary::SearchCursor{}, 16);
         Check(blockCombinedBatch.Results.size() == 3 &&
-              blockCombinedBatch.Results.front().EventValue().Tick == 15000 &&
-              blockCombinedBatch.Results.back().EventValue().Tick == 15002 &&
+              blockCombinedBatch.Results.front().EventTick() == 15000 &&
+              blockCombinedBatch.Results.back().EventTick() == 15002 &&
               blockCombinedBatch.Diagnostics.EventBlocksRead == 0 &&
               blockCombinedBatch.Diagnostics.EventsDecoded == 0 &&
-              blockCombinedBatch.Diagnostics.SearchRowsExamined == 3,
+              blockCombinedBatch.Diagnostics.SearchRowsExamined == blockIndex.Events.size(),
               "Combined text, attacker and victim filters match directly against the compact rows");
 
         auto absentBlockText = blockTextSearch;
@@ -1128,9 +1170,9 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               absentBlockBatch.Diagnostics.PartialIndexLoads == 0 &&
               absentBlockBatch.Diagnostics.EventBlocksRead == 0 &&
               absentBlockBatch.Diagnostics.LookupCandidates == 0 &&
-              absentBlockBatch.Diagnostics.SearchRowsExamined == 0 &&
+              absentBlockBatch.Diagnostics.SearchRowsExamined == blockIndex.Events.size() &&
               absentBlockBatch.Diagnostics.EventsDecoded == 0,
-              "A missing text term is rejected by in-memory postings without examining event rows");
+              "A missing text term is rejected by the direct scan without reading full event blocks");
 
         DemoLibrary::SearchFilters blockCategorySearch;
         blockCategorySearch.Demo = blockSearchDemo.filename().u8string();
@@ -1141,12 +1183,12 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockCategoryBatch = library.SearchNext(
             blockCategorySearch, DemoLibrary::SearchCursor{}, 1000);
         Check(blockCategoryBatch.Results.size() == 128 &&
-              blockCategoryBatch.Results.front().EventValue().Tick == 128 &&
-              blockCategoryBatch.Results.back().EventValue().Tick == 255 &&
+              blockCategoryBatch.Results.front().EventTick() == 128 &&
+              blockCategoryBatch.Results.back().EventTick() == 255 &&
               blockCategoryBatch.Diagnostics.EventBlocksRead == 0 &&
-              blockCategoryBatch.Diagnostics.SearchRowsExamined == 128 &&
+              blockCategoryBatch.Diagnostics.SearchRowsExamined == blockIndex.Events.size() &&
               blockCategoryBatch.Diagnostics.EventsDecoded == 0,
-              "Per-block category counts skip blocks that cannot contain the selected category");
+              "Category filters are evaluated directly against compact rows without event-block I/O");
 
         auto blockTickSearch = blockTextSearch;
         blockTickSearch.Text.clear();
@@ -1155,8 +1197,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockTickBatch = library.SearchNext(
             blockTickSearch, DemoLibrary::SearchCursor{}, 1000);
         Check(blockTickBatch.Results.size() == 21 &&
-              blockTickBatch.Results.front().EventValue().Tick == 260 &&
-              blockTickBatch.Results.back().EventValue().Tick == 280 &&
+              blockTickBatch.Results.front().EventTick() == 260 &&
+              blockTickBatch.Results.back().EventTick() == 280 &&
               blockTickBatch.Diagnostics.EventBlocksRead == 0 &&
               blockTickBatch.Diagnostics.SearchRowsExamined == 21 &&
               blockTickBatch.Diagnostics.EventsDecoded == 0,
@@ -1174,19 +1216,18 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockRecorderBatch = library.SearchNext(
             blockRecorderSearch, DemoLibrary::SearchCursor{}, 16);
         Check(blockRecorderBatch.Results.size() == 1 &&
-              blockRecorderBatch.Results.front().EventValue().Tick == 15001 &&
+              blockRecorderBatch.Results.front().EventTick() == 15001 &&
               blockRecorderBatch.Diagnostics.EventBlocksRead == 0 &&
               blockRecorderBatch.Diagnostics.EventsDecoded == 0 &&
-              blockRecorderBatch.Diagnostics.SearchRowsExamined == 1,
-              "Rewriting a demo cache refreshes the in-memory search rows and postings");
+              blockRecorderBatch.Diagnostics.SearchRowsExamined == blockIndex.Events.size(),
+              "Rewriting a demo cache refreshes the compact in-memory search catalogue");
         const auto refreshedSearchPage = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(refreshedSearchPage.Results.size() == 3 &&
-              refreshedSearchPage.Diagnostics.ResultCacheHits == 0 &&
               refreshedSearchPage.Diagnostics.EventBlocksRead == 0 &&
               refreshedSearchPage.Diagnostics.EventsDecoded == 0 &&
-              refreshedSearchPage.Diagnostics.SearchRowsExamined == 3,
-              "A cache rewrite invalidates old result pages and searches the refreshed row catalogue");
+              refreshedSearchPage.Diagnostics.SearchRowsExamined == blockIndex.Events.size(),
+              "A cache rewrite refreshes the compact catalogue before the next direct scan");
 
         const auto sourceModifiedBeforePageCheck = std::filesystem::last_write_time(blockSearchDemo);
         std::filesystem::last_write_time(blockSearchDemo,
@@ -1196,11 +1237,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         DemoLibrary::Entry changedSourceEntry;
         Check(changedSourcePage.Results.empty() &&
-              changedSourcePage.Diagnostics.ResultCacheHits == 0 &&
               changedSourcePage.Diagnostics.EntriesVisited > 0 &&
               library.FindEntry(blockSearchDemo, changedSourceEntry) &&
               changedSourceEntry.State == DemoLibrary::EntryState::Stale,
-              "A cached result page is rejected when its source demo changes and the existing stale-index handling runs");
+              "A changed source is rejected on refresh and the existing stale-index handling runs");
 
         // A version-26 cache fixture protects compatibility with libraries indexed
         // before block-local dictionaries and persisted search-row tables existed.
@@ -1290,11 +1330,11 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             legacyUpgradeSearch, DemoLibrary::SearchCursor{}, 16);
         DemoLibrary::CacheStorage::CacheHeader upgradedLegacyHeader;
         Check(upgradedLegacyResults.Results.size() == 1 &&
-              upgradedLegacyResults.Results.front().EventValue().Tick == 5 &&
+              upgradedLegacyResults.Results.front().EventTick() == 5 &&
               DemoLibrary::CacheStorage::ReadCacheFile(
                   legacyCache, legacyDemo, nullptr, &upgradedLegacyHeader, options.Fingerprint()) &&
               upgradedLegacyHeader.Version == DemoLibrary::CacheStorage::CacheVersion,
-              "Refreshing a version-26 library cache upgrades it in place to version 29 without reparsing the demo");
+              "Refreshing a version-26 library cache upgrades it in place to version 30 without reparsing the demo");
 
         const auto eventCatalog = library.EventCatalog(sourceDirectory);
         Check(std::any_of(eventCatalog.begin(), eventCatalog.end(), [](const DemoTimeline::EventTypeInfo &item) {

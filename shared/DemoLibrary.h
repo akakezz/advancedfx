@@ -48,6 +48,7 @@ struct Entry
     std::int64_t Modified = 0;
     std::size_t EventCount = 0;
     std::uint64_t CacheBytes = 0;
+    std::int64_t CacheModified = 0;
     std::array<std::uint32_t, DemoTimeline::CategoryCount> CategoryCounts{};
     std::string Map;
     std::string Error;
@@ -103,6 +104,8 @@ struct SearchCursor
     bool Complete = false;
 };
 
+struct SearchCatalogItem;
+
 struct SearchResult
 {
     std::filesystem::path File;
@@ -113,12 +116,22 @@ struct SearchResult
     std::uintmax_t SourceSize = 0;
     std::int64_t SourceModified = 0;
     std::uint32_t EventIndex = 0;
-    // Aliases a row owned by the immutable search catalogue. This avoids deep
-    // copying its field maps into every page and result-page cache entry.
-    std::shared_ptr<const DemoTimeline::SearchEventRow> Row;
+    // Lightweight reference into the immutable catalogue. Full Event maps are
+    // materialized only if the selected-event inspector actually requests them.
+    std::shared_ptr<const SearchCatalogItem> CatalogItem;
+    mutable std::shared_ptr<const DemoTimeline::Event> EventData;
+    mutable std::string DisplaySummaryCache;
+    mutable bool DisplaySummaryReady = false;
 
-    const DemoTimeline::Event &EventValue() const { return Row->EventValue; }
-    const std::string &DisplaySummary() const { return Row->DisplaySummary; }
+    const DemoTimeline::SearchEventRow &Row() const;
+    DemoTimeline::SearchEventView EventView() const;
+    const std::string &EventName() const;
+    const std::string &EventSummary() const;
+    int EventTick() const;
+    DemoTimeline::Category EventKind() const;
+    const std::string &DisplaySummary() const;
+    bool HasDerivedFields() const;
+    const DemoTimeline::Event &EventValue() const;
 };
 
 struct SearchDiagnostics
@@ -141,7 +154,6 @@ struct SearchDiagnostics
     std::uint64_t DecodedBlockCacheMemoryBytes = 0;
     std::uint64_t CacheHeaderReadMilliseconds = 0;
     std::uint64_t FullIndexLoadMilliseconds = 0;
-    std::size_t ResultCacheHits = 0;
     std::uint64_t TotalMilliseconds = 0;
 };
 
@@ -152,14 +164,16 @@ struct SearchBatch
     SearchDiagnostics Diagnostics;
 };
 
-// Immutable, hydrated search data for one indexed demo. It contains only the
-// compact event columns needed by search and the persisted posting lists.
+// Immutable, hydrated search data for one indexed demo. Every string is stored
+// once, while flat field references and event rows contain only integer IDs.
 struct SearchCatalogItem
 {
     int TotalTicks = 0;
     double Interval = 1.0 / 66.0;
+    std::uint64_t OptionsFingerprint = 0;
+    std::vector<std::string> Strings;
+    std::vector<DemoTimeline::SearchFieldRef> Fields;
     std::vector<DemoTimeline::SearchEventRow> Rows;
-    CacheStorage::SearchLookupIndex Lookup;
     DemoTimeline::Index RoleIndex; // PlayerStates only; no full Events payload.
 };
 using SearchCatalog = std::unordered_map<std::string, std::shared_ptr<const SearchCatalogItem>>;
@@ -286,27 +300,6 @@ private:
     mutable bool m_NetworkDiagnosticsDirty = true;
     mutable NetworkDiagnosticsSummary m_NetworkDiagnostics;
     mutable std::map<std::string, std::pair<std::uint64_t, SuggestionCatalog>> m_AutocompleteCatalogs;
-    struct SearchSourceStamp
-    {
-        std::filesystem::path File;
-        std::uintmax_t Size = 0;
-        std::int64_t Modified = 0;
-        std::filesystem::path CacheFile;
-        std::uintmax_t CacheSize = 0;
-        std::int64_t CacheModified = 0;
-    };
-    struct SearchResultPageCacheEntry
-    {
-        std::shared_ptr<const SearchBatch> Value;
-        std::shared_ptr<const std::vector<SearchSourceStamp>> Sources;
-        std::size_t EstimatedBytes = 0;
-        std::list<std::string>::iterator LruPosition;
-    };
-    std::unordered_map<std::string, SearchResultPageCacheEntry> m_SearchResultPageCache;
-    std::list<std::string> m_SearchResultPageLru;
-    std::size_t m_SearchResultPageCacheBytes = 0;
-    void RemoveSearchResultPageCacheEntryLocked(const std::string &cacheKey);
-    void ClearSearchResultPageCacheLocked();
     // StartIndexing, Cancel, Poll and Progress are controlled by the owning
     // UI thread. The worker consumes immutable inputs and communicates through
     // the shared cancellation/progress atomics and m_Mutex; do not call these

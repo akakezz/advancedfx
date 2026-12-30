@@ -1587,6 +1587,95 @@ const std::string *GetField(const Event &event, const std::string &name)
     return GetDerivedField(event, name);
 }
 
+SearchEventView MakeSearchEventView(const SearchEventRow &row,
+    const std::vector<std::string> &strings, const std::vector<SearchFieldRef> &fields)
+{
+    SearchEventView view;
+    if (row.NameId >= strings.size() || row.SummaryId >= strings.size() ||
+        row.FirstField > fields.size() || row.FieldCount > fields.size() - row.FirstField)
+        return view;
+    view.Tick = row.Tick;
+    view.Kind = row.Kind;
+    view.RecorderDeath = row.RecorderDeath;
+    view.Name = strings[row.NameId];
+    view.Summary = strings[row.SummaryId];
+    view.Strings = &strings;
+    view.Fields = &fields;
+    view.FirstField = row.FirstField;
+    view.FieldCount = row.FieldCount;
+    return view;
+}
+
+const std::string *GetContextField(const SearchEventView &event, const std::string &name)
+{
+    if (!event.Strings || !event.Fields) return nullptr;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.Layer == static_cast<std::uint8_t>(FieldLayer::Context) &&
+            field.NameId < event.Strings->size() && field.ValueId < event.Strings->size() &&
+            (*event.Strings)[field.NameId] == name)
+            return &(*event.Strings)[field.ValueId];
+    }
+    return nullptr;
+}
+
+const std::string *GetDerivedField(const SearchEventView &event, const std::string &name)
+{
+    if (!event.Strings || !event.Fields) return nullptr;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.Layer == static_cast<std::uint8_t>(FieldLayer::Derived) &&
+            field.NameId < event.Strings->size() && field.ValueId < event.Strings->size() &&
+            (*event.Strings)[field.NameId] == name)
+            return &(*event.Strings)[field.ValueId];
+    }
+    return nullptr;
+}
+
+const std::string *GetField(const SearchEventView &event, const std::string &name)
+{
+    if (!event.Strings || !event.Fields) return nullptr;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.Layer == 0xff && field.NameId < event.Strings->size() &&
+            field.ValueId < event.Strings->size() && (*event.Strings)[field.NameId] == name)
+            return &(*event.Strings)[field.ValueId];
+    }
+    if (const auto *context = GetContextField(event, name)) return context;
+    return GetDerivedField(event, name);
+}
+
+Event MaterializeSearchEvent(const SearchEventView &event)
+{
+    Event result;
+    result.Tick = event.Tick;
+    result.Kind = event.Kind;
+    result.RecorderDeath = event.RecorderDeath;
+    result.Name.assign(event.Name.data(), event.Name.size());
+    result.Summary.assign(event.Summary.data(), event.Summary.size());
+    if (!event.Strings || !event.Fields) return result;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.NameId >= event.Strings->size() || field.ValueId >= event.Strings->size())
+            continue;
+        const auto &name = (*event.Strings)[field.NameId];
+        const auto &value = (*event.Strings)[field.ValueId];
+        if (field.Layer == 0xff)
+            result.Fields.emplace(name, value);
+        else if (field.Layer <= static_cast<std::uint8_t>(FieldLayer::Derived))
+            result.EnrichedFields.push_back({name, value, static_cast<FieldLayer>(field.Layer)});
+    }
+    return result;
+}
+
 
 namespace
 {
@@ -2028,7 +2117,8 @@ bool MatchListValue(const std::string *value, const std::string &wanted)
     return false;
 }
 
-bool ParsePositiveUserId(const Event &event, const std::string &field, int &userId)
+template <typename EventType>
+bool ParsePositiveUserId(const EventType &event, const std::string &field, int &userId)
 {
     const std::string *value = GetField(event, field);
     if (!value || value->empty()) return false;
@@ -2075,8 +2165,9 @@ const PlayerStateSnapshot *FindPlayerStateAt(const std::vector<PlayerStateSnapsh
     return candidate.UserId == userId ? &candidate : nullptr;
 }
 
-bool MatchesRoleStateFilters(const Event &event, const Index &index, const char *role,
-                             const std::string &classFilter, const std::string &teamFilter)
+template <typename EventType>
+bool MatchesRoleStateFiltersImpl(const EventType &event, const Index &index, const char *role,
+                                const std::string &classFilter, const std::string &teamFilter)
 {
     if (classFilter.empty() && teamFilter.empty()) return true;
     const std::string classField = std::string(role) + "_class";
@@ -2104,7 +2195,19 @@ bool MatchesRoleStateFilters(const Event &event, const Index &index, const char 
     return true;
 }
 
-bool MatchesCondition(const Event &event, const std::string &condition)
+bool MatchesRoleStateFilters(const Event &event, const Index &index, const char *role,
+                             const std::string &classFilter, const std::string &teamFilter)
+{
+    return MatchesRoleStateFiltersImpl(event, index, role, classFilter, teamFilter);
+}
+bool MatchesRoleStateFilters(const SearchEventView &event, const Index &index, const char *role,
+                             const std::string &classFilter, const std::string &teamFilter)
+{
+    return MatchesRoleStateFiltersImpl(event, index, role, classFilter, teamFilter);
+}
+
+template <typename EventType>
+static bool MatchesConditionImpl(const EventType &event, const std::string &condition)
 {
 	if (condition.empty()) return true;
 	if (event.Kind != Category::StatusEffects && event.Name != "derived_player_condition_changed")
@@ -2160,7 +2263,17 @@ bool MatchesCondition(const Event &event, const std::string &condition)
 	return false;
 }
 
-bool MatchesDeathType(const Event &event, const std::string &deathType)
+bool MatchesCondition(const Event &event, const std::string &condition)
+{
+    return MatchesConditionImpl(event, condition);
+}
+bool MatchesCondition(const SearchEventView &event, const std::string &condition)
+{
+    return MatchesConditionImpl(event, condition);
+}
+
+template <typename EventType>
+static bool MatchesDeathTypeImpl(const EventType &event, const std::string &deathType)
 {
 	if (deathType.empty()) return true;
 	if (event.Name != "player_death") return false;
@@ -2173,7 +2286,17 @@ bool MatchesDeathType(const Event &event, const std::string &deathType)
 	return actual == expected;
 }
 
-bool MatchesDeathCritical(const Event &event, const std::string &criticalType)
+bool MatchesDeathType(const Event &event, const std::string &deathType)
+{
+    return MatchesDeathTypeImpl(event, deathType);
+}
+bool MatchesDeathType(const SearchEventView &event, const std::string &deathType)
+{
+    return MatchesDeathTypeImpl(event, deathType);
+}
+
+template <typename EventType>
+static bool MatchesDeathCriticalImpl(const EventType &event, const std::string &criticalType)
 {
 	if (criticalType.empty()) return true;
 	if (event.Name != "player_death") return false;
@@ -2181,7 +2304,17 @@ bool MatchesDeathCritical(const Event &event, const std::string &criticalType)
 	return value && *value == criticalType;
 }
 
-bool MatchesSpecialKill(const Event &event, const std::string &specialKill)
+bool MatchesDeathCritical(const Event &event, const std::string &criticalType)
+{
+    return MatchesDeathCriticalImpl(event, criticalType);
+}
+bool MatchesDeathCritical(const SearchEventView &event, const std::string &criticalType)
+{
+    return MatchesDeathCriticalImpl(event, criticalType);
+}
+
+template <typename EventType>
+static bool MatchesSpecialKillImpl(const EventType &event, const std::string &specialKill)
 {
     if (specialKill.empty()) return true;
     if (event.Name != "player_death") return false;
@@ -2214,7 +2347,17 @@ bool MatchesSpecialKill(const Event &event, const std::string &specialKill)
     return actual == expected;
 }
 
-bool MatchesMedigunType(const Event &event, const std::string &medigunType)
+bool MatchesSpecialKill(const Event &event, const std::string &specialKill)
+{
+    return MatchesSpecialKillImpl(event, specialKill);
+}
+bool MatchesSpecialKill(const SearchEventView &event, const std::string &specialKill)
+{
+    return MatchesSpecialKillImpl(event, specialKill);
+}
+
+template <typename EventType>
+static bool MatchesMedigunTypeImpl(const EventType &event, const std::string &medigunType)
 {
     if (medigunType.empty()) return true;
     std::string actual;
@@ -2227,7 +2370,17 @@ bool MatchesMedigunType(const Event &event, const std::string &medigunType)
     return actual == expected;
 }
 
-bool MatchesMoment(const Event &event, const std::string &moment)
+bool MatchesMedigunType(const Event &event, const std::string &medigunType)
+{
+    return MatchesMedigunTypeImpl(event, medigunType);
+}
+bool MatchesMedigunType(const SearchEventView &event, const std::string &medigunType)
+{
+    return MatchesMedigunTypeImpl(event, medigunType);
+}
+
+template <typename EventType>
+static bool MatchesMomentImpl(const EventType &event, const std::string &moment)
 {
     if (moment.empty()) return true;
     auto flag = [&](const char *name) {
@@ -2290,6 +2443,15 @@ bool MatchesMoment(const Event &event, const std::string &moment)
     return false;
 }
 
+bool MatchesMoment(const Event &event, const std::string &moment)
+{
+    return MatchesMomentImpl(event, moment);
+}
+bool MatchesMoment(const SearchEventView &event, const std::string &moment)
+{
+    return MatchesMomentImpl(event, moment);
+}
+
 TextMatcher::TextMatcher(const std::string &lowerNeedle)
     : m_Needle(lowerNeedle)
 {
@@ -2310,37 +2472,61 @@ TextMatcher::TextMatcher(const std::string &lowerNeedle)
 bool TextMatcher::Matches(const Event &event) const
 {
     if (m_Needle.empty()) return true;
-
     std::size_t matched = 0;
     bool havePart = false;
     auto consume = [&](unsigned char value) {
         if ('A' <= value && value <= 'Z')
             value = static_cast<unsigned char>(value - 'A' + 'a');
         const char c = static_cast<char>(value);
-        while (matched && c != m_Needle[matched])
-            matched = m_Prefix[matched - 1];
-        if (c == m_Needle[matched])
-            ++matched;
+        while (matched && c != m_Needle[matched]) matched = m_Prefix[matched - 1];
+        if (c == m_Needle[matched]) ++matched;
         return matched == m_Needle.size();
     };
-    auto consumePart = [&](const std::string &part) {
-        if (havePart && consume(' '))
-            return true;
+    auto consumePart = [&](std::string_view part) {
+        if (havePart && consume(' ')) return true;
         havePart = true;
-        for (unsigned char c : part)
-            if (consume(c))
-                return true;
+        for (unsigned char c : part) if (consume(c)) return true;
         return false;
     };
-
-    if (consumePart(event.Name) || consumePart(event.Summary))
-        return true;
+    if (consumePart(event.Name) || consumePart(event.Summary)) return true;
     for (const auto &field : event.Fields)
-        if (consumePart(field.first) || consumePart(field.second))
-            return true;
+        if (consumePart(field.first) || consumePart(field.second)) return true;
     for (const auto &field : event.EnrichedFields)
-        if (consumePart(field.Name) || consumePart(field.Value))
+        if (consumePart(field.Name) || consumePart(field.Value)) return true;
+    return false;
+}
+
+bool TextMatcher::Matches(const SearchEventView &event) const
+{
+    if (m_Needle.empty()) return true;
+    if (!event.Strings || !event.Fields) return false;
+    std::size_t matched = 0;
+    bool havePart = false;
+    auto consume = [&](unsigned char value) {
+        if ('A' <= value && value <= 'Z')
+            value = static_cast<unsigned char>(value - 'A' + 'a');
+        const char c = static_cast<char>(value);
+        while (matched && c != m_Needle[matched]) matched = m_Prefix[matched - 1];
+        if (c == m_Needle[matched]) ++matched;
+        return matched == m_Needle.size();
+    };
+    auto consumePart = [&](std::string_view part) {
+        if (havePart && consume(' ')) return true;
+        havePart = true;
+        for (unsigned char c : part) if (consume(c)) return true;
+        return false;
+    };
+    if (consumePart(event.Name) || consumePart(event.Summary)) return true;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.NameId >= event.Strings->size() || field.ValueId >= event.Strings->size())
+            continue;
+        if (consumePart((*event.Strings)[field.NameId]) ||
+            consumePart((*event.Strings)[field.ValueId]))
             return true;
+    }
     return false;
 }
 
@@ -2407,7 +2593,8 @@ bool IsPlaceholderActorName(const std::string &source)
 	return false;
 }
 
-std::string DisplaySummary(const Event &event)
+template <typename EventType>
+static std::string DisplaySummaryImpl(const EventType &event)
 {
 	// HLAE's ImGui fonts are built with the default Basic Latin + Latin
 	// Supplement range (U+0020..U+00FF). The em dash (U+2014) is therefore
@@ -2427,7 +2614,7 @@ std::string DisplaySummary(const Event &event)
 		"air_dash", "landed", "rocketpack_launch", "rocketpack_landed",
 		"parachute_deploy", "parachute_holster", "player_teleported", "player_rocketpack_pushed"
 	};
-	std::string eventType = event.Name;
+	std::string eventType(event.Name.data(), event.Name.size());
 	static constexpr char kDerivedPrefix[] = "derived_";
 	if (eventType.compare(0, sizeof(kDerivedPrefix) - 1, kDerivedPrefix) == 0)
 		eventType.erase(0, sizeof(kDerivedPrefix) - 1);
@@ -2493,7 +2680,7 @@ std::string DisplaySummary(const Event &event)
 	}
 	if (!movement)
 	{
-		std::string summary = event.Summary;
+		std::string summary(event.Summary.data(), event.Summary.size());
 		replaceAll(summary, "\xE2\x80\x94", "-"); // U+2014 EM DASH
 		replaceAll(summary, "\xE2\x80\x93", "-"); // U+2013 EN DASH
 		return summary;
@@ -2517,6 +2704,16 @@ std::string DisplaySummary(const Event &event)
 		break;
 	}
 	return actor.empty() ? action : actor + " - " + action;
+}
+
+std::string DisplaySummary(const Event &event)
+{
+    return DisplaySummaryImpl(event);
+}
+
+std::string DisplaySummary(const SearchEventView &event)
+{
+    return DisplaySummaryImpl(event);
 }
 
 bool SameMap(const std::string &left, const std::string &right)
