@@ -4487,6 +4487,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::Text("%zu results", ui.Results.size());
         ImGui::SameLine();
         TextSecondary("Single-click to select; double-click to seek.");
+        const ImVec4 sourceFolderTextColor(0.62f, 0.65f, 0.68f, 1.0f); // Quiet neutral grey for path context.
+        const ImVec4 demoFileTextColor(0.66f, 0.78f, 0.90f, 1.0f); // Muted blue-grey to make demo files easy to scan.
         const float resultsAvailableHeight = ImGui::GetContentRegionAvail().y;
         const float resultsSplitterHeight = 7.0f;
         const float minimumResultsHeight = 88.0f;
@@ -4544,10 +4546,11 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     }
                     ImGui::TableNextColumn();
                     const auto sourceFolder = DemoLibraryUniqueSourceFolderLabel(result.SourceRoot, searchRoots);
-                    TextSecondary("%s", sourceFolder.empty() ? result.SourceRoot.u8string().c_str() : sourceFolder.c_str());
+                    ImGui::TextColored(sourceFolderTextColor, "%s",
+                        sourceFolder.empty() ? result.SourceRoot.u8string().c_str() : sourceFolder.c_str());
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", result.SourceRoot.u8string().c_str());
                     ImGui::TableNextColumn();
-                    TextSecondary("%s", filename.c_str());
+                    ImGui::TextColored(demoFileTextColor, "%s", filename.c_str());
                     ImGui::TableNextColumn();
                     ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.42f, 1.0f), "%d", result.EventTick());
                     ImGui::TableNextColumn();
