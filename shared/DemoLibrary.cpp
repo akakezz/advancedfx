@@ -731,8 +731,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
                         catalogItem->TotalTicks = searchHeader.TotalTicks;
                         catalogItem->Interval = searchHeader.Interval;
                         catalogItem->Rows = std::move(rows);
-                        catalogItem->LookupTerms = std::move(lookup.Terms);
-                        catalogItem->TextLookupComplete = lookup.TextComplete;
+                        catalogItem->Lookup = std::move(lookup);
                         catalogItem->RoleIndex.PlayerStates = std::move(searchHeader.PlayerStates);
                         catalogItem->RoleIndex.TotalTicks = catalogItem->TotalTicks;
                         catalogItem->RoleIndex.Interval = catalogItem->Interval;
@@ -1200,8 +1199,7 @@ bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureR
     item->TotalTicks = header.TotalTicks;
     item->Interval = header.Interval;
     item->Rows = std::move(rows);
-    item->LookupTerms = std::move(lookup.Terms);
-    item->TextLookupComplete = lookup.TextComplete;
+    item->Lookup = std::move(lookup);
     item->RoleIndex.PlayerStates = std::move(header.PlayerStates);
     item->RoleIndex.TotalTicks = item->TotalTicks;
     item->RoleIndex.Interval = item->Interval;
