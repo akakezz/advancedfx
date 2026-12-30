@@ -5318,6 +5318,10 @@ bool MirvFix_SetPlayerInterpolation(double seconds)
 }
 void MirvFix_Update()
 {
+	// Keep the POV player's synthetic sound source at the current demo position.
+	if (g_Tf2RecorderSoundTraceEnabled.load(std::memory_order_relaxed) ||
+	    g_Tf2RecorderSoundPositionEnabled.load(std::memory_order_relaxed))
+		Tf2RecorderSoundTraceUpdate();
 	// Stop diagnostics when POV playback ends, but defer through seek loading.
 	if (g_Tf2RecorderSoundTraceEnabled.load(std::memory_order_relaxed) &&
 	    (!g_VEngineClient || !g_VEngineClient->IsDrawingLoadingImage()) && !Tf2RecorderSoundPov())
