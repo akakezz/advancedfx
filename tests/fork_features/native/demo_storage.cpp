@@ -559,8 +559,8 @@ void TestLibraryFolderRelink(const std::filesystem::path &root)
 void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
-    Check(DemoLibrary::CacheStorage::CacheVersion == 29u,
-          "The Demo Library .didx cache format uses version 29 for persisted compact search rows");
+    Check(DemoLibrary::CacheStorage::CacheVersion == 30u,
+          "The Demo Library .didx cache format keeps compact search rows in memory and persists only event blocks");
     const auto sourceDirectory = root / "library-source";
     const auto nestedSourceDirectory = sourceDirectory / "tf2c";
     const auto demo = sourceDirectory / "cache-source.dem";
