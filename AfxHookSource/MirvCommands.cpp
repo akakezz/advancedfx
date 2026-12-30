@@ -4653,13 +4653,15 @@ bool Tf2RecorderSoundTraceUpdate()
 	float origin[3]{}, angles[3]{};
 	if (player <= 0 || !Mirv_Tf2_GetEntityOriginAngles(player, origin, angles))
 	{
+		if (positioning)
+			g_Tf2RecorderSoundPositionPlayer.store(0, std::memory_order_relaxed);
 		std::atomic_store(&g_Tf2RecorderSoundTraceSnapshot,
 		                  std::shared_ptr<const Tf2RecorderSoundTraceSnapshot>{});
 		g_Tf2RecorderSoundTraceStatus = "Could not resolve the recorded POV player's world position.";
 		return false;
 	}
 	auto snapshot = std::make_shared<Tf2RecorderSoundTraceSnapshot>();
-snapshot->Player = player;
+	snapshot->Player = player;
 	if (auto *demoInfo = g_VEngineClient->GetDemoInfoEx())
 		snapshot->DemoTick = demoInfo->GetDemoPlaybackTick();
 	std::memcpy(snapshot->PlayerOrigin, origin, sizeof(snapshot->PlayerOrigin));
@@ -4791,7 +4793,8 @@ int __cdecl Tf2RecorderStartSound(void *params)
 	const bool muteArmed = g_Tf2RecorderMuteArmed.load(std::memory_order_relaxed);
 	const DWORD threadId = (targets || muteArmed) ? GetCurrentThreadId() : 0;
 	const bool muteCheck = targets || (muteArmed && threadId == g_Tf2RecorderSoundThread);
-	if (params && (trace || positionOverride || muteCheck))
+	const int positionPlayer = g_Tf2RecorderSoundPositionPlayer.load(std::memory_order_relaxed);
+	if (params && (trace || positionOverride || positionPlayer > 0 || muteCheck))
 	{
 		int source, channel, flags;
 		std::memcpy(&source, static_cast<const char *>(params) + offsetof(Tf2StartSoundPrefix, Source), sizeof(source));
@@ -4803,7 +4806,6 @@ int __cdecl Tf2RecorderStartSound(void *params)
 		// The engine forces sounds from its current view entity into a 2D
 		// listener-relative path. Give only the POV player's non-static sounds a
 		// reserved negative source so they follow the normal 3D origin path.
-		const int positionPlayer = g_Tf2RecorderSoundPositionPlayer.load(std::memory_order_relaxed);
 		const bool stopRequest = 0 != (flags & (4 | 32));
 		if (positionPlayer > 0 && source == positionPlayer)
 		{
@@ -4813,7 +4815,7 @@ int __cdecl Tf2RecorderStartSound(void *params)
 				auto *bytes = static_cast<unsigned char *>(params);
 				bool staticSound = false;
 				std::memcpy(&staticSound, bytes + offsetof(Tf2StartSoundPrefix, StaticSound), sizeof(staticSound));
-				if (snapshot && snapshot->Player == source && !staticSound)
+				if (!staticSound && (stopRequest || (snapshot && snapshot->Player == source)))
 				{
 					std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Source),
 					            &g_Tf2RecorderSoundPositionSource, sizeof(g_Tf2RecorderSoundPositionSource));
