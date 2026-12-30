@@ -937,7 +937,7 @@ bool IsSearchRowField(const std::string &name)
         "attacker", "victim", "assister", "userid", "player_userid",
         "attacker_class", "victim_class", "assister_class", "player_class",
         "attacker_team", "victim_team", "assister_team", "player_team",
-        "attacker_name", "victim_name", "assister_name",
+        "attacker_name", "victim_name", "assister_name", "attached_entity_name",
         "attacker_life_state", "victim_life_state", "assister_life_state", "player_life_state",
         "attacker_life_number", "victim_life_number", "assister_life_number", "player_life_number",
         "attacker_life_ticks", "victim_life_ticks", "assister_life_ticks", "player_life_ticks",
