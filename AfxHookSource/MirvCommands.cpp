@@ -4754,9 +4754,7 @@ bool Tf2RecorderSoundTraceDump(std::string &pathOut)
 }
 
 using Tf2StartSound = int(__cdecl *)(void *);
-using Tf2StopSound = void(__thiscall *)(void *, int, int, const char *);
 Tf2StartSound g_Tf2StartSound = nullptr;
-Tf2StopSound g_Tf2StopSound = nullptr;
 std::shared_ptr<const std::set<int>> g_Tf2RecorderSoundTargets;
 std::atomic<unsigned long long> g_Tf2RecorderSoundsBlocked{0};
 std::atomic<DWORD> g_Tf2RecorderSoundThread{0};
@@ -4951,62 +4949,30 @@ void *Tf2FindStartSound(const void *ambient, bool is64)
 	}
 	return result;
 }
-#if defined(_M_IX86)
-void __fastcall Tf2RecorderStopSound(void *sound, void *, int source, int channel, const char *sample)
-#else
-void Tf2RecorderStopSound(void *sound, int source, int channel, const char *sample)
-#endif
-{
-	auto stop = g_Tf2StopSound;
-	if (!stop)
-		return;
-	stop(sound, source, channel, sample);
-	const int player = g_Tf2RecorderSoundPositionPlayer.load(std::memory_order_relaxed);
-	if (player > 0 && source == player)
-		stop(sound, g_Tf2RecorderSoundPositionSource, channel, sample);
-}
-
 bool Tf2InstallRecorderSoundHook(void *sound)
 {
-	if (g_Tf2StartSound && g_Tf2StopSound)
+	if (g_Tf2StartSound)
 		return true;
-	auto **vtable = *static_cast<void ***>(sound);
-	if (!vtable || !vtable[7] || !vtable[11])
+	auto address = Tf2FindStartSound((*static_cast<void ***>(sound))[11], sizeof(void *) == 8);
+	if (!address)
 		return false;
-	const bool attachStart = !g_Tf2StartSound;
-	const bool attachStop = !g_Tf2StopSound;
-	if (attachStart)
-	{
-		auto address = Tf2FindStartSound(vtable[11], sizeof(void *) == 8);
-		if (!address)
-			return false;
-		g_Tf2StartSound = reinterpret_cast<Tf2StartSound>(address);
-	}
-	if (attachStop)
-		g_Tf2StopSound = reinterpret_cast<Tf2StopSound>(vtable[7]);
+	g_Tf2StartSound = reinterpret_cast<Tf2StartSound>(address);
 	LONG error = DetourTransactionBegin();
 	if (error == NO_ERROR)
 	{
 		error = DetourUpdateThread(GetCurrentThread());
-		if (error == NO_ERROR && attachStart)
+		if (error == NO_ERROR)
 			error = DetourAttach(reinterpret_cast<PVOID *>(&g_Tf2StartSound),
 			                     reinterpret_cast<PVOID>(Tf2RecorderStartSound));
-		if (error == NO_ERROR && attachStop)
-			error = DetourAttach(reinterpret_cast<PVOID *>(&g_Tf2StopSound),
-			                     reinterpret_cast<PVOID>(Tf2RecorderStopSound));
 		if (error == NO_ERROR)
 			error = DetourTransactionCommit();
 		else
 			DetourTransactionAbort();
 	}
 	if (error != NO_ERROR)
-	{
-		if (attachStart) g_Tf2StartSound = nullptr;
-		if (attachStop) g_Tf2StopSound = nullptr;
-	}
+		g_Tf2StartSound = nullptr;
 	return error == NO_ERROR;
 }
-
 
 // End platform-specific recorder sound resolver.
 
