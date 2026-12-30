@@ -978,7 +978,16 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
 
     // Search is enabled only after every indexed demo has either hydrated
     // successfully or been marked stale/failed in the final published snapshot.
-    publishSnapshot(true);
+    try
+    {
+        publishSnapshot(true);
+    }
+    catch (...)
+    {
+        restorePreviousSnapshot();
+        throw;
+    }
+}
 
 bool Library::StartIndexing()
 {

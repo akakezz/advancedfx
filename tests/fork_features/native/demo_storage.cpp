@@ -1041,13 +1041,16 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               selectedFullEvent.Fields == blockIndex.Events[15000].Fields &&
               sameEnrichedFields(selectedFullEvent.EnrichedFields, blockIndex.Events[15000].EnrichedFields),
               "Selecting a search result loads every raw and enriched field from the authoritative cache block");
+        const auto blockSearchCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, blockSearchDemo);
+        const auto blockSearchSidecar = DemoLibrary::CacheStorage::SearchRowsCacheFile(blockSearchCache);
+        Check(std::filesystem::is_regular_file(blockSearchSidecar),
+              "Saving a version-30 event index also persists its compact search-row sidecar");
         std::vector<std::string> persistedSearchStrings;
         std::vector<DemoTimeline::SearchFieldRef> persistedSearchFields;
         std::vector<DemoTimeline::SearchEventRow> persistedSearchRows;
         DemoLibrary::CacheStorage::CacheHeader persistedSearchHeader;
         Check(DemoLibrary::CacheStorage::ReadSearchRows(
-                  DemoLibrary::CacheStorage::CacheFile(cacheDirectory, blockSearchDemo),
-                  blockSearchDemo, persistedSearchStrings, persistedSearchFields, persistedSearchRows,
+                  blockSearchCache, blockSearchDemo, persistedSearchStrings, persistedSearchFields, persistedSearchRows,
                   &persistedSearchHeader, options.Fingerprint()) &&
               persistedSearchRows.size() == blockIndex.Events.size() &&
               persistedSearchRows[15000].EventIndex == 15000 &&
@@ -1069,7 +1072,19 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               DemoTimeline::GetField(DemoTimeline::MakeSearchEventView(
                   persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields), "payload") != nullptr &&
               persistedSearchHeader.PlayerStates.size() == blockIndex.PlayerStates.size(),
-              "Version-30 refresh hydration interns strings and preserves all searchable fields from the cached events");
+              "Version-30 sidecar loading preserves the compact rows, searchable fields, and player-state metadata");
+
+        WriteText(blockSearchSidecar, "invalid search sidecar fixture");
+        std::vector<std::string> rebuiltSearchStrings;
+        std::vector<DemoTimeline::SearchFieldRef> rebuiltSearchFields;
+        std::vector<DemoTimeline::SearchEventRow> rebuiltSearchRows;
+        Check(DemoLibrary::CacheStorage::ReadSearchRows(
+                  blockSearchCache, blockSearchDemo, rebuiltSearchStrings, rebuiltSearchFields,
+                  rebuiltSearchRows, nullptr, options.Fingerprint()) &&
+              rebuiltSearchRows.size() == blockIndex.Events.size() &&
+              rebuiltSearchStrings[rebuiltSearchRows[15000].NameId] == "block_probe" &&
+              std::filesystem::file_size(blockSearchSidecar) > std::string("invalid search sidecar fixture").size(),
+              "An invalid search sidecar is rebuilt from the authoritative event blocks and replaced");
 
         const auto compactSearchView = DemoTimeline::MakeSearchEventView(
             persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields);
