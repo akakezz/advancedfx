@@ -2,7 +2,7 @@ name: Build Release
 
 on:
   push:
-    branches: [main, 'release/**', feature/cinematic-campath, feature/demo-003-sniper-pov]
+    branches: [main, 'release/**', feature/cinematic-campath, feature/demo-003-sniper-pov, 'integration/demo-005-audio-positioning-v013']
     paths:
       # Full Windows builds are expensive; run them when build configuration
       # or this workflow changes, not on every source-only or documentation commit.
