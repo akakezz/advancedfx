@@ -4590,7 +4590,6 @@ struct Tf2RecorderSoundTraceSnapshot
 {
 	int DemoTick = -1;
 	int Player = 0;
-	std::set<int> OwnedSources;
 	float PlayerOrigin[3]{};
 };
 struct Tf2RecorderSoundTraceRecord
@@ -4613,6 +4612,8 @@ std::atomic<size_t> g_Tf2RecorderSoundTraceCount{0};
 std::atomic<unsigned long long> g_Tf2RecorderSoundTraceDropped{0};
 std::atomic_bool g_Tf2RecorderSoundTraceEnabled{false};
 std::atomic_bool g_Tf2RecorderSoundPositionEnabled{false};
+std::atomic<int> g_Tf2RecorderSoundPositionPlayer{0};
+static constexpr int g_Tf2RecorderSoundPositionSource = -3;
 std::atomic<unsigned long long> g_Tf2RecorderSoundPositioned{0};
 std::atomic<unsigned long long> g_Tf2RecorderSoundTraceStartMs{0};
 std::shared_ptr<const Tf2RecorderSoundTraceSnapshot> g_Tf2RecorderSoundTraceSnapshot;
@@ -4658,39 +4659,14 @@ bool Tf2RecorderSoundTraceUpdate()
 		return false;
 	}
 	auto snapshot = std::make_shared<Tf2RecorderSoundTraceSnapshot>();
-	snapshot->Player = player;
-	snapshot->OwnedSources.insert(player);
-	// Sound sources can be the POV player's weapon/viewmodel rather than the
-	// player entity itself. Build the ownership set here on the game thread so
-	// the sound callback only needs a read-only membership test.
-	if (auto *clientTools = CClientToolsTf2::Instance())
-	{
-		if (auto *iface = clientTools->GetClientTools())
-		{
-			int count = 0;
-			for (auto entity = iface->FirstEntity(); entity && count++ < 8192; entity = iface->NextEntity(entity))
-			{
-				const int sourceIndex = iface->GetEntIndex(entity);
-				if (sourceIndex <= 0 || sourceIndex >= 2048)
-					continue;
-				auto owner = entity;
-				for (int depth = 0; depth < 16 && owner; ++depth)
-				{
-					if (iface->GetEntIndex(owner) == player)
-					{
-						snapshot->OwnedSources.insert(sourceIndex);
-						break;
-					}
-					owner = iface->GetOwnerEntity(owner);
-				}
-			}
-		}
-	}
+snapshot->Player = player;
 	if (auto *demoInfo = g_VEngineClient->GetDemoInfoEx())
 		snapshot->DemoTick = demoInfo->GetDemoPlaybackTick();
 	std::memcpy(snapshot->PlayerOrigin, origin, sizeof(snapshot->PlayerOrigin));
 	std::atomic_store(&g_Tf2RecorderSoundTraceSnapshot,
 	                  std::shared_ptr<const Tf2RecorderSoundTraceSnapshot>(std::move(snapshot)));
+	if (positioning)
+		g_Tf2RecorderSoundPositionPlayer.store(player, std::memory_order_relaxed);
 	return true;
 }
 
@@ -4699,7 +4675,7 @@ void Tf2RecorderSoundTraceCapture(const void *params, int source, int channel, i
 	if (!params)
 		return;
 	auto snapshot = std::atomic_load(&g_Tf2RecorderSoundTraceSnapshot);
-	if (!snapshot || !snapshot->OwnedSources.count(source))
+	if (!snapshot || snapshot->Player != source)
 		return;
 	const auto *bytes = static_cast<const unsigned char *>(params);
 	Tf2RecorderSoundTraceRecord record{};
@@ -4776,7 +4752,9 @@ bool Tf2RecorderSoundTraceDump(std::string &pathOut)
 }
 
 using Tf2StartSound = int(__cdecl *)(void *);
+using Tf2StopSound = void(__thiscall *)(void *, int, int, const char *);
 Tf2StartSound g_Tf2StartSound = nullptr;
+Tf2StopSound g_Tf2StopSound = nullptr;
 std::shared_ptr<const std::set<int>> g_Tf2RecorderSoundTargets;
 std::atomic<unsigned long long> g_Tf2RecorderSoundsBlocked{0};
 std::atomic<DWORD> g_Tf2RecorderSoundThread{0};
@@ -4822,25 +4800,45 @@ int __cdecl Tf2RecorderStartSound(void *params)
 		if (trace)
 			Tf2RecorderSoundTraceCapture(params, source, channel, flags);
 
-		// Experimental: keep the original source/channel so matching stop events
-		// still work, but give POV-player sounds an explicit world-space origin.
-		if (positionOverride)
+		// The engine forces sounds from its current view entity into a 2D
+		// listener-relative path. Give only the POV player's non-static sounds a
+		// reserved negative source so they follow the normal 3D origin path.
+		const int positionPlayer = g_Tf2RecorderSoundPositionPlayer.load(std::memory_order_relaxed);
+		const bool stopRequest = 0 != (flags & (4 | 32));
+		if (positionPlayer > 0 && source == positionPlayer)
 		{
-			auto snapshot = std::atomic_load(&g_Tf2RecorderSoundTraceSnapshot);
-			if (snapshot && snapshot->OwnedSources.count(source))
+			if (positionOverride)
 			{
+				auto snapshot = std::atomic_load(&g_Tf2RecorderSoundTraceSnapshot);
 				auto *bytes = static_cast<unsigned char *>(params);
 				bool staticSound = false;
 				std::memcpy(&staticSound, bytes + offsetof(Tf2StartSoundPrefix, StaticSound), sizeof(staticSound));
-				if (!staticSound && !(flags & (4 | 32)))
+				if (snapshot && snapshot->Player == source && !staticSound)
 				{
-					std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Origin), snapshot->PlayerOrigin,
-					            sizeof(snapshot->PlayerOrigin));
-					const bool updatePositions = false;
-					std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, UpdatePositions), &updatePositions,
-					            sizeof(updatePositions));
-					g_Tf2RecorderSoundPositioned.fetch_add(1, std::memory_order_relaxed);
+					std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Source),
+					            &g_Tf2RecorderSoundPositionSource, sizeof(g_Tf2RecorderSoundPositionSource));
+					if (!stopRequest)
+					{
+						std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Origin), snapshot->PlayerOrigin,
+						            sizeof(snapshot->PlayerOrigin));
+						const bool updatePositions = false;
+						std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, UpdatePositions), &updatePositions,
+						            sizeof(updatePositions));
+						g_Tf2RecorderSoundPositioned.fetch_add(1, std::memory_order_relaxed);
+					}
 				}
+			}
+			else if (stopRequest)
+			{
+				// A sound may still be alive on the synthetic source after the
+				// user disables positioning. Stop both identities in that case.
+				const int result = g_Tf2StartSound(params);
+				std::memcpy(static_cast<unsigned char *>(params) + offsetof(Tf2StartSoundPrefix, Source),
+				            &g_Tf2RecorderSoundPositionSource, sizeof(g_Tf2RecorderSoundPositionSource));
+				g_Tf2StartSound(params);
+				std::memcpy(static_cast<unsigned char *>(params) + offsetof(Tf2StartSoundPrefix, Source),
+				            &source, sizeof(source));
+				return result;
 			}
 		}
 		if (muteCheck)
@@ -4951,28 +4949,59 @@ void *Tf2FindStartSound(const void *ambient, bool is64)
 	}
 	return result;
 }
+#if defined(_M_IX86)
+void __fastcall Tf2RecorderStopSound(void *sound, void *, int source, int channel, const char *sample)
+#else
+void Tf2RecorderStopSound(void *sound, int source, int channel, const char *sample)
+#endif
+{
+	auto stop = g_Tf2StopSound;
+	if (!stop)
+		return;
+	stop(sound, source, channel, sample);
+	const int player = g_Tf2RecorderSoundPositionPlayer.load(std::memory_order_relaxed);
+	if (player > 0 && source == player)
+		stop(sound, g_Tf2RecorderSoundPositionSource, channel, sample);
+}
+
 bool Tf2InstallRecorderSoundHook(void *sound)
 {
-	if (g_Tf2StartSound)
+	if (g_Tf2StartSound && g_Tf2StopSound)
 		return true;
-	auto address = Tf2FindStartSound((*static_cast<void ***>(sound))[11], sizeof(void *) == 8);
-	if (!address)
+	auto **vtable = *static_cast<void ***>(sound);
+	if (!vtable || !vtable[7] || !vtable[11])
 		return false;
-	g_Tf2StartSound = reinterpret_cast<Tf2StartSound>(address);
+	const bool attachStart = !g_Tf2StartSound;
+	const bool attachStop = !g_Tf2StopSound;
+	if (attachStart)
+	{
+		auto address = Tf2FindStartSound(vtable[11], sizeof(void *) == 8);
+		if (!address)
+			return false;
+		g_Tf2StartSound = reinterpret_cast<Tf2StartSound>(address);
+	}
+	if (attachStop)
+		g_Tf2StopSound = reinterpret_cast<Tf2StopSound>(vtable[7]);
 	LONG error = DetourTransactionBegin();
 	if (error == NO_ERROR)
 	{
 		error = DetourUpdateThread(GetCurrentThread());
-		if (error == NO_ERROR)
+		if (error == NO_ERROR && attachStart)
 			error = DetourAttach(reinterpret_cast<PVOID *>(&g_Tf2StartSound),
 			                     reinterpret_cast<PVOID>(Tf2RecorderStartSound));
+		if (error == NO_ERROR && attachStop)
+			error = DetourAttach(reinterpret_cast<PVOID *>(&g_Tf2StopSound),
+			                     reinterpret_cast<PVOID>(Tf2RecorderStopSound));
 		if (error == NO_ERROR)
 			error = DetourTransactionCommit();
 		else
 			DetourTransactionAbort();
 	}
 	if (error != NO_ERROR)
-		g_Tf2StartSound = nullptr;
+	{
+		if (attachStart) g_Tf2StartSound = nullptr;
+		if (attachStop) g_Tf2StopSound = nullptr;
+	}
 	return error == NO_ERROR;
 }
 
@@ -5321,6 +5350,8 @@ void MirvFix_Update()
 	if (g_Tf2RecorderSoundTraceEnabled.load(std::memory_order_relaxed) &&
 	    (!g_VEngineClient || !g_VEngineClient->IsDrawingLoadingImage()) && !Tf2RecorderSoundPov())
 		MirvFix_SetRecorderSoundTrace(false);
+	if ((!g_VEngineClient || !g_VEngineClient->IsDrawingLoadingImage()) && !Tf2RecorderSoundPov())
+		g_Tf2RecorderSoundPositionPlayer.store(0, std::memory_order_relaxed);
 	// FRAME_START also runs when there is no rendered world. Release mute ownership here.
 	if (g_Tf2RecorderSoundMute && (!g_VEngineClient || !g_VEngineClient->IsDrawingLoadingImage()) &&
 		!Tf2RecorderSoundPov())
