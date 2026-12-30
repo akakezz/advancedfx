@@ -953,7 +953,29 @@ bool IsSearchRowField(const std::string &name)
         "medigun_charge_drop", "moment_medigun_charge_drop", "direct_hit", "moment_direct_hit",
         "deflection", "moment_deflection", "projectile_reflect", "shield_charge_impact", "moment_shield_charge"
     };
-    return fields.find(name) != fields.end();
+    if (fields.find(name) != fields.end()) return true;
+
+    // The hover summary presents these additional actor roles alongside the
+    // primary attacker/victim/player roles. Keep their context columns in the
+    // compact result row so the tooltip remains unchanged after lazy loading.
+    static const char *const contextRoles[] = {
+        "shooter", "attached_entity", "deflector", "projectile_owner",
+        "pushed", "builder", "owner", "healer", "patient"
+    };
+    static const char *const contextSuffixes[] = {
+        "_class", "_team", "_life_state", "_life_number", "_life_ticks", "_airborne"
+    };
+    for (const auto *role : contextRoles)
+        for (const auto *suffix : contextSuffixes)
+        {
+            const auto roleLength = std::char_traits<char>::length(role);
+            const auto suffixLength = std::char_traits<char>::length(suffix);
+            if (name.size() == roleLength + suffixLength &&
+                name.compare(0, roleLength, role) == 0 &&
+                name.compare(roleLength, suffixLength, suffix) == 0)
+                return true;
+        }
+    return false;
 }
 
 DemoTimeline::SearchEventRow MakeSearchEventRow(const DemoTimeline::Event &event,

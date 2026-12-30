@@ -985,6 +985,10 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             {
                 blockEvent.Fields["attacker_name"] = "Scout";
                 blockEvent.Fields["victim_name"] = "Soldier";
+                blockEvent.Fields["shooter_class"] = "sniper";
+                blockEvent.Fields["shooter_team"] = "blue";
+                blockEvent.Fields["shooter_life_state"] = "alive";
+                blockEvent.Fields["attached_entity_airborne"] = "1";
             }
             blockEvent.RecorderDeath = tick == 15001;
             blockIndex.Events.push_back(std::move(blockEvent));
@@ -1024,6 +1028,9 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
                   DemoTimeline::DisplaySummary(blockIndex.Events[15000]) &&
               persistedSearchRows[15000].SearchText.find("rare phrase") != std::string::npos &&
               persistedSearchRows[15000].EventValue.Fields.count("attacker_name") == 1 &&
+              persistedSearchRows[15000].EventValue.Fields.count("shooter_class") == 1 &&
+              persistedSearchRows[15000].EventValue.Fields.count("shooter_life_state") == 1 &&
+              persistedSearchRows[15000].EventValue.Fields.count("attached_entity_airborne") == 1 &&
               persistedSearchRows[15000].EventValue.Fields.count("payload") == 0 &&
               persistedSearchLookup.Terms.count("N:block_probe") == 1 &&
               persistedSearchHeader.PlayerStates.size() == blockIndex.PlayerStates.size(),
