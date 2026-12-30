@@ -1099,6 +1099,15 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               !blockPage.Results.front().EventData &&
               blockPage.Diagnostics.EventsDecoded == 0,
               "A direct text scan selects matching compact rows without event-block I/O during the query");
+        const auto &materializedSearchEvent = blockPage.Results.front().EventValue();
+        Check(blockPage.Results.front().EventData &&
+              materializedSearchEvent.Tick == blockIndex.Events[15000].Tick &&
+              materializedSearchEvent.Name == blockIndex.Events[15000].Name &&
+              materializedSearchEvent.Summary == blockIndex.Events[15000].Summary &&
+              materializedSearchEvent.Fields == blockIndex.Events[15000].Fields &&
+              sameEnrichedFields(materializedSearchEvent.EnrichedFields, blockIndex.Events[15000].EnrichedFields),
+              "A full Event is reconstructed from the compact row only when EventValue is explicitly requested");
+
         const auto repeatedBlockTextBatch = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockTextBatch.Results.size() == 3 &&

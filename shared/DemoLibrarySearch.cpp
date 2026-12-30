@@ -106,12 +106,10 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
 
     std::vector<Entry> entries;
     std::shared_ptr<const SearchCatalog> searchCatalog;
-    std::uint64_t catalogGeneration = 0;
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
         entries = m_Entries;
         searchCatalog = m_SearchCatalog;
-        catalogGeneration = m_CatalogGeneration;
     }
     if (!searchCatalog) return finish();
     const auto sourceRootKey = filters.SourceRoot.empty()
