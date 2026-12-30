@@ -762,13 +762,13 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         scopedSearch.SourceRoot = sourceDirectory;
         const auto allSearchResults = library.Search(scopedSearch, 16);
         Check(allSearchResults.size() == 3 &&
-              allSearchResults[0].EventValue.Tick == 100 &&
-              allSearchResults[1].EventValue.Tick == 200 &&
-              allSearchResults[2].EventValue.Tick == 300,
+              allSearchResults[0].EventValue().Tick == 100 &&
+              allSearchResults[1].EventValue().Tick == 200 &&
+              allSearchResults[2].EventValue().Tick == 300,
               "Search returns every matching event in stable tick order");
 
         const auto convenienceResults = library.Search("Pyro reflects a rocket", 16);
-        Check(convenienceResults.size() == 1 && convenienceResults.front().EventValue.Tick == 300,
+        Check(convenienceResults.size() == 1 && convenienceResults.front().EventValue().Tick == 300,
               "The text-query convenience overload uses the same production search implementation");
 
         auto oneFilter = [&](DemoLibrary::SearchFilters filters) {
@@ -786,7 +786,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         DemoLibrary::SearchFilters eventFilter;
         eventFilter.Event = "object_deflected";
         const auto deflectResults = oneFilter(eventFilter);
-        Check(deflectResults.size() == 1 && deflectResults.front().EventValue.Tick == 300,
+        Check(deflectResults.size() == 1 && deflectResults.front().EventValue().Tick == 300,
               "Event-name filters match native event names");
         DemoLibrary::SearchFilters playerFilter;
         playerFilter.Player = "Pyro";
@@ -830,7 +830,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             if (i != static_cast<std::size_t>(DemoTimeline::Category::Deaths))
                 categoryFilter.Categories[i] = false;
         const auto deathOnly = oneFilter(categoryFilter);
-        Check(deathOnly.size() == 1 && deathOnly.front().EventValue.Tick == 100,
+        Check(deathOnly.size() == 1 && deathOnly.front().EventValue().Tick == 100,
               "Category filters isolate the selected event category");
         DemoLibrary::SearchFilters absentCategoryFilter;
         absentCategoryFilter.SourceRoot = sourceDirectory;
@@ -847,7 +847,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         tickFilter.MinTick = 200;
         tickFilter.MaxTick = 200;
         const auto tickMatch = oneFilter(tickFilter);
-        Check(tickMatch.size() == 1 && tickMatch.front().EventValue.Tick == 200,
+        Check(tickMatch.size() == 1 && tickMatch.front().EventValue().Tick == 200,
               "Inclusive min/max tick filters select the matching event");
 
         auto caseInsensitiveText = scopedSearch;
@@ -855,7 +855,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto caseInsensitiveResults = library.SearchNext(
             caseInsensitiveText, DemoLibrary::SearchCursor{}, 16);
         Check(caseInsensitiveResults.Results.size() == 1 &&
-              caseInsensitiveResults.Results.front().EventValue.Tick == 100,
+              caseInsensitiveResults.Results.front().EventValue().Tick == 100,
               "Search text remains case-insensitive with allocation-free streaming matching");
 
         auto fieldBoundaryText = scopedSearch;
@@ -863,7 +863,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto fieldBoundaryResults = library.SearchNext(
             fieldBoundaryText, DemoLibrary::SearchCursor{}, 16);
         Check(fieldBoundaryResults.Results.size() == 1 &&
-              fieldBoundaryResults.Results.front().EventValue.Tick == 100,
+              fieldBoundaryResults.Results.front().EventValue().Tick == 100,
               "Streaming text matching preserves phrases across adjacent event fields");
 
         auto mapMismatch = scopedSearch;
@@ -891,7 +891,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto victimStateBatch = library.SearchNext(
             victimStateSearch, DemoLibrary::SearchCursor{}, 16);
         Check(victimStateBatch.Results.size() == 1 &&
-              victimStateBatch.Results.front().EventValue.Tick == 100 &&
+              victimStateBatch.Results.front().EventValue().Tick == 100 &&
               victimStateBatch.Diagnostics.FullIndexLoads == 0 &&
               victimStateBatch.Diagnostics.LookupCandidates == 1 &&
               victimStateBatch.Diagnostics.SearchRowsExamined == 1 &&
@@ -910,16 +910,16 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         boundedSearch.MinTick = 100;
         boundedSearch.MaxTick = 200;
         auto boundedPage = library.SearchNext(boundedSearch, DemoLibrary::SearchCursor{}, 1);
-        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventValue.Tick == 100 &&
+        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventValue().Tick == 100 &&
               boundedPage.Next.EventIndex == 1,
               "Tick-window pagination begins at the first event inside the inclusive range");
         boundedPage = library.SearchNext(boundedSearch, boundedPage.Next, 1);
-        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventValue.Tick == 200 &&
+        Check(boundedPage.Results.size() == 1 && boundedPage.Results.front().EventValue().Tick == 200 &&
               boundedPage.Next.EventIndex == 0,
               "Tick-window pagination advances past the range without visiting later events");
 
         auto page = library.SearchNext(scopedSearch, DemoLibrary::SearchCursor{}, 1);
-        Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 100 &&
+        Check(page.Results.size() == 1 && page.Results.front().EventValue().Tick == 100 &&
               page.Next.EventIndex == 1 && !page.Next.Complete,
               "The first paginated search call returns one event and a continuation cursor");
         auto differentQuery = scopedSearch;
@@ -927,18 +927,18 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto reusedIndexBatch = library.SearchNext(
             differentQuery, DemoLibrary::SearchCursor{}, 16);
         Check(reusedIndexBatch.Results.size() == 1 &&
-              reusedIndexBatch.Results.front().EventValue.Tick == 200 &&
+              reusedIndexBatch.Results.front().EventValue().Tick == 200 &&
               reusedIndexBatch.Diagnostics.FullIndexLoads == 0 &&
               reusedIndexBatch.Diagnostics.SearchRowsExamined == 1 &&
               reusedIndexBatch.Diagnostics.EventBlocksRead == 0 &&
               reusedIndexBatch.Diagnostics.EventsDecoded == 0,
               "Different filter queries reuse the hydrated search catalogue");
         page = library.SearchNext(scopedSearch, page.Next, 1);
-        Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 200 &&
+        Check(page.Results.size() == 1 && page.Results.front().EventValue().Tick == 200 &&
               page.Next.EventIndex == 2,
               "The search cursor resumes at the next event without rescanning the first page");
         page = library.SearchNext(scopedSearch, page.Next, 1);
-        Check(page.Results.size() == 1 && page.Results.front().EventValue.Tick == 300,
+        Check(page.Results.size() == 1 && page.Results.front().EventValue().Tick == 300,
               "The final matching event is returned on the third search page");
         if (!page.Next.Complete)
         {
@@ -1056,7 +1056,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         blockTextSearch.SourceRoot = sourceDirectory;
         blockTextSearch.Text = "rare phrase";
         auto blockPage = library.SearchNext(blockTextSearch, DemoLibrary::SearchCursor{}, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15000 &&
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue().Tick == 15000 &&
               blockPage.Diagnostics.PartialIndexLoads == 0 &&
               blockPage.Diagnostics.FullIndexLoads == 0 &&
               blockPage.Diagnostics.CacheHeaderReads == 0 &&
@@ -1064,7 +1064,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockPage.Diagnostics.LookupCandidates == 3 &&
               blockPage.Diagnostics.SearchRowsExamined == 1 &&
               blockPage.Results.front().EventIndex == 15000 &&
-              blockPage.Results.front().DisplaySummary ==
+              blockPage.Results.front().DisplaySummary() ==
                   DemoTimeline::DisplaySummary(blockIndex.Events[15000]) &&
               blockPage.Diagnostics.EventsDecoded == 0,
               "An in-memory text posting selects compact rows without decoding full event blocks");
@@ -1087,12 +1087,12 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(blockPage.Next.EventIndex == 15001 && !blockPage.Next.Complete,
               "A selective first page retains the original event ordinal in its continuation cursor");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15001 &&
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue().Tick == 15001 &&
               blockPage.Next.EventIndex == 15002,
               "Selective pagination resumes at the next original event without duplicates");
         const auto finalCandidateEntry = blockPage.Next.EntryIndex;
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
-        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15002 &&
+        Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue().Tick == 15002 &&
               blockPage.Next.EntryIndex == finalCandidateEntry + 1 &&
               blockPage.Next.EventIndex == 0,
               "Selective pagination preserves event order and advances past the completed source");
@@ -1109,8 +1109,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockCombinedBatch = library.SearchNext(
             blockCombinedSearch, DemoLibrary::SearchCursor{}, 16);
         Check(blockCombinedBatch.Results.size() == 3 &&
-              blockCombinedBatch.Results.front().EventValue.Tick == 15000 &&
-              blockCombinedBatch.Results.back().EventValue.Tick == 15002 &&
+              blockCombinedBatch.Results.front().EventValue().Tick == 15000 &&
+              blockCombinedBatch.Results.back().EventValue().Tick == 15002 &&
               blockCombinedBatch.Diagnostics.EventBlocksRead == 0 &&
               blockCombinedBatch.Diagnostics.EventsDecoded == 0 &&
               blockCombinedBatch.Diagnostics.SearchRowsExamined == 3,
@@ -1137,8 +1137,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockCategoryBatch = library.SearchNext(
             blockCategorySearch, DemoLibrary::SearchCursor{}, 1000);
         Check(blockCategoryBatch.Results.size() == 128 &&
-              blockCategoryBatch.Results.front().EventValue.Tick == 128 &&
-              blockCategoryBatch.Results.back().EventValue.Tick == 255 &&
+              blockCategoryBatch.Results.front().EventValue().Tick == 128 &&
+              blockCategoryBatch.Results.back().EventValue().Tick == 255 &&
               blockCategoryBatch.Diagnostics.EventBlocksRead == 0 &&
               blockCategoryBatch.Diagnostics.SearchRowsExamined == 128 &&
               blockCategoryBatch.Diagnostics.EventsDecoded == 0,
@@ -1151,8 +1151,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockTickBatch = library.SearchNext(
             blockTickSearch, DemoLibrary::SearchCursor{}, 1000);
         Check(blockTickBatch.Results.size() == 21 &&
-              blockTickBatch.Results.front().EventValue.Tick == 260 &&
-              blockTickBatch.Results.back().EventValue.Tick == 280 &&
+              blockTickBatch.Results.front().EventValue().Tick == 260 &&
+              blockTickBatch.Results.back().EventValue().Tick == 280 &&
               blockTickBatch.Diagnostics.EventBlocksRead == 0 &&
               blockTickBatch.Diagnostics.SearchRowsExamined == 21 &&
               blockTickBatch.Diagnostics.EventsDecoded == 0,
@@ -1170,7 +1170,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto blockRecorderBatch = library.SearchNext(
             blockRecorderSearch, DemoLibrary::SearchCursor{}, 16);
         Check(blockRecorderBatch.Results.size() == 1 &&
-              blockRecorderBatch.Results.front().EventValue.Tick == 15001 &&
+              blockRecorderBatch.Results.front().EventValue().Tick == 15001 &&
               blockRecorderBatch.Diagnostics.EventBlocksRead == 0 &&
               blockRecorderBatch.Diagnostics.EventsDecoded == 0 &&
               blockRecorderBatch.Diagnostics.SearchRowsExamined == 1,
@@ -1286,7 +1286,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
             legacyUpgradeSearch, DemoLibrary::SearchCursor{}, 16);
         DemoLibrary::CacheStorage::CacheHeader upgradedLegacyHeader;
         Check(upgradedLegacyResults.Results.size() == 1 &&
-              upgradedLegacyResults.Results.front().EventValue.Tick == 5 &&
+              upgradedLegacyResults.Results.front().EventValue().Tick == 5 &&
               DemoLibrary::CacheStorage::ReadCacheFile(
                   legacyCache, legacyDemo, nullptr, &upgradedLegacyHeader, options.Fingerprint()) &&
               upgradedLegacyHeader.Version == DemoLibrary::CacheStorage::CacheVersion,

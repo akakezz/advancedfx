@@ -113,8 +113,12 @@ struct SearchResult
     std::uintmax_t SourceSize = 0;
     std::int64_t SourceModified = 0;
     std::uint32_t EventIndex = 0;
-    std::string DisplaySummary;
-    DemoTimeline::Event EventValue;
+    // Aliases a row owned by the immutable search catalogue. This avoids deep
+    // copying its field maps into every page and result-page cache entry.
+    std::shared_ptr<const DemoTimeline::SearchEventRow> Row;
+
+    const DemoTimeline::Event &EventValue() const { return Row->EventValue; }
+    const std::string &DisplaySummary() const { return Row->DisplaySummary; }
 };
 
 struct SearchDiagnostics

@@ -211,22 +211,7 @@ std::size_t EstimateSearchResultPageMemory(const SearchBatch &batch,
         addString(result.File.u8string());
         addString(result.SourceRoot.u8string());
         addString(result.Map);
-        addString(result.EventValue.Name);
-        addString(result.EventValue.Summary);
-        addString(result.DisplaySummary);
-        add(result.EventValue.Fields.size() *
-            (sizeof(std::pair<const std::string, std::string>) + 4 * sizeof(void *)));
-        for (const auto &field : result.EventValue.Fields)
-        {
-            addString(field.first);
-            addString(field.second);
-        }
-        add(result.EventValue.EnrichedFields.capacity() * sizeof(DemoTimeline::EnrichedField));
-        for (const auto &field : result.EventValue.EnrichedFields)
-        {
-            addString(field.Name);
-            addString(field.Value);
-        }
+        // Event details are owned by the shared catalog row, not by this page.
     }
     add(sourceCount * (2 * sizeof(std::filesystem::path) +
         2 * sizeof(std::uintmax_t) + 2 * sizeof(std::int64_t)));
@@ -682,8 +667,8 @@ SearchBatch Library::SearchNext(const SearchFilters &filters, const SearchCursor
             result.SourceSize = entry.Size;
             result.SourceModified = entry.Modified;
             result.EventIndex = row.EventIndex;
-            result.DisplaySummary = row.DisplaySummary;
-            result.EventValue = event;
+            result.Row = std::shared_ptr<const DemoTimeline::SearchEventRow>(
+                catalogFound->second, &row);
             batch.Results.push_back(std::move(result));
             return batch.Results.size() >= limit;
         };
