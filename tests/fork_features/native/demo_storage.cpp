@@ -829,6 +829,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               compactWeaponBatch.Diagnostics.SearchRowsExamined == 3,
               "Direct compact-row scans preserve space-insensitive weapon matching");
         DemoLibrary::SearchFilters numericWeaponFilter;
+        numericWeaponFilter.Demo = searchDemo.filename().u8string();
+        numericWeaponFilter.SourceRoot = sourceDirectory;
         numericWeaponFilter.Weapon = "#42";
         const auto numericWeaponBatch = library.SearchNext(
             numericWeaponFilter, DemoLibrary::SearchCursor{}, 16);
