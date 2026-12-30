@@ -2146,6 +2146,34 @@ bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesyste
     return true;
 }
 
+bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                 std::uint32_t eventIndex, int tick, DemoTimeline::Event &event,
+                 std::uint64_t expectedOptionsFingerprint)
+{
+    SearchBlockFilter filter;
+    filter.Categories.fill(true);
+    filter.MinTick = tick;
+    filter.MaxTick = tick;
+    DemoTimeline::Index headerOnlyIndex;
+    std::vector<std::uint32_t> candidateIndices;
+    std::vector<DecodedEventBlock> decodedBlocks;
+    BlockReadDiagnostics diagnostics;
+    if (!ReadCacheFile(cacheFile, source, &headerOnlyIndex, nullptr,
+            expectedOptionsFingerprint, true, &filter, &candidateIndices,
+            &diagnostics, &decodedBlocks))
+        return false;
+    for (const auto &block : decodedBlocks)
+    {
+        if (!block.Events || eventIndex < block.FirstEvent) continue;
+        const auto localIndex = static_cast<std::size_t>(eventIndex - block.FirstEvent);
+        if (localIndex >= block.Events->size()) continue;
+        if ((*block.Events)[localIndex].Tick != tick) return false;
+        event = (*block.Events)[localIndex];
+        return true;
+    }
+    return false;
+}
+
 void BuildSearchRows(const DemoTimeline::Index &index,
                      std::vector<DemoTimeline::SearchEventRow> &rows)
 {

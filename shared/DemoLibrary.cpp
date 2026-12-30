@@ -1184,6 +1184,20 @@ bool Library::LoadCached(const std::filesystem::path &file, DemoTimeline::Index 
     return true;
 }
 
+bool Library::LoadEventAt(const std::filesystem::path &file, std::uint32_t eventIndex,
+                           int tick, DemoTimeline::Event &out) const
+{
+    std::filesystem::path directory;
+    std::uint64_t fingerprint = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        directory = m_CacheDirectory;
+        fingerprint = m_IndexOptions.Fingerprint();
+    }
+    return CacheStorage::ReadEventAt(CacheStorage::CacheFile(directory, file), file,
+        eventIndex, tick, out, fingerprint);
+}
+
 bool Library::SaveCached(const DemoTimeline::Index &index, std::string *failureReason)
 {
     std::filesystem::path directory;

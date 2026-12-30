@@ -4697,13 +4697,10 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ui.SearchInspectorGeneration = ui.SearchGeneration;
                     ui.SearchInspectorEvent.reset();
                     ui.SearchInspectorStatus.clear();
-                    advancedfx::DemoTimeline::Index fullIndex;
-                    if (GetDemoLibrary().LoadCached(selectedEvent.File, fullIndex, true) &&
-                        selectedEvent.EventIndex < fullIndex.Events.size())
-                    {
-                        ui.SearchInspectorEvent = std::make_shared<advancedfx::DemoTimeline::Event>(
-                            std::move(fullIndex.Events[selectedEvent.EventIndex]));
-                    }
+                    auto fullEvent = std::make_shared<advancedfx::DemoTimeline::Event>();
+                    if (GetDemoLibrary().LoadEventAt(selectedEvent.File, selectedEvent.EventIndex,
+                            selectedEvent.EventValue.Tick, *fullEvent))
+                        ui.SearchInspectorEvent = std::move(fullEvent);
                     else
                         ui.SearchInspectorStatus = "Full event details are unavailable; showing compact search fields.";
                 }

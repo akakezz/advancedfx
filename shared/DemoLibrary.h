@@ -245,6 +245,8 @@ public:
 
     bool LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out,
                     bool retainPlayerStates = true) const;
+    bool LoadEventAt(const std::filesystem::path &file, std::uint32_t eventIndex,
+                     int tick, DemoTimeline::Event &out) const;
     bool SaveCached(const DemoTimeline::Index &index, std::string *failureReason = nullptr);
     std::filesystem::path CacheDirectory() const;
 
