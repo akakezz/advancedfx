@@ -5063,6 +5063,9 @@ bool Tf2InstallRecorderSoundHook(void *sound)
 	return error == NO_ERROR;
 }
 
+
+// End platform-specific recorder sound resolver.
+
 bool MirvFix_SetRecorderSoundTrace(bool enabled)
 {
 	if (!enabled)
@@ -5102,7 +5105,6 @@ bool MirvFix_SetRecorderSoundTrace(bool enabled)
 	return true;
 }
 
-// End platform-specific recorder sound resolver.
 bool Tf2RecorderSoundQuery()
 {
 	if (!g_Tf2RecorderSound)
