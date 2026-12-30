@@ -1052,10 +1052,12 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15001 &&
               blockPage.Next.EventIndex == 15002,
               "Selective pagination resumes at the next original event without duplicates");
+        const auto finalCandidateEntry = blockPage.Next.EntryIndex;
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
         Check(blockPage.Results.size() == 1 && blockPage.Results.front().EventValue.Tick == 15002 &&
-              blockPage.Next.EventIndex == 15003,
-              "Selective pagination preserves event order across subsequent pages");
+              blockPage.Next.EntryIndex == finalCandidateEntry + 1 &&
+              blockPage.Next.EventIndex == 0,
+              "Selective pagination preserves event order and advances past the completed source");
         blockPage = library.SearchNext(blockTextSearch, blockPage.Next, 1);
         Check(blockPage.Results.empty() && blockPage.Next.Complete,
               "Selective pagination completes after scanning the remainder of its matching block");
