@@ -4093,7 +4093,8 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     // Keep the table and both column children on one fixed viewport height.
     // Auto-sizing the children from remaining content can make the right pane's
     // scroll extent change while it is being scrolled.
-    const float eventSearchLayoutHeight = (std::max)(1.0f, ImGui::GetContentRegionAvail().y);
+    const float eventSearchLayoutHeight = (std::max)(1.0f,
+        ImGui::GetContentRegionAvail().y - ImGui::GetScrollY());
     const float eventSearchColumnHeight = (std::max)(1.0f,
         eventSearchLayoutHeight - 2.0f * ImGui::GetStyle().CellPadding.y);
     if (!ImGui::BeginTable("##demo_event_search_layout", 2,
@@ -4496,7 +4497,11 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         TextSecondary("Single-click to select; double-click to seek.");
         const ImVec4 sourceFolderTextColor(0.62f, 0.65f, 0.68f, 1.0f); // Quiet neutral grey for path context.
         const ImVec4 demoFileTextColor(0.66f, 0.78f, 0.90f, 1.0f); // Muted blue-grey to make demo files easy to scan.
-        const float resultsAvailableHeight = ImGui::GetContentRegionAvail().y;
+        // GetContentRegionAvail() follows the current cursor position, which
+        // moves in viewport space as this child scrolls. Add the scroll offset
+        // back out before sizing the results and inspector panels.
+        const float resultsAvailableHeight = (std::max)(0.0f,
+            ImGui::GetContentRegionAvail().y - ImGui::GetScrollY());
         const float resultsSplitterHeight = 7.0f;
         const float minimumResultsHeight = 88.0f;
         const float minimumInspectorHeight = 110.0f;
