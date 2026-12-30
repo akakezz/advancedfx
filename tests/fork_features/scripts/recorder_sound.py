@@ -304,13 +304,21 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(appliedSource==-3&&appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
        "POV-player sound uses the synthetic source and explicit 3D world origin");
  Check(g_Tf2RecorderSoundPositioned.load()==1,"position override counts only adjusted player starts");
+ // The player position must track the current demo frame, not the position at enable time.
+ player.Origin={40,50,60};
+ Check(Tf2RecorderSoundTraceUpdate(),"player-origin snapshot refreshes during playback");
+ Check(Emit(1)==77,"player sound after snapshot refresh reaches native playback");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ Check(appliedOrigin[0]==40&&appliedOrigin[1]==50&&appliedOrigin[2]==60,
+       "subsequent player sound uses the updated world origin");
+ Check(g_Tf2RecorderSoundPositioned.load()==2,"refreshed player start is counted");
  Check(Emit(3)==77,"POV-owned weapon sound remains native");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
  memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
  Check(appliedSource==3&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
        "weapon sound source and original position-update behavior are unchanged");
- Check(g_Tf2RecorderSoundPositioned.load()==1,"weapon sound is not counted as adjusted");
+ Check(g_Tf2RecorderSoundPositioned.load()==2,"weapon sound is not counted as adjusted");
  Check(Emit(4)==77,"POV-owned viewmodel sound remains native");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
@@ -323,7 +331,7 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Emit(1,2,4)==77&&Emit(1,2,32)==77,"positioned stop/change requests reach native playback");
  Check(nativeStartSources[nativeStartSources.size()-2]==-3&&nativeStartSources.back()==-3,
        "start-path stop/change requests use the synthetic source while enabled");
- Check(g_Tf2RecorderSoundPositioned.load()==1,"stop/change requests are not counted as positioned starts");
+ Check(g_Tf2RecorderSoundPositioned.load()==2,"stop/change requests are not counted as positioned starts");
  const size_t beforeApiStop=nativeStartSources.size();
  StopSoundThroughEngine(1,2);
  Check(apiStopSources.size()==1&&apiStopSources[0]==1&&nativeStartSources.size()==beforeApiStop+1&&
