@@ -89,6 +89,13 @@ struct EntitySetup {
   viewmodel.Origin={12,22,32};
  }
 } entitySetup;
+bool Mirv_Tf2_GetEntityOriginAngles(int index,float outOrigin[3],float outAngles[3]){
+ for(auto*e:entities)if(e&&e->Index==index){
+  outOrigin[0]=e->Origin.x;outOrigin[1]=e->Origin.y;outOrigin[2]=e->Origin.z;
+  outAngles[0]=outAngles[1]=outAngles[2]=0;return true;
+ }
+ return false;
+}
 bool toolsAvailable=true;
 struct CClientToolsTf2 {
  static CClientToolsTf2*Instance(){static CClientToolsTf2 t;return toolsAvailable?&t:nullptr;}
@@ -153,10 +160,11 @@ void ResolverTests(){
 
 test = r'''
 std::vector<Tf2ActiveSound> sounds;
+unsigned char lastStartParams[96]{};
 void*table[18]={};
 struct SoundInterface{void**Vtable=table;}soundInterface;
 bool interfaceAvailable=true,badQuery=false,hookAvailable=true;int queries=0,writes=0,starts=0;
-int Start(void*){++starts;return 77;}
+int Start(void*params){++starts;if(params)memcpy(lastStartParams,params,sizeof(lastStartParams));return 77;}
 namespace { bool Tf2InstallRecorderSoundHook(void*){if(!hookAvailable)return false;g_Tf2StartSound=Start;return true;} }
 // Native emitter layout: flags precede pitch. Populate both, including normal pitch 100.
 int Emit(int source,int channel=2,int flags=0,bool ambient=false,int pitch=100){
@@ -271,7 +279,28 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Tf2RecorderSoundTraceDump(tracePath),"bounded capture exports");
  std::remove(tracePath.c_str());
  Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"diagnostic capture does not alter mute state or volume");
- puts("Recorder sound mute and focused POV trace tests passed");return 0;
+ // Opt-in world-position experiment: preserve source/channel for sound-stop matching,
+ // but force local-player sound starts to use the recorded player's explicit world origin.
+ Check(MirvFix_SetRecorderSoundPosition(true),"player-origin positioning starts on TF2/TF2C POV playback");
+ Check(Emit(1)==77,"position override still forwards the sound to the native engine");
+ float appliedOrigin[3]{};memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ bool appliedUpdatePositions=true;memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ Check(appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
+       "POV-player sound receives the current world origin and disables entity-follow updates");
+ Check(g_Tf2RecorderSoundPositioned.load()==1,"position override counts adjusted non-static player sounds");
+ Check(Emit(3)==77,"non-player child sound still reaches native engine");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "non-player sound origin and update flag remain unchanged");
+ Check(Emit(-1,6,0,true)==77,"static ambient sound still reaches native engine");
+ Check(MirvFix_SetRecorderSoundPosition(false),"position override can be disabled");
+ Check(Emit(1)==77,"disabled position override leaves sound starts native");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "disabled mode preserves the original player sound parameters");
+ puts("Recorder sound mute, POV trace and position override tests passed");return 0;
 }catch(const std::exception&e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
 '''
 with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
