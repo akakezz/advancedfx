@@ -4687,8 +4687,6 @@ void Tf2RecorderSoundTraceCapture(const void *params, int source, int channel, i
 	record.Source = source;
 	record.Channel = channel;
 	std::memcpy(&record.StaticSound, bytes + offsetof(Tf2StartSoundPrefix, StaticSound), sizeof(record.StaticSound));
-	if (record.StaticSound)
-		return;
 	std::memcpy(&record.Sfx, bytes + offsetof(Tf2StartSoundPrefix, Sfx), sizeof(record.Sfx));
 	std::memcpy(record.SoundOrigin, bytes + offsetof(Tf2StartSoundPrefix, Origin), sizeof(record.SoundOrigin));
 	std::memcpy(record.SoundDirection, bytes + offsetof(Tf2StartSoundPrefix, Direction), sizeof(record.SoundDirection));
@@ -4802,8 +4800,8 @@ int __cdecl Tf2RecorderStartSound(void *params)
 			Tf2RecorderSoundTraceCapture(params, source, channel, flags);
 
 		// The engine forces sounds from its current view entity into a 2D
-		// listener-relative path. Give only the POV player's non-static sounds a
-		// reserved negative source so they follow the normal 3D origin path.
+		// listener-relative path. Give all sounds from the POV player, including
+		// CHAN_STATIC sounds, a reserved negative source for normal 3D spatialization.
 		const bool stopRequest = 0 != (flags & (4 | 32));
 		if (positionPlayer > 0 && source == positionPlayer)
 		{
@@ -4811,9 +4809,7 @@ int __cdecl Tf2RecorderStartSound(void *params)
 			{
 				auto snapshot = std::atomic_load(&g_Tf2RecorderSoundTraceSnapshot);
 				auto *bytes = static_cast<unsigned char *>(params);
-				bool staticSound = false;
-				std::memcpy(&staticSound, bytes + offsetof(Tf2StartSoundPrefix, StaticSound), sizeof(staticSound));
-				if (!staticSound && (stopRequest || (snapshot && snapshot->Player == source)))
+				if (stopRequest || (snapshot && snapshot->Player == source))
 				{
 					std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Source),
 					            &g_Tf2RecorderSoundPositionSource, sizeof(g_Tf2RecorderSoundPositionSource));
@@ -5052,7 +5048,7 @@ bool MirvFix_SetRecorderSoundPosition(bool enabled)
 		return false;
 	}
 	g_Tf2RecorderSoundTraceStatus =
-	    "3D source override enabled for non-static sounds from the exact POV-player entity source.";
+	    "3D source override enabled for sounds from the exact POV-player entity source.";
 	return true;
 }
 bool Tf2RecorderSoundQuery()
