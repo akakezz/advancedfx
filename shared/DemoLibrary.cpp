@@ -693,9 +693,10 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
                 continue;
             Entry entry;
             entry.File = CacheStorage::Canonical(it->path());
-            const auto entryKey = CacheStorage::PathKey(entry.File);
+            const auto entryKey = CacheStorage::PathKeyFromCanonical(entry.File);
             entry.SearchKey = entryKey;
             std::size_t bestRootKeyLength = 0;
+            std::string bestRootKey;
             for (const auto &candidateRoot : rootKeys)
             {
                 const auto &rootKey = candidateRoot.second;
@@ -705,11 +706,11 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
                 if (rootKey.size() > bestRootKeyLength)
                 {
                     bestRootKeyLength = rootKey.size();
+                    bestRootKey = rootKey;
                     entry.SourceRoot = candidateRoot.first;
                 }
             }
-            entry.SourceRootKey = entry.SourceRoot.empty()
-                ? std::string() : CacheStorage::PathKey(entry.SourceRoot);
+            entry.SourceRootKey = std::move(bestRootKey);
             entry.IndexEnabled = disabledFiles.count(entryKey) == 0;
             try
             {
@@ -847,7 +848,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
         std::map<std::string, Entry> merged;
         for (auto &old : previousEntries)
         {
-            const auto key = CacheStorage::PathKey(old.File);
+            const auto key = old.SearchKey.empty() ? CacheStorage::PathKey(old.File) : old.SearchKey;
             if (discovered.find(key) == discovered.end())
             {
                 old.State = EntryState::Missing;
@@ -871,7 +872,7 @@ void Library::RefreshImpl(const std::shared_ptr<std::atomic_bool> &cancel)
         for (const auto &entry : publishedEntries)
         {
             if (entry.State != EntryState::Indexed) continue;
-            const auto key = CacheStorage::PathKey(entry.File);
+            const auto key = entry.SearchKey.empty() ? CacheStorage::PathKey(entry.File) : entry.SearchKey;
             const auto found = discoveredSearchCatalog.find(key);
             if (found != discoveredSearchCatalog.end())
                 publishedSearchCatalog->emplace(key, found->second);
@@ -955,12 +956,14 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
         const auto &file = files[i];
         const std::size_t entryIndex = i < entryIndices.size()
             ? entryIndices[i] : static_cast<std::size_t>(-1);
-        const auto fileKey = CacheStorage::PathKey(file);
+        const auto fileKey = CacheStorage::PathKeyFromCanonical(file);
         {
             std::lock_guard<std::mutex> lock(m_Mutex);
             m_CurrentFile = CacheStorage::PathText(file);
             if (entryIndex < m_Entries.size() &&
-                CacheStorage::PathKey(m_Entries[entryIndex].File) == fileKey)
+                (m_Entries[entryIndex].SearchKey.empty()
+                ? CacheStorage::PathKey(m_Entries[entryIndex].File)
+                : m_Entries[entryIndex].SearchKey) == fileKey)
             {
                 auto &entry = m_Entries[entryIndex];
                 entry.State = EntryState::Indexing;
@@ -971,7 +974,7 @@ void Library::IndexFiles(const std::vector<std::filesystem::path> &files,
                 // Catalogue mutations are blocked during indexing. Retain a
                 // defensive fallback for unexpected callers or stale indices.
                 for (auto &entry : m_Entries)
-                    if (CacheStorage::PathKey(entry.File) == fileKey)
+                    if ((entry.SearchKey.empty() ? CacheStorage::PathKey(entry.File) : entry.SearchKey) == fileKey)
                     {
                         entry.State = EntryState::Indexing;
                         entry.Error.clear();
@@ -1074,10 +1077,12 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
     ++m_CatalogGeneration;
     
     m_NetworkDiagnosticsDirty = true;
-    const auto fileKey = CacheStorage::PathKey(file);
+    const auto fileKey = CacheStorage::PathKeyFromCanonical(file);
     Entry *target = nullptr;
     if (knownEntryIndex < m_Entries.size() &&
-        CacheStorage::PathKey(m_Entries[knownEntryIndex].File) == fileKey)
+        (m_Entries[knownEntryIndex].SearchKey.empty()
+            ? CacheStorage::PathKey(m_Entries[knownEntryIndex].File)
+            : m_Entries[knownEntryIndex].SearchKey) == fileKey)
         target = &m_Entries[knownEntryIndex];
     else
         for (auto &entry : m_Entries)
@@ -1090,8 +1095,6 @@ void Library::UpdateEntry(const std::filesystem::path &file, EntryState state,
     {
         auto &entry = *target;
         entry.SearchKey = fileKey;
-        entry.SourceRootKey = entry.SourceRoot.empty()
-            ? std::string() : CacheStorage::PathKey(entry.SourceRoot);
         entry.State = state;
         entry.EventCount = eventCount;
         if (!indexedMap.empty()) entry.Map = indexedMap;

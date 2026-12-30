@@ -83,9 +83,9 @@ std::filesystem::path Canonical(const std::filesystem::path &path)
     return (error ? path : result).lexically_normal();
 }
 
-std::string PathKey(const std::filesystem::path &path)
+std::string PathKeyFromCanonical(const std::filesystem::path &canonicalPath)
 {
-    auto value = PathText(Canonical(path));
+    auto value = PathText(canonicalPath);
     for (auto &c : value)
     {
         if (c == '\\')
@@ -94,6 +94,11 @@ std::string PathKey(const std::filesystem::path &path)
             c = char(c - 'A' + 'a');
     }
     return value;
+}
+
+std::string PathKey(const std::filesystem::path &path)
+{
+    return PathKeyFromCanonical(Canonical(path));
 }
 
 bool IsPathWithin(const std::filesystem::path &root, const std::filesystem::path &file)

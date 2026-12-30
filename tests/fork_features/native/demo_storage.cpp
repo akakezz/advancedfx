@@ -561,6 +561,14 @@ void TestLibraryFolderRelink(const std::filesystem::path &root)
 void TestDemoLibraryCache(const std::filesystem::path &root)
 {
     using namespace advancedfx;
+    const auto pathKeyDirectory = root / "path-key-probe";
+    const auto pathKeyFile = pathKeyDirectory / "probe.dem";
+    WriteText(pathKeyFile, "path-key fixture");
+    const auto nonCanonicalPath = pathKeyDirectory / "." / ".." / "path-key-probe" / "probe.dem";
+    const auto canonicalPath = DemoLibrary::CacheStorage::Canonical(nonCanonicalPath);
+    Check(DemoLibrary::CacheStorage::PathKey(nonCanonicalPath) ==
+              DemoLibrary::CacheStorage::PathKeyFromCanonical(canonicalPath),
+          "A path normalized once produces the same lookup key as the canonicalizing path-key helper");
     Check(DemoLibrary::CacheStorage::CacheVersion == 30u,
           "The Demo Library .didx cache format keeps compact search rows in memory and persists only event blocks");
     const auto sourceDirectory = root / "library-source";

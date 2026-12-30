@@ -119,6 +119,9 @@ struct BlockReadDiagnostics
 
 std::string PathText(const std::filesystem::path &path);
 std::filesystem::path Canonical(const std::filesystem::path &path);
+// Build a normalized lookup key for a path already returned by Canonical().
+// Use this when the caller has already resolved the filesystem path.
+std::string PathKeyFromCanonical(const std::filesystem::path &canonicalPath);
 std::string PathKey(const std::filesystem::path &path);
 bool IsPathWithin(const std::filesystem::path &root, const std::filesystem::path &file);
 std::filesystem::path BestMatchingRoot(const std::vector<std::filesystem::path> &roots,
