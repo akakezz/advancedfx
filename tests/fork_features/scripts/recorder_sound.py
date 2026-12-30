@@ -191,7 +191,7 @@ int Emit(int source,int channel=2,int flags=0,bool ambient=false,int pitch=100){
 // request with the stop flag, which the lower-level hook can remap.
 void StopSoundThroughEngine(int source,int channel){
  apiStopSources.push_back(source);
- Emit(source,channel,32,false,100);
+ Emit(source,channel,4,false,100);
 }
 void Query(void*,Tf2ActiveSoundList&list){
  ++queries;
