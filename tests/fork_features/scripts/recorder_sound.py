@@ -253,10 +253,12 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Emit(1)==77&&Emit(3)==77&&Emit(2)==77&&Emit(-1)==77&&Emit(-1,6,0,true)==77&&Emit(0)==77,
        "trace leaves all sound starts unchanged");
  Check(starts==traceStarts+6,"all local, child, other-player, sentinel, ambient and world starts reach native playback");
- Check(g_Tf2RecorderSoundTraceCount.load()==1,"only non-static starts using the POV player's stable source index are captured");
+ Check(g_Tf2RecorderSoundTraceCount.load()==2,"trace captures the POV player and its owned weapon source");
  const auto &record=g_Tf2RecorderSoundTraceRecords[0];
  Check(record.Source==1&&record.Player==1&&record.DemoTick==demoInfo.Tick,
        "trace records the POV player index and current demo tick");
+ Check(g_Tf2RecorderSoundTraceRecords[1].Source==3,
+       "trace includes a sound emitted by an entity owned by the POV player");
  Check(record.SoundOrigin[0]==7&&record.SoundOrigin[1]==8&&record.SoundOrigin[2]==9,
        "trace preserves the sound's native explicit origin");
  Check(record.PlayerOrigin[0]==10&&record.PlayerOrigin[1]==20&&record.PlayerOrigin[2]==30,
@@ -288,17 +290,28 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
        "POV-player sound receives the current world origin and disables entity-follow updates");
  Check(g_Tf2RecorderSoundPositioned.load()==1,"position override counts adjusted non-static player sounds");
- Check(Emit(3)==77,"non-player child sound still reaches native engine");
+ Check(Emit(3)==77,"POV-owned weapon sound still reaches native engine");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ Check(appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
+       "POV-owned weapon sound receives the current player world origin");
+ Check(g_Tf2RecorderSoundPositioned.load()==2,"player and weapon sounds are both counted");
+ Check(Emit(4)==77,"POV-owned viewmodel sound still reaches native engine");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ Check(appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
+       "POV-owned viewmodel sound also receives the current player world origin");
+ Check(Emit(2)==77,"another player's sound still reaches native engine");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
  Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
-       "non-player sound origin and update flag remain unchanged");
+       "another player's sound origin and update flag remain unchanged");
  Check(Emit(-1,6,0,true)==77,"static ambient sound still reaches native engine");
  Check(Emit(1,2,4)==77&&Emit(1,2,32)==77,"sound stop requests still reach native engine");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
  Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions&&
-       g_Tf2RecorderSoundPositioned.load()==1,
+       g_Tf2RecorderSoundPositioned.load()==2,
        "sound stop requests are not rewritten or counted as positioned starts");
  Check(MirvFix_SetRecorderSoundPosition(false),"position override can be disabled");
  Check(Emit(1)==77,"disabled position override leaves sound starts native");
