@@ -4603,7 +4603,7 @@ struct Tf2RecorderSoundTraceSnapshot
 {
 	static constexpr size_t MaxEntities = 128;
 	int DemoTick = -1, LocalPlayer = 0, EntityCount = 0;
-	bool HasPlayerOrigin = false, HasViewModelOrigin = false, Truncated = false;
+	bool HasPlayerOrigin = false, HasViewModelOrigin = false, ViewModelIsExact = false, Truncated = false;
 	int ViewModelIndex = 0;
 	float PlayerOrigin[3]{}, ViewModelOrigin[3]{};
 	Tf2RecorderSoundTraceEntity Entities[MaxEntities]{};
@@ -4725,9 +4725,10 @@ void Tf2RecorderSoundTraceUpdate()
 			std::memcpy(snapshot->PlayerOrigin, entry.Origin, sizeof(entry.Origin));
 		}
 		if (rootPlayer == snapshot->LocalPlayer &&
-		    (entry.Flags & Tf2TraceEntityViewModel) && !snapshot->HasViewModelOrigin)
+		    (entry.Flags & Tf2TraceEntityViewModel) && !snapshot->ViewModelIsExact)
 		{
 			snapshot->HasViewModelOrigin = true;
+			snapshot->ViewModelIsExact = true;
 			snapshot->ViewModelIndex = index;
 			std::memcpy(snapshot->ViewModelOrigin, entry.Origin, sizeof(entry.Origin));
 		}
@@ -4847,10 +4848,11 @@ bool Tf2RecorderSoundTraceDump(std::string &pathOut)
 		if (!out) return false;
 		out << "sequence,elapsed_ms,snapshot_demo_tick,thread_id,local_player,static_sound,source,channel,sfx,"
 		       "sound_origin_x,sound_origin_y,sound_origin_z,direction_x,direction_y,direction_z,update_positions,"
-		       "volume,sound_level,flags,pitch,source_found,source_owner,source_root_player,source_flags,"
-		       "source_origin_x,source_origin_y,source_origin_z,source_classname,root_player_origin_x,"
-		       "root_player_origin_y,root_player_origin_z,local_player_origin_x,local_player_origin_y,"
-		       "local_player_origin_z,viewmodel_index,viewmodel_origin_x,viewmodel_origin_y,viewmodel_origin_z,"
+		       "volume,sound_level,flags,pitch,source_found,has_source_origin,source_owner,source_root_player,source_flags,"
+		       "source_origin_x,source_origin_y,source_origin_z,source_classname,has_root_player_origin,"
+		       "root_player_origin_x,root_player_origin_y,root_player_origin_z,has_local_player_origin,"
+		       "local_player_origin_x,local_player_origin_y,local_player_origin_z,has_viewmodel_origin,"
+		       "viewmodel_index,viewmodel_origin_x,viewmodel_origin_y,viewmodel_origin_z,"
 		       "snapshot_entity_count,snapshot_truncated\n";
 		out << std::fixed << std::setprecision(3);
 		const size_t count = g_Tf2RecorderSoundTraceCount.load(std::memory_order_acquire);
@@ -4862,11 +4864,13 @@ bool Tf2RecorderSoundTraceDump(std::string &pathOut)
 			    << std::dec << ',' << r.SoundOrigin[0] << ',' << r.SoundOrigin[1] << ',' << r.SoundOrigin[2]
 			    << ',' << r.SoundDirection[0] << ',' << r.SoundDirection[1] << ',' << r.SoundDirection[2]
 			    << ',' << r.UpdatePositions << ',' << r.Volume << ',' << r.SoundLevel << ',' << r.Flags << ','
-			    << r.Pitch << ',' << r.SourceFound << ',' << r.SourceOwner << ',' << r.SourceRootPlayer << ','
-			    << r.SourceFlags << ',' << r.SourceOrigin[0] << ',' << r.SourceOrigin[1] << ',' << r.SourceOrigin[2]
-			    << ',' << std::quoted(r.SourceClassname) << ',' << r.RootPlayerOrigin[0] << ','
-			    << r.RootPlayerOrigin[1] << ',' << r.RootPlayerOrigin[2] << ',' << r.LocalPlayerOrigin[0] << ','
-			    << r.LocalPlayerOrigin[1] << ',' << r.LocalPlayerOrigin[2] << ',' << r.ViewModelIndex << ','
+			    << r.Pitch << ',' << r.SourceFound << ',' << r.HasSourceOrigin << ',' << r.SourceOwner << ','
+			    << r.SourceRootPlayer << ',' << r.SourceFlags << ',' << r.SourceOrigin[0] << ','
+			    << r.SourceOrigin[1] << ',' << r.SourceOrigin[2] << ',' << std::quoted(r.SourceClassname) << ','
+			    << r.HasRootPlayerOrigin << ',' << r.RootPlayerOrigin[0] << ',' << r.RootPlayerOrigin[1] << ','
+			    << r.RootPlayerOrigin[2] << ',' << r.HasLocalPlayerOrigin << ',' << r.LocalPlayerOrigin[0] << ','
+			    << r.LocalPlayerOrigin[1] << ',' << r.LocalPlayerOrigin[2] << ',' << r.HasViewModelOrigin << ','
+			    << r.ViewModelIndex << ','
 			    << r.ViewModelOrigin[0] << ',' << r.ViewModelOrigin[1] << ',' << r.ViewModelOrigin[2] << ','
 			    << r.SnapshotEntityCount << ',' << r.SnapshotTruncated << '\n';
 		}
