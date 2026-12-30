@@ -237,57 +237,41 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(MirvFix_SetRecorderSoundMute(true),"enable before playback end");engine.Playing=false;MirvFix_RecorderSoundUpdate();
  Check(!MirvFix_GetRecorderSoundMute()&&g_Tf2MutedSounds.empty(),"playback end restores and clears state");
  engine.Playing=true;badQuery=true;Check(!MirvFix_SetRecorderSoundMute(true)&&!MirvFix_GetRecorderSoundMute(),"failed query cannot report an enabled mute");
- // DEMO-005 diagnostic trace: start parameters and world positions are observed, never rewritten.
+ // Focused DEMO-005 trace: compare native per-sound origin with the known POV player's world origin.
  badQuery=false;MirvFix_SetRecorderSoundMute(false);MirvFix_ArmRecorderSoundMute(false);
  const int traceStarts=starts,traceWrites=writes;
- Check(MirvFix_SetRecorderSoundTrace(true),"trace enables in a TF2/TF2C POV demo");
- Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"trace does not enable or adjust the mute filter");
- Check(Emit(1)==77&&Emit(3)==77&&Emit(4)==77&&Emit(2)==77&&Emit(-1)==77,
-       "trace forwards player, weapon, viewmodel, other-player and dynamic sentinel starts");
- Check(Emit(-1,6,0,true)==77&&Emit(0)==77&&Emit(999)==77,"trace forwards static ambient, world and untracked starts");
- Check(starts==traceStarts+8,"all diagnostic and ignored starts reach native playback");
- Check(g_Tf2RecorderSoundTraceCount.load()==5,"only player-owned and dynamic sentinel sounds are captured");
- const auto &playerRecord=g_Tf2RecorderSoundTraceRecords[0];
- Check(playerRecord.SnapshotDemoTick==demoInfo.Tick&&playerRecord.LocalPlayer==1,
-       "trace records demo tick and local player");
- Check(playerRecord.SourceFound&&playerRecord.SourceRootPlayer==1&&(playerRecord.SourceFlags&Tf2TraceEntityPlayer),
-       "player source is associated with its entity");
- Check(playerRecord.HasLocalPlayerOrigin&&playerRecord.LocalPlayerOrigin[0]==10&&
-       playerRecord.LocalPlayerOrigin[1]==20&&playerRecord.LocalPlayerOrigin[2]==30,
-       "trace records local player world origin");
- Check(playerRecord.HasViewModelOrigin&&playerRecord.ViewModelIndex==4&&
-       playerRecord.ViewModelOrigin[0]==12&&playerRecord.ViewModelOrigin[1]==22&&
-       playerRecord.ViewModelOrigin[2]==32,"trace records owned viewmodel world origin");
- const auto &weaponRecord=g_Tf2RecorderSoundTraceRecords[1];
- Check(weaponRecord.SourceRootPlayer==1&&(weaponRecord.SourceFlags&Tf2TraceEntityWeapon)&&
-       weaponRecord.SourceOrigin[0]==11,"weapon source resolves to its own world origin");
- const auto &viewmodelRecord=g_Tf2RecorderSoundTraceRecords[2];
- Check(viewmodelRecord.SourceRootPlayer==1&&(viewmodelRecord.SourceFlags&Tf2TraceEntityViewModel)&&
-       viewmodelRecord.SourceOrigin[2]==32,"viewmodel source is identified independently");
- const auto &otherRecord=g_Tf2RecorderSoundTraceRecords[3];
- Check(otherRecord.SourceRootPlayer==2&&otherRecord.HasRootPlayerOrigin&&otherRecord.RootPlayerOrigin[0]==100,
-       "other player origin is available for comparison");
- const auto &sentinelRecord=g_Tf2RecorderSoundTraceRecords[4];
- Check(sentinelRecord.Source==-1&&!sentinelRecord.SourceFound&&sentinelRecord.SoundOrigin[0]==7&&
-       sentinelRecord.SoundDirection[1]==1,"dynamic sentinel start preserves explicit origin and direction");
- Check(MirvFix_SetRecorderSoundTrace(false),"trace stops without clearing its samples");
+ Check(MirvFix_SetRecorderSoundTrace(true),"trace starts on TF2 POV playback and resolves the recorded player");
+ Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"trace does not enable recorder mute or adjust volume");
+ Check(Emit(1)==77&&Emit(3)==77&&Emit(2)==77&&Emit(-1)==77&&Emit(-1,6,0,true)==77&&Emit(0)==77,
+       "trace leaves all sound starts unchanged");
+ Check(starts==traceStarts+6,"all local, child, other-player, sentinel, ambient and world starts reach native playback");
+ Check(g_Tf2RecorderSoundTraceCount.load()==1,"only non-static starts using the POV player's stable source index are captured");
+ const auto &record=g_Tf2RecorderSoundTraceRecords[0];
+ Check(record.Source==1&&record.Player==1&&record.DemoTick==demoInfo.Tick,
+       "trace records the POV player index and current demo tick");
+ Check(record.SoundOrigin[0]==7&&record.SoundOrigin[1]==8&&record.SoundOrigin[2]==9,
+       "trace preserves the sound's native explicit origin");
+ Check(record.PlayerOrigin[0]==10&&record.PlayerOrigin[1]==20&&record.PlayerOrigin[2]==30,
+       "trace samples the POV player's current world origin separately");
+ Check(record.UpdatePositions&&record.Sfx==0x100,"trace retains SFX identity and position-update flag");
+ Check(MirvFix_SetRecorderSoundTrace(false),"trace can stop without clearing samples");
  const auto stoppedCount=g_Tf2RecorderSoundTraceCount.load();
  Check(Emit(1)==77&&g_Tf2RecorderSoundTraceCount.load()==stoppedCount,"stopped trace captures nothing");
  std::string tracePath;
  Check(Tf2RecorderSoundTraceDump(tracePath),"trace exports CSV");
- std::ifstream traceFile(tracePath);std::string traceHeader;std::getline(traceFile,traceHeader);
- Check(traceHeader.find("snapshot_demo_tick")!=std::string::npos&&
-       traceHeader.find("viewmodel_origin_x")!=std::string::npos,"CSV includes event and world-position fields");
+ std::ifstream traceFile(tracePath);std::string header;std::getline(traceFile,header);
+ Check(header.find("sound_origin_x")!=std::string::npos&&header.find("player_origin_x")!=std::string::npos,
+       "CSV contains both positions for direct comparison");
  traceFile.close();std::remove(tracePath.c_str());
- Check(MirvFix_SetRecorderSoundTrace(true),"trace restarts");
+ Check(MirvFix_SetRecorderSoundTrace(true),"trace can restart");
  for(size_t i=0;i<g_Tf2RecorderSoundTraceCapacity+8;++i)
-  Check(Emit(1)==77,"bounded trace never changes native playback");
+  Check(Emit(1)==77,"trace does not alter playback at buffer capacity");
  Check(g_Tf2RecorderSoundTraceCount.load()==g_Tf2RecorderSoundTraceCapacity&&
-       g_Tf2RecorderSoundTraceDropped.load()>=8,"trace storage is bounded and overflow is counted");
- Check(Tf2RecorderSoundTraceDump(tracePath),"bounded trace exports");
+       g_Tf2RecorderSoundTraceDropped.load()>=8,"trace buffer is bounded and counts dropped samples");
+ Check(Tf2RecorderSoundTraceDump(tracePath),"bounded capture exports");
  std::remove(tracePath.c_str());
- Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"trace never changes mute state or sound volumes");
- puts("Recorder sound mute and diagnostic trace tests passed");return 0;
+ Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"diagnostic capture does not alter mute state or volume");
+ puts("Recorder sound mute and focused POV trace tests passed");return 0;
 }catch(const std::exception&e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
 '''
 with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
