@@ -882,7 +882,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               mapMatchBatch.Diagnostics.CacheHeaderReads == 0 &&
               mapMatchBatch.Diagnostics.FullIndexLoads == 0 &&
               mapMatchBatch.Diagnostics.SearchRowsExamined == 3 &&
-              mapMatchBatch.Diagnostics.EventBlocksRead == 0 && mapMatchBatch.Diagnostics.EventsDecoded == 0,
+              mapMatchBatch.Diagnostics.EventBlocksRead == 0 &&
+              mapMatchBatch.Diagnostics.EventsDecoded == 0,
               "A matching map filter evaluates compact rows without loading full event records");
 
         auto victimStateSearch = scopedSearch;
@@ -938,8 +939,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
                   "A completed search advances through remaining entries without duplicates");
         }
 
-        // A multi-block cache exercises selective reads rather than the
-        // three-event fixtures above, which all fit in one cache block.
+        // A multi-block cache exercises the compact in-memory row catalogue rather than
+        // relying on decoded event blocks for ordinary searches.
         const auto blockSearchDemo = sourceDirectory / "zz-block-search-fixture.dem";
         WriteText(blockSearchDemo, "synthetic source for block-selective search");
         DemoTimeline::Index blockIndex = original;
@@ -1044,6 +1045,9 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               blockPage.Diagnostics.EventBlocksRead == 0 &&
               blockPage.Diagnostics.LookupCandidates == 3 &&
               blockPage.Diagnostics.SearchRowsExamined == 1 &&
+              blockPage.Results.front().EventIndex == 15000 &&
+              blockPage.Results.front().DisplaySummary ==
+                  DemoTimeline::DisplaySummary(blockIndex.Events[15000]) &&
               blockPage.Diagnostics.EventsDecoded == 0,
               "An in-memory text posting selects compact rows without decoding full event blocks");
         const auto repeatedBlockTextBatch = library.SearchNext(
@@ -1176,8 +1180,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               changedSourceEntry.State == DemoLibrary::EntryState::Stale,
               "A cached result page is rejected when its source demo changes and the existing stale-index handling runs");
 
-        // A version-26 cache fixture protects compatibility with libraries
-        // indexed before version 27 introduced block-local dictionaries.
+        // A version-26 cache fixture protects compatibility with libraries indexed
+        // before block-local dictionaries and persisted search-row tables existed.
         const auto legacyDemo = sourceDirectory / "zz-legacy-v26-search.dem";
         WriteText(legacyDemo, "legacy cache compatibility source");
         const auto legacyCache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, legacyDemo);
