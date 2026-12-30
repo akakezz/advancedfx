@@ -38,6 +38,9 @@ constexpr std::uint32_t SearchLookupCacheVersion = 28;
 constexpr std::uint32_t SearchLookupFormatVersion = 1;
 constexpr std::uint32_t SearchRowsCacheVersion = 29;
 constexpr std::uint32_t CompactSearchRowsCacheVersion = 30;
+constexpr char SearchRowsCacheMagic[8] = {'H', 'L', 'A', 'E', 'S', 'R', 'W', '1'};
+constexpr std::uint32_t SearchRowsSidecarVersion = 1;
+constexpr std::uint64_t MaxSearchRowsCacheBytes = 512ull * 1024ull * 1024ull;
 constexpr std::size_t SearchBlockEventCount = 128;
 constexpr std::size_t SearchBloomWordCount = 128;
 static_assert(CacheVersion == CompactSearchRowsCacheVersion, "Update the public cache version when the stored cache layout changes.");
@@ -153,6 +156,13 @@ std::filesystem::path CacheFile(const std::filesystem::path &cacheDirectory,
     std::snprintf(name, sizeof(name), "%016llx.didx",
                   static_cast<unsigned long long>(HashPath(source)));
     return cacheDirectory / name;
+}
+
+std::filesystem::path SearchRowsCacheFile(const std::filesystem::path &cacheFile)
+{
+    auto result = cacheFile;
+    result.replace_extension(".dsearch");
+    return result;
 }
 
 bool WriteVarUInt(std::ostream &stream, std::uint32_t value)
@@ -885,6 +895,217 @@ bool BuildCompactSearchRows(const DemoTimeline::Index &index,
     return true;
 }
 
+
+bool ValidateCompactSearchRows(
+    const std::vector<std::string> &strings,
+    const std::vector<DemoTimeline::SearchFieldRef> &fields,
+    const std::vector<DemoTimeline::SearchEventRow> &rows,
+    std::uint32_t expectedEventCount)
+{
+    if (strings.size() > MaxDictionaryStrings ||
+        fields.size() > static_cast<std::uint64_t>(MaxEventCount) * MaxFieldsPerEvent ||
+        rows.size() > MaxEventCount || rows.size() != expectedEventCount)
+        return false;
+    for (const auto &value : strings)
+        if (value.size() > MaxStringBytes) return false;
+    for (const auto &field : fields)
+        if (field.NameId >= strings.size() || field.ValueId >= strings.size() ||
+            (field.Layer != 0xff &&
+             field.Layer > static_cast<std::uint8_t>(DemoTimeline::FieldLayer::Derived)))
+            return false;
+    int previousTick = (std::numeric_limits<int>::min)();
+    for (std::size_t i = 0; i < rows.size(); ++i)
+    {
+        const auto &row = rows[i];
+        if (row.EventIndex != i || row.Tick < previousTick ||
+            static_cast<std::uint8_t>(row.Kind) > static_cast<std::uint8_t>(DemoTimeline::Category::Other) ||
+            row.NameId >= strings.size() || row.SummaryId >= strings.size() ||
+            row.FirstField > fields.size() ||
+            row.FieldCount > fields.size() - row.FirstField ||
+            row.FieldCount > MaxFieldsPerEvent)
+            return false;
+        previousTick = row.Tick;
+    }
+    return true;
+}
+
+bool ReadCompactSearchRowsSidecar(
+    const std::filesystem::path &cacheFile, const CacheHeader &header,
+    std::vector<std::string> &strings,
+    std::vector<DemoTimeline::SearchFieldRef> &fields,
+    std::vector<DemoTimeline::SearchEventRow> &rows)
+{
+    const auto sidecar = SearchRowsCacheFile(cacheFile);
+    std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
+    std::error_code error;
+    const auto sidecarBytes = std::filesystem::file_size(sidecar, error);
+    if (error || sidecarBytes > MaxSearchRowsCacheBytes)
+        return false;
+    error.clear();
+    const auto cacheBytes = std::filesystem::file_size(cacheFile, error);
+    if (error || cacheBytes > MaxCacheBytes)
+        return false;
+    std::int64_t cacheModified = 0;
+    try { cacheModified = ModifiedTime(cacheFile); }
+    catch (...) { return false; }
+
+    std::ifstream stream(sidecar, std::ios::binary);
+    char magic[sizeof(SearchRowsCacheMagic)]{};
+    std::uint32_t version = 0, eventCount = 0;
+    std::uint64_t sourceSize = 0, optionsFingerprint = 0, indexedCacheBytes = 0;
+    std::int64_t sourceModified = 0, indexedCacheModified = 0;
+    std::string sourcePath;
+    if (!stream || !stream.read(magic, sizeof(magic)) ||
+        std::memcmp(magic, SearchRowsCacheMagic, sizeof(magic)) ||
+        !ReadValue(stream, version) || version != SearchRowsSidecarVersion ||
+        !ReadValue(stream, sourceSize) || !ReadValue(stream, sourceModified) ||
+        !ReadValue(stream, optionsFingerprint) || !ReadString(stream, sourcePath) ||
+        !ReadValue(stream, eventCount) || !ReadValue(stream, indexedCacheBytes) ||
+        !ReadValue(stream, indexedCacheModified) ||
+        sourceSize != header.SourceSize || sourceModified != header.SourceModified ||
+        optionsFingerprint != header.OptionsFingerprint || sourcePath != header.SourcePath ||
+        eventCount != header.EventCount || indexedCacheBytes != cacheBytes ||
+        indexedCacheModified != cacheModified)
+        return false;
+
+    std::uint32_t stringCount = 0, fieldCount = 0, rowCount = 0;
+    if (!ReadValue(stream, stringCount) || stringCount > MaxDictionaryStrings ||
+        !ReadValue(stream, fieldCount) ||
+        fieldCount > static_cast<std::uint64_t>(MaxEventCount) * MaxFieldsPerEvent ||
+        !ReadValue(stream, rowCount) || rowCount != eventCount || rowCount > MaxEventCount)
+        return false;
+
+    strings.clear();
+    fields.clear();
+    rows.clear();
+    strings.reserve(stringCount);
+    for (std::uint32_t i = 0; i < stringCount; ++i)
+    {
+        std::string value;
+        if (!ReadString(stream, value)) return false;
+        strings.push_back(std::move(value));
+    }
+    fields.reserve(fieldCount);
+    for (std::uint32_t i = 0; i < fieldCount; ++i)
+    {
+        DemoTimeline::SearchFieldRef field;
+        if (!ReadValue(stream, field.NameId) || !ReadValue(stream, field.ValueId) ||
+            !ReadValue(stream, field.Layer))
+            return false;
+        fields.push_back(field);
+    }
+    rows.reserve(rowCount);
+    for (std::uint32_t i = 0; i < rowCount; ++i)
+    {
+        DemoTimeline::SearchEventRow row;
+        std::uint8_t kind = 0, recorderDeath = 0;
+        if (!ReadValue(stream, row.EventIndex) || !ReadValue(stream, row.Tick) ||
+            !ReadValue(stream, kind) || !ReadValue(stream, recorderDeath) ||
+            !ReadValue(stream, row.NameId) || !ReadValue(stream, row.SummaryId) ||
+            !ReadValue(stream, row.FirstField) || !ReadValue(stream, row.FieldCount) ||
+            kind > static_cast<std::uint8_t>(DemoTimeline::Category::Other) || recorderDeath > 1)
+            return false;
+        row.Kind = static_cast<DemoTimeline::Category>(kind);
+        row.RecorderDeath = recorderDeath != 0;
+        rows.push_back(row);
+    }
+    if (stream.peek() != std::char_traits<char>::eof() ||
+        !ValidateCompactSearchRows(strings, fields, rows, header.EventCount))
+    {
+        strings.clear(); fields.clear(); rows.clear();
+        return false;
+    }
+    return true;
+}
+
+bool WriteCompactSearchRowsSidecar(
+    const std::filesystem::path &cacheFile, const CacheHeader &header,
+    const std::vector<std::string> &strings,
+    const std::vector<DemoTimeline::SearchFieldRef> &fields,
+    const std::vector<DemoTimeline::SearchEventRow> &rows)
+{
+    if (header.Version != CompactSearchRowsCacheVersion ||
+        !ValidateCompactSearchRows(strings, fields, rows, header.EventCount))
+        return false;
+
+    const auto sidecar = SearchRowsCacheFile(cacheFile);
+    auto temporary = sidecar;
+    temporary += ".tmp";
+    std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
+    std::error_code error;
+    const auto cacheBytes = std::filesystem::file_size(cacheFile, error);
+    if (error || cacheBytes > MaxCacheBytes)
+        return false;
+    std::int64_t cacheModified = 0;
+    try { cacheModified = ModifiedTime(cacheFile); }
+    catch (...) { return false; }
+
+    std::filesystem::remove(temporary, error);
+    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+    if (!stream) return false;
+    auto fail = [&]() {
+        stream.close();
+        std::error_code removeError;
+        std::filesystem::remove(temporary, removeError);
+        return false;
+    };
+
+    stream.write(SearchRowsCacheMagic, sizeof(SearchRowsCacheMagic));
+    const auto eventCount = static_cast<std::uint32_t>(rows.size());
+    const auto stringCount = static_cast<std::uint32_t>(strings.size());
+    const auto fieldCount = static_cast<std::uint32_t>(fields.size());
+    if (!WriteValue(stream, SearchRowsSidecarVersion) ||
+        !WriteValue(stream, header.SourceSize) || !WriteValue(stream, header.SourceModified) ||
+        !WriteValue(stream, header.OptionsFingerprint) || !WriteString(stream, header.SourcePath) ||
+        !WriteValue(stream, eventCount) || !WriteValue(stream, static_cast<std::uint64_t>(cacheBytes)) ||
+        !WriteValue(stream, cacheModified) || !WriteValue(stream, stringCount) ||
+        !WriteValue(stream, fieldCount) || !WriteValue(stream, eventCount))
+        return fail();
+
+    for (const auto &value : strings)
+        if (!WriteString(stream, value)) return fail();
+    for (const auto &field : fields)
+        if (!WriteValue(stream, field.NameId) || !WriteValue(stream, field.ValueId) ||
+            !WriteValue(stream, field.Layer))
+            return fail();
+    for (const auto &row : rows)
+    {
+        const auto kind = static_cast<std::uint8_t>(row.Kind);
+        const auto recorderDeath = static_cast<std::uint8_t>(row.RecorderDeath ? 1 : 0);
+        if (!WriteValue(stream, row.EventIndex) || !WriteValue(stream, row.Tick) ||
+            !WriteValue(stream, kind) || !WriteValue(stream, recorderDeath) ||
+            !WriteValue(stream, row.NameId) || !WriteValue(stream, row.SummaryId) ||
+            !WriteValue(stream, row.FirstField) || !WriteValue(stream, row.FieldCount))
+            return fail();
+    }
+    stream.flush();
+    const bool written = bool(stream);
+    stream.close();
+    if (!written) return fail();
+
+    error.clear();
+    const auto sidecarBytes = std::filesystem::file_size(temporary, error);
+    if (error || sidecarBytes > MaxSearchRowsCacheBytes)
+    {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+    std::filesystem::remove(sidecar, error);
+    if (error)
+    {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+    error.clear();
+    std::filesystem::rename(temporary, sidecar, error);
+    if (error)
+    {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+    return true;
+}
+
 std::uint64_t HashSearchLookupIndex(const SearchLookupIndex &lookup)
 {
     std::uint64_t hash = 14695981039346656037ull;
@@ -1351,8 +1572,8 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
 
     std::ifstream stream(cacheFile, std::ios::binary);
     CacheHeader header;
-    if (!stream || !ReadHeader(stream, header, index != nullptr && retainPlayerStates,
-                                index == nullptr || !retainPlayerStates))
+    const bool keepPlayerStates = retainPlayerStates && (index != nullptr || metadata != nullptr);
+    if (!stream || !ReadHeader(stream, header, keepPlayerStates, !keepPlayerStates))
         return false;
     if (expectedOptionsFingerprint && header.OptionsFingerprint != expectedOptionsFingerprint)
         return false;
@@ -1723,36 +1944,34 @@ bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesyste
     fields.clear();
     rows.clear();
 
-    // Reject pre-v30 caches cheaply. RefreshImpl upgrades them from their cached
-    // event payloads, without reparsing the original .dem recording.
-    {
-        std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
-        std::ifstream stream(cacheFile, std::ios::binary);
-        CacheHeader header;
-        if (!stream || !ReadHeader(stream, header, false, true) ||
-            header.Version != CompactSearchRowsCacheVersion ||
-            (expectedOptionsFingerprint && header.OptionsFingerprint != expectedOptionsFingerprint))
-            return false;
-    }
-
-    DemoTimeline::Index index;
     CacheHeader header;
-    if (!ReadCacheFile(cacheFile, source, &index, &header, expectedOptionsFingerprint))
+    if (!ReadCacheFile(cacheFile, source, nullptr, &header,
+            expectedOptionsFingerprint, metadata != nullptr) ||
+        header.Version != CompactSearchRowsCacheVersion)
         return false;
 
-    // ReadCacheFile exposes player-state snapshots in both its full Index and
-    // metadata header. The catalogue needs one copy only; release the metadata
-    // copy while compact rows are built, then move the Index snapshots back.
-    if (metadata)
-        std::vector<DemoTimeline::PlayerStateSnapshot>().swap(header.PlayerStates);
+    // The .dsearch sidecar is bound to the validated .didx identity and its
+    // current file stamp. Loading it avoids decoding every event block merely
+    // to reconstruct the compact search representation.
+    if (ReadCompactSearchRowsSidecar(cacheFile, header, strings, fields, rows))
+    {
+        if (metadata) *metadata = std::move(header);
+        return true;
+    }
 
-    if (!BuildCompactSearchRows(index, strings, fields, rows))
+    // One-time migration path for existing v30 caches: rebuild compact rows
+    // from the authoritative event payload, then persist them for later starts.
+    std::vector<DemoTimeline::PlayerStateSnapshot>().swap(header.PlayerStates);
+    DemoTimeline::Index index;
+    if (!ReadCacheFile(cacheFile, source, &index, nullptr, expectedOptionsFingerprint) ||
+        !BuildCompactSearchRows(index, strings, fields, rows))
     {
         strings.clear();
         fields.clear();
         rows.clear();
         return false;
     }
+    WriteCompactSearchRowsSidecar(cacheFile, header, strings, fields, rows);
     if (metadata)
     {
         *metadata = std::move(header);
@@ -1761,6 +1980,28 @@ bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesyste
     return true;
 }
 
+bool WriteSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                     const std::vector<std::string> &strings,
+                     const std::vector<DemoTimeline::SearchFieldRef> &fields,
+                     const std::vector<DemoTimeline::SearchEventRow> &rows,
+                     std::string *failureReason,
+                     std::uint64_t expectedOptionsFingerprint)
+{
+    if (failureReason) failureReason->clear();
+    CacheHeader header;
+    if (!ReadCacheFile(cacheFile, source, nullptr, &header,
+            expectedOptionsFingerprint, false))
+    {
+        if (failureReason) *failureReason = "The indexed cache header could not be validated for its search sidecar.";
+        return false;
+    }
+    if (!WriteCompactSearchRowsSidecar(cacheFile, header, strings, fields, rows))
+    {
+        if (failureReason) *failureReason = "The compact search sidecar could not be written or validated.";
+        return false;
+    }
+    return true;
+}
 bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
                  std::uint32_t eventIndex, int tick, const std::string &eventName,
                  DemoTimeline::Event &event, std::uint64_t expectedOptionsFingerprint)
@@ -1950,6 +2191,10 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
         std::filesystem::remove(temporary, removeError);
         return fail("Could not install the rekeyed cache: " + error.message());
     }
+    std::error_code sidecarError;
+    std::filesystem::remove(SearchRowsCacheFile(oldCacheFile), sidecarError);
+    sidecarError.clear();
+    std::filesystem::remove(SearchRowsCacheFile(newCacheFile), sidecarError);
     InvalidateSearchDirectoryCacheForPath(oldCacheFile);
     InvalidateSearchDirectoryCacheForPath(newCacheFile);
     return true;
@@ -2300,6 +2545,8 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
         std::filesystem::remove(temporary, error);
         return fail("Cannot rename the temporary cache file: " + error.message());
     }
+    std::error_code sidecarError;
+    std::filesystem::remove(SearchRowsCacheFile(cacheFile), sidecarError);
     InvalidateSearchDirectoryCacheForPath(cacheFile);
     if (categoryCountsOut) *categoryCountsOut = categoryCounts;
     return true;

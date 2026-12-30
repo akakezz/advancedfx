@@ -146,14 +146,22 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
                      const std::filesystem::path &newSource,
                      std::uint64_t expectedOptionsFingerprint,
                      std::string *failureReason = nullptr);
-// Build an interned, compact search representation from the cached event payload.
-// The rows remain in memory only; the full event blocks are the sole persisted copy.
+// Path to the compact search-row sidecar associated with a .didx cache.
+std::filesystem::path SearchRowsCacheFile(const std::filesystem::path &cacheFile);
+// Load the persisted compact search representation, rebuilding it from the
+// authoritative event payload and writing a sidecar when one is absent or stale.
 bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
                     std::vector<std::string> &strings,
                     std::vector<DemoTimeline::SearchFieldRef> &fields,
                     std::vector<DemoTimeline::SearchEventRow> &rows,
                     CacheHeader *metadata = nullptr,
                     std::uint64_t expectedOptionsFingerprint = 0);
+bool WriteSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                     const std::vector<std::string> &strings,
+                     const std::vector<DemoTimeline::SearchFieldRef> &fields,
+                     const std::vector<DemoTimeline::SearchEventRow> &rows,
+                     std::string *failureReason = nullptr,
+                     std::uint64_t expectedOptionsFingerprint = 0);
 // Load only the cached block containing a selected event for the details inspector.
 bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
                  std::uint32_t eventIndex, int tick, const std::string &eventName,
