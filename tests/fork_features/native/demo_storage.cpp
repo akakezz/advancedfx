@@ -1005,7 +1005,8 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               !completeBlockDiagnostics.Partial,
               "A full version-29 cache read round-trips all blocks and verifies their directories");
         DemoTimeline::Event selectedFullEvent;
-        Check(library.LoadEventAt(blockSearchDemo, 15000, 15000, selectedFullEvent) &&
+        Check(library.LoadEventAt(blockSearchDemo, 15000, 15000,
+                  blockIndex.Events[15000].Name, selectedFullEvent) &&
               selectedFullEvent.Tick == blockIndex.Events[15000].Tick &&
               selectedFullEvent.Fields == blockIndex.Events[15000].Fields,
               "Selecting a search result loads its complete event from the containing cache block");

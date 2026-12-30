@@ -151,7 +151,8 @@ bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesyste
                     std::uint64_t expectedOptionsFingerprint = 0);
 // Load only the cached block containing a selected event for the details inspector.
 bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
-                 std::uint32_t eventIndex, int tick, DemoTimeline::Event &event,
+                 std::uint32_t eventIndex, int tick, const std::string &eventName,
+                 DemoTimeline::Event &event,
                  std::uint64_t expectedOptionsFingerprint = 0);
 void BuildSearchRows(const DemoTimeline::Index &index,
                      std::vector<DemoTimeline::SearchEventRow> &rows);

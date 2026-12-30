@@ -2147,11 +2147,12 @@ bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesyste
 }
 
 bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
-                 std::uint32_t eventIndex, int tick, DemoTimeline::Event &event,
-                 std::uint64_t expectedOptionsFingerprint)
+                 std::uint32_t eventIndex, int tick, const std::string &eventName,
+                 DemoTimeline::Event &event, std::uint64_t expectedOptionsFingerprint)
 {
     SearchBlockFilter filter;
     filter.Categories.fill(true);
+    if (!eventName.empty()) filter.LookupTerms.push_back("N:" + LowerLookupValue(eventName));
     filter.MinTick = tick;
     filter.MaxTick = tick;
     DemoTimeline::Index headerOnlyIndex;
@@ -2159,7 +2160,7 @@ bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::
     std::vector<DecodedEventBlock> decodedBlocks;
     BlockReadDiagnostics diagnostics;
     if (!ReadCacheFile(cacheFile, source, &headerOnlyIndex, nullptr,
-            expectedOptionsFingerprint, true, &filter, &candidateIndices,
+            expectedOptionsFingerprint, false, &filter, &candidateIndices,
             &diagnostics, &decodedBlocks))
         return false;
     for (const auto &block : decodedBlocks)
