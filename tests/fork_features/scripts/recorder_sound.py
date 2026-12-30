@@ -22,10 +22,13 @@ command = native[native.index('// TF2 recorder sound command.'):native.index('//
 preamble = r'''
 DEMO_FIX_PREFERENCE_ENUM
 namespace AfxHookSource{namespace CameraOverlay{void RememberDemoFixPreference(DemoFixPreference,double){}}}
+namespace advancedfx{namespace Tf2PovFixes{inline bool IsFreezeCamSoundName(const char*){return false;}}}
 #include <algorithm>
-#include "shared/Tf2PovFixes.h"
 #include <atomic>
 #include <memory>
+#include <mutex>
+#include <filesystem>
+#include <iomanip>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -40,7 +43,14 @@ namespace AfxHookSource{namespace CameraOverlay{void RememberDemoFixPreference(D
 #include <stdexcept>
 #include <strings.h>
 #define __cdecl
+#define __thiscall
+#define __fastcall
 using DWORD=unsigned long;DWORD soundThread=1;DWORD GetCurrentThreadId(){return soundThread;}
+using LONG=long;using PVOID=void*;constexpr LONG NO_ERROR=0;
+LONG DetourTransactionBegin(){return NO_ERROR;}LONG DetourUpdateThread(void*){return NO_ERROR;}
+LONG DetourAttach(PVOID*,PVOID){return NO_ERROR;}LONG DetourTransactionCommit(){return NO_ERROR;}
+void DetourTransactionAbort(){}void*GetCurrentThread(){return nullptr;}
+unsigned long long fakeClock=1000;unsigned long long GetTickCount64(){return fakeClock++;}
 #define __thiscall
 #define _stricmp strcasecmp
 #define Tier0_Msg printf
@@ -49,19 +59,50 @@ struct Alloc { int Frees=0; void Free(void*p){++Frees;free(p);} } alloc;
 namespace SOURCESDK { namespace L4D2 { Alloc *g_pMemAlloc=&alloc; } }
 enum {SourceSdkVer_TF2=1,SourceSdkVer_TF2Classified=2};
 int g_SourceSdkVer=SourceSdkVer_TF2;
+struct DemoInfo {int Tick=128;int GetDemoPlaybackTick(){return Tick;}} demoInfo;
 struct Engine {
  bool Playing=true,Hltv=false,Loading=false;int Local=1;
  bool IsPlayingDemo(){return Playing;}bool IsHLTV(){return Hltv;}
  bool IsDrawingLoadingImage(){return Loading;}int GetLocalPlayer(){return Local;}
+ DemoInfo*GetDemoInfoEx(){return &demoInfo;}
 } engine, *g_VEngineClient=&engine;
-struct Entity {int Index;Entity*Owner=nullptr;};
-Entity player{1},other{2},weapon{3,&player},viewmodel{4,&weapon},nonNetwork{0,&player};
+struct Vec3 {float x=0,y=0,z=0;};
+struct Entity {
+ int Index;Entity*Owner=nullptr;Vec3 Origin{};const char*Classname="entity";
+ bool Player=false,ViewModel=false,ViewModelOrAttachment=false,Weapon=false;
+ Entity(int index,Entity*owner=nullptr):Index(index),Owner(owner){}
+};
+Entity player(1),other(2),weapon(3,&player),viewmodel(4,&weapon),nonNetwork(0,&player);
 std::vector<Entity*> entities{&player,&other,&weapon,&viewmodel,&nonNetwork};
 struct Tools {
  Entity*FirstEntity(){return entities.empty()?nullptr:entities.front();}
  Entity*NextEntity(Entity*e){auto i=std::find(entities.begin(),entities.end(),e);return i!=entities.end()&&++i!=entities.end()?*i:nullptr;}
  int GetEntIndex(Entity*e){return e->Index;}Entity*GetOwnerEntity(Entity*e){return e->Owner;}
+ size_t GetToolHandleForEntityByIndex(int index){for(auto*e:entities)if(e->Index==index)return reinterpret_cast<size_t>(e);return 0;}
+ bool IsValidHandle(size_t handle){return handle!=0;}
+ const char*GetClassname(size_t handle){return reinterpret_cast<Entity*>(handle)->Classname;}
+ Vec3 GetAbsOrigin(size_t handle){return reinterpret_cast<Entity*>(handle)->Origin;}
+ bool IsPlayer(Entity*e){return e&&e->Player;}
+ bool IsViewModel(Entity*e){return e&&e->ViewModel;}
+ bool IsViewModelOrAttachment(Entity*e){return e&&e->ViewModelOrAttachment;}
+ bool IsWeapon(Entity*e){return e&&e->Weapon;}
 } tools;
+struct EntitySetup {
+ EntitySetup(){
+  player.Player=true;player.Classname="class C_TFPlayer";player.Origin={10,20,30};
+  other.Player=true;other.Classname="class C_TFPlayer";other.Origin={100,200,300};
+  weapon.Classname="tf_weapon_test";weapon.Weapon=true;weapon.Origin={11,21,31};
+  viewmodel.Classname="viewmodel";viewmodel.ViewModel=true;viewmodel.ViewModelOrAttachment=true;
+  viewmodel.Origin={12,22,32};
+ }
+} entitySetup;
+bool Mirv_Tf2_GetEntityOriginAngles(int index,float outOrigin[3],float outAngles[3]){
+ for(auto*e:entities)if(e&&e->Index==index){
+  outOrigin[0]=e->Origin.x;outOrigin[1]=e->Origin.y;outOrigin[2]=e->Origin.z;
+  outAngles[0]=outAngles[1]=outAngles[2]=0;return true;
+ }
+ return false;
+}
 bool toolsAvailable=true;
 struct CClientToolsTf2 {
  static CClientToolsTf2*Instance(){static CClientToolsTf2 t;return toolsAvailable?&t:nullptr;}
@@ -126,19 +167,43 @@ void ResolverTests(){
 
 test = r'''
 std::vector<Tf2ActiveSound> sounds;
+unsigned char lastStartParams[96]{};
+std::vector<int> nativeStartSources, apiStopSources;
 void*table[18]={};
 struct SoundInterface{void**Vtable=table;}soundInterface;
+void*toolTable[39]={};
+struct ToolFrameworkInterface{void**Vtable=toolTable;}toolFramework;
+bool nativeToolMode=false,toolFrameworkAvailable=true;
+bool NativeToolInToolMode(void*){return nativeToolMode;}
+struct ToolFrameworkSetup{ToolFrameworkSetup(){toolTable[38]=reinterpret_cast<void*>(NativeToolInToolMode);}}toolFrameworkSetup;
 bool interfaceAvailable=true,badQuery=false,hookAvailable=true;int queries=0,writes=0,starts=0;
-int Start(void*){++starts;return 77;}
+int Start(void*params){
+ ++starts;
+ if(params){
+  memcpy(lastStartParams,params,sizeof(lastStartParams));
+  int source=0;memcpy(&source,static_cast<unsigned char*>(params)+8,sizeof(source));
+  nativeStartSources.push_back(source);
+ }
+ return 77;
+}
 namespace { bool Tf2InstallRecorderSoundHook(void*){if(!hookAvailable)return false;g_Tf2StartSound=Start;return true;} }
 // Native emitter layout: flags precede pitch. Populate both, including normal pitch 100.
 int Emit(int source,int channel=2,int flags=0,bool ambient=false,int pitch=100){
  char p[96]{};p[0]=ambient;memcpy(p+8,&source,4);memcpy(p+12,&channel,4);
  void*sfx=(void*)0x100;float volume=.8f;int level=75;
+ float origin[3]={7,8,9},direction[3]={0,1,0};
+ memcpy(p+(sizeof(void*)==8?24:20),origin,sizeof(origin));
+ memcpy(p+(sizeof(void*)==8?36:32),direction,sizeof(direction));
  memcpy(p+16,&sfx,sizeof(sfx));p[sizeof(void*)==8?48:44]=1;
  memcpy(p+(sizeof(void*)==8?52:48),&volume,4);memcpy(p+(sizeof(void*)==8?56:52),&level,4);
  memcpy(p+(sizeof(void*)==8?60:56),&flags,4);memcpy(p+(sizeof(void*)==8?64:60),&pitch,4);
  return Tf2RecorderStartSound(p);
+}
+// Mirrors CEngineSoundClient::StopSound: it emits a regular StartSoundParams_t
+// request with the stop flag, which the lower-level hook can remap.
+void StopSoundThroughEngine(int source,int channel){
+ apiStopSources.push_back(source);
+ Emit(source,channel,4,false,100);
 }
 void Query(void*,Tf2ActiveSoundList&list){
  ++queries;
@@ -148,7 +213,11 @@ void Query(void*,Tf2ActiveSoundList&list){
  for(auto s:sounds)list.Memory[list.Size++]=s;
 }
 void Volume(void*,int guid,float v){++writes;for(auto&s:sounds)if(s.Guid==guid)s.Volume=v;}
-void*SoundFactory(const char*name,int*){return interfaceAvailable&&!strcmp(name,"IEngineSoundClient003")?&soundInterface:nullptr;}
+void*SoundFactory(const char*name,int*){
+ if(interfaceAvailable&&!strcmp(name,"IEngineSoundClient003"))return &soundInterface;
+ if(toolFrameworkAvailable&&!strcmp(name,"VTOOLFRAMEWORKVERSION002"))return &toolFramework;
+ return nullptr;
+}
 Tf2ActiveSound Make(int guid,int source,float volume=.8f){Tf2ActiveSound s{};s.Guid=guid;s.Source=source;s.Volume=volume;s.Filename=(void*)size_t(guid);return s;}
 void Check(bool ok,const char*why){if(!ok)throw std::runtime_error(why);}
 void Call(std::initializer_list<const char*> words){struct Args{std::vector<const char*>V;int ArgC(){return V.size();}const char*ArgV(int i){return V.at(i);}}data;data.V=words;auto*args=&data;int argc=args->ArgC();const char*cmd1=args->ArgV(1);
@@ -207,7 +276,115 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(MirvFix_SetRecorderSoundMute(true),"enable before playback end");engine.Playing=false;MirvFix_RecorderSoundUpdate();
  Check(!MirvFix_GetRecorderSoundMute()&&g_Tf2MutedSounds.empty(),"playback end restores and clears state");
  engine.Playing=true;badQuery=true;Check(!MirvFix_SetRecorderSoundMute(true)&&!MirvFix_GetRecorderSoundMute(),"failed query cannot report an enabled mute");
- puts("Recorder sound mute tests passed");return 0;
+ // Focused DEMO-005 trace: compare native per-sound origin with the known POV player's world origin.
+ badQuery=false;MirvFix_SetRecorderSoundMute(false);MirvFix_ArmRecorderSoundMute(false);
+ const int traceStarts=starts,traceWrites=writes;
+ Check(MirvFix_SetRecorderSoundTrace(true),"trace starts on TF2 POV playback and resolves the recorded player");
+ Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"trace does not enable recorder mute or adjust volume");
+ Check(Emit(1)==77&&Emit(3)==77&&Emit(1,6,0,true)==77&&Emit(2)==77&&Emit(-1)==77&&Emit(-1,6,0,true)==77&&Emit(0)==77,
+       "trace leaves dynamic, static, child, other-player, sentinel, ambient and world starts unchanged");
+ Check(starts==traceStarts+7,"all local, static-local, child, other-player, sentinel, ambient and world starts reach native playback");
+ Check(g_Tf2RecorderSoundTraceCount.load()==2,"trace captures dynamic and static sounds from the POV player");
+ const auto &record=g_Tf2RecorderSoundTraceRecords[0];
+ Check(record.Source==1&&record.Player==1&&record.DemoTick==demoInfo.Tick,
+       "trace records the POV player index and current demo tick");
+ Check(g_Tf2RecorderSoundTraceRecords[1].Source==1&&g_Tf2RecorderSoundTraceRecords[1].StaticSound,
+       "trace retains the static-channel flag for the second player sound");
+ Check(record.SoundOrigin[0]==7&&record.SoundOrigin[1]==8&&record.SoundOrigin[2]==9,
+       "trace preserves the sound's native explicit origin");
+ Check(record.PlayerOrigin[0]==10&&record.PlayerOrigin[1]==20&&record.PlayerOrigin[2]==30,
+       "trace samples the POV player's current world origin separately");
+ Check(record.UpdatePositions&&record.Sfx==0x100,"trace retains SFX identity and position-update flag");
+ Check(MirvFix_SetRecorderSoundTrace(false),"trace can stop without clearing samples");
+ const auto stoppedCount=g_Tf2RecorderSoundTraceCount.load();
+ Check(Emit(1)==77&&g_Tf2RecorderSoundTraceCount.load()==stoppedCount,"stopped trace captures nothing");
+ std::string tracePath;
+ Check(Tf2RecorderSoundTraceDump(tracePath),"trace exports CSV");
+ std::ifstream traceFile(tracePath);std::string header;std::getline(traceFile,header);
+ Check(header.find("sound_origin_x")!=std::string::npos&&header.find("player_origin_x")!=std::string::npos,
+       "CSV contains both positions for direct comparison");
+ traceFile.close();std::remove(tracePath.c_str());
+ Check(MirvFix_SetRecorderSoundTrace(true),"trace can restart");
+ for(size_t i=0;i<g_Tf2RecorderSoundTraceCapacity+8;++i)
+  Check(Emit(1)==77,"trace does not alter playback at buffer capacity");
+ Check(g_Tf2RecorderSoundTraceCount.load()==g_Tf2RecorderSoundTraceCapacity&&
+       g_Tf2RecorderSoundTraceDropped.load()>=8,"trace buffer is bounded and counts dropped samples");
+ Check(Tf2RecorderSoundTraceDump(tracePath),"bounded capture exports");
+ std::remove(tracePath.c_str());
+ Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"diagnostic capture does not alter mute state or volume");
+ // Keep the original entity source and all native start parameters. Tool
+ // Framework's sound path then asks the real player entity for spatialization.
+ toolFrameworkAvailable=false;
+ Check(!MirvFix_SetRecorderSoundPosition(true),"missing Tool Framework interface rejects positioning");
+ toolFrameworkAvailable=true;
+ Check(MirvFix_SetRecorderSoundPosition(true),"native entity spatialization starts on TF2/TF2C POV playback");
+ Check(g_Tf2RecorderSoundPositionPlayer.load()==1,"position mode tracks the exact POV player entity index");
+ Check(Tf2RecorderToolFrameworkInToolMode(&toolFramework,nullptr),
+       "Tool Framework reports tool mode while POV player spatialization is enabled");
+ Check(g_Tf2RecorderSoundPositioned.load()==1,"spatialization override query is counted");
+ Check(Emit(1)==77,"POV-player sound reaches native playback");
+ float appliedOrigin[3]{};memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ bool appliedUpdatePositions=false;memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ int appliedSource=0;memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==1&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "player sound source, explicit origin and update flag remain native");
+ // The player's live origin is sampled for diagnostics, but HLAE does not
+ // substitute it for the sound origin. Engine GetSoundSpatialization owns it.
+ player.Origin={40,50,60};
+ Check(Tf2RecorderSoundTraceUpdate(),"player entity position snapshot refreshes during playback");
+ auto updatedSnapshot=std::atomic_load(&g_Tf2RecorderSoundTraceSnapshot);
+ Check(updatedSnapshot&&updatedSnapshot->PlayerOrigin[0]==40&&updatedSnapshot->PlayerOrigin[1]==50&&
+       updatedSnapshot->PlayerOrigin[2]==60,"diagnostic snapshot tracks the moving player independently");
+ Check(Emit(1)==77,"subsequent player sound reaches native playback");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9,
+       "native sound origin is not replaced with the player's entity origin");
+ Check(Tf2RecorderToolFrameworkInToolMode(&toolFramework,nullptr)&&
+       g_Tf2RecorderSoundPositioned.load()==2,"native sound spatialization remains enabled on later frames");
+ // Static-channel sounds retain their own sound parameters as well.
+ Check(Emit(1,6,0,true)==77,"static-channel POV-player sound reaches native playback");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==1&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "static-channel POV sound keeps its original entity and update behavior");
+ Check(Emit(3)==77,"POV-owned weapon sound remains native");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==3&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "weapon sound source and position are not modified");
+ Check(Emit(4)==77,"POV-owned viewmodel sound remains native");
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==4,"viewmodel sound source remains unchanged");
+ Check(Emit(2)==77,"another player's sound still reaches native engine");
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==2,"other player's source remains unchanged");
+ Check(Emit(1,2,4)==77&&Emit(1,2,32)==77,"native stop/change requests reach playback");
+ Check(nativeStartSources[nativeStartSources.size()-2]==1&&nativeStartSources.back()==1,
+       "stop/change requests keep the original POV player identity");
+ const size_t beforeApiStop=nativeStartSources.size();
+ StopSoundThroughEngine(1,2);
+ Check(apiStopSources.size()==1&&nativeStartSources.size()==beforeApiStop+1&&nativeStartSources.back()==1,
+       "IEngineSound StopSound clears the native player source without mirrored synthetic requests");
+ Check(MirvFix_SetRecorderSoundPosition(false),"native position override can be disabled");
+ Check(!Tf2RecorderToolFrameworkInToolMode(&toolFramework,nullptr),
+       "disabled position override restores the engine's original Tool Framework state");
+ Check(g_Tf2RecorderSoundPositionPlayer.load()==0,"disabling clears the tracked POV entity");
+ Check(Emit(1)==77,"disabled position override preserves native player start behavior");
+ memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
+ memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==1&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "disabled mode also leaves original player parameters unchanged");
+ nativeToolMode=true;Check(Tf2RecorderToolFrameworkInToolMode(&toolFramework,nullptr),
+       "the native Tool Framework result is preserved when its mode is already enabled");
+ nativeToolMode=false;
+ const size_t beforeDisabledStops=nativeStartSources.size();
+ Check(Emit(1,2,4)==77,"disabled stop request still reaches native playback");
+ Check(nativeStartSources.size()==beforeDisabledStops+1&&nativeStartSources[beforeDisabledStops]==1,
+       "disabled stop request uses only its original source identity");
+ puts("Recorder sound mute, POV trace and position override tests passed");return 0;
 }catch(const std::exception&e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
 '''
 with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
@@ -276,5 +453,5 @@ with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
     preference_enum = preference_header[preference_header.index('enum class DemoFixPreference'):].split(';', 1)[0] + ';'
     preamble = preamble.replace('DEMO_FIX_PREFERENCE_ENUM', 'namespace AfxHookSource{namespace CameraOverlay{' + preference_enum + '}}')
     source.write_text(preamble + code + resolver_test + test.replace('ENGINE_CASES', ''.join(engine_cases)))
-    subprocess.run(['g++', '-std=c++17', '-g', '-I', str(root), '-fsanitize=address,undefined', '-fno-omit-frame-pointer', str(source), '-o', str(out/'recorder_sound')], check=True)
+    subprocess.run(['g++', '-std=c++17', '-pthread', '-g', '-I', str(root), '-fsanitize=address,undefined', '-fno-omit-frame-pointer', str(source), '-o', str(out/'recorder_sound')], check=True)
     subprocess.run([str(out/'recorder_sound')], check=True)
