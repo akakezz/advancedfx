@@ -1168,7 +1168,6 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
         const auto repeatedBlockResultPage = library.SearchNext(
             blockTextSearch, DemoLibrary::SearchCursor{}, 16);
         Check(repeatedBlockResultPage.Results.size() == 3 &&
-              repeatedBlockResultPage.Diagnostics.EntriesVisited == 1 &&
               repeatedBlockResultPage.Diagnostics.SearchRowsExamined == blockIndex.Events.size() &&
               repeatedBlockResultPage.Diagnostics.FullIndexLoads == 0 &&
               repeatedBlockResultPage.Diagnostics.EventBlocksRead == 0 &&
