@@ -16,8 +16,11 @@ native = (root / 'AfxHookSource/MirvCommands.cpp').read_text()
 code = native[native.index('// TF2 POV recorder sound mute.'):native.index('// End TF2 POV recorder sound mute.')]
 platform_a=code.index('// Platform-specific resolver')
 platform_b=code.index('// End platform-specific recorder sound resolver.')
-resolver=code[code.index('void *Tf2FindStartSound('):code.index('bool Tf2InstallRecorderSoundHook(')]
-code=code[:platform_a]+'bool Tf2InstallRecorderSoundHook(void *);\n'+code[platform_b:]
+resolver=code[code.index('void *Tf2FindStartSound('):code.index('#if defined(_M_IX86)', code.index('void *Tf2FindStartSound('))]
+stop_hook_start=code.index('#if defined(_M_IX86)', code.index('void *Tf2FindStartSound('))
+stop_hook_end=code.index('bool Tf2InstallRecorderSoundHook(', stop_hook_start)
+stop_hook=code[stop_hook_start:stop_hook_end]
+code=code[:platform_a]+'bool Tf2InstallRecorderSoundHook(void *);\n'+stop_hook+code[platform_b:]
 command = native[native.index('// TF2 recorder sound command.'):native.index('// End TF2 recorder sound command.')]
 preamble = r'''
 DEMO_FIX_PREFERENCE_ENUM
@@ -161,11 +164,21 @@ void ResolverTests(){
 test = r'''
 std::vector<Tf2ActiveSound> sounds;
 unsigned char lastStartParams[96]{};
+std::vector<int> nativeStartSources, nativeStopSources;
 void*table[18]={};
 struct SoundInterface{void**Vtable=table;}soundInterface;
 bool interfaceAvailable=true,badQuery=false,hookAvailable=true;int queries=0,writes=0,starts=0;
-int Start(void*params){++starts;if(params)memcpy(lastStartParams,params,sizeof(lastStartParams));return 77;}
-namespace { bool Tf2InstallRecorderSoundHook(void*){if(!hookAvailable)return false;g_Tf2StartSound=Start;return true;} }
+int Start(void*params){
+ ++starts;
+ if(params){
+  memcpy(lastStartParams,params,sizeof(lastStartParams));
+  int source=0;memcpy(&source,static_cast<unsigned char*>(params)+8,sizeof(source));
+  nativeStartSources.push_back(source);
+ }
+ return 77;
+}
+void Stop(void*,int source,int channel,const char*){nativeStopSources.push_back(source);}
+namespace { bool Tf2InstallRecorderSoundHook(void*){if(!hookAvailable)return false;g_Tf2StartSound=Start;g_Tf2StopSound=Stop;return true;} }
 // Native emitter layout: flags precede pitch. Populate both, including normal pitch 100.
 int Emit(int source,int channel=2,int flags=0,bool ambient=false,int pitch=100){
  char p[96]{};p[0]=ambient;memcpy(p+8,&source,4);memcpy(p+12,&channel,4);
@@ -253,12 +266,10 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Emit(1)==77&&Emit(3)==77&&Emit(2)==77&&Emit(-1)==77&&Emit(-1,6,0,true)==77&&Emit(0)==77,
        "trace leaves all sound starts unchanged");
  Check(starts==traceStarts+6,"all local, child, other-player, sentinel, ambient and world starts reach native playback");
- Check(g_Tf2RecorderSoundTraceCount.load()==2,"trace captures the POV player and its owned weapon source");
+ Check(g_Tf2RecorderSoundTraceCount.load()==1,"trace captures only the exact POV player source");
  const auto &record=g_Tf2RecorderSoundTraceRecords[0];
  Check(record.Source==1&&record.Player==1&&record.DemoTick==demoInfo.Tick,
        "trace records the POV player index and current demo tick");
- Check(g_Tf2RecorderSoundTraceRecords[1].Source==3,
-       "trace includes a sound emitted by an entity owned by the POV player");
  Check(record.SoundOrigin[0]==7&&record.SoundOrigin[1]==8&&record.SoundOrigin[2]==9,
        "trace preserves the sound's native explicit origin");
  Check(record.PlayerOrigin[0]==10&&record.PlayerOrigin[1]==20&&record.PlayerOrigin[2]==30,
@@ -281,44 +292,54 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Tf2RecorderSoundTraceDump(tracePath),"bounded capture exports");
  std::remove(tracePath.c_str());
  Check(!MirvFix_GetRecorderSoundMute()&&writes==traceWrites,"diagnostic capture does not alter mute state or volume");
- // Opt-in world-position experiment: preserve source/channel for sound-stop matching,
- // but force local-player sound starts to use the recorded player's explicit world origin.
+ // Remap only the exact POV-player source to a negative synthetic ID so the
+ // engine treats it as a 3D emitter. Child weapon/viewmodel sources stay native.
  Check(MirvFix_SetRecorderSoundPosition(true),"player-origin positioning starts on TF2/TF2C POV playback");
- Check(Emit(1)==77,"position override still forwards the sound to the native engine");
+ Check(Emit(1)==77,"positioned POV-player sound reaches native playback");
  float appliedOrigin[3]{};memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  bool appliedUpdatePositions=true;memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
- Check(appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
-       "POV-player sound receives the current world origin and disables entity-follow updates");
- Check(g_Tf2RecorderSoundPositioned.load()==1,"position override counts adjusted non-static player sounds");
- Check(Emit(3)==77,"POV-owned weapon sound still reaches native engine");
+ int appliedSource=0;memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==-3&&appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
+       "POV-player sound uses the synthetic source and explicit 3D world origin");
+ Check(g_Tf2RecorderSoundPositioned.load()==1,"position override counts only adjusted player starts");
+ Check(Emit(3)==77,"POV-owned weapon sound remains native");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
- Check(appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
-       "POV-owned weapon sound receives the current player world origin");
- Check(g_Tf2RecorderSoundPositioned.load()==2,"player and weapon sounds are both counted");
- Check(Emit(4)==77,"POV-owned viewmodel sound still reaches native engine");
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==3&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "weapon sound source and original position-update behavior are unchanged");
+ Check(g_Tf2RecorderSoundPositioned.load()==1,"weapon sound is not counted as adjusted");
+ Check(Emit(4)==77,"POV-owned viewmodel sound remains native");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
- Check(appliedOrigin[0]==10&&appliedOrigin[1]==20&&appliedOrigin[2]==30&&!appliedUpdatePositions,
-       "POV-owned viewmodel sound also receives the current player world origin");
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==4&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "viewmodel sound source and origin are unchanged");
  Check(Emit(2)==77,"another player's sound still reaches native engine");
- memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
- memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
- Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
-       "another player's sound origin and update flag remain unchanged");
- Check(Emit(-1,6,0,true)==77,"static ambient sound still reaches native engine");
- Check(Emit(1,2,4)==77&&Emit(1,2,32)==77,"sound stop requests still reach native engine");
- memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
- memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
- Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions&&
-       g_Tf2RecorderSoundPositioned.load()==3,
-       "sound stop requests are not rewritten or counted as positioned starts");
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==2,"other player's source remains unchanged");
+ Check(Emit(1,2,4)==77&&Emit(1,2,32)==77,"positioned stop/change requests reach native playback");
+ Check(nativeStartSources[nativeStartSources.size()-2]==-3&&nativeStartSources.back()==-3,
+       "start-path stop/change requests use the synthetic source while enabled");
+ Check(g_Tf2RecorderSoundPositioned.load()==1,"stop/change requests are not counted as positioned starts");
+ nativeStopSources.clear();Tf2RecorderStopSound(&soundInterface,1,2,"test.wav");
+ Check(nativeStopSources.size()==2&&nativeStopSources[0]==1&&nativeStopSources[1]==-3,
+       "IEngineSound StopSound mirrors POV-player stops to the synthetic source");
  Check(MirvFix_SetRecorderSoundPosition(false),"position override can be disabled");
- Check(Emit(1)==77,"disabled position override leaves sound starts native");
+ Check(Emit(1)==77,"disabled position override preserves native player start behavior");
  memcpy(appliedOrigin,lastStartParams+(sizeof(void*)==8?24:20),sizeof(appliedOrigin));
  memcpy(&appliedUpdatePositions,lastStartParams+(sizeof(void*)==8?48:44),sizeof(appliedUpdatePositions));
- Check(appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
-       "disabled mode preserves the original player sound parameters");
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ Check(appliedSource==1&&appliedOrigin[0]==7&&appliedOrigin[1]==8&&appliedOrigin[2]==9&&appliedUpdatePositions,
+       "disabled mode leaves original player parameters unchanged");
+ const size_t beforeDisabledStops=nativeStartSources.size();
+ Check(Emit(1,2,4)==77,"disabled stop request still reaches native playback");
+ Check(nativeStartSources.size()==beforeDisabledStops+2&&nativeStartSources[beforeDisabledStops]==1&&
+       nativeStartSources[beforeDisabledStops+1]==-3,
+       "disabled mode mirrors stop/change requests to clear previously remapped sounds");
+ nativeStopSources.clear();Tf2RecorderStopSound(&soundInterface,1,2,"test.wav");
+ Check(nativeStopSources.size()==2&&nativeStopSources[0]==1&&nativeStopSources[1]==-3,
+       "StopSound continues to clear both identities after disabling positioning");
  puts("Recorder sound mute, POV trace and position override tests passed");return 0;
 }catch(const std::exception&e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
 '''
