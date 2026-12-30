@@ -1062,7 +1062,7 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
               persistedSearchRows[15000].Tick == 15000,
               "The persisted compact row retains the correct event index and tick");
         Check(persistedSearchStrings[persistedSearchRows[15000].NameId] == "block_probe" &&
-              persistedSearchStrings[persistedSearchRows[15000].SummaryId].find("rare phrase") != std::string::npos,
+              persistedSearchStrings[persistedSearchRows[15000].SummaryId].find("Rare phrase") != std::string::npos,
               "The persisted compact row retains its event name and summary strings");
         const auto persistedSearchView = DemoTimeline::MakeSearchEventView(
             persistedSearchRows[15000], persistedSearchStrings, persistedSearchFields);
