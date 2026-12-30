@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -1344,6 +1346,64 @@ void TestDemoLibraryCache(const std::filesystem::path &root)
                   legacyCache, legacyDemo, nullptr, &upgradedLegacyHeader, options.Fingerprint()) &&
               upgradedLegacyHeader.Version == DemoLibrary::CacheStorage::CacheVersion,
               "Refreshing a version-26 library cache upgrades it in place to version 30 without reparsing the demo");
+
+        // A v29 cache places a serialized lookup table and a length-prefixed
+        // search-row payload between the block directory and event blocks.
+        // Exercise that exact section layout with an empty, valid cache so the
+        // v30 reader must consume both legacy sections before upgrading it.
+        const auto legacyV29Demo = sourceDirectory / "zz-legacy-v29-search.dem";
+        WriteText(legacyV29Demo, "legacy v29 cache compatibility source");
+        DemoTimeline::Index legacyV29Index;
+        legacyV29Index.File = legacyV29Demo;
+        legacyV29Index.OptionsFingerprint = options.Fingerprint();
+        Check(library.SaveCached(legacyV29Index, &error),
+              "An empty v30 cache can be generated before constructing the v29 compatibility fixture");
+        const auto legacyV29Cache = DemoLibrary::CacheStorage::CacheFile(cacheDirectory, legacyV29Demo);
+        std::string legacyV29Bytes = ReadText(legacyV29Cache);
+        Check(legacyV29Bytes.size() >= 12,
+              "The empty v30 cache contains its block-count and directory-hash footer");
+        std::string legacyV29Sections("HLAELK01", 8);
+        auto appendLegacyValue = [&](const auto &value) {
+            legacyV29Sections.append(reinterpret_cast<const char *>(&value), sizeof(value));
+        };
+        const std::uint32_t legacyLookupVersion = 1;
+        const std::uint8_t legacyTextComplete = 0;
+        const std::uint32_t legacyTermCount = 0;
+        std::uint64_t emptyLookupHash = 14695981039346656037ull;
+        emptyLookupHash ^= legacyTextComplete;
+        emptyLookupHash *= 1099511628211ull;
+        appendLegacyValue(legacyLookupVersion);
+        appendLegacyValue(legacyTextComplete);
+        appendLegacyValue(legacyTermCount);
+        appendLegacyValue(emptyLookupHash);
+        const std::uint32_t legacySearchRowsBytes = 1;
+        appendLegacyValue(legacySearchRowsBytes);
+        legacyV29Sections.push_back(char(0xa5)); // skipped opaque v29 row payload
+        legacyV29Bytes.insert(legacyV29Bytes.size() - 12, legacyV29Sections);
+        const std::uint32_t legacyV29Version = 29;
+        std::memcpy(legacyV29Bytes.data() + 8, &legacyV29Version, sizeof(legacyV29Version));
+        {
+            std::ofstream stream(legacyV29Cache, std::ios::binary | std::ios::trunc);
+            Check(bool(stream) && bool(stream.write(legacyV29Bytes.data(),
+                  static_cast<std::streamsize>(legacyV29Bytes.size()))),
+                  "The synthetic v29 cache is written with lookup and search-row sections");
+        }
+        DemoTimeline::Index decodedLegacyV29;
+        Check(DemoLibrary::CacheStorage::ReadCacheFile(
+                  legacyV29Cache, legacyV29Demo, &decodedLegacyV29, nullptr, options.Fingerprint()) &&
+              decodedLegacyV29.Events.empty(),
+              "The v30 reader accepts a v29 cache after consuming its legacy lookup and row sections");
+        library.Refresh();
+        DemoTimeline::Index upgradedLegacyV29;
+        DemoLibrary::CacheStorage::CacheHeader upgradedLegacyV29Header;
+        Check(DemoLibrary::CacheStorage::ReadCacheFile(
+                  legacyV29Cache, legacyV29Demo, &upgradedLegacyV29, &upgradedLegacyV29Header,
+                  options.Fingerprint()) &&
+              upgradedLegacyV29.Events.empty() &&
+              upgradedLegacyV29Header.Version == DemoLibrary::CacheStorage::CacheVersion,
+              "Refreshing a v29 library cache upgrades its legacy sections to version 30");
+
+
 
         const auto eventCatalog = library.EventCatalog(sourceDirectory);
         Check(std::any_of(eventCatalog.begin(), eventCatalog.end(), [](const DemoTimeline::EventTypeInfo &item) {
