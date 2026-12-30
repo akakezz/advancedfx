@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DemoTimeline.h"
+#include "DemoLibraryCache.h"
 
 #include <array>
 #include <atomic>
@@ -152,8 +152,7 @@ struct SearchCatalogItem
     int TotalTicks = 0;
     double Interval = 1.0 / 66.0;
     std::vector<DemoTimeline::SearchEventRow> Rows;
-    std::map<std::string, std::vector<std::uint32_t>> LookupTerms;
-    bool TextLookupComplete = false;
+    CacheStorage::SearchLookupIndex Lookup;
     DemoTimeline::Index RoleIndex; // PlayerStates only; no full Events payload.
 };
 using SearchCatalog = std::unordered_map<std::string, std::shared_ptr<const SearchCatalogItem>>;
