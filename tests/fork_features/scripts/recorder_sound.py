@@ -356,5 +356,5 @@ with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
     preference_enum = preference_header[preference_header.index('enum class DemoFixPreference'):].split(';', 1)[0] + ';'
     preamble = preamble.replace('DEMO_FIX_PREFERENCE_ENUM', 'namespace AfxHookSource{namespace CameraOverlay{' + preference_enum + '}}')
     source.write_text(preamble + code + resolver_test + test.replace('ENGINE_CASES', ''.join(engine_cases)))
-    subprocess.run(['g++', '-std=c++17', '-g', '-I', str(root), '-fsanitize=address,undefined', '-fno-omit-frame-pointer', str(source), '-o', str(out/'recorder_sound')], check=True)
+    subprocess.run(['g++', '-std=c++17', '-pthread', '-g', '-I', str(root), '-fsanitize=address,undefined', '-fno-omit-frame-pointer', str(source), '-o', str(out/'recorder_sound')], check=True)
     subprocess.run([str(out/'recorder_sound')], check=True)
