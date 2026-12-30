@@ -151,6 +151,11 @@ struct DemoLibraryUiState
     std::uint64_t SearchGeneration = 0;
     std::uint64_t SearchWorkerGeneration = 0;
     std::vector<advancedfx::DemoLibrary::SearchResult> Results;
+    std::filesystem::path SearchInspectorFile;
+    std::uint32_t SearchInspectorEventIndex = (std::numeric_limits<std::uint32_t>::max)();
+    std::uint64_t SearchInspectorGeneration = 0;
+    std::shared_ptr<advancedfx::DemoTimeline::Event> SearchInspectorEvent;
+    std::string SearchInspectorStatus;
     advancedfx::DemoLibrary::SearchFilters LastSearchFilters;
     advancedfx::DemoLibrary::SearchCursor SearchCursor;
     bool SearchHasMore = false;
@@ -2927,7 +2932,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             selectedSearchResult->SourceRoot, advancedfx::DemoCollections::ReferenceKind::Moment,
             advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent, selectedSearchResult->EventValue.Tick,
             ui.NewMomentEndTick, DemoLibraryEventDisplayName(selectedSearchResult->EventValue.Name) +
-                " - " + advancedfx::DemoTimeline::DisplaySummary(selectedSearchResult->EventValue),
+                " - " + selectedSearchResult->DisplaySummary,
             selectedSearchResult->Map, selectedSearchResult->TotalTicks, selectedSearchResult->Interval);
         ui.NewMomentEndTick = -1;
     }
@@ -4520,7 +4525,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ImGui::TextColored(DemoLibraryCategoryColor(result.EventValue.Kind), "%s",
                                        DemoLibraryCategoryName(result.EventValue.Kind));
                     ImGui::NextColumn();
-                    const std::string displaySummary = advancedfx::DemoTimeline::DisplaySummary(result.EventValue);
+                    const std::string &displaySummary = result.DisplaySummary;
                     ImGui::Text("%s - %s", DemoLibraryEventDisplayName(result.EventValue.Name).c_str(), displaySummary.c_str());
                     if (ImGui::IsItemHovered())
                     {
@@ -4681,7 +4686,33 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 TextSecondary("%s | %s",
                     selectedEvent.File.filename().u8string().c_str(),
                     selectedEvent.Map.empty() ? "(unknown map)" : selectedEvent.Map.c_str());
-                DrawDemoLibrarySelectedEventInspector(selectedEvent.EventValue);
+                const bool inspectorIdentityChanged = ui.SearchInspectorFile != selectedEvent.File ||
+                    ui.SearchInspectorEventIndex != selectedEvent.EventIndex ||
+                    ui.SearchInspectorGeneration != ui.SearchGeneration;
+                if (inspectorIdentityChanged)
+                {
+                    ui.SearchInspectorFile = selectedEvent.File;
+                    ui.SearchInspectorEventIndex = selectedEvent.EventIndex;
+                    ui.SearchInspectorGeneration = ui.SearchGeneration;
+                    ui.SearchInspectorEvent.reset();
+                    ui.SearchInspectorStatus.clear();
+                    advancedfx::DemoTimeline::Index fullIndex;
+                    if (GetDemoLibrary().LoadCached(selectedEvent.File, fullIndex, true) &&
+                        selectedEvent.EventIndex < fullIndex.Events.size())
+                    {
+                        ui.SearchInspectorEvent = std::make_shared<advancedfx::DemoTimeline::Event>(
+                            std::move(fullIndex.Events[selectedEvent.EventIndex]));
+                    }
+                    else
+                        ui.SearchInspectorStatus = "Full event details are unavailable; showing compact search fields.";
+                }
+                if (ui.SearchInspectorEvent)
+                    DrawDemoLibrarySelectedEventInspector(*ui.SearchInspectorEvent);
+                else
+                {
+                    DrawDemoLibrarySelectedEventInspector(selectedEvent.EventValue);
+                    if (!ui.SearchInspectorStatus.empty()) TextSecondary("%s", ui.SearchInspectorStatus.c_str());
+                }
             }
             else
                 TextSecondary("Select an event result to inspect its recorded fields and reconstructed context.");
@@ -4694,7 +4725,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 selectedEvent.File, selectedEvent.SourceRoot,
                 selectedEvent.EventValue.Tick,
                 DemoLibraryEventDisplayName(selectedEvent.EventValue.Name) + " - " +
-                    advancedfx::DemoTimeline::DisplaySummary(selectedEvent.EventValue),
+                    selectedEvent.DisplaySummary,
                 selectedEvent.Map, selectedEvent.TotalTicks, selectedEvent.Interval,
                 advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent);
         }

@@ -938,12 +938,20 @@ bool IsSearchRowField(const std::string &name)
         "attacker_class", "victim_class", "assister_class", "player_class",
         "attacker_team", "victim_team", "assister_team", "player_team",
         "attacker_name", "victim_name", "assister_name",
-        "special_kill", "death_cause", "death_crit_type", "medigun_type", "charged",
-        "condition_label", "condition_name", "condition_id",
-        "airshot", "moment_airshot", "uber_drop", "moment_uber_drop",
-        "medigun_charge_drop", "moment_medigun_charge_drop",
-        "direct_hit", "moment_direct_hit", "deflection", "moment_deflection",
-        "projectile_reflect", "shield_charge_impact", "moment_shield_charge"
+        "attacker_life_state", "victim_life_state", "assister_life_state", "player_life_state",
+        "attacker_life_number", "victim_life_number", "assister_life_number", "player_life_number",
+        "attacker_life_ticks", "victim_life_ticks", "assister_life_ticks", "player_life_ticks",
+        "attacker_airborne", "victim_airborne", "assister_airborne", "player_airborne",
+        "special_kill", "death_cause", "death_crit_type", "death_cause_label", "death_crit_label",
+        "medigun_type", "charged", "medic_had_full_charge", "condition_label", "condition_name",
+        "condition_id", "condition_state", "inflictor_entity_kind", "inflictor_building_type",
+        "inflictor_building_age_ticks", "achievement_id", "evidence_source", "projectile_class",
+        "projectile_kind", "network_reconstruction_corroborated", "victim_rocket_jumping",
+        "projectileType", "projectile_entindex", "deflected_object_entindex", "num_hit", "num_direct_hit",
+        "vaccinator_charge_segments_ready", "vaccinator_resist_type", "medic_pick", "player_push",
+        "deflection_kill", "airshot", "moment_airshot", "uber_drop", "moment_uber_drop",
+        "medigun_charge_drop", "moment_medigun_charge_drop", "direct_hit", "moment_direct_hit",
+        "deflection", "moment_deflection", "projectile_reflect", "shield_charge_impact", "moment_shield_charge"
     };
     return fields.find(name) != fields.end();
 }
