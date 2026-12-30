@@ -2933,7 +2933,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
             selectedSearchResult->SourceRoot, advancedfx::DemoCollections::ReferenceKind::Moment,
             advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent, selectedSearchResult->EventValue().Tick,
             ui.NewMomentEndTick, DemoLibraryEventDisplayName(selectedSearchResult->EventValue().Name) +
-                " - " + selectedSearchResult->DisplaySummary,
+                " - " + selectedSearchResult->DisplaySummary(),
             selectedSearchResult->Map, selectedSearchResult->TotalTicks, selectedSearchResult->Interval);
         ui.NewMomentEndTick = -1;
     }
