@@ -118,18 +118,22 @@ static void TableSanity() {
         CHECK(b.windowCount >= 10 && b.audioWindowCount >= 3);
         CHECK(b.fixedStock != 0 && b.mixStock != 0);
     }
-    // TF2 and TF2C can share an image size. Exact and fallback profile
-    // selection must stay within the detected game family.
+    // The Dec 15 TF2, Dec 23 TF2 and latest TF2C x64 builds share an image
+    // size. Exact identity selects the right profile; image-size fallback for
+    // TF2 must reject the now-ambiguous pair rather than choosing either build.
     const Build &tf2 = detail::kX64_2026_12;
+    const Build &tf2Dec23 = detail::kX64_2026_12_23;
     const Build &tf2c = detail::kX64_TF2C_latest;
-    CHECK(tf2.imageSize == tf2c.imageSize);
+    CHECK(tf2.imageSize == tf2Dec23.imageSize && tf2.imageSize == tf2c.imageSize);
     CHECK(Find(Game::TF2, tf2.is64, tf2.timestamp, tf2.imageSize) == &tf2);
+    CHECK(Find(Game::TF2, tf2Dec23.is64, tf2Dec23.timestamp, tf2Dec23.imageSize) == &tf2Dec23);
     CHECK(Find(Game::TF2Classified, tf2c.is64, tf2c.timestamp, tf2c.imageSize) == &tf2c);
     CHECK(Find(Game::TF2, tf2c.is64, tf2c.timestamp, tf2c.imageSize) == nullptr);
     CHECK(Find(Game::TF2Classified, tf2.is64, tf2.timestamp, tf2.imageSize) == nullptr);
+    CHECK(Find(Game::TF2Classified, tf2Dec23.is64, tf2Dec23.timestamp, tf2Dec23.imageSize) == nullptr);
     CHECK(Find(Game::TF2Classified, tf2c.is64, tf2c.timestamp + 1, tf2c.imageSize) == nullptr);
     CHECK(Find(Game::TF2Classified, !tf2c.is64, tf2c.timestamp, tf2c.imageSize) == nullptr);
-    CHECK(FindByImageSize(Game::TF2, tf2.is64, tf2.imageSize) == &tf2);
+    CHECK(FindByImageSize(Game::TF2, tf2.is64, tf2.imageSize) == nullptr);
     CHECK(FindByImageSize(Game::TF2Classified, tf2c.is64, tf2c.imageSize) == &tf2c);
 
     // TF2C 3.1.0 has a distinct image size, so it is a unique fallback
@@ -216,7 +220,7 @@ static void TestImage(const char *label, const char *path, Game game, bool want6
         CHECK(VerifyTimePaths(e, *b, B, false));
         CHECK(!VerifyTimePaths(e, *b, B, true));
         CHECK(VerifyAudioClock(e, *b, B));
-        if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026") || std::strstr(b->name, "TF2C")) LinkChecks(*b, e, B, im.imageSize);
+        if (std::strstr(b->name, "Nov 2026") || std::strstr(b->name, "Dec 15 2026") || std::strstr(b->name, "Dec 23 2026") || std::strstr(b->name, "TF2C")) LinkChecks(*b, e, B, im.imageSize);
         CHECK(!OrdinaryDemo(e, *b, B));
         float rate = 0; CHECK(!ReadMovieFrameRate(e, *b, B, rate));
 
