@@ -23,8 +23,9 @@ struct Window {
     // Optional bit mask: 0 bits are build-dependent operands, 1 bits are verified.
     const unsigned char *mask;
 };
+enum class Game { TF2, TF2Classified };
 struct Build {
-    const char *name; bool is64; std::uint32_t timestamp; std::uint32_t imageSize;
+    const char *name; Game game; bool is64; std::uint32_t timestamp; std::uint32_t imageSize;
     // Patched sites. fixedBranch is "0f 85 <rel32>", mixBranch is "75 <rel8>".
     // Enabled = displacement 0 (fall through into the native Replay scale path).
     std::uint32_t fixedBranch, fixedStock, mixBranch, mixStock;
@@ -71,7 +72,7 @@ const Window kX64_2026_11_a[]={
     {0x18f70,6,kX64_2026_11_a2_b,nullptr,0},
 };
 const Build kX64_2026_11={
-    "TF2 x64 (Nov 2026 update)",true,0x6b0495b3,0x822000,
+    "TF2 x64 (Nov 2026 update)",Game::TF2,true,0x6b0495b3,0x822000,
     0x1a231d,0x10c,0x40c94,0x9,
     kX64_2026_11_w,sizeof(kX64_2026_11_w)/sizeof(kX64_2026_11_w[0]),kX64_2026_11_a,sizeof(kX64_2026_11_a)/sizeof(kX64_2026_11_a[0]),
     0x524f08,0x36a7a8,0x60,0x73450,0x5b0,
@@ -111,12 +112,44 @@ const Window kX64_2026_12_a[]={
     {0x18fa0,6,kX64_2026_12_a2_b,nullptr,0},
 };
 const Build kX64_2026_12={
-    "TF2 x64 (Dec 15 2026 update)",true,0x6b219323,0x802000,
+    "TF2 x64 (Dec 15 2026 update)",Game::TF2,true,0x6b219323,0x802000,
     0x1a4061,0x10c,0x41594,0x9,
     kX64_2026_12_w,sizeof(kX64_2026_12_w)/sizeof(kX64_2026_12_w[0]),kX64_2026_12_a,sizeof(kX64_2026_12_a)/sizeof(kX64_2026_12_a[0]),
     0x523e88,0x369838,0x60,0x73f80,0x5b0,
     0x471aa0,0x7558c8,0x54,
     0x461010,0x35e030,0x38,0x30,0x18f40,0x18fa0,0x1a4210
+};
+
+// TF2 x64 build reported by the Dec 23 2026 runtime signature scan.
+// Its host timing block and movie call site moved +0x10 from the Dec 15 profile;
+// mixer, getters, audio-clock code, globals and live interface layout are unchanged.
+// Variable operands are masked only where the scanner does so; VerifyBuildReferences,
+// ordinary-demo vtable validation and VerifyAudioClock remain mandatory before patching.
+const Window kX64_2026_12_23_w[]={
+    {0x1a4026,28,kX64_2026_12_w0_b,nullptr,0,kX64_TF2C_w0_mask},
+    {0x1a4055,28,kX64_2026_12_w1_b,nullptr,0,kX64_TF2C_w1_mask},
+    {0x1a4077,17,kX64_2026_12_w2_b,nullptr,0,kX64_TF2C_w2_mask},
+    {0x41574,32,kX64_2026_12_w3_b,nullptr,0,kX64_TF2C_w3_mask},
+    {0x41596,9,kX64_2026_12_w4_b,nullptr,0,kX64_TF2C_w4_mask},
+    {0x41707,23,kX64_2026_12_w5_b,nullptr,0,kX64_TF2C_w5_mask},
+    {0x41819,8,kX64_2026_12_w6_b,nullptr,0,kX64_TF2C_w6_mask},
+    {0x73f80,9,kX64_2026_12_w7_b,nullptr,0,kX64_TF2C_w7_mask},
+    {0x74a80,8,kX64_2026_12_w8_b,nullptr,0,kX64_TF2C_w8_mask},
+    {0x1a41f3,45,kX64_2026_12_w9_b,nullptr,0,kX64_TF2C_w9_mask},
+};
+const Window kX64_2026_12_23_a[]={
+    {0x18f40,16,kX64_2026_12_a0_b,nullptr,0,kX64_TF2C_a0_mask},
+    {0x18f80,5,kX64_2026_12_a1_b,nullptr,0},
+    {0x18fa0,6,kX64_2026_12_a2_b,nullptr,0},
+};
+const Build kX64_2026_12_23={
+    "TF2 x64 (Dec 23 2026 update)",Game::TF2,true,0x6b2b582d,0x802000,
+    0x1a4071,0x10c,0x41594,0x9,
+    kX64_2026_12_23_w,sizeof(kX64_2026_12_23_w)/sizeof(kX64_2026_12_23_w[0]),
+    kX64_2026_12_23_a,sizeof(kX64_2026_12_23_a)/sizeof(kX64_2026_12_23_a[0]),
+    0x523e88,0x369838,0x60,0x73f80,0x5b0,
+    0x471aa0,0x7558c8,0x54,
+    0x461010,0x35e030,0x38,0x30,0x18f40,0x18fa0,0x1a4220
 };
 
  // TF2C x64 latest engine.dll, located by the in-game signature scan.
@@ -152,7 +185,7 @@ const unsigned char kX64_TF2C_a0_mask[16]={0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x
      {0x18fa0,6,kX64_2026_12_a2_b,nullptr,0,nullptr},
  };
  const Build kX64_TF2C_latest={
-     "TF2C x64 (latest tested build; signature-discovered)",true,0x6b170455,0x802000,
+     "TF2C x64 (latest tested build; signature-discovered)",Game::TF2Classified,true,0x6b170455,0x802000,
      0x1a4091,0x10c,0x41594,0x9,
      kX64_TF2C_w,sizeof(kX64_TF2C_w)/sizeof(kX64_TF2C_w[0]),kX64_TF2C_a,sizeof(kX64_TF2C_a)/sizeof(kX64_TF2C_a[0]),
      0x523f08,0x369838,0x60,0x73f80,0x5b0,
@@ -234,7 +267,7 @@ const Window kX64_TF2C_3_1_0_a[]={
     {0x18f10,6,kX64_TF2C_3_1_0_a2_b,nullptr,0},
 };
 const Build kX64_TF2C_3_1_0={
-    "TF2C x64 (3.1.0)",true,0x6936ff81,0x820000,
+    "TF2C x64 (3.1.0)",Game::TF2Classified,true,0x6936ff81,0x820000,
     0x1a01bd,0x10c,0x3f934,0x9,
     kX64_TF2C_3_1_0_w,sizeof(kX64_TF2C_3_1_0_w)/sizeof(kX64_TF2C_3_1_0_w[0]),
     kX64_TF2C_3_1_0_a,sizeof(kX64_TF2C_3_1_0_a)/sizeof(kX64_TF2C_3_1_0_a[0]),
@@ -280,7 +313,7 @@ const Window kX86_2026_11_a[]={
     {0x47ad0,4,kX86_2026_11_a2_b,nullptr,0},
 };
 const Build kX86_2026_11={
-    "TF2 x86 (Nov 2026 update)",false,0x6b0495b6,0x6d2000,
+    "TF2 x86 (Nov 2026 update)",Game::TF2,false,0x6b0495b6,0x6d2000,
     0x1815c1,0x15c,0x66982,0x14,
     kX86_2026_11_w,sizeof(kX86_2026_11_w)/sizeof(kX86_2026_11_w[0]),kX86_2026_11_a,sizeof(kX86_2026_11_a)/sizeof(kX86_2026_11_a[0]),
     0x4682d4,0x2f36bc,0x30,0x8ec80,0x590,
@@ -318,7 +351,7 @@ const Window kX64_2026_06_a[]={
     {0x18f10,6,kX64_2026_06_a2_b,nullptr,0},
 };
 const Build kX64_2026_06={
-    "TF2 x64 (Jun 2026 build)",true,0x6ac41507,0x822000,
+    "TF2 x64 (Jun 2026 build)",Game::TF2,true,0x6ac41507,0x822000,
     0x1a19fd,0x10c,0x40c24,0x9,
     kX64_2026_06_w,sizeof(kX64_2026_06_w)/sizeof(kX64_2026_06_w[0]),kX64_2026_06_a,sizeof(kX64_2026_06_a)/sizeof(kX64_2026_06_a[0]),
     0x524e88,0x36a788,0x60,0x73240,0x5b0,
@@ -327,28 +360,33 @@ const Build kX64_2026_06={
 };
 } // namespace detail
 
-inline const Build *Find(bool is64, std::uint32_t timestamp, std::uint32_t imageSize) {
-    static const Build *const all[] = { &detail::kX64_TF2C_latest, &detail::kX64_TF2C_3_1_0, &detail::kX64_2026_12, &detail::kX64_2026_11, &detail::kX86_2026_11, &detail::kX64_2026_06 };
-    for (const Build *b : all)
-        if (b->is64 == is64 && b->timestamp == timestamp && b->imageSize == imageSize) return b;
+inline const Build *const *All(std::size_t &count);
+inline const Build *Find(Game game, bool is64, std::uint32_t timestamp, std::uint32_t imageSize) {
+    std::size_t count = 0;
+    const Build *const *all = All(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const Build *b = all[i];
+        if (b->game == game && b->is64 == is64 && b->timestamp == timestamp && b->imageSize == imageSize)
+            return b;
+    }
     return nullptr;
 }
 inline const Build *const *All(std::size_t &count) {
-    static const Build *const all[] = { &detail::kX64_TF2C_latest, &detail::kX64_TF2C_3_1_0, &detail::kX64_2026_12, &detail::kX64_2026_11, &detail::kX86_2026_11, &detail::kX64_2026_06 };
+    static const Build *const all[] = { &detail::kX64_TF2C_latest, &detail::kX64_TF2C_3_1_0, &detail::kX64_2026_12_23, &detail::kX64_2026_12, &detail::kX64_2026_11, &detail::kX86_2026_11, &detail::kX64_2026_06 };
     count = sizeof(all) / sizeof(all[0]); return all;
 }
 
 // Used only when the PE timestamp is unknown. A unique architecture + image-size
 // match is a candidate, never proof of compatibility; callers must run the full
 // byte-window and runtime-object verification before making any changes.
-inline const Build *FindByImageSize(bool is64, std::uint32_t imageSize) {
+inline const Build *FindByImageSize(Game game, bool is64, std::uint32_t imageSize) {
     std::size_t count = 0;
     const Build *const *all = All(count);
     const Build *match = nullptr;
     for (std::size_t i = 0; i < count; ++i) {
         const Build *b = all[i];
-        if (b->is64 != is64 || b->imageSize != imageSize) continue;
-        if (match) return nullptr; // ambiguous: do not guess
+        if (b->game != game || b->is64 != is64 || b->imageSize != imageSize) continue;
+        if (match) return nullptr; // ambiguous within this game family: do not guess
         match = b;
     }
     return match;

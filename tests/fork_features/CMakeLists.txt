@@ -37,6 +37,11 @@ unset(_AFX_TEST_RESTORE_BUILD_SHARED_LIBS)
 unset(_AFX_TEST_RESTORE_BUILD_SHARED_LIBS_DEFINED)
 set(CMAKE_CXX_STANDARD 17)
 enable_testing()
+
+# Build-profile table and optional real-engine.dll verification for global demo timescale.
+add_executable(cinematic_timebuilds_tests native/cinematic_timebuilds.cpp)
+target_include_directories(cinematic_timebuilds_tests PRIVATE ../..)
+add_test(NAME cinematic_timebuilds_regressions COMMAND cinematic_timebuilds_tests)
 add_executable(cinematic_tests native/camera_core.cpp ../../shared/CamPath.cpp ../../shared/AfxMath.cpp ../../shared/MirvCampath.cpp)
 target_include_directories(cinematic_tests PRIVATE ../.. ../../AfxHookSource)
 if(NOT MSVC)
