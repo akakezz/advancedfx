@@ -91,6 +91,7 @@ on:
       - 'shared/DemoLibrarySettings.cpp'
       - 'shared/DemoPlaybackClock.cpp'
       - 'shared/DemoPlaybackClock.h'
+      - 'shared/CinematicTimeBuilds.h'
       - 'shared/DemoSeekState.cpp'
       - 'shared/DemoSeekState.h'
       - 'shared/DemoLibraryInternal.h'
@@ -105,6 +106,7 @@ on:
       - 'tests/fork_features/native/demo_playback_clock.cpp'
       - 'tests/fork_features/native/demo_seek_state.cpp'
       - 'tests/fork_features/native/demo_entity_state.cpp'
+      - 'tests/fork_features/native/cinematic_timebuilds.cpp'
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
@@ -140,10 +142,10 @@ jobs:
         run: cmake -S tests/fork_features -B build-demo-storage-tests -A x64
 
       - name: Build all portable fork C++ tests
-        run: cmake --build build-demo-storage-tests --config Release --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests demo_entity_state_parser_tests sampler_tests camera_motion_tests campath_visualization_tests tf2_sniper_pov_tests tf2_pov_fix_tests
+        run: cmake --build build-demo-storage-tests --config Release --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests demo_entity_state_parser_tests sampler_tests camera_motion_tests campath_visualization_tests cinematic_timebuilds_tests tf2_sniper_pov_tests tf2_pov_fix_tests
 
       - name: Run all portable cinematic C++ tests
-        run: ctest --test-dir build-demo-storage-tests -C Release -R 'camera_core|sequencer_core|scene_cache_core|demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_seek_state_regressions|demo_entity_state_parser_regressions|sampler_core|camera_motion_core|campath_visualization|tf2_sniper_pov_conditions|tf2_pov_demo_fixes' --output-on-failure
+        run: ctest --test-dir build-demo-storage-tests -C Release -R 'camera_core|sequencer_core|scene_cache_core|demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_seek_state_regressions|demo_entity_state_parser_regressions|sampler_core|camera_motion_core|campath_visualization|cinematic_timebuilds_regressions|tf2_sniper_pov_conditions|tf2_pov_demo_fixes' --output-on-failure
 
   recorder-sound-regressions:
     runs-on: ubuntu-latest
