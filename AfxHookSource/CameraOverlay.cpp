@@ -11037,15 +11037,15 @@ static void DrawDemoFixesPanel()
 				DrawOverlayHint("Uses roaming observer mode instead of entering the local deathcam or freeze-cam state. The exact FreezeCam zoom sound is also filtered when the engine sound-start hook is available; other demo audio stays normal. Enable this before the player dies, then check mirv_fix povDeathcam status for sound-filter availability.");
 				ImGui::Spacing();
 				bool povScreenOverlay = g_DemoPovScreenOverlay;
-				if (ImGui::Checkbox("Suppress POV player-condition overlays", &povScreenOverlay))
+				if (ImGui::Checkbox("Suppress POV screen effects", &povScreenOverlay))
 				{
 					RememberDemoFixPreference(DemoFixPreference::PovScreenOverlay, povScreenOverlay);
 					MirvFix_SetPovScreenOverlay(povScreenOverlay);
 				}
 				if (g_DemoPovScreenOverlay && !MirvFix_PovScreenOverlayAvailable())
 					TextSecondary("Saved; waiting for a compatible TF2/TF2C view renderer.");
-				TextSecondary("TF2/TF2C POV demos only; hides player-condition screen effects while a camera mode is active.");
-				DrawOverlayHint("Suppresses recognized local player-condition effects such as burning, invulnerability, Jarate, bleed, stealth, gas and phase. Map screen overlays, underwater rendering, the HUD and separate screen-space effects remain visible. Live play and HLTV are unaffected.");
+				TextSecondary("TF2/TF2C POV demos only; hides recognized player-condition effects, the Sniper scope and the Eureka teleport-home flash during independent-camera playback.");
+				DrawOverlayHint("Suppresses recognized player-condition screen materials, the HudScope and HudScopeCharge panels, and the exact Eureka Effect teleport-home white flash. Unrelated HUD elements, map/underwater overlays and other screen fades remain visible. Live play and HLTV are unaffected.");
 
 				bool sniperPov = g_DemoSniperPov;
 				if (ImGui::Checkbox("Sniper scoped world-model fix", &sniperPov))

@@ -1,6 +1,6 @@
-// Hide only recognized local player-condition materials while an HLAE camera
-// override is active. Map overlays, underwater rendering, screen-space effects,
-// the world, and the HUD keep their native paths.
+// Hide selected local-player screen effects while an HLAE camera override is
+// active. Unrelated map/underwater overlays, HUD elements and screen fades keep
+// their native rendering paths.
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
