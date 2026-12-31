@@ -56,7 +56,7 @@ void Tf2PovScreenOverlaySetEnabled(bool) {}
 bool Tf2PovScreenOverlayEnabled() { return true; }
 bool Tf2PovScreenOverlayAvailable() { return true; }
 namespace advancedfx { namespace DemoTimeline {
-void EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &, std::atomic<float> &, bool) {}
+bool EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &, std::atomic<float> &, bool, NativeEventSink *) { return false; }
 void EnrichNetworkEventContext(Index &) {}
 }}
 bool MirvTime_Tf2CinematicEnabled(){return false;}
