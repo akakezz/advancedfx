@@ -79,6 +79,30 @@ int main()
     Check(!ShouldSuppressScreenOverlay(true, true, true, false, true, true, false),
           "An unrelated overlay remains visible during an independent camera override");
 
+    Check(ShouldIsolatePovPlayerEffects(true, true, true, false, true, true),
+          "POV player-effect isolation activates for supported independent-camera demos");
+    Check(!ShouldIsolatePovPlayerEffects(true, true, true, false, true, false) &&
+              !ShouldIsolatePovPlayerEffects(true, true, true, true, true, true) &&
+              !ShouldIsolatePovPlayerEffects(true, false, true, false, true, true),
+          "Native camera, HLTV and unsupported games keep their player effects");
+
+    Check(IsSniperScopeHudPanelName("HudScope") &&
+              IsSniperScopeHudPanelName("HudScopeCharge") &&
+              IsSniperScopeHudPanelName("HUDSCOPE"),
+          "Only the Sniper scope HUD panels are selected");
+    Check(!IsSniperScopeHudPanelName("HudScopeBackground") &&
+              !IsSniperScopeHudPanelName("HudCrosshair") &&
+              !IsSniperScopeHudPanelName(nullptr),
+          "Unrelated HUD panels are excluded");
+
+    Check(IsEurekaTeleportHomeScreenFade(128, 128, 0x0001, 255, 255, 255, 255),
+          "The exact Eureka teleport-home white fade is recognized");
+    Check(!IsEurekaTeleportHomeScreenFade(128, 128, 0x0001, 255, 0, 0, 255) &&
+              !IsEurekaTeleportHomeScreenFade(128, 128, 0x0002, 255, 255, 255, 255) &&
+              !IsEurekaTeleportHomeScreenFade(256, 128, 0x0001, 255, 255, 255, 255) &&
+              !IsEurekaTeleportHomeScreenFade(128, 128, 0x0001, 255, 255, 255, 128),
+          "Other screen-fade colors, flags and timings are not selected");
+
     if (failures)
     {
         std::cerr << failures << " POV demo-fix checks failed\n";

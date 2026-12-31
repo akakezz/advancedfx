@@ -86,15 +86,55 @@ inline bool IsPlayerConditionOverlayMaterial(const char *materialName)
     return false;
 }
 
-// Player-condition screen overlays are hidden only while HLAE replaces the
-// POV camera. Normal POV playback, live play, HLTV, and unrelated overlays
-// retain their native rendering.
+// Shared gate for the extra POV-only presentation filters. This leaves ordinary
+// playback, live play, HLTV, other players and the native POV camera untouched.
+constexpr bool ShouldIsolatePovPlayerEffects(bool fixEnabled, bool supportedGame, bool playingDemo,
+                                             bool hltv, bool localPlayer, bool independentCamera)
+{
+    return fixEnabled && supportedGame && playingDemo && !hltv && localPlayer && independentCamera;
+}
+
+// TF2 paints its scope as separate VGUI HUD panels, not as a screen material.
+inline bool IsSniperScopeHudPanelName(const char *panelName)
+{
+    if (!panelName) return false;
+    const char *names[] = {"HudScope", "HudScopeCharge"};
+    for (const char *candidate : names)
+    {
+        const unsigned char *a = reinterpret_cast<const unsigned char *>(panelName);
+        const unsigned char *b = reinterpret_cast<const unsigned char *>(candidate);
+        while (*a && *b)
+        {
+            const unsigned char ca = (*a >= 'A' && *a <= 'Z') ? *a - 'A' + 'a' : *a;
+            const unsigned char cb = (*b >= 'A' && *b <= 'Z') ? *b - 'A' + 'a' : *b;
+            if (ca != cb) break;
+            ++a;
+            ++b;
+        }
+        if (!*a && !*b) return true;
+    }
+    return false;
+}
+
+// Eureka Effect's teleport-home flash is a white 0.25s fade-in plus 0.25s
+// hold. Match that exact ScreenFade message; don't swallow ordinary damage,
+// death, map or other screen fades.
+constexpr bool IsEurekaTeleportHomeScreenFade(unsigned short duration, unsigned short holdTime,
+                                               short fadeFlags, unsigned char red, unsigned char green,
+                                               unsigned char blue, unsigned char alpha)
+{
+    return duration == 128 && holdTime == 128 && fadeFlags == 0x0001 &&
+           red == 255 && green == 255 && blue == 255 && alpha == 255;
+}
+
+// Suppress only recognized player-condition materials on the shared screen
+// overlay slot. Other material overlays retain their native rendering.
 constexpr bool ShouldSuppressScreenOverlay(bool fixEnabled, bool supportedGame, bool playingDemo,
                                            bool hltv, bool localPlayer, bool independentCamera,
                                            bool playerConditionOverlay)
 {
-    return fixEnabled && supportedGame && playingDemo && !hltv && localPlayer &&
-           independentCamera && playerConditionOverlay;
+    return ShouldIsolatePovPlayerEffects(fixEnabled, supportedGame, playingDemo, hltv,
+                                         localPlayer, independentCamera) && playerConditionOverlay;
 }
 
 } // namespace Tf2PovFixes
