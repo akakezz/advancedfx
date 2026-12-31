@@ -3,17 +3,23 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <list>
+#include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string_view>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace advancedfx
 {
@@ -28,9 +34,16 @@ constexpr std::uint32_t NativeParseTimingCacheVersion = 24;
 constexpr std::uint32_t CacheWriteTimingCacheVersion = 25;
 constexpr std::uint32_t DeathsCategoryCacheVersion = 26;
 constexpr std::uint32_t SearchBlocksCacheVersion = 27;
+constexpr std::uint32_t SearchLookupCacheVersion = 28;
+constexpr std::uint32_t SearchLookupFormatVersion = 1;
+constexpr std::uint32_t SearchRowsCacheVersion = 29;
+constexpr std::uint32_t CompactSearchRowsCacheVersion = 30;
+constexpr char SearchRowsCacheMagic[8] = {'H', 'L', 'A', 'E', 'S', 'R', 'W', '1'};
+constexpr std::uint32_t SearchRowsSidecarVersion = 1;
+constexpr std::uint64_t MaxSearchRowsCacheBytes = 512ull * 1024ull * 1024ull;
 constexpr std::size_t SearchBlockEventCount = 128;
 constexpr std::size_t SearchBloomWordCount = 128;
-static_assert(CacheVersion == SearchBlocksCacheVersion, "Update the public cache version when the stored cache layout changes.");
+static_assert(CacheVersion == CompactSearchRowsCacheVersion, "Update the public cache version when the stored cache layout changes.");
 
 bool IsDeathsCategoryEventName(const std::string &eventName)
 {
@@ -53,7 +66,7 @@ constexpr std::uint32_t MaxPlayerStateChanges = 1000000;
 constexpr std::uint32_t MaxEntityPropertyStats = 64;
 constexpr std::uint32_t MaxSuggestionValues = 65536;
 constexpr std::uint32_t MaxDictionaryStrings = 2000000;
-constexpr std::uint64_t MaxCacheBytes = 128ull * 1024ull * 1024ull;
+constexpr std::uint64_t MaxCacheBytes = 256ull * 1024ull * 1024ull;
 const char CacheMagic[8] = {'H', 'L', 'A', 'E', 'I', 'D', 'X', '1'};
 std::mutex CacheIoMutex;
 
@@ -73,9 +86,9 @@ std::filesystem::path Canonical(const std::filesystem::path &path)
     return (error ? path : result).lexically_normal();
 }
 
-std::string PathKey(const std::filesystem::path &path)
+std::string PathKeyFromCanonical(const std::filesystem::path &canonicalPath)
 {
-    auto value = PathText(Canonical(path));
+    auto value = PathText(canonicalPath);
     for (auto &c : value)
     {
         if (c == '\\')
@@ -84,6 +97,11 @@ std::string PathKey(const std::filesystem::path &path)
             c = char(c - 'A' + 'a');
     }
     return value;
+}
+
+std::string PathKey(const std::filesystem::path &path)
+{
+    return PathKeyFromCanonical(Canonical(path));
 }
 
 bool IsPathWithin(const std::filesystem::path &root, const std::filesystem::path &file)
@@ -138,6 +156,13 @@ std::filesystem::path CacheFile(const std::filesystem::path &cacheDirectory,
     std::snprintf(name, sizeof(name), "%016llx.didx",
                   static_cast<unsigned long long>(HashPath(source)));
     return cacheDirectory / name;
+}
+
+std::filesystem::path SearchRowsCacheFile(const std::filesystem::path &cacheFile)
+{
+    auto result = cacheFile;
+    result.replace_extension(".dsearch");
+    return result;
 }
 
 bool WriteVarUInt(std::ostream &stream, std::uint32_t value)
@@ -446,7 +471,174 @@ struct EventBlockDirectoryEntry
     std::uint32_t RecorderDeathCount = 0;
     std::array<std::uint64_t, SearchBloomWordCount> TextBloom{};
     std::uint32_t PayloadBytes = 0;
+    // Runtime-only offset calculated from the validated directory.
+    std::uint64_t PayloadOffset = 0;
 };
+
+constexpr std::size_t SearchDirectoryCacheBudgetBytes = 96u * 1024u * 1024u;
+constexpr std::size_t DecodedEventBlockCacheBudgetBytes = 48u * 1024u * 1024u;
+
+struct ValidatedSearchDirectory
+{
+    std::vector<EventBlockDirectoryEntry> Blocks;
+    SearchLookupIndex Lookup;
+    std::uint64_t PayloadOffset = 0;
+    std::uint64_t PayloadBytes = 0;
+    std::uint64_t DirectoryHash = 0;
+};
+
+struct DecodedEventBlockCacheEntry
+{
+    std::shared_ptr<const std::vector<DemoTimeline::Event>> Events;
+    std::string DirectoryKey;
+    std::size_t EstimatedBytes = 0;
+    std::list<std::string>::iterator LruPosition;
+};
+
+std::unordered_map<std::string, DecodedEventBlockCacheEntry> DecodedEventBlockCache;
+std::list<std::string> DecodedEventBlockLru;
+std::size_t DecodedEventBlockCacheBytes = 0;
+
+struct SearchDirectoryCacheEntry
+{
+    std::shared_ptr<const ValidatedSearchDirectory> Value;
+    std::uintmax_t CacheFileSize = 0;
+    std::int64_t CacheFileModified = 0;
+    std::uint64_t SourceSize = 0;
+    std::int64_t SourceModified = 0;
+    std::uint64_t OptionsFingerprint = 0;
+    std::uint32_t Version = 0;
+    std::uint32_t EventCount = 0;
+    std::size_t EstimatedBytes = 0;
+    std::list<std::string>::iterator LruPosition;
+};
+
+// Search metadata is independent of the selected filters. Keep recently used,
+// fully validated directories so a new query can evaluate block predicates in
+// memory instead of rereading every per-block bloom filter from disk.
+std::unordered_map<std::string, SearchDirectoryCacheEntry> SearchDirectoryCache;
+std::list<std::string> SearchDirectoryLru;
+std::size_t SearchDirectoryCacheBytes = 0;
+
+void RemoveSearchDirectoryCacheEntry(const std::string &key)
+{
+    const auto found = SearchDirectoryCache.find(key);
+    if (found == SearchDirectoryCache.end()) return;
+    SearchDirectoryCacheBytes -= (std::min)(
+        SearchDirectoryCacheBytes, found->second.EstimatedBytes);
+    SearchDirectoryLru.erase(found->second.LruPosition);
+    SearchDirectoryCache.erase(found);
+}
+
+void RemoveDecodedEventBlockCacheEntry(const std::string &key)
+{
+    const auto found = DecodedEventBlockCache.find(key);
+    if (found == DecodedEventBlockCache.end()) return;
+    DecodedEventBlockCacheBytes -= (std::min)(
+        DecodedEventBlockCacheBytes, found->second.EstimatedBytes);
+    DecodedEventBlockLru.erase(found->second.LruPosition);
+    DecodedEventBlockCache.erase(found);
+}
+
+void InvalidateSearchDirectoryCacheForPath(const std::filesystem::path &cacheFile)
+{
+    try
+    {
+        const auto directoryKey = PathKey(cacheFile);
+        RemoveSearchDirectoryCacheEntry(directoryKey);
+        for (auto it = DecodedEventBlockCache.begin(); it != DecodedEventBlockCache.end(); )
+        {
+            if (it->second.DirectoryKey != directoryKey)
+            {
+                ++it;
+                continue;
+            }
+            const auto key = it->first;
+            ++it;
+            RemoveDecodedEventBlockCacheEntry(key);
+        }
+    }
+    catch (...)
+    {
+        // Cache invalidation is best-effort; file identity checks remain authoritative.
+    }
+}
+
+std::shared_ptr<const ValidatedSearchDirectory> FindSearchDirectoryCache(
+    const std::string &key, std::uintmax_t cacheFileSize, std::int64_t cacheFileModified,
+    const CacheHeader &header)
+{
+    const auto found = SearchDirectoryCache.find(key);
+    if (found == SearchDirectoryCache.end()) return {};
+    const auto &entry = found->second;
+    if (entry.CacheFileSize == cacheFileSize &&
+        entry.CacheFileModified == cacheFileModified &&
+        entry.SourceSize == header.SourceSize &&
+        entry.SourceModified == header.SourceModified &&
+        entry.OptionsFingerprint == header.OptionsFingerprint &&
+        entry.Version == header.Version &&
+        entry.EventCount == header.EventCount &&
+        entry.Value)
+    {
+        SearchDirectoryLru.splice(SearchDirectoryLru.begin(), SearchDirectoryLru,
+                                  entry.LruPosition);
+        return entry.Value;
+    }
+    RemoveSearchDirectoryCacheEntry(key);
+    return {};
+}
+
+void StoreSearchDirectoryCache(
+    const std::string &key, const std::shared_ptr<const ValidatedSearchDirectory> &directory,
+    std::uintmax_t cacheFileSize, std::int64_t cacheFileModified, const CacheHeader &header)
+{
+    if (!directory) return;
+    std::size_t estimatedBytes = sizeof(ValidatedSearchDirectory) +
+        directory->Blocks.capacity() * sizeof(EventBlockDirectoryEntry);
+    for (const auto &term : directory->Lookup.Terms)
+    {
+        const std::size_t termBytes = sizeof(term) + term.first.capacity() + 1 +
+            term.second.capacity() * sizeof(std::uint32_t);
+        if (termBytes > (std::numeric_limits<std::size_t>::max)() - estimatedBytes)
+            return;
+        estimatedBytes += termBytes;
+    }
+    if (estimatedBytes > SearchDirectoryCacheBudgetBytes) return;
+
+    RemoveSearchDirectoryCacheEntry(key);
+    while (SearchDirectoryCacheBytes > SearchDirectoryCacheBudgetBytes - estimatedBytes &&
+           !SearchDirectoryLru.empty())
+    {
+        const auto oldestKey = SearchDirectoryLru.back();
+        RemoveSearchDirectoryCacheEntry(oldestKey);
+    }
+
+    SearchDirectoryLru.push_front(key);
+    try
+    {
+        SearchDirectoryCacheEntry entry;
+        entry.Value = directory;
+        entry.CacheFileSize = cacheFileSize;
+        entry.CacheFileModified = cacheFileModified;
+        entry.SourceSize = header.SourceSize;
+        entry.SourceModified = header.SourceModified;
+        entry.OptionsFingerprint = header.OptionsFingerprint;
+        entry.Version = header.Version;
+        entry.EventCount = header.EventCount;
+        entry.EstimatedBytes = estimatedBytes;
+        entry.LruPosition = SearchDirectoryLru.begin();
+        const auto inserted = SearchDirectoryCache.emplace(key, std::move(entry));
+        if (inserted.second)
+            SearchDirectoryCacheBytes += estimatedBytes;
+        else
+            SearchDirectoryLru.pop_front();
+    }
+    catch (...)
+    {
+        SearchDirectoryLru.pop_front();
+        throw;
+    }
+}
 
 std::uint64_t HashDirectory(const std::vector<EventBlockDirectoryEntry> &blocks)
 {
@@ -614,18 +806,481 @@ bool BuildEventBlockDirectory(const std::vector<DemoTimeline::Event> &events,
             const auto category = static_cast<std::size_t>(event.Kind);
             if (category >= block.CategoryCounts.size())
             {
-                if (failureReason) *failureReason = "An event has an invalid category while preparing search blocks.";
+                if (failureReason) *failureReason =
+                    "Event " + std::to_string(eventIndex) + " (" + event.Name + ") has an invalid category.";
                 return false;
             }
             ++block.CategoryCounts[category];
+            for (const auto &field : event.EnrichedFields)
+                if (static_cast<std::uint8_t>(field.Layer) >
+                    static_cast<std::uint8_t>(DemoTimeline::FieldLayer::Derived))
+                {
+                    if (failureReason) *failureReason =
+                        "Event " + event.Name + " has an invalid enriched-field layer.";
+                    return false;
+                }
             if (event.RecorderDeath) ++block.RecorderDeathCount;
-            AddEventTextBloom(event, block.TextBloom);
         }
     }
     return true;
 }
 
-bool BlockMatchesSearch(const EventBlockDirectoryEntry &block, const SearchBlockFilter &filter)
+
+const char SearchLookupMagic[8] = {'H', 'L', 'A', 'E', 'L', 'K', '0', '1'};
+constexpr std::uint32_t MaxSearchLookupTerms = 500000;
+constexpr std::uint64_t MaxSearchLookupPostings = 16000000;
+
+bool BuildCompactSearchRows(const DemoTimeline::Index &index,
+                            std::vector<std::string> &strings,
+                            std::vector<DemoTimeline::SearchFieldRef> &fields,
+                            std::vector<DemoTimeline::SearchEventRow> &rows)
+{
+    strings.clear(); fields.clear(); rows.clear();
+    std::unordered_map<std::string_view, std::uint32_t> stringIds;
+    std::vector<std::string_view> pool;
+    auto intern = [&](const std::string &value) -> std::uint32_t {
+        const std::string_view view(value);
+        const auto found = stringIds.find(view);
+        if (found != stringIds.end()) return found->second;
+        if (pool.size() >= MaxDictionaryStrings) return UINT32_MAX;
+        const auto id = static_cast<std::uint32_t>(pool.size());
+        pool.push_back(view);
+        stringIds.emplace(pool.back(), id);
+        return id;
+    };
+
+    std::size_t totalFields = 0;
+    for (const auto &event : index.Events)
+        totalFields += event.Fields.size() + event.EnrichedFields.size();
+    if (index.Events.size() > MaxEventCount || totalFields > MaxEventCount * MaxFieldsPerEvent)
+        return false;
+    rows.reserve(index.Events.size());
+    fields.reserve(totalFields);
+    for (std::uint32_t eventIndex = 0; eventIndex < index.Events.size(); ++eventIndex)
+    {
+        const auto &event = index.Events[eventIndex];
+        if (static_cast<std::uint8_t>(event.Kind) > static_cast<std::uint8_t>(DemoTimeline::Category::Other) ||
+            event.Fields.size() + event.EnrichedFields.size() > MaxFieldsPerEvent)
+            return false;
+
+        DemoTimeline::SearchEventRow row;
+        row.EventIndex = eventIndex;
+        row.Tick = event.Tick;
+        row.Kind = event.Kind;
+        row.RecorderDeath = event.RecorderDeath;
+        row.NameId = intern(event.Name);
+        row.SummaryId = intern(event.Summary);
+        row.FirstField = static_cast<std::uint32_t>(fields.size());
+        if (row.NameId == UINT32_MAX || row.SummaryId == UINT32_MAX) return false;
+        for (const auto &field : event.Fields)
+        {
+            const auto nameId = intern(field.first), valueId = intern(field.second);
+            if (nameId == UINT32_MAX || valueId == UINT32_MAX) return false;
+            fields.push_back({nameId, valueId, 0xff});
+        }
+        for (const auto &field : event.EnrichedFields)
+        {
+            const auto nameId = intern(field.Name), valueId = intern(field.Value);
+            if (nameId == UINT32_MAX || valueId == UINT32_MAX ||
+                static_cast<std::uint8_t>(field.Layer) > static_cast<std::uint8_t>(DemoTimeline::FieldLayer::Derived))
+                return false;
+            fields.push_back({nameId, valueId, static_cast<std::uint8_t>(field.Layer)});
+        }
+        row.FieldCount = static_cast<std::uint32_t>(fields.size() - row.FirstField);
+        rows.push_back(row);
+    }
+
+    strings.reserve(pool.size());
+    for (const auto value : pool) strings.emplace_back(value.data(), value.size());
+    return true;
+}
+
+
+bool ValidateCompactSearchRows(
+    const std::vector<std::string> &strings,
+    const std::vector<DemoTimeline::SearchFieldRef> &fields,
+    const std::vector<DemoTimeline::SearchEventRow> &rows,
+    std::uint32_t expectedEventCount)
+{
+    if (strings.size() > MaxDictionaryStrings ||
+        fields.size() > static_cast<std::uint64_t>(MaxEventCount) * MaxFieldsPerEvent ||
+        rows.size() > MaxEventCount || rows.size() != expectedEventCount)
+        return false;
+    for (const auto &value : strings)
+        if (value.size() > MaxStringBytes) return false;
+    for (const auto &field : fields)
+        if (field.NameId >= strings.size() || field.ValueId >= strings.size() ||
+            (field.Layer != 0xff &&
+             field.Layer > static_cast<std::uint8_t>(DemoTimeline::FieldLayer::Derived)))
+            return false;
+    int previousTick = (std::numeric_limits<int>::min)();
+    for (std::size_t i = 0; i < rows.size(); ++i)
+    {
+        const auto &row = rows[i];
+        if (row.EventIndex != i || row.Tick < previousTick ||
+            static_cast<std::uint8_t>(row.Kind) > static_cast<std::uint8_t>(DemoTimeline::Category::Other) ||
+            row.NameId >= strings.size() || row.SummaryId >= strings.size() ||
+            row.FirstField > fields.size() ||
+            row.FieldCount > fields.size() - row.FirstField ||
+            row.FieldCount > MaxFieldsPerEvent)
+            return false;
+        previousTick = row.Tick;
+    }
+    return true;
+}
+
+bool ReadCompactSearchRowsSidecar(
+    const std::filesystem::path &cacheFile, const CacheHeader &header,
+    std::vector<std::string> &strings,
+    std::vector<DemoTimeline::SearchFieldRef> &fields,
+    std::vector<DemoTimeline::SearchEventRow> &rows)
+{
+    const auto sidecar = SearchRowsCacheFile(cacheFile);
+    std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
+    std::error_code error;
+    const auto sidecarBytes = std::filesystem::file_size(sidecar, error);
+    if (error || sidecarBytes > MaxSearchRowsCacheBytes)
+        return false;
+    error.clear();
+    const auto cacheBytes = std::filesystem::file_size(cacheFile, error);
+    if (error || cacheBytes > MaxCacheBytes)
+        return false;
+    std::int64_t cacheModified = 0;
+    try { cacheModified = ModifiedTime(cacheFile); }
+    catch (...) { return false; }
+
+    std::ifstream stream(sidecar, std::ios::binary);
+    char magic[sizeof(SearchRowsCacheMagic)]{};
+    std::uint32_t version = 0, eventCount = 0;
+    std::uint64_t sourceSize = 0, optionsFingerprint = 0, indexedCacheBytes = 0;
+    std::int64_t sourceModified = 0, indexedCacheModified = 0;
+    std::string sourcePath;
+    if (!stream || !stream.read(magic, sizeof(magic)) ||
+        std::memcmp(magic, SearchRowsCacheMagic, sizeof(magic)) ||
+        !ReadValue(stream, version) || version != SearchRowsSidecarVersion ||
+        !ReadValue(stream, sourceSize) || !ReadValue(stream, sourceModified) ||
+        !ReadValue(stream, optionsFingerprint) || !ReadString(stream, sourcePath) ||
+        !ReadValue(stream, eventCount) || !ReadValue(stream, indexedCacheBytes) ||
+        !ReadValue(stream, indexedCacheModified) ||
+        sourceSize != header.SourceSize || sourceModified != header.SourceModified ||
+        optionsFingerprint != header.OptionsFingerprint || sourcePath != header.SourcePath ||
+        eventCount != header.EventCount || indexedCacheBytes != cacheBytes ||
+        indexedCacheModified != cacheModified)
+        return false;
+
+    std::uint32_t stringCount = 0, fieldCount = 0, rowCount = 0;
+    if (!ReadValue(stream, stringCount) || stringCount > MaxDictionaryStrings ||
+        !ReadValue(stream, fieldCount) ||
+        fieldCount > static_cast<std::uint64_t>(MaxEventCount) * MaxFieldsPerEvent ||
+        !ReadValue(stream, rowCount) || rowCount != eventCount || rowCount > MaxEventCount)
+        return false;
+
+    strings.clear();
+    fields.clear();
+    rows.clear();
+    strings.reserve(stringCount);
+    for (std::uint32_t i = 0; i < stringCount; ++i)
+    {
+        std::string value;
+        if (!ReadString(stream, value)) return false;
+        strings.push_back(std::move(value));
+    }
+    fields.reserve(fieldCount);
+    for (std::uint32_t i = 0; i < fieldCount; ++i)
+    {
+        DemoTimeline::SearchFieldRef field;
+        if (!ReadValue(stream, field.NameId) || !ReadValue(stream, field.ValueId) ||
+            !ReadValue(stream, field.Layer))
+            return false;
+        fields.push_back(field);
+    }
+    rows.reserve(rowCount);
+    for (std::uint32_t i = 0; i < rowCount; ++i)
+    {
+        DemoTimeline::SearchEventRow row;
+        std::uint8_t kind = 0, recorderDeath = 0;
+        if (!ReadValue(stream, row.EventIndex) || !ReadValue(stream, row.Tick) ||
+            !ReadValue(stream, kind) || !ReadValue(stream, recorderDeath) ||
+            !ReadValue(stream, row.NameId) || !ReadValue(stream, row.SummaryId) ||
+            !ReadValue(stream, row.FirstField) || !ReadValue(stream, row.FieldCount) ||
+            kind > static_cast<std::uint8_t>(DemoTimeline::Category::Other) || recorderDeath > 1)
+            return false;
+        row.Kind = static_cast<DemoTimeline::Category>(kind);
+        row.RecorderDeath = recorderDeath != 0;
+        rows.push_back(row);
+    }
+    if (stream.peek() != std::char_traits<char>::eof() ||
+        !ValidateCompactSearchRows(strings, fields, rows, header.EventCount))
+    {
+        strings.clear(); fields.clear(); rows.clear();
+        return false;
+    }
+    return true;
+}
+
+bool WriteCompactSearchRowsSidecar(
+    const std::filesystem::path &cacheFile, const CacheHeader &header,
+    const std::vector<std::string> &strings,
+    const std::vector<DemoTimeline::SearchFieldRef> &fields,
+    const std::vector<DemoTimeline::SearchEventRow> &rows)
+{
+    if (header.Version != CompactSearchRowsCacheVersion ||
+        !ValidateCompactSearchRows(strings, fields, rows, header.EventCount))
+        return false;
+
+    const auto sidecar = SearchRowsCacheFile(cacheFile);
+    auto temporary = sidecar;
+    temporary += ".tmp";
+    std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
+    std::error_code error;
+    const auto cacheBytes = std::filesystem::file_size(cacheFile, error);
+    if (error || cacheBytes > MaxCacheBytes)
+        return false;
+    std::int64_t cacheModified = 0;
+    try { cacheModified = ModifiedTime(cacheFile); }
+    catch (...) { return false; }
+
+    std::filesystem::remove(temporary, error);
+    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+    if (!stream) return false;
+    auto fail = [&]() {
+        stream.close();
+        std::error_code removeError;
+        std::filesystem::remove(temporary, removeError);
+        return false;
+    };
+
+    stream.write(SearchRowsCacheMagic, sizeof(SearchRowsCacheMagic));
+    const auto eventCount = static_cast<std::uint32_t>(rows.size());
+    const auto stringCount = static_cast<std::uint32_t>(strings.size());
+    const auto fieldCount = static_cast<std::uint32_t>(fields.size());
+    if (!WriteValue(stream, SearchRowsSidecarVersion) ||
+        !WriteValue(stream, header.SourceSize) || !WriteValue(stream, header.SourceModified) ||
+        !WriteValue(stream, header.OptionsFingerprint) || !WriteString(stream, header.SourcePath) ||
+        !WriteValue(stream, eventCount) || !WriteValue(stream, static_cast<std::uint64_t>(cacheBytes)) ||
+        !WriteValue(stream, cacheModified) || !WriteValue(stream, stringCount) ||
+        !WriteValue(stream, fieldCount) || !WriteValue(stream, eventCount))
+        return fail();
+
+    for (const auto &value : strings)
+        if (!WriteString(stream, value)) return fail();
+    for (const auto &field : fields)
+        if (!WriteValue(stream, field.NameId) || !WriteValue(stream, field.ValueId) ||
+            !WriteValue(stream, field.Layer))
+            return fail();
+    for (const auto &row : rows)
+    {
+        const auto kind = static_cast<std::uint8_t>(row.Kind);
+        const auto recorderDeath = static_cast<std::uint8_t>(row.RecorderDeath ? 1 : 0);
+        if (!WriteValue(stream, row.EventIndex) || !WriteValue(stream, row.Tick) ||
+            !WriteValue(stream, kind) || !WriteValue(stream, recorderDeath) ||
+            !WriteValue(stream, row.NameId) || !WriteValue(stream, row.SummaryId) ||
+            !WriteValue(stream, row.FirstField) || !WriteValue(stream, row.FieldCount))
+            return fail();
+    }
+    stream.flush();
+    const bool written = bool(stream);
+    stream.close();
+    if (!written) return fail();
+
+    error.clear();
+    const auto sidecarBytes = std::filesystem::file_size(temporary, error);
+    if (error || sidecarBytes > MaxSearchRowsCacheBytes)
+    {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+    std::filesystem::remove(sidecar, error);
+    if (error)
+    {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+    error.clear();
+    std::filesystem::rename(temporary, sidecar, error);
+    if (error)
+    {
+        std::filesystem::remove(temporary, error);
+        return false;
+    }
+    return true;
+}
+
+std::uint64_t HashSearchLookupIndex(const SearchLookupIndex &lookup)
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    const auto addBytes = [&](const void *data, std::size_t size) {
+        const auto *bytes = static_cast<const unsigned char *>(data);
+        for (std::size_t i = 0; i < size; ++i)
+        {
+            hash ^= bytes[i];
+            hash *= 1099511628211ull;
+        }
+    };
+    const std::uint8_t textComplete = lookup.TextComplete ? 1 : 0;
+    addBytes(&textComplete, sizeof(textComplete));
+    for (const auto &term : lookup.Terms)
+    {
+        const auto keySize = static_cast<std::uint32_t>(term.first.size());
+        const auto postingCount = static_cast<std::uint32_t>(term.second.size());
+        addBytes(&keySize, sizeof(keySize));
+        addBytes(term.first.data(), term.first.size());
+        addBytes(&postingCount, sizeof(postingCount));
+        for (const auto position : term.second)
+            addBytes(&position, sizeof(position));
+    }
+    return hash;
+}
+
+
+bool ReadSearchLookupIndex(std::istream &stream, std::uint32_t eventCount,
+                           SearchLookupIndex &lookup)
+{
+    char magic[sizeof(SearchLookupMagic)]{};
+    std::uint32_t version = 0, termCount = 0;
+    std::uint64_t expectedHash = 0;
+    std::uint8_t textComplete = 0;
+    if (!stream.read(magic, sizeof(magic)) ||
+        std::memcmp(magic, SearchLookupMagic, sizeof(magic)) ||
+        !ReadValue(stream, version) || version != SearchLookupFormatVersion ||
+        !ReadValue(stream, textComplete) || textComplete > 1 ||
+        !ReadValue(stream, termCount) || termCount > MaxSearchLookupTerms ||
+        !ReadValue(stream, expectedHash))
+        return false;
+
+    SearchLookupIndex decoded;
+    decoded.TextComplete = textComplete != 0;
+    std::string previousTerm;
+    std::uint64_t totalPostings = 0;
+    for (std::uint32_t termIndex = 0; termIndex < termCount; ++termIndex)
+    {
+        std::string key;
+        std::uint32_t postingCount = 0;
+        if (!ReadString(stream, key) || key.empty() || key.size() > 256 ||
+            (!previousTerm.empty() && key <= previousTerm) ||
+            !ReadValue(stream, postingCount) || !postingCount ||
+            postingCount > eventCount)
+            return false;
+        if (postingCount > MaxSearchLookupPostings - totalPostings)
+            return false;
+        totalPostings += postingCount;
+        auto &positions = decoded.Terms[key];
+        positions.reserve(postingCount);
+        std::uint32_t previous = 0;
+        for (std::uint32_t i = 0; i < postingCount; ++i)
+        {
+            std::uint32_t delta = 0;
+            if (!ReadVarUInt(stream, delta) || !delta)
+                return false;
+            const std::uint64_t position = i
+                ? std::uint64_t(previous) + delta
+                : std::uint64_t(delta) - 1;
+            if (position >= eventCount || (i && position <= previous))
+                return false;
+            previous = static_cast<std::uint32_t>(position);
+            positions.push_back(previous);
+        }
+        previousTerm = std::move(key);
+    }
+    if (HashSearchLookupIndex(decoded) != expectedHash)
+        return false;
+    lookup = std::move(decoded);
+    return true;
+}
+
+
+void IntersectSortedPositions(std::vector<std::uint32_t> &left,
+                              const std::vector<std::uint32_t> &right)
+{
+    std::vector<std::uint32_t> intersection;
+    intersection.reserve((std::min)(left.size(), right.size()));
+    std::set_intersection(left.begin(), left.end(), right.begin(), right.end(),
+        std::back_inserter(intersection));
+    left.swap(intersection);
+}
+
+void BuildCandidatePositions(const SearchLookupIndex &lookup,
+                             const SearchBlockFilter &filter,
+                             std::uint32_t eventCount,
+                             std::vector<std::uint32_t> &candidates)
+{
+    candidates.clear();
+    std::vector<const std::vector<std::uint32_t> *> categoryLists;
+    categoryLists.reserve(DemoTimeline::CategoryCount);
+    for (std::size_t category = 0; category < filter.Categories.size(); ++category)
+    {
+        if (!filter.Categories[category]) continue;
+        const auto found = lookup.Terms.find("C:" + std::to_string(category));
+        if (found != lookup.Terms.end())
+            categoryLists.push_back(&found->second);
+    }
+    if (categoryLists.empty()) return;
+
+    // Start with the narrowest AND constraint (usually a text trigram) rather
+    // than first materializing a union of nearly every selected category.
+    std::vector<const std::vector<std::uint32_t> *> constraints;
+    constraints.reserve(filter.LookupTerms.size() + (filter.RecorderDeathsOnly ? 1u : 0u));
+    for (const auto &key : filter.LookupTerms)
+    {
+        if (key.size() == 4 && key[0] == 'T' && !lookup.TextComplete)
+            continue;
+        const auto found = lookup.Terms.find(key);
+        if (found == lookup.Terms.end()) return;
+        constraints.push_back(&found->second);
+    }
+    if (filter.RecorderDeathsOnly)
+    {
+        const auto found = lookup.Terms.find("RD");
+        if (found == lookup.Terms.end()) return;
+        constraints.push_back(&found->second);
+    }
+
+    if (constraints.empty())
+    {
+        // An unqualified search genuinely needs the selected category union.
+        for (const auto *positions : categoryLists)
+        {
+            if (candidates.empty())
+                candidates = *positions;
+            else
+            {
+                std::vector<std::uint32_t> merged;
+                merged.reserve(candidates.size() + positions->size());
+                std::set_union(candidates.begin(), candidates.end(),
+                    positions->begin(), positions->end(), std::back_inserter(merged));
+                candidates.swap(merged);
+            }
+        }
+    }
+    else
+    {
+        const auto smallest = std::min_element(constraints.begin(), constraints.end(),
+            [](const auto *left, const auto *right) { return left->size() < right->size(); });
+        candidates = **smallest;
+        for (const auto *constraint : constraints)
+        {
+            if (constraint == *smallest) continue;
+            IntersectSortedPositions(candidates, *constraint);
+            if (candidates.empty()) return;
+        }
+
+        // Category is an OR constraint. Apply it to the narrowed candidate
+        // stream using binary searches instead of allocating a large union.
+        candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+            [&](std::uint32_t position) {
+                for (const auto *category : categoryLists)
+                    if (std::binary_search(category->begin(), category->end(), position))
+                        return false;
+                return true;
+            }), candidates.end());
+    }
+
+    candidates.erase(std::remove_if(candidates.begin(), candidates.end(),
+        [&](std::uint32_t position) { return position >= eventCount; }), candidates.end());
+}
+
+bool BlockMatchesSearch(const EventBlockDirectoryEntry &block, const SearchBlockFilter &filter,
+                        bool hasTextBloom)
 {
     bool selectedCategoryPresent = false;
     for (std::size_t i = 0; i < DemoTimeline::CategoryCount; ++i)
@@ -638,9 +1293,10 @@ bool BlockMatchesSearch(const EventBlockDirectoryEntry &block, const SearchBlock
     if (filter.MinTick >= 0 && block.MaxTick < filter.MinTick) return false;
     if (filter.MaxTick >= 0 && block.MinTick > filter.MaxTick) return false;
     if (filter.RecorderDeathsOnly && block.RecorderDeathCount == 0) return false;
-    for (const auto &needle : filter.TextNeedles)
-        if (!needle.empty() && !BloomMayContain(block.TextBloom, needle))
-            return false;
+    if (hasTextBloom)
+        for (const auto &needle : filter.TextNeedles)
+            if (!needle.empty() && !BloomMayContain(block.TextBloom, needle))
+                return false;
     return true;
 }
 
@@ -700,7 +1356,8 @@ bool ReadCachedEvent(std::istream &stream, DemoTimeline::Event &event,
     return bool(stream);
 }
 
-bool ReadBlockDirectoryEntry(std::istream &stream, EventBlockDirectoryEntry &block)
+bool ReadBlockDirectoryEntry(std::istream &stream, EventBlockDirectoryEntry &block,
+                             bool hasTextBloom)
 {
     if (!ReadValue(stream, block.FirstEvent) || !ReadValue(stream, block.EventCount) ||
         !ReadValue(stream, block.MinTick) || !ReadValue(stream, block.MaxTick))
@@ -708,8 +1365,9 @@ bool ReadBlockDirectoryEntry(std::istream &stream, EventBlockDirectoryEntry &blo
     for (auto &count : block.CategoryCounts)
         if (!ReadValue(stream, count)) return false;
     if (!ReadValue(stream, block.RecorderDeathCount)) return false;
-    for (auto &word : block.TextBloom)
-        if (!ReadValue(stream, word)) return false;
+    if (hasTextBloom)
+        for (auto &word : block.TextBloom)
+            if (!ReadValue(stream, word)) return false;
     return ReadValue(stream, block.PayloadBytes);
 }
 
@@ -752,13 +1410,159 @@ bool ReadStringDictionary(std::istream &stream, std::vector<std::string> &dictio
     return true;
 }
 
+std::string DecodedEventBlockCacheKey(const std::string &directoryKey,
+                                    std::uintmax_t cacheFileSize,
+                                    std::int64_t cacheFileModified,
+                                    std::uint64_t directoryHash,
+                                    std::size_t blockIndex)
+{
+    std::string key = directoryKey;
+    key.push_back('\0');
+    key += std::to_string(cacheFileSize);
+    key.push_back(':');
+    key += std::to_string(cacheFileModified);
+    key.push_back(':');
+    key += std::to_string(directoryHash);
+    key.push_back(':');
+    key += std::to_string(blockIndex);
+    return key;
+}
+
+std::size_t EstimateDecodedEventBlockMemory(const std::vector<DemoTimeline::Event> &events)
+{
+    std::size_t bytes = sizeof(events) + events.capacity() * sizeof(DemoTimeline::Event);
+    const auto add = [&](std::size_t amount) {
+        if (amount > (std::numeric_limits<std::size_t>::max)() - bytes)
+            bytes = (std::numeric_limits<std::size_t>::max)();
+        else
+            bytes += amount;
+    };
+    const auto addString = [&](const std::string &value) { add(value.capacity() + 1); };
+    for (const auto &event : events)
+    {
+        addString(event.Name);
+        addString(event.Summary);
+        add(event.Fields.size() *
+            (sizeof(std::pair<const std::string, std::string>) + 4 * sizeof(void *)));
+        for (const auto &field : event.Fields)
+        {
+            addString(field.first);
+            addString(field.second);
+        }
+        add(event.EnrichedFields.capacity() * sizeof(DemoTimeline::EnrichedField));
+        for (const auto &field : event.EnrichedFields)
+        {
+            addString(field.Name);
+            addString(field.Value);
+        }
+    }
+    return bytes;
+}
+
+std::shared_ptr<const std::vector<DemoTimeline::Event>> FindDecodedEventBlock(
+    const std::string &key)
+{
+    const auto found = DecodedEventBlockCache.find(key);
+    if (found == DecodedEventBlockCache.end()) return {};
+    DecodedEventBlockLru.splice(DecodedEventBlockLru.begin(), DecodedEventBlockLru,
+                                found->second.LruPosition);
+    return found->second.Events;
+}
+
+void StoreDecodedEventBlock(
+    const std::string &key, const std::string &directoryKey,
+    const std::shared_ptr<const std::vector<DemoTimeline::Event>> &events)
+{
+    if (!events) return;
+    const auto estimatedBytes = EstimateDecodedEventBlockMemory(*events);
+    if (estimatedBytes > DecodedEventBlockCacheBudgetBytes) return;
+
+    RemoveDecodedEventBlockCacheEntry(key);
+    while (DecodedEventBlockCacheBytes > DecodedEventBlockCacheBudgetBytes - estimatedBytes &&
+           !DecodedEventBlockLru.empty())
+    {
+        const auto oldestKey = DecodedEventBlockLru.back();
+        RemoveDecodedEventBlockCacheEntry(oldestKey);
+    }
+
+    DecodedEventBlockLru.push_front(key);
+    try
+    {
+        DecodedEventBlockCacheEntry entry;
+        entry.Events = events;
+        entry.DirectoryKey = directoryKey;
+        entry.EstimatedBytes = estimatedBytes;
+        entry.LruPosition = DecodedEventBlockLru.begin();
+        const auto inserted = DecodedEventBlockCache.emplace(key, std::move(entry));
+        if (inserted.second)
+            DecodedEventBlockCacheBytes += estimatedBytes;
+        else
+            DecodedEventBlockLru.pop_front();
+    }
+    catch (...)
+    {
+        DecodedEventBlockLru.pop_front();
+        throw;
+    }
+}
+
+bool DecodeEventBlock(std::istream &stream, const EventBlockDirectoryEntry &block,
+                      std::uint32_t version,
+                      std::vector<DemoTimeline::Event> &decodedEvents)
+{
+    stream.clear();
+    stream.seekg(static_cast<std::streamoff>(block.PayloadOffset), std::ios::beg);
+    if (!stream) return false;
+    const auto blockStart = stream.tellg();
+    if (blockStart < std::streampos(0)) return false;
+
+    std::vector<std::string> dictionary;
+    if (!ReadStringDictionary(stream, dictionary, true)) return false;
+
+    decodedEvents.clear();
+    decodedEvents.reserve(block.EventCount);
+    EventBlockDirectoryEntry observed;
+    observed.FirstEvent = block.FirstEvent;
+    int previousTick = (std::numeric_limits<int>::min)();
+    for (std::uint32_t localIndex = 0; localIndex < block.EventCount; ++localIndex)
+    {
+        DemoTimeline::Event event;
+        if (!ReadCachedEvent(stream, event, dictionary, version) ||
+            event.Tick < previousTick || event.Tick < block.MinTick || event.Tick > block.MaxTick)
+            return false;
+        previousTick = event.Tick;
+        if (localIndex == 0) observed.MinTick = event.Tick;
+        observed.MaxTick = event.Tick;
+        const auto category = static_cast<std::size_t>(event.Kind);
+        if (category >= observed.CategoryCounts.size()) return false;
+        ++observed.CategoryCounts[category];
+        if (event.RecorderDeath) ++observed.RecorderDeathCount;
+        if (version < CompactSearchRowsCacheVersion)
+            AddEventTextBloom(event, observed.TextBloom);
+        decodedEvents.push_back(std::move(event));
+    }
+
+    const auto blockEnd = stream.tellg();
+    if (blockEnd < blockStart ||
+        static_cast<std::uint64_t>(static_cast<std::streamoff>(blockEnd - blockStart)) != block.PayloadBytes ||
+        observed.MinTick != block.MinTick || observed.MaxTick != block.MaxTick ||
+        observed.CategoryCounts != block.CategoryCounts ||
+        observed.RecorderDeathCount != block.RecorderDeathCount ||
+        (version < CompactSearchRowsCacheVersion && observed.TextBloom != block.TextBloom))
+        return false;
+
+    return bool(stream);
+}
+
 bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
                    DemoTimeline::Index *index, CacheHeader *metadata, std::uint64_t expectedOptionsFingerprint,
                    bool retainPlayerStates, const SearchBlockFilter *blockFilter,
-                   std::vector<std::uint32_t> *eventIndices, BlockReadDiagnostics *blockDiagnostics)
+                   std::vector<std::uint32_t> *eventIndices, BlockReadDiagnostics *blockDiagnostics,
+                   std::vector<DecodedEventBlock> *decodedEventBlocks)
 {
     std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
     if (eventIndices) eventIndices->clear();
+    if (decodedEventBlocks) decodedEventBlocks->clear();
     if (blockDiagnostics) *blockDiagnostics = BlockReadDiagnostics{};
 
     std::error_code error;
@@ -768,8 +1572,8 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
 
     std::ifstream stream(cacheFile, std::ios::binary);
     CacheHeader header;
-    if (!stream || !ReadHeader(stream, header, index != nullptr && retainPlayerStates,
-                                index == nullptr || !retainPlayerStates))
+    const bool keepPlayerStates = retainPlayerStates && (index != nullptr || metadata != nullptr);
+    if (!stream || !ReadHeader(stream, header, keepPlayerStates, !keepPlayerStates))
         return false;
     if (expectedOptionsFingerprint && header.OptionsFingerprint != expectedOptionsFingerprint)
         return false;
@@ -789,7 +1593,11 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
         return false;
     }
 
-    if (metadata) *metadata = header;
+    if (metadata)
+    {
+        if (index) *metadata = header;
+        else *metadata = std::move(header);
+    }
     if (!index) return true;
 
     DemoTimeline::Index result;
@@ -838,60 +1646,190 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
             result.Events.push_back(std::move(event));
         }
         if (!stream) return false;
-        if (blockDiagnostics) blockDiagnostics->EventsDecoded = result.Events.size();
+        if (blockDiagnostics)
+        {
+            blockDiagnostics->BlocksTotal = result.Events.empty() ? 0 : 1;
+            blockDiagnostics->BlocksRead = result.Events.empty() ? 0 : 1;
+            blockDiagnostics->EventsDecoded = result.Events.size();
+            blockDiagnostics->DecodedBlockCacheMemoryBytes = DecodedEventBlockCacheBytes;
+        }
+        if (decodedEventBlocks && !result.Events.empty())
+        {
+            auto events = std::make_shared<std::vector<DemoTimeline::Event>>(
+                result.Events);
+            decodedEventBlocks->push_back({0, std::move(events)});
+        }
+        if (eventIndices)
+        {
+            eventIndices->reserve(result.Events.size());
+            for (std::uint32_t i = 0; i < result.Events.size(); ++i)
+                eventIndices->push_back(i);
+        }
         *index = std::move(result);
         return true;
     }
 
-    // In version 27 the block directory comes before all block-local
-    // dictionaries, so searches can decide which dictionaries to allocate.
-    std::uint32_t blockCount = 0;
-    std::uint64_t storedDirectoryHash = 0;
-    if (!ReadValue(stream, blockCount) || !ReadValue(stream, storedDirectoryHash) ||
-        blockCount != (header.EventCount + SearchBlockEventCount - 1) / SearchBlockEventCount)
-        return false;
-    std::vector<EventBlockDirectoryEntry> blocks;
-    blocks.reserve(blockCount);
+    // The block directory is independent of the active query. Reuse a
+    // previously validated copy for a different filter combination when the
+    // cache file and source identity have not changed.
+    std::shared_ptr<const ValidatedSearchDirectory> cachedDirectory;
+    std::vector<EventBlockDirectoryEntry> uncachedBlocks;
+    const std::vector<EventBlockDirectoryEntry> *blockEntries = nullptr;
+    std::uint64_t payloadOffset = 0;
     std::uint64_t totalPayloadBytes = 0;
-    std::uint32_t expectedFirstEvent = 0;
-    int previousBlockMaxTick = (std::numeric_limits<int>::min)();
-    for (std::uint32_t i = 0; i < blockCount; ++i)
+    std::uint64_t directoryHashFromFile = 0;
+    std::string directoryCacheKey;
+    std::int64_t cacheFileModified = 0;
+    try
     {
-        EventBlockDirectoryEntry block;
-        if (!ReadBlockDirectoryEntry(stream, block) ||
-            block.FirstEvent != expectedFirstEvent ||
-            !block.EventCount || block.EventCount > SearchBlockEventCount ||
-            (i + 1 < blockCount && block.EventCount != SearchBlockEventCount) ||
-            block.MinTick > block.MaxTick || (i && block.MinTick < previousBlockMaxTick) ||
-            !block.PayloadBytes || block.RecorderDeathCount > block.EventCount)
-            return false;
-        std::uint64_t categoryTotal = 0;
-        for (const auto count : block.CategoryCounts) categoryTotal += count;
-        if (categoryTotal != block.EventCount)
-            return false;
-        if (block.PayloadBytes > (std::numeric_limits<std::uint64_t>::max)() - totalPayloadBytes)
-            return false;
-        totalPayloadBytes += block.PayloadBytes;
-        expectedFirstEvent += block.EventCount;
-        previousBlockMaxTick = block.MaxTick;
-        blocks.push_back(std::move(block));
+        directoryCacheKey = PathKey(cacheFile);
+        cacheFileModified = ModifiedTime(cacheFile);
+        cachedDirectory = FindSearchDirectoryCache(
+            directoryCacheKey, bytes, cacheFileModified, header);
     }
-    if (expectedFirstEvent != header.EventCount || HashDirectory(blocks) != storedDirectoryHash)
+    catch (...)
+    {
         return false;
-    const auto payloadStart = stream.tellg();
-    if (payloadStart < std::streampos(0))
+    }
+
+    if (cachedDirectory)
+    {
+        payloadOffset = cachedDirectory->PayloadOffset;
+        totalPayloadBytes = cachedDirectory->PayloadBytes;
+        if (payloadOffset > bytes || totalPayloadBytes != bytes - payloadOffset ||
+            cachedDirectory->Blocks.size() !=
+                (header.EventCount + SearchBlockEventCount - 1) / SearchBlockEventCount)
+            return false;
+        blockEntries = &cachedDirectory->Blocks;
+        if (blockDiagnostics) ++blockDiagnostics->DirectoryCacheHits;
+    }
+    else
+    {
+        if (blockDiagnostics) ++blockDiagnostics->DirectoryCacheMisses;
+        // A directory miss is fully validated before it is eligible for reuse.
+        std::uint32_t blockCount = 0;
+        std::uint64_t storedDirectoryHash = 0;
+        if (!ReadValue(stream, blockCount) || !ReadValue(stream, storedDirectoryHash) ||
+            blockCount != (header.EventCount + SearchBlockEventCount - 1) / SearchBlockEventCount)
+            return false;
+        uncachedBlocks.reserve(blockCount);
+        std::uint64_t measuredPayloadBytes = 0;
+        std::uint32_t expectedFirstEvent = 0;
+        int previousBlockMaxTick = (std::numeric_limits<int>::min)();
+        for (std::uint32_t i = 0; i < blockCount; ++i)
+        {
+            EventBlockDirectoryEntry block;
+            if (!ReadBlockDirectoryEntry(stream, block, header.Version < CompactSearchRowsCacheVersion) ||
+                block.FirstEvent != expectedFirstEvent ||
+                !block.EventCount || block.EventCount > SearchBlockEventCount ||
+                (i + 1 < blockCount && block.EventCount != SearchBlockEventCount) ||
+                block.MinTick > block.MaxTick || (i && block.MinTick < previousBlockMaxTick) ||
+                !block.PayloadBytes || block.RecorderDeathCount > block.EventCount)
+                return false;
+            std::uint64_t categoryTotal = 0;
+            for (const auto count : block.CategoryCounts) categoryTotal += count;
+            if (categoryTotal != block.EventCount)
+                return false;
+            if (block.PayloadBytes > (std::numeric_limits<std::uint64_t>::max)() - measuredPayloadBytes)
+                return false;
+            measuredPayloadBytes += block.PayloadBytes;
+            expectedFirstEvent += block.EventCount;
+            previousBlockMaxTick = block.MaxTick;
+            uncachedBlocks.push_back(std::move(block));
+        }
+        if (expectedFirstEvent != header.EventCount ||
+            HashDirectory(uncachedBlocks) != storedDirectoryHash)
+            return false;
+        directoryHashFromFile = storedDirectoryHash;
+        SearchLookupIndex uncachedLookup;
+        if (header.Version >= SearchLookupCacheVersion &&
+            header.Version < CompactSearchRowsCacheVersion &&
+            !ReadSearchLookupIndex(stream, header.EventCount, uncachedLookup))
+            return false;
+        if (header.Version == SearchRowsCacheVersion)
+        {
+            std::uint32_t searchRowsBytes = 0;
+            if (!ReadValue(stream, searchRowsBytes)) return false;
+            const auto rowsStart = stream.tellg();
+            if (rowsStart < std::streampos(0)) return false;
+            const auto rowsOffset = static_cast<std::uint64_t>(static_cast<std::streamoff>(rowsStart));
+            if (rowsOffset > bytes || searchRowsBytes > bytes - rowsOffset)
+                return false;
+            stream.seekg(static_cast<std::streamoff>(searchRowsBytes), std::ios::cur);
+            if (!stream) return false;
+        }
+        const auto payloadStart = stream.tellg();
+        if (payloadStart < std::streampos(0))
+            return false;
+        payloadOffset = static_cast<std::uint64_t>(static_cast<std::streamoff>(payloadStart));
+        totalPayloadBytes = measuredPayloadBytes;
+        if (payloadOffset > bytes || totalPayloadBytes != bytes - payloadOffset)
+            return false;
+        std::uint64_t nextPayloadOffset = payloadOffset;
+        for (auto &block : uncachedBlocks)
+        {
+            block.PayloadOffset = nextPayloadOffset;
+            nextPayloadOffset += block.PayloadBytes;
+        }
+
+        // Caching is optional; a memory allocation failure must not invalidate
+        // an otherwise readable .didx file or interrupt this search.
+        try
+        {
+            auto directory = std::make_shared<ValidatedSearchDirectory>();
+            directory->Blocks = std::move(uncachedBlocks);
+            directory->Lookup = std::move(uncachedLookup);
+            directory->PayloadOffset = payloadOffset;
+            directory->PayloadBytes = totalPayloadBytes;
+            directory->DirectoryHash = storedDirectoryHash;
+            cachedDirectory = std::move(directory);
+            blockEntries = &cachedDirectory->Blocks;
+            if (blockFilter || decodedEventBlocks)
+            {
+                try
+                {
+                    StoreSearchDirectoryCache(
+                        directoryCacheKey, cachedDirectory, bytes, cacheFileModified, header);
+                }
+                catch (...)
+                {
+                    // Keep the validated directory locally even if LRU retention fails.
+                }
+            }
+        }
+        catch (...)
+        {
+            blockEntries = &uncachedBlocks;
+        }
+    }
+
+    if (!blockEntries)
         return false;
-    const auto payloadOffset = static_cast<std::uint64_t>(static_cast<std::streamoff>(payloadStart));
-    if (payloadOffset > bytes || totalPayloadBytes != bytes - payloadOffset)
-        return false;
+    const auto &blocks = *blockEntries;
+    const SearchLookupIndex *searchLookup = cachedDirectory
+        ? &cachedDirectory->Lookup : nullptr;
+    std::vector<std::uint32_t> candidatePositions;
+    const bool lookupSearch = blockFilter && header.Version >= SearchLookupCacheVersion &&
+        header.Version < CompactSearchRowsCacheVersion && searchLookup;
+    if (lookupSearch)
+        BuildCandidatePositions(*searchLookup, *blockFilter, header.EventCount, candidatePositions);
 
     std::vector<bool> selected(blocks.size(), true);
     std::size_t selectedEventCount = 0;
     std::size_t skippedBlocks = 0;
     for (std::size_t i = 0; i < blocks.size(); ++i)
     {
-        selected[i] = !blockFilter || BlockMatchesSearch(blocks[i], *blockFilter);
-        if (selected[i]) selectedEventCount += blocks[i].EventCount;
+        const auto &block = blocks[i];
+        bool containsCandidate = true;
+        if (lookupSearch)
+        {
+            const auto first = std::lower_bound(candidatePositions.begin(), candidatePositions.end(), block.FirstEvent);
+            containsCandidate = first != candidatePositions.end() &&
+                *first < block.FirstEvent + block.EventCount;
+        }
+        selected[i] = containsCandidate && (!blockFilter || BlockMatchesSearch(block, *blockFilter,
+            header.Version < CompactSearchRowsCacheVersion));
+        if (selected[i]) selectedEventCount += block.EventCount;
         else ++skippedBlocks;
     }
     const bool partial = skippedBlocks != 0;
@@ -899,64 +1837,212 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
     {
         blockDiagnostics->BlocksTotal = blocks.size();
         blockDiagnostics->BlocksSkipped = skippedBlocks;
-        blockDiagnostics->BlocksRead = blocks.size() - skippedBlocks;
+        blockDiagnostics->LookupCandidates = lookupSearch ? candidatePositions.size() : selectedEventCount;
         blockDiagnostics->Partial = partial;
     }
-    result.Events.reserve(selectedEventCount);
-    if (eventIndices && partial) eventIndices->reserve(selectedEventCount);
+    if (decodedEventBlocks)
+        decodedEventBlocks->reserve(blocks.size() - skippedBlocks);
+    else
+        result.Events.reserve(selectedEventCount);
+    if (eventIndices) eventIndices->reserve(lookupSearch ? candidatePositions.size() : selectedEventCount);
+    if (eventIndices)
+    {
+        if (lookupSearch)
+        {
+            for (const auto position : candidatePositions)
+            {
+                const auto block = std::upper_bound(blocks.begin(), blocks.end(), position,
+                    [](std::uint32_t event, const EventBlockDirectoryEntry &candidate) {
+                        return event < candidate.FirstEvent;
+                    });
+                if (block == blocks.begin()) continue;
+                const auto &owner = *std::prev(block);
+                const auto blockIndex = static_cast<std::size_t>(std::distance(blocks.begin(), std::prev(block)));
+                if (position >= owner.FirstEvent + owner.EventCount || !selected[blockIndex]) continue;
+                eventIndices->push_back(position);
+            }
+        }
+        else
+        {
+            for (std::size_t i = 0; i < blocks.size(); ++i)
+                if (selected[i])
+                    for (std::uint32_t local = 0; local < blocks[i].EventCount; ++local)
+                        eventIndices->push_back(blocks[i].FirstEvent + local);
+        }
+    }
 
+    const std::uint64_t directoryHash = cachedDirectory
+        ? cachedDirectory->DirectoryHash : directoryHashFromFile;
     for (std::size_t blockIndex = 0; blockIndex < blocks.size(); ++blockIndex)
     {
         const auto &block = blocks[blockIndex];
         if (!selected[blockIndex])
-        {
-            stream.seekg(static_cast<std::streamoff>(block.PayloadBytes), std::ios::cur);
-            if (!stream) return false;
             continue;
-        }
 
-        const auto blockStart = stream.tellg();
-        if (blockStart < std::streampos(0)) return false;
-        std::vector<std::string> dictionary;
-        if (!ReadStringDictionary(stream, dictionary, true))
-            return false;
-
-        EventBlockDirectoryEntry observed;
-        observed.FirstEvent = block.FirstEvent;
-        int previousTick = (std::numeric_limits<int>::min)();
-        for (std::uint32_t localIndex = 0; localIndex < block.EventCount; ++localIndex)
+        if (decodedEventBlocks)
         {
-            DemoTimeline::Event event;
-            if (!ReadCachedEvent(stream, event, dictionary, header.Version) ||
-                event.Tick < previousTick || event.Tick < block.MinTick || event.Tick > block.MaxTick)
-                return false;
-            previousTick = event.Tick;
-            if (localIndex == 0) observed.MinTick = event.Tick;
-            observed.MaxTick = event.Tick;
-            const auto category = static_cast<std::size_t>(event.Kind);
-            if (category >= observed.CategoryCounts.size()) return false;
-            ++observed.CategoryCounts[category];
-            if (event.RecorderDeath) ++observed.RecorderDeathCount;
-            AddEventTextBloom(event, observed.TextBloom);
-            if (eventIndices && partial)
-                eventIndices->push_back(block.FirstEvent + localIndex);
-            result.Events.push_back(std::move(event));
-            if (blockDiagnostics) ++blockDiagnostics->EventsDecoded;
+            const auto decodedKey = DecodedEventBlockCacheKey(
+                directoryCacheKey, bytes, cacheFileModified, directoryHash, blockIndex);
+            auto decoded = FindDecodedEventBlock(decodedKey);
+            if (decoded)
+            {
+                if (blockDiagnostics) ++blockDiagnostics->DecodedBlockCacheHits;
+            }
+            else
+            {
+                if (blockDiagnostics) ++blockDiagnostics->DecodedBlockCacheMisses;
+                auto decodedValues = std::make_shared<std::vector<DemoTimeline::Event>>();
+                if (!DecodeEventBlock(stream, block, header.Version, *decodedValues))
+                    return false;
+                if (blockDiagnostics)
+                {
+                    ++blockDiagnostics->BlocksRead;
+                    blockDiagnostics->EventsDecoded += decodedValues->size();
+                }
+                decoded = decodedValues;
+                try
+                {
+                    StoreDecodedEventBlock(decodedKey, directoryCacheKey, decoded);
+                }
+                catch (...)
+                {
+                    // Keep the successfully decoded block for this search even
+                    // when retaining it in the bounded cache cannot be completed.
+                }
+            }
+            decodedEventBlocks->push_back({block.FirstEvent, std::move(decoded)});
         }
-        const auto blockEnd = stream.tellg();
-        if (blockEnd < blockStart ||
-            static_cast<std::uint64_t>(static_cast<std::streamoff>(blockEnd - blockStart)) != block.PayloadBytes ||
-            observed.MinTick != block.MinTick || observed.MaxTick != block.MaxTick ||
-            observed.CategoryCounts != block.CategoryCounts ||
-            observed.RecorderDeathCount != block.RecorderDeathCount ||
-            observed.TextBloom != block.TextBloom)
-            return false;
+        else
+        {
+            std::vector<DemoTimeline::Event> decoded;
+            if (!DecodeEventBlock(stream, block, header.Version, decoded))
+                return false;
+            for (auto &event : decoded)
+                result.Events.push_back(std::move(event));
+            if (blockDiagnostics)
+            {
+                ++blockDiagnostics->BlocksRead;
+                blockDiagnostics->EventsDecoded += decoded.size();
+            }
+
+        }
     }
-    if (!stream) return false;
-    if (!partial && result.Events.size() != header.EventCount)
+    if (blockDiagnostics)
+        blockDiagnostics->DecodedBlockCacheMemoryBytes = DecodedEventBlockCacheBytes;
+    if (!decodedEventBlocks && !stream)
+        return false;
+    if (!decodedEventBlocks && !partial && result.Events.size() != header.EventCount)
         return false;
     *index = std::move(result);
     return true;
+}
+
+
+bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                    std::vector<std::string> &strings,
+                    std::vector<DemoTimeline::SearchFieldRef> &fields,
+                    std::vector<DemoTimeline::SearchEventRow> &rows,
+                    CacheHeader *metadata, std::uint64_t expectedOptionsFingerprint)
+{
+    strings.clear();
+    fields.clear();
+    rows.clear();
+
+    CacheHeader header;
+    if (!ReadCacheFile(cacheFile, source, nullptr, &header,
+            expectedOptionsFingerprint, metadata != nullptr) ||
+        header.Version != CompactSearchRowsCacheVersion)
+        return false;
+
+    // The .dsearch sidecar is bound to the validated .didx identity and its
+    // current file stamp. Loading it avoids decoding every event block merely
+    // to reconstruct the compact search representation.
+    if (ReadCompactSearchRowsSidecar(cacheFile, header, strings, fields, rows))
+    {
+        if (metadata) *metadata = std::move(header);
+        return true;
+    }
+
+    // One-time migration path for existing v30 caches: rebuild compact rows
+    // from the authoritative event payload, then persist them for later starts.
+    std::vector<DemoTimeline::PlayerStateSnapshot>().swap(header.PlayerStates);
+    DemoTimeline::Index index;
+    if (!ReadCacheFile(cacheFile, source, &index, nullptr, expectedOptionsFingerprint) ||
+        !BuildCompactSearchRows(index, strings, fields, rows))
+    {
+        strings.clear();
+        fields.clear();
+        rows.clear();
+        return false;
+    }
+    WriteCompactSearchRowsSidecar(cacheFile, header, strings, fields, rows);
+    if (metadata)
+    {
+        *metadata = std::move(header);
+        metadata->PlayerStates = std::move(index.PlayerStates);
+    }
+    return true;
+}
+
+bool WriteSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                     const std::vector<std::string> &strings,
+                     const std::vector<DemoTimeline::SearchFieldRef> &fields,
+                     const std::vector<DemoTimeline::SearchEventRow> &rows,
+                     std::string *failureReason,
+                     std::uint64_t expectedOptionsFingerprint)
+{
+    if (failureReason) failureReason->clear();
+    CacheHeader header;
+    if (!ReadCacheFile(cacheFile, source, nullptr, &header,
+            expectedOptionsFingerprint, false))
+    {
+        if (failureReason) *failureReason = "The indexed cache header could not be validated for its search sidecar.";
+        return false;
+    }
+    if (!WriteCompactSearchRowsSidecar(cacheFile, header, strings, fields, rows))
+    {
+        if (failureReason) *failureReason = "The compact search sidecar could not be written or validated.";
+        return false;
+    }
+    return true;
+}
+bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                 std::uint32_t eventIndex, int tick, const std::string &eventName,
+                 DemoTimeline::Event &event, std::uint64_t expectedOptionsFingerprint)
+{
+    SearchBlockFilter filter;
+    filter.Categories.fill(true);
+    // Version 30 no longer stores per-event lookup postings. Tick bounds narrow
+    // the read to the containing block; the event name is verified after decoding.
+    filter.MinTick = tick;
+    filter.MaxTick = tick;
+    DemoTimeline::Index headerOnlyIndex;
+    std::vector<std::uint32_t> candidateIndices;
+    std::vector<DecodedEventBlock> decodedBlocks;
+    BlockReadDiagnostics diagnostics;
+    if (!ReadCacheFile(cacheFile, source, &headerOnlyIndex, nullptr,
+            expectedOptionsFingerprint, false, &filter, &candidateIndices,
+            &diagnostics, &decodedBlocks))
+        return false;
+    for (const auto &block : decodedBlocks)
+    {
+        if (!block.Events || eventIndex < block.FirstEvent) continue;
+        const auto localIndex = static_cast<std::size_t>(eventIndex - block.FirstEvent);
+        if (localIndex >= block.Events->size()) continue;
+        if ((*block.Events)[localIndex].Tick != tick ||
+            (!eventName.empty() && (*block.Events)[localIndex].Name != eventName)) return false;
+        event = (*block.Events)[localIndex];
+        return true;
+    }
+    return false;
+}
+
+bool BuildSearchRows(const DemoTimeline::Index &index,
+                     std::vector<std::string> &strings,
+                     std::vector<DemoTimeline::SearchFieldRef> &fields,
+                     std::vector<DemoTimeline::SearchEventRow> &rows)
+{
+    return BuildCompactSearchRows(index, strings, fields, rows);
 }
 
 bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
@@ -1109,11 +2195,18 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
         std::filesystem::remove(temporary, removeError);
         return fail("Could not install the rekeyed cache: " + error.message());
     }
+    std::error_code sidecarError;
+    std::filesystem::remove(SearchRowsCacheFile(oldCacheFile), sidecarError);
+    sidecarError.clear();
+    std::filesystem::remove(SearchRowsCacheFile(newCacheFile), sidecarError);
+    InvalidateSearchDirectoryCacheForPath(oldCacheFile);
+    InvalidateSearchDirectoryCacheForPath(newCacheFile);
     return true;
 }
 
 bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
-                    std::string *failureReason)
+                    std::string *failureReason,
+                    std::array<std::uint32_t, DemoTimeline::CategoryCount> *categoryCountsOut)
 {
     std::lock_guard<std::mutex> cacheLock(CacheIoMutex);
     const auto cacheWriteStart = std::chrono::steady_clock::now();
@@ -1142,19 +2235,16 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
     catch (const std::exception &e) { return fail(std::string("Cannot read source demo timestamp: ") + e.what()); }
     catch (...) { return fail("Cannot read source demo timestamp."); }
 
+    // Build the block directory once and derive header category totals from
+    // its per-block counts. This replaces a second full event validation/count
+    // pass; the builder also validates enriched-field layers in that traversal.
+    std::vector<EventBlockDirectoryEntry> blocks;
+    if (!BuildEventBlockDirectory(index.Events, blocks, failureReason))
+        return false;
     std::array<std::uint32_t, DemoTimeline::CategoryCount> categoryCounts{};
-    for (std::size_t eventIndex = 0; eventIndex < index.Events.size(); ++eventIndex)
-    {
-        const auto &event = index.Events[eventIndex];
-        const auto category = static_cast<std::size_t>(event.Kind);
-        if (category >= categoryCounts.size())
-            return fail("Event " + std::to_string(eventIndex) + " (" + event.Name + ") has an invalid category.");
-        ++categoryCounts[category];
-        for (const auto &field : event.EnrichedFields)
-            if (static_cast<std::uint8_t>(field.Layer) >
-                static_cast<std::uint8_t>(DemoTimeline::FieldLayer::Derived))
-                return fail("Event " + event.Name + " has an invalid enriched-field layer.");
-    }
+    for (const auto &block : blocks)
+        for (std::size_t category = 0; category < categoryCounts.size(); ++category)
+            categoryCounts[category] += block.CategoryCounts[category];
 
     auto temporary = cacheFile;
     temporary += ".tmp";
@@ -1275,13 +2365,6 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
     if (!WriteStringVector(stream, index.PlayerNames) || !WriteStringVector(stream, index.WeaponValues) ||
         !WriteStringVector(stream, index.ConditionValues))
         return failTemp("Failed while writing player/weapon/condition suggestion lists.");
-    std::vector<EventBlockDirectoryEntry> blocks;
-    if (!BuildEventBlockDirectory(index.Events, blocks, failureReason))
-    {
-        stream.close();
-        std::filesystem::remove(temporary, error);
-        return false;
-    }
     const auto blockCount = static_cast<std::uint32_t>(blocks.size());
     if (!WriteValue(stream, blockCount))
         return failTemp("Failed while writing the cache search-block count.");
@@ -1299,8 +2382,7 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
             if (!WriteValue(stream, count)) return failTemp("Failed while writing cache block category counts.");
         if (!WriteValue(stream, block.RecorderDeathCount))
             return failTemp("Failed while writing cache block recorder-death count.");
-        for (const auto word : block.TextBloom)
-            if (!WriteValue(stream, word)) return failTemp("Failed while writing cache block text prefilter.");
+        // Version 30 omits the old 8 KiB-per-block text Bloom filter.
         const auto sizePosition = stream.tellp();
         if (sizePosition < std::streampos(0) || !WriteValue(stream, std::uint32_t(0)))
             return failTemp("Failed while reserving a cache block payload length.");
@@ -1467,6 +2549,10 @@ bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::
         std::filesystem::remove(temporary, error);
         return fail("Cannot rename the temporary cache file: " + error.message());
     }
+    std::error_code sidecarError;
+    std::filesystem::remove(SearchRowsCacheFile(cacheFile), sidecarError);
+    InvalidateSearchDirectoryCacheForPath(cacheFile);
+    if (categoryCountsOut) *categoryCountsOut = categoryCounts;
     return true;
 }
 

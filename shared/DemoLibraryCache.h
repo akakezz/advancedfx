@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <istream>
+#include <memory>
+#include <map>
 #include <ostream>
 #include <type_traits>
 #include <string>
@@ -17,7 +19,7 @@ namespace DemoLibrary
 {
 namespace CacheStorage
 {
-inline constexpr std::uint32_t CacheVersion = 27;
+inline constexpr std::uint32_t CacheVersion = 30;
 
 template <typename T>
 bool WriteValue(std::ostream &stream, const T &value)
@@ -73,6 +75,12 @@ struct CacheHeader
     std::vector<std::string> PlayerNames, WeaponValues, ConditionValues;
 };
 
+struct SearchLookupIndex
+{
+    bool TextComplete = false;
+    std::map<std::string, std::vector<std::uint32_t>> Terms;
+};
+
 struct SearchBlockFilter
 {
     std::array<bool, DemoTimeline::CategoryCount> Categories{};
@@ -82,19 +90,38 @@ struct SearchBlockFilter
     // Substring filters whose matching values are represented in indexed
     // event text. Other structured filters remain authoritative after decoding.
     std::vector<std::string> TextNeedles;
+    // Sorted posting-list keys. Every supplied key is an AND constraint.
+    // Category selection remains a union across Categories above.
+    std::vector<std::string> LookupTerms;
+};
+
+struct DecodedEventBlock
+{
+    std::uint32_t FirstEvent = 0;
+    std::shared_ptr<const std::vector<DemoTimeline::Event>> Events;
 };
 
 struct BlockReadDiagnostics
 {
     std::size_t BlocksTotal = 0;
+    // BlocksRead counts actual .didx payload reads; cache hits are separate.
     std::size_t BlocksRead = 0;
     std::size_t BlocksSkipped = 0;
     std::size_t EventsDecoded = 0;
+    std::size_t LookupCandidates = 0;
+    std::size_t DirectoryCacheHits = 0;
+    std::size_t DirectoryCacheMisses = 0;
+    std::size_t DecodedBlockCacheHits = 0;
+    std::size_t DecodedBlockCacheMisses = 0;
+    std::uint64_t DecodedBlockCacheMemoryBytes = 0;
     bool Partial = false;
 };
 
 std::string PathText(const std::filesystem::path &path);
 std::filesystem::path Canonical(const std::filesystem::path &path);
+// Build a normalized lookup key for a path already returned by Canonical().
+// Use this when the caller has already resolved the filesystem path.
+std::string PathKeyFromCanonical(const std::filesystem::path &canonicalPath);
 std::string PathKey(const std::filesystem::path &path);
 bool IsPathWithin(const std::filesystem::path &root, const std::filesystem::path &file);
 std::filesystem::path BestMatchingRoot(const std::vector<std::filesystem::path> &roots,
@@ -109,7 +136,8 @@ bool ReadCacheFile(const std::filesystem::path &cacheFile, const std::filesystem
                    bool retainPlayerStates = true,
                    const SearchBlockFilter *blockFilter = nullptr,
                    std::vector<std::uint32_t> *eventIndices = nullptr,
-                   BlockReadDiagnostics *blockDiagnostics = nullptr);
+                   BlockReadDiagnostics *blockDiagnostics = nullptr,
+                   std::vector<DecodedEventBlock> *decodedEventBlocks = nullptr);
 // Rewrites only the cached source-path header and copies the indexed payload byte-for-byte.
 // Returns false unless the old header identity, indexing options, and moved file fingerprint agree.
 bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
@@ -118,8 +146,34 @@ bool RelinkCacheFile(const std::filesystem::path &oldCacheFile,
                      const std::filesystem::path &newSource,
                      std::uint64_t expectedOptionsFingerprint,
                      std::string *failureReason = nullptr);
+// Path to the compact search-row sidecar associated with a .didx cache.
+std::filesystem::path SearchRowsCacheFile(const std::filesystem::path &cacheFile);
+// Load the persisted compact search representation, rebuilding it from the
+// authoritative event payload and writing a sidecar when one is absent or stale.
+bool ReadSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                    std::vector<std::string> &strings,
+                    std::vector<DemoTimeline::SearchFieldRef> &fields,
+                    std::vector<DemoTimeline::SearchEventRow> &rows,
+                    CacheHeader *metadata = nullptr,
+                    std::uint64_t expectedOptionsFingerprint = 0);
+bool WriteSearchRows(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                     const std::vector<std::string> &strings,
+                     const std::vector<DemoTimeline::SearchFieldRef> &fields,
+                     const std::vector<DemoTimeline::SearchEventRow> &rows,
+                     std::string *failureReason = nullptr,
+                     std::uint64_t expectedOptionsFingerprint = 0);
+// Load only the cached block containing a selected event for the details inspector.
+bool ReadEventAt(const std::filesystem::path &cacheFile, const std::filesystem::path &source,
+                 std::uint32_t eventIndex, int tick, const std::string &eventName,
+                 DemoTimeline::Event &event,
+                 std::uint64_t expectedOptionsFingerprint = 0);
+bool BuildSearchRows(const DemoTimeline::Index &index,
+                     std::vector<std::string> &strings,
+                     std::vector<DemoTimeline::SearchFieldRef> &fields,
+                     std::vector<DemoTimeline::SearchEventRow> &rows);
 bool WriteCacheFile(const std::filesystem::path &cacheFile, const DemoTimeline::Index &index,
-                    std::string *failureReason);
+                    std::string *failureReason,
+                    std::array<std::uint32_t, DemoTimeline::CategoryCount> *categoryCounts = nullptr);
 
 } // namespace CacheStorage
 } // namespace DemoLibrary

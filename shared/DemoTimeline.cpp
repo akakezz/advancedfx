@@ -393,7 +393,7 @@ struct Table
 	unsigned Maximum = 0;
 	int FixedBits = -1;
 };
-struct Reader
+struct Reader : NativeEventSink
 {
 	Index Result;
 	IndexOptions Options;
@@ -404,23 +404,97 @@ struct Reader
 	std::map<int, std::string> Players;
 	std::map<int, int> PlayerUserIds;
 	int RecorderId = -1;
+	void ResetUserInfo() override
+	{
+		PlayerUserIds.clear();
+	}
+	void UpdateUserInfo(int entityIndex, int id, const std::string &name) override
+	{
+		if (entityIndex > 0) PlayerUserIds.erase(entityIndex);
+		if (id <= 0 || name.empty()) return;
+		if (Players.size() >= 65536 && !Players.count(id))
+			throw std::runtime_error("Too many demo player identities");
+		Players[id] = name;
+		if (entityIndex > 0) PlayerUserIds[entityIndex] = id;
+		if (name == Result.Recorder)
+			RecorderId = id;
+	}
+	void RemoveUserInfo(int entityIndex) override
+	{
+		if (entityIndex > 0) PlayerUserIds.erase(entityIndex);
+	}
+	void SetTickInterval(double interval) override
+	{
+		if (interval > 0.0) Result.Interval = interval;
+	}
+	void AddEventDescriptor(const std::string &name) override
+	{
+		auto &observed = ObservedEventTypes[name];
+		observed.Name = name;
+		observed.Kind = EventCategory(name);
+		observed.DescriptorDemoCount = 1;
+	}
 	void User(const std::vector<unsigned char> &data, int playerIndex = -1)
 	{
-		if (playerIndex > 0) PlayerUserIds.erase(playerIndex);
 		if (data.size() < 36)
+		{
+			RemoveUserInfo(playerIndex);
 			return;
+		}
 		int id = int(LE(data.data() + 32));
 		std::string name(reinterpret_cast<const char *>(data.data()), 32);
 		name.resize(name.find('\0') == std::string::npos ? name.size() : name.find('\0'));
-		if (id > 0 && !name.empty())
+		UpdateUserInfo(playerIndex, id, name);
+	}
+	void FinishNativeEvents() override
+	{
+		// Some demos deliver/refresh userinfo after the associated game event.
+		// Resolve movement actor IDs once more against the complete player table
+		// rather than permanently keeping the name lookup result from that tick.
+		for (auto &event : Result.Events)
 		{
-			if (Players.size() >= 65536 && !Players.count(id))
-				throw std::runtime_error("Too many demo player identities");
-			Players[id] = name;
-			if (playerIndex > 0) PlayerUserIds[playerIndex] = id;
-			if (name == Result.Recorder)
-				RecorderId = id;
+			if (event.Kind != Category::Movement)
+				continue;
+
+			const std::string *idField = GetField(event, "userid");
+			if (!idField) idField = GetField(event, "user_id");
+			if (!idField) idField = GetField(event, "player_userid");
+			if (idField)
+			{
+				char *end = nullptr;
+				const long id = std::strtol(idField->c_str(), &end, 10);
+				if (end != idField->c_str() && *end == '\0' && id > 0 && id <= 65535)
+				{
+					auto player = Players.find(static_cast<int>(id));
+					if (player != Players.end() && !player->second.empty() &&
+					    player->second != "?" && player->second != "Player ?" &&
+					    player->second != "Unknown")
+					{
+						auto resolvedName = std::find_if(event.EnrichedFields.begin(), event.EnrichedFields.end(),
+						[](const EnrichedField &field) {
+							return field.Layer == FieldLayer::Context && field.Name == "player_name";
+						});
+						if (resolvedName == event.EnrichedFields.end())
+							event.EnrichedFields.push_back({"player_name", player->second, FieldLayer::Context});
+						else
+							resolvedName->Value = player->second;
+					}
+				}
+			}
+			for (auto field = event.EnrichedFields.begin(); field != event.EnrichedFields.end(); )
+			{
+				const bool nameField = field->Name.size() >= 5 &&
+					field->Name.compare(field->Name.size() - 5, 5, "_name") == 0;
+				if (field->Layer == FieldLayer::Context && nameField && IsPlaceholderActorName(field->Value))
+					field = event.EnrichedFields.erase(field);
+				else
+					++field;
+			}
+			event.Summary = DisplaySummary(event);
 		}
+		std::stable_sort(Result.Events.begin(), Result.Events.end(),
+		                 [](const Event &a, const Event &b) { return a.Tick < b.Tick; });
+		EnrichEvents(Result.Events);
 	}
 	std::string Player(const std::string &id)
 	{
@@ -496,12 +570,8 @@ struct Reader
 		auto definition = Definitions.find(id);
 		if (definition == Definitions.end())
 			throw std::runtime_error("Game event has no descriptor");
-		Event event;
-		event.Tick = tick;
-		event.Name = definition->second.Name;
-		auto &observedType = ObservedEventTypes[event.Name];
-		observedType.Name = event.Name;
-		if (observedType.SeenCount < UINT32_MAX) ++observedType.SeenCount;
+		std::vector<std::pair<std::string, std::string>> fields;
+		fields.reserve(definition->second.Fields.size());
 		for (const auto &field : definition->second.Fields)
 		{
 			std::string value;
@@ -534,8 +604,21 @@ struct Reader
 			default:
 				throw std::runtime_error("Unknown event field type");
 			}
-			event.Fields[field.first] = value;
+			fields.emplace_back(field.first, std::move(value));
 		}
+		AddGameEvent(tick, definition->second.Name, std::move(fields));
+	}
+	const Event *AddGameEvent(int tick, const std::string &eventName,
+	                          std::vector<std::pair<std::string, std::string>> &&fields) override
+	{
+		Event event;
+		event.Tick = tick;
+		event.Name = eventName;
+		for (auto &field : fields)
+			event.Fields.emplace(std::move(field.first), std::move(field.second));
+		auto &observedType = ObservedEventTypes[event.Name];
+		observedType.Name = event.Name;
+		if (observedType.SeenCount < UINT32_MAX) ++observedType.SeenCount;
 		const auto &name = event.Name;
 		event.Kind = EventCategory(name);
 		observedType.Kind = event.Kind;
@@ -559,17 +642,17 @@ struct Reader
 		};
 		if (event.Kind == Category::Building && name == "building_healed" &&
 		    !Options.IncludeRoutineHealing && rawNumber("amount") < 50)
-			return;
+			return nullptr;
 		if (event.Kind == Category::Combat && name == "player_hurt" &&
 		    !Options.IncludeRoutineDamage && !rawTruth("crit") && !rawTruth("minicrit") &&
 		    !rawTruth("allseecrit") && rawNumber("custom") <= 0 && rawNumber("bonuseffect") <= 0 &&
 		    rawNumber("damageamount") < 50)
-			return;
+			return nullptr;
 		if (event.Kind == Category::Support && name == "player_healed" &&
 		    !Options.IncludeRoutineHealing && rawNumber("amount") < 50)
-			return;
+			return nullptr;
 		if (!Options.IncludeFrequentEvents && IsFrequentEvent(name))
-			return;
+			return nullptr;
 
 		// Keep state-transition events internally even when their visible category
 		// is disabled. EnrichEvents needs them to reconstruct later player/building context;
@@ -586,7 +669,7 @@ struct Reader
 		const auto categoryIndex = static_cast<std::size_t>(event.Kind);
 		if (event.Kind != Category::Player && !stateTransition &&
 		    categoryIndex < CategoryCount && !Options.Categories[categoryIndex])
-			return;
+			return nullptr;
 
 		// Work on a resolved scratch view. The descriptor-decoded values in
 		// event.Fields remain untouched and are persisted as the raw record.
@@ -1253,7 +1336,9 @@ struct Reader
 			if (Result.Events.size() >= 250000)
 				throw std::runtime_error("Event index exceeds 250000 entries");
 			Result.Events.push_back(std::move(event));
+			return &Result.Events.back();
 		}
+		return nullptr;
 	}
 	void Packet(Bits b, int tick)
 	{
@@ -1500,6 +1585,95 @@ const std::string *GetField(const Event &event, const std::string &name)
     if (native != event.Fields.end()) return &native->second;
     if (const auto *context = GetContextField(event, name)) return context;
     return GetDerivedField(event, name);
+}
+
+SearchEventView MakeSearchEventView(const SearchEventRow &row,
+    const std::vector<std::string> &strings, const std::vector<SearchFieldRef> &fields)
+{
+    SearchEventView view;
+    if (row.NameId >= strings.size() || row.SummaryId >= strings.size() ||
+        row.FirstField > fields.size() || row.FieldCount > fields.size() - row.FirstField)
+        return view;
+    view.Tick = row.Tick;
+    view.Kind = row.Kind;
+    view.RecorderDeath = row.RecorderDeath;
+    view.Name = strings[row.NameId];
+    view.Summary = strings[row.SummaryId];
+    view.Strings = &strings;
+    view.Fields = &fields;
+    view.FirstField = row.FirstField;
+    view.FieldCount = row.FieldCount;
+    return view;
+}
+
+const std::string *GetContextField(const SearchEventView &event, const std::string &name)
+{
+    if (!event.Strings || !event.Fields) return nullptr;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.Layer == static_cast<std::uint8_t>(FieldLayer::Context) &&
+            field.NameId < event.Strings->size() && field.ValueId < event.Strings->size() &&
+            (*event.Strings)[field.NameId] == name)
+            return &(*event.Strings)[field.ValueId];
+    }
+    return nullptr;
+}
+
+const std::string *GetDerivedField(const SearchEventView &event, const std::string &name)
+{
+    if (!event.Strings || !event.Fields) return nullptr;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.Layer == static_cast<std::uint8_t>(FieldLayer::Derived) &&
+            field.NameId < event.Strings->size() && field.ValueId < event.Strings->size() &&
+            (*event.Strings)[field.NameId] == name)
+            return &(*event.Strings)[field.ValueId];
+    }
+    return nullptr;
+}
+
+const std::string *GetField(const SearchEventView &event, const std::string &name)
+{
+    if (!event.Strings || !event.Fields) return nullptr;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.Layer == 0xff && field.NameId < event.Strings->size() &&
+            field.ValueId < event.Strings->size() && (*event.Strings)[field.NameId] == name)
+            return &(*event.Strings)[field.ValueId];
+    }
+    if (const auto *context = GetContextField(event, name)) return context;
+    return GetDerivedField(event, name);
+}
+
+Event MaterializeSearchEvent(const SearchEventView &event)
+{
+    Event result;
+    result.Tick = event.Tick;
+    result.Kind = event.Kind;
+    result.RecorderDeath = event.RecorderDeath;
+    result.Name.assign(event.Name.data(), event.Name.size());
+    result.Summary.assign(event.Summary.data(), event.Summary.size());
+    if (!event.Strings || !event.Fields) return result;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.NameId >= event.Strings->size() || field.ValueId >= event.Strings->size())
+            continue;
+        const auto &name = (*event.Strings)[field.NameId];
+        const auto &value = (*event.Strings)[field.ValueId];
+        if (field.Layer == 0xff)
+            result.Fields.emplace(name, value);
+        else if (field.Layer <= static_cast<std::uint8_t>(FieldLayer::Derived))
+            result.EnrichedFields.push_back({name, value, static_cast<FieldLayer>(field.Layer)});
+    }
+    return result;
 }
 
 
@@ -1943,7 +2117,8 @@ bool MatchListValue(const std::string *value, const std::string &wanted)
     return false;
 }
 
-bool ParsePositiveUserId(const Event &event, const std::string &field, int &userId)
+template <typename EventType>
+bool ParsePositiveUserId(const EventType &event, const std::string &field, int &userId)
 {
     const std::string *value = GetField(event, field);
     if (!value || value->empty()) return false;
@@ -1990,8 +2165,9 @@ const PlayerStateSnapshot *FindPlayerStateAt(const std::vector<PlayerStateSnapsh
     return candidate.UserId == userId ? &candidate : nullptr;
 }
 
-bool MatchesRoleStateFilters(const Event &event, const Index &index, const char *role,
-                             const std::string &classFilter, const std::string &teamFilter)
+template <typename EventType>
+bool MatchesRoleStateFiltersImpl(const EventType &event, const Index &index, const char *role,
+                                const std::string &classFilter, const std::string &teamFilter)
 {
     if (classFilter.empty() && teamFilter.empty()) return true;
     const std::string classField = std::string(role) + "_class";
@@ -2019,7 +2195,19 @@ bool MatchesRoleStateFilters(const Event &event, const Index &index, const char 
     return true;
 }
 
-bool MatchesCondition(const Event &event, const std::string &condition)
+bool MatchesRoleStateFilters(const Event &event, const Index &index, const char *role,
+                             const std::string &classFilter, const std::string &teamFilter)
+{
+    return MatchesRoleStateFiltersImpl(event, index, role, classFilter, teamFilter);
+}
+bool MatchesRoleStateFilters(const SearchEventView &event, const Index &index, const char *role,
+                             const std::string &classFilter, const std::string &teamFilter)
+{
+    return MatchesRoleStateFiltersImpl(event, index, role, classFilter, teamFilter);
+}
+
+template <typename EventType>
+static bool MatchesConditionImpl(const EventType &event, const std::string &condition)
 {
 	if (condition.empty()) return true;
 	if (event.Kind != Category::StatusEffects && event.Name != "derived_player_condition_changed")
@@ -2075,7 +2263,17 @@ bool MatchesCondition(const Event &event, const std::string &condition)
 	return false;
 }
 
-bool MatchesDeathType(const Event &event, const std::string &deathType)
+bool MatchesCondition(const Event &event, const std::string &condition)
+{
+    return MatchesConditionImpl(event, condition);
+}
+bool MatchesCondition(const SearchEventView &event, const std::string &condition)
+{
+    return MatchesConditionImpl(event, condition);
+}
+
+template <typename EventType>
+static bool MatchesDeathTypeImpl(const EventType &event, const std::string &deathType)
 {
 	if (deathType.empty()) return true;
 	if (event.Name != "player_death") return false;
@@ -2088,7 +2286,17 @@ bool MatchesDeathType(const Event &event, const std::string &deathType)
 	return actual == expected;
 }
 
-bool MatchesDeathCritical(const Event &event, const std::string &criticalType)
+bool MatchesDeathType(const Event &event, const std::string &deathType)
+{
+    return MatchesDeathTypeImpl(event, deathType);
+}
+bool MatchesDeathType(const SearchEventView &event, const std::string &deathType)
+{
+    return MatchesDeathTypeImpl(event, deathType);
+}
+
+template <typename EventType>
+static bool MatchesDeathCriticalImpl(const EventType &event, const std::string &criticalType)
 {
 	if (criticalType.empty()) return true;
 	if (event.Name != "player_death") return false;
@@ -2096,7 +2304,17 @@ bool MatchesDeathCritical(const Event &event, const std::string &criticalType)
 	return value && *value == criticalType;
 }
 
-bool MatchesSpecialKill(const Event &event, const std::string &specialKill)
+bool MatchesDeathCritical(const Event &event, const std::string &criticalType)
+{
+    return MatchesDeathCriticalImpl(event, criticalType);
+}
+bool MatchesDeathCritical(const SearchEventView &event, const std::string &criticalType)
+{
+    return MatchesDeathCriticalImpl(event, criticalType);
+}
+
+template <typename EventType>
+static bool MatchesSpecialKillImpl(const EventType &event, const std::string &specialKill)
 {
     if (specialKill.empty()) return true;
     if (event.Name != "player_death") return false;
@@ -2129,7 +2347,17 @@ bool MatchesSpecialKill(const Event &event, const std::string &specialKill)
     return actual == expected;
 }
 
-bool MatchesMedigunType(const Event &event, const std::string &medigunType)
+bool MatchesSpecialKill(const Event &event, const std::string &specialKill)
+{
+    return MatchesSpecialKillImpl(event, specialKill);
+}
+bool MatchesSpecialKill(const SearchEventView &event, const std::string &specialKill)
+{
+    return MatchesSpecialKillImpl(event, specialKill);
+}
+
+template <typename EventType>
+static bool MatchesMedigunTypeImpl(const EventType &event, const std::string &medigunType)
 {
     if (medigunType.empty()) return true;
     std::string actual;
@@ -2142,7 +2370,17 @@ bool MatchesMedigunType(const Event &event, const std::string &medigunType)
     return actual == expected;
 }
 
-bool MatchesMoment(const Event &event, const std::string &moment)
+bool MatchesMedigunType(const Event &event, const std::string &medigunType)
+{
+    return MatchesMedigunTypeImpl(event, medigunType);
+}
+bool MatchesMedigunType(const SearchEventView &event, const std::string &medigunType)
+{
+    return MatchesMedigunTypeImpl(event, medigunType);
+}
+
+template <typename EventType>
+static bool MatchesMomentImpl(const EventType &event, const std::string &moment)
 {
     if (moment.empty()) return true;
     auto flag = [&](const char *name) {
@@ -2205,6 +2443,15 @@ bool MatchesMoment(const Event &event, const std::string &moment)
     return false;
 }
 
+bool MatchesMoment(const Event &event, const std::string &moment)
+{
+    return MatchesMomentImpl(event, moment);
+}
+bool MatchesMoment(const SearchEventView &event, const std::string &moment)
+{
+    return MatchesMomentImpl(event, moment);
+}
+
 TextMatcher::TextMatcher(const std::string &lowerNeedle)
     : m_Needle(lowerNeedle)
 {
@@ -2225,37 +2472,61 @@ TextMatcher::TextMatcher(const std::string &lowerNeedle)
 bool TextMatcher::Matches(const Event &event) const
 {
     if (m_Needle.empty()) return true;
-
     std::size_t matched = 0;
     bool havePart = false;
     auto consume = [&](unsigned char value) {
         if ('A' <= value && value <= 'Z')
             value = static_cast<unsigned char>(value - 'A' + 'a');
         const char c = static_cast<char>(value);
-        while (matched && c != m_Needle[matched])
-            matched = m_Prefix[matched - 1];
-        if (c == m_Needle[matched])
-            ++matched;
+        while (matched && c != m_Needle[matched]) matched = m_Prefix[matched - 1];
+        if (c == m_Needle[matched]) ++matched;
         return matched == m_Needle.size();
     };
-    auto consumePart = [&](const std::string &part) {
-        if (havePart && consume(' '))
-            return true;
+    auto consumePart = [&](std::string_view part) {
+        if (havePart && consume(' ')) return true;
         havePart = true;
-        for (unsigned char c : part)
-            if (consume(c))
-                return true;
+        for (unsigned char c : part) if (consume(c)) return true;
         return false;
     };
-
-    if (consumePart(event.Name) || consumePart(event.Summary))
-        return true;
+    if (consumePart(event.Name) || consumePart(event.Summary)) return true;
     for (const auto &field : event.Fields)
-        if (consumePart(field.first) || consumePart(field.second))
-            return true;
+        if (consumePart(field.first) || consumePart(field.second)) return true;
     for (const auto &field : event.EnrichedFields)
-        if (consumePart(field.Name) || consumePart(field.Value))
+        if (consumePart(field.Name) || consumePart(field.Value)) return true;
+    return false;
+}
+
+bool TextMatcher::Matches(const SearchEventView &event) const
+{
+    if (m_Needle.empty()) return true;
+    if (!event.Strings || !event.Fields) return false;
+    std::size_t matched = 0;
+    bool havePart = false;
+    auto consume = [&](unsigned char value) {
+        if ('A' <= value && value <= 'Z')
+            value = static_cast<unsigned char>(value - 'A' + 'a');
+        const char c = static_cast<char>(value);
+        while (matched && c != m_Needle[matched]) matched = m_Prefix[matched - 1];
+        if (c == m_Needle[matched]) ++matched;
+        return matched == m_Needle.size();
+    };
+    auto consumePart = [&](std::string_view part) {
+        if (havePart && consume(' ')) return true;
+        havePart = true;
+        for (unsigned char c : part) if (consume(c)) return true;
+        return false;
+    };
+    if (consumePart(event.Name) || consumePart(event.Summary)) return true;
+    const auto end = static_cast<std::size_t>(event.FirstField) + event.FieldCount;
+    for (std::size_t i = event.FirstField; i < end; ++i)
+    {
+        const auto &field = (*event.Fields)[i];
+        if (field.NameId >= event.Strings->size() || field.ValueId >= event.Strings->size())
+            continue;
+        if (consumePart((*event.Strings)[field.NameId]) ||
+            consumePart((*event.Strings)[field.ValueId]))
             return true;
+    }
     return false;
 }
 
@@ -2322,7 +2593,8 @@ bool IsPlaceholderActorName(const std::string &source)
 	return false;
 }
 
-std::string DisplaySummary(const Event &event)
+template <typename EventType>
+static std::string DisplaySummaryImpl(const EventType &event)
 {
 	// HLAE's ImGui fonts are built with the default Basic Latin + Latin
 	// Supplement range (U+0020..U+00FF). The em dash (U+2014) is therefore
@@ -2342,7 +2614,7 @@ std::string DisplaySummary(const Event &event)
 		"air_dash", "landed", "rocketpack_launch", "rocketpack_landed",
 		"parachute_deploy", "parachute_holster", "player_teleported", "player_rocketpack_pushed"
 	};
-	std::string eventType = event.Name;
+	std::string eventType(event.Name.data(), event.Name.size());
 	static constexpr char kDerivedPrefix[] = "derived_";
 	if (eventType.compare(0, sizeof(kDerivedPrefix) - 1, kDerivedPrefix) == 0)
 		eventType.erase(0, sizeof(kDerivedPrefix) - 1);
@@ -2408,7 +2680,7 @@ std::string DisplaySummary(const Event &event)
 	}
 	if (!movement)
 	{
-		std::string summary = event.Summary;
+		std::string summary(event.Summary.data(), event.Summary.size());
 		replaceAll(summary, "\xE2\x80\x94", "-"); // U+2014 EM DASH
 		replaceAll(summary, "\xE2\x80\x93", "-"); // U+2013 EN DASH
 		return summary;
@@ -2432,6 +2704,16 @@ std::string DisplaySummary(const Event &event)
 		break;
 	}
 	return actor.empty() ? action : actor + " - " + action;
+}
+
+std::string DisplaySummary(const Event &event)
+{
+    return DisplaySummaryImpl(event);
+}
+
+std::string DisplaySummary(const SearchEventView &event)
+{
+    return DisplaySummaryImpl(event);
 }
 
 bool SameMap(const std::string &left, const std::string &right)
@@ -2531,119 +2813,100 @@ Index Read(const std::filesystem::path &file, const std::atomic_bool &cancel, st
 		reader.Result.TotalTicks = int(LE(header.data() + 1060));
 		if (reader.Result.TotalTicks < 0)
 			throw std::runtime_error("Invalid demo tick count");
-		const auto nativeParseStart = std::chrono::steady_clock::now();
-		bool stopped = false;
-		while (!stopped)
+		bool combinedParserSucceeded = false;
+		if (options.EnableNetworkReconstruction)
 		{
-			if (cancel.load())
-				throw std::runtime_error("Indexing cancelled");
-			unsigned type = readByte();
-			if (type == 7)
+			combinedParserSucceeded = EnrichEntityState(
+				file, reader.Result, cancel, progress, options.CollectPropertyCoverageDiagnostics, &reader);
+			if (!combinedParserSucceeded)
 			{
-				stopped = true;
-				break;
+				// Keep the existing native parser as a compatibility fallback when
+				// the combined network parser rejects a recording.
+				const std::string entityError = reader.Result.EntityStateError;
+				reader = Reader{};
+				reader.Options = options;
+				reader.Protocol = LE(header.data() + 12);
+				reader.Result.OptionsFingerprint = options.Fingerprint();
+				reader.Result.File = file;
+				reader.Result.Map = stringAt(536);
+				reader.Result.Recorder = stringAt(276);
+				reader.Result.TotalTicks = int(LE(header.data() + 1060));
+				reader.Result.EntityStateError = entityError;
 			}
-			int tick = static_cast<int>(readU32());
-			switch (type)
-			{
-			case 1:
-			case 2: {
-				std::array<unsigned char, 84> ignoredHeader;
-				readExact(ignoredHeader.data(), ignoredHeader.size());
-				auto packet = bytes(readU32());
-				reader.Packet(Bits(packet), tick);
-				break;
-			}
-			case 3:
-				break;
-			case 5:
-				(void)readU32();
-				[[fallthrough]];
-			case 4:
-			case 6:
-			case 8: {
-				auto payload = bytes(readU32());
-				if (type == 8)
-					reader.Snapshot(Bits(payload));
-				break;
-			}
-			case 7:
-				stopped = true;
-				break;
-			default:
-				throw std::runtime_error("Unsupported demo packet " + std::to_string(type));
-			}
-			progress.store(size ? float(0.5 * double(stream.tellg()) / double(size)) : 0);
 		}
+		const auto nativeParseStart = std::chrono::steady_clock::now();
+		if (!combinedParserSucceeded)
+		{
+			const double nativeProgressScale = options.EnableNetworkReconstruction ? 0.5 : 0.98;
+			bool stopped = false;
+			while (!stopped)
+			{
+				if (cancel.load())
+					throw std::runtime_error("Indexing cancelled");
+				unsigned type = readByte();
+				if (type == 7)
+				{
+					stopped = true;
+					break;
+				}
+				int tick = static_cast<int>(readU32());
+				switch (type)
+				{
+				case 1:
+				case 2: {
+					std::array<unsigned char, 84> ignoredHeader;
+					readExact(ignoredHeader.data(), ignoredHeader.size());
+					auto packet = bytes(readU32());
+					reader.Packet(Bits(packet), tick);
+					break;
+				}
+				case 3:
+					break;
+				case 5:
+					(void)readU32();
+					[[fallthrough]];
+				case 4:
+				case 6:
+				case 8: {
+					auto payload = bytes(readU32());
+					if (type == 8)
+						reader.Snapshot(Bits(payload));
+					break;
+				}
+				case 7:
+					stopped = true;
+					break;
+				default:
+					throw std::runtime_error("Unsupported demo packet " + std::to_string(type));
+				}
+				progress.store(size ? float(nativeProgressScale * double(stream.tellg()) / double(size)) : 0);
+			}
+			reader.FinishNativeEvents();
+			reader.Result.NativeParseMilliseconds = static_cast<std::uint64_t>(
+				std::chrono::duration_cast<std::chrono::milliseconds>(
+					std::chrono::steady_clock::now() - nativeParseStart).count());
+		}
+		if (options.EnableNetworkReconstruction && !combinedParserSucceeded)
+		{
+			// Preserve the original two-pass compatibility path when collecting
+			// native events through the entity parser failed. The manual reader
+			// above has already restored native events; retry entity reconstruction
+			// without the native sink so the old behavior is retained.
+			reader.Result.EntityStateError.clear();
+			progress.store(0.5f);
+			EnrichEntityState(file, reader.Result, cancel, progress,
+				options.CollectPropertyCoverageDiagnostics, nullptr);
+		}
+		// Both the unified parser and the native-only fallback have completed
+		// their file traversal; subsequent work is index finalization and cache I/O.
+		progress.store(0.98f);
 		if (std::filesystem::last_write_time(file) != stamp || std::filesystem::file_size(file) != size)
 			throw std::runtime_error("Demo file changed while indexing");
 
-		reader.Result.NativeParseMilliseconds = static_cast<std::uint64_t>(
-			std::chrono::duration_cast<std::chrono::milliseconds>(
-				std::chrono::steady_clock::now() - nativeParseStart).count());
-
-		// Some demos deliver/refresh userinfo after the associated game event.
-		// Resolve movement actor IDs once more against the complete player table
-		// rather than permanently keeping the name lookup result from that tick.
-		for (auto &event : reader.Result.Events)
-		{
-			if (event.Kind != Category::Movement)
-				continue;
-
-			const std::string *idField = GetField(event, "userid");
-			if (!idField) idField = GetField(event, "user_id");
-			if (!idField) idField = GetField(event, "player_userid");
-			if (idField)
-			{
-				char *end = nullptr;
-				const long id = std::strtol(idField->c_str(), &end, 10);
-				if (end != idField->c_str() && *end == '\0' && id > 0 && id <= 65535)
-				{
-					auto player = reader.Players.find(static_cast<int>(id));
-					if (player != reader.Players.end() && !player->second.empty() &&
-					    player->second != "?" && player->second != "Player ?" && player->second != "Unknown")
-					{
-						auto resolvedName = std::find_if(event.EnrichedFields.begin(), event.EnrichedFields.end(),
-						[](const EnrichedField &field) {
-							return field.Layer == FieldLayer::Context && field.Name == "player_name";
-						});
-						if (resolvedName == event.EnrichedFields.end())
-							event.EnrichedFields.push_back({"player_name", player->second, FieldLayer::Context});
-						else
-							resolvedName->Value = player->second;
-						std::string action = event.Name;
-						std::replace(action.begin(), action.end(), '_', ' ');
-						event.Summary = player->second + " — " + action;
-					}
-				}
-			}
-			for (auto field = event.EnrichedFields.begin(); field != event.EnrichedFields.end(); )
-			{
-				const bool nameField = field->Name.size() >= 5 &&
-					field->Name.compare(field->Name.size() - 5, 5, "_name") == 0;
-				if (field->Layer == FieldLayer::Context && nameField && IsPlaceholderActorName(field->Value))
-					field = event.EnrichedFields.erase(field);
-				else
-					++field;
-			}
-			event.Summary = DisplaySummary(event);
-		}
-
-		std::stable_sort(reader.Result.Events.begin(), reader.Result.Events.end(),
-		                 [](const Event &a, const Event &b) { return a.Tick < b.Tick; });
-		// Keep native jump markers even when the matching event lies outside the
-		// recorded interval. EnrichEvents separately decides which transitions are
-		// reliable enough to alter reconstructed airborne state.
-		EnrichEvents(reader.Result.Events);
 		if (options.EnableNetworkReconstruction)
 		{
-			// Decode SendTables, string-table baselines and PacketEntities in a
-			// separate pass. Full entity state remains transient; only compact player
-			// snapshots, bounded reconstructed events and coverage diagnostics persist.
-			EnrichEntityState(file, reader.Result, cancel, progress, options.CollectPropertyCoverageDiagnostics);
-			// Keep one result when a native game event and reconstructed network state
-			// describe the same occurrence. The native record remains authoritative;
-			// network-derived fields are attached as corroborating context.
+			// Native events and network-derived state are now extracted in the same
+			// parser traversal. Keep native observations authoritative when merging.
 			ReconcileNetworkDerivedEvents(reader.Result);
 			EnrichNetworkEventContext(reader.Result);
 		}

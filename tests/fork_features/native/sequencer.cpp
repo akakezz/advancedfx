@@ -16,10 +16,10 @@ namespace advancedfx
 {
 namespace DemoTimeline
 {
-void EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &,
-                       std::atomic<float> &, bool)
+bool EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &,
+                       std::atomic<float> &, bool, NativeEventSink *)
 {
-    throw std::runtime_error("The Sequencer test unexpectedly invoked network entity reconstruction.");
+    throw std::runtime_error("The test unexpectedly invoked network entity reconstruction.");
 }
 
 void EnrichNetworkEventContext(Index &)

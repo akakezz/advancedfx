@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 
 namespace advancedfx
 {
@@ -19,6 +20,24 @@ inline std::string Lower(std::string value)
 }
 
 inline bool ContainsInsensitiveAscii(const std::string &value, const std::string &lowerNeedle)
+{
+    if (lowerNeedle.empty()) return true;
+    if (lowerNeedle.size() > value.size()) return false;
+    for (std::size_t start = 0; start + lowerNeedle.size() <= value.size(); ++start)
+    {
+        std::size_t i = 0;
+        for (; i < lowerNeedle.size(); ++i)
+        {
+            unsigned char ch = static_cast<unsigned char>(value[start + i]);
+            if ('A' <= ch && ch <= 'Z') ch = static_cast<unsigned char>(ch - 'A' + 'a');
+            if (ch != static_cast<unsigned char>(lowerNeedle[i])) break;
+        }
+        if (i == lowerNeedle.size()) return true;
+    }
+    return false;
+}
+
+inline bool ContainsInsensitiveAscii(std::string_view value, const std::string &lowerNeedle)
 {
     if (lowerNeedle.empty()) return true;
     if (lowerNeedle.size() > value.size()) return false;

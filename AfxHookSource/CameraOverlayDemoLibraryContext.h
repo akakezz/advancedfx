@@ -29,6 +29,7 @@ struct DemoLibraryOverlaySettings
 	std::string BookmarkDemoFile, BookmarkSelectedLabel, BookmarkSelectedRecordedAt;
 	std::string CollectionSourceFilter;
 	std::string SelectedResultFile, SelectedResultSourceRoot, SelectedResultName;
+	float SearchResultsHeight = 210.0f;
 	std::string SequencerEventSearch, SequencerEventCondition, SequencerEventPlayerName;
 	std::string SequencerEventAttackerName, SequencerEventVictimName, SequencerEventAssisterName;
 	unsigned long long SelectedCollectionId = 0, SelectedReferenceId = 0;
