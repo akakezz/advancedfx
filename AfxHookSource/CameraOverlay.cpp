@@ -11845,6 +11845,7 @@ void Draw()
 	ApplyOverlayFontScale();
 	ApplyOverlayVisualStyle();
 	ApplyDemoLibraryOverlaySettings(MakeDemoLibraryOverlayContext());
+	PollDemoLibrary();
 	CheckOverlayPreferences();
 	g_CameraGuidesPublished.store(g_ShowCameraGuides);
 	g_TransitionGuidePublished.store(g_SelectedCameraClip);

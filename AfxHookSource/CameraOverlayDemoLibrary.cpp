@@ -1234,6 +1234,20 @@ void EnsureDemoLibrary()
     initialized = true;
 }
 
+void PollDemoLibrary()
+{
+    EnsureDemoLibrary();
+    auto &library = GetDemoLibrary();
+    library.Poll();
+
+    // Start the first catalogue scan as soon as the overlay frame loop is
+    // available. This intentionally does not depend on Studio being open or
+    // the game having entered a map.
+    static bool initialScanStarted = false;
+    if (!initialScanStarted && !library.IsBusy())
+        initialScanStarted = library.StartRefresh() || !library.RefreshError().empty();
+}
+
 void PollDemoLibraryPendingSeek(const DemoLibraryOverlayContext &context)
 {
     auto &ui = g_DemoLibraryUi;
@@ -3504,12 +3518,8 @@ static bool BookmarkDemoMatchesPlayback(const DemoLibraryOverlayContext &context
 void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
 {
     ApplyDemoLibraryOverlaySettings(context);
-    EnsureDemoLibrary();
+    PollDemoLibrary();
     auto &library = GetDemoLibrary();
-    static bool initialScanStarted = false;
-    library.Poll();
-    if (!initialScanStarted && !library.IsBusy())
-        initialScanStarted = library.StartRefresh() || !library.RefreshError().empty();
     auto &ui = g_DemoLibraryUi;
     const bool searchWorkerActive = ui.SearchWorker.valid() &&
         ui.SearchWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
