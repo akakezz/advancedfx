@@ -116,15 +116,20 @@ inline bool IsSniperScopeHudPanelName(const char *panelName)
     return false;
 }
 
-// Eureka Effect's teleport-home flash is a white 0.25s fade-in plus 0.25s
-// hold. Match that exact ScreenFade message; don't swallow ordinary damage,
-// death, map or other screen fades.
-constexpr bool IsEurekaTeleportHomeScreenFade(unsigned short duration, unsigned short holdTime,
-                                               short fadeFlags, unsigned char red, unsigned char green,
-                                               unsigned char blue, unsigned char alpha)
+// TF2's ordinary teleporter arrival flash is white, alpha 100, with a 0.25s
+// fade and 0.4s hold. The Eureka Effect's teleport-home flash uses opaque white
+// with a 0.25s fade and 0.25s hold. Match only those two exact ScreenFade
+// messages; leave other screen fades untouched.
+constexpr bool IsTf2TeleporterScreenFade(unsigned short duration, unsigned short holdTime,
+                                          short fadeFlags, unsigned char red, unsigned char green,
+                                          unsigned char blue, unsigned char alpha)
 {
-    return duration == 128 && holdTime == 128 && fadeFlags == 0x0001 &&
-           red == 255 && green == 255 && blue == 255 && alpha == 255;
+    const bool white = red == 255 && green == 255 && blue == 255;
+    const bool regularTeleporter = duration == 128 && holdTime == 204 &&
+                                   fadeFlags == 0x0001 && alpha == 100;
+    const bool eurekaTeleportHome = duration == 128 && holdTime == 128 &&
+                                    fadeFlags == 0x0001 && alpha == 255;
+    return white && (regularTeleporter || eurekaTeleportHome);
 }
 
 // Suppress only recognized player-condition materials on the shared screen

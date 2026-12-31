@@ -95,13 +95,16 @@ int main()
               !IsSniperScopeHudPanelName(nullptr),
           "Unrelated HUD panels are excluded");
 
-    Check(IsEurekaTeleportHomeScreenFade(128, 128, 0x0001, 255, 255, 255, 255),
-          "The exact Eureka teleport-home white fade is recognized");
-    Check(!IsEurekaTeleportHomeScreenFade(128, 128, 0x0001, 255, 0, 0, 255) &&
-              !IsEurekaTeleportHomeScreenFade(128, 128, 0x0002, 255, 255, 255, 255) &&
-              !IsEurekaTeleportHomeScreenFade(256, 128, 0x0001, 255, 255, 255, 255) &&
-              !IsEurekaTeleportHomeScreenFade(128, 128, 0x0001, 255, 255, 255, 128),
-          "Other screen-fade colors, flags and timings are not selected");
+    Check(IsTf2TeleporterScreenFade(128, 204, 0x0001, 255, 255, 255, 100),
+          "The regular TF2 teleporter arrival flash is recognized");
+    Check(IsTf2TeleporterScreenFade(128, 128, 0x0001, 255, 255, 255, 255),
+          "The Eureka Effect teleport-home white fade is recognized");
+    Check(!IsTf2TeleporterScreenFade(128, 204, 0x0001, 255, 255, 255, 255) &&
+              !IsTf2TeleporterScreenFade(128, 128, 0x0001, 255, 255, 255, 100) &&
+              !IsTf2TeleporterScreenFade(128, 204, 0x0002, 255, 255, 255, 100) &&
+              !IsTf2TeleporterScreenFade(256, 204, 0x0001, 255, 255, 255, 100) &&
+              !IsTf2TeleporterScreenFade(128, 204, 0x0001, 255, 0, 0, 100),
+          "Non-teleport fades with different alpha, flags, color or timing are preserved");
 
     if (failures)
     {

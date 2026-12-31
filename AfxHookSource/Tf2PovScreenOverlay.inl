@@ -1,6 +1,6 @@
 // Hide selected local-player screen effects while an HLAE camera override is
-// active. Unrelated map/underwater overlays, HUD elements and screen fades keep
-// their native rendering paths.
+// active. Unrelated map/underwater overlays, HUD elements and ordinary screen
+// fades keep their native rendering paths.
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -288,7 +288,7 @@ void __fastcall Tf2ViewEffectsFadeHook(void *self, void *edx, Tf2ScreenFadeData 
     if (!g_Tf2ViewEffectsFade)
         return;
     if (Tf2PovPlayerEffectIsolationActive() &&
-        advancedfx::Tf2PovFixes::IsEurekaTeleportHomeScreenFade(
+        advancedfx::Tf2PovFixes::IsTf2TeleporterScreenFade(
             fade.Duration, fade.HoldTime, fade.Flags,
             fade.Red, fade.Green, fade.Blue, fade.Alpha))
         return;
@@ -336,7 +336,7 @@ void Tf2PovTeleportFadeInstall(HMODULE clientModule)
         return;
     }
     g_Tf2TeleportFadeHookInstalled = true;
-    g_Tf2TeleportFadeStatus = "Installed; exact Eureka teleport-home white fades are skipped during POV camera isolation.";
+    g_Tf2TeleportFadeStatus = "Installed; exact TF2 teleporter and Eureka teleport-home fades are skipped during POV camera isolation.";
 }
 
 void Tf2PovScreenOverlayInstall()
