@@ -49,19 +49,19 @@ int main()
           "POI and roaming observer modes are preserved");
 
     Check(ShouldSuppressScreenOverlay(true, true, true, false, true, true, true),
-          "Enabled suppression hides local player-condition overlays during POV camera modes");
+          "Enabled suppression hides any screen-overlay material during POV camera modes");
     Check(!ShouldSuppressScreenOverlay(false, true, true, false, true, true, true),
-          "Disabling the preference restores local player-condition overlays");
+          "Disabling the preference restores screen-overlay materials");
     Check(!ShouldSuppressScreenOverlay(true, true, true, false, true, false, true),
-          "The native POV camera retains player-condition overlays");
+          "The native POV camera retains screen-overlay materials");
     Check(!ShouldSuppressScreenOverlay(true, true, true, false, false, true, true),
           "The native POV player's state is not substituted for other players");
     Check(!ShouldSuppressScreenOverlay(true, true, false, false, true, true, true),
-          "Live gameplay retains player-condition overlays");
+          "Live gameplay retains screen-overlay materials");
     Check(!ShouldSuppressScreenOverlay(true, true, true, true, true, true, true),
-          "HLTV retains player-condition overlays");
+          "HLTV retains screen-overlay materials");
     Check(!ShouldSuppressScreenOverlay(true, false, true, false, true, true, true),
-          "Unsupported games retain player-condition overlays");
+          "Unsupported games retain screen-overlay materials");
 
     Check(!ShouldSuppressScreenOverlay(true, true, true, false, true, true, false),
           "A null screen-overlay slot has nothing to suppress");
