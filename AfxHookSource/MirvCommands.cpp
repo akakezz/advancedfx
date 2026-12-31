@@ -7267,7 +7267,15 @@ CON_COMMAND(mirv_fix, "Various fixes")
 				g_Tf2MutedSounds.size(),
 				static_cast<unsigned long long>(g_Tf2RecorderSoundsBlocked.load()),
 				MirvFix_RecorderSoundStatus());
-			Tier0_Msg("POV demos only. Use mode to choose one of the three mutually exclusive behaviors.\n");
+			Tier0_Msg(
+				"Available POV player audio modes:\n"
+				"  mirv_fix recorderSounds mode default     - Leave audio unchanged.\n"
+				"  mirv_fix recorderSounds mode worldspace  - Use native POV-player spatialization.\n"
+				"  mirv_fix recorderSounds mode muted       - Mute recorder and owned-weapon sounds.\n"
+				"  mirv_fix recorderSounds mode status      - Show the selected mode.\n"
+				"Legacy aliases: position 1|0|status; recorderSounds 0|1|status.\n"
+				"Trace: mirv_fix recorderSounds trace 1|0|status|dump.\n"
+				"These settings apply to TF2/TF2C POV demo playback.\n");
 			return;
 		}
 		// End TF2 recorder sound command.
