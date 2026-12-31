@@ -328,6 +328,8 @@ const Build kX64_2026_06={
 };
 } // namespace detail
 
+inline const Build *const *All(std::size_t &count);
+
 inline const Build *Find(Game game, bool is64, std::uint32_t timestamp, std::uint32_t imageSize) {
     std::size_t count = 0;
     const Build *const *all = All(count);
