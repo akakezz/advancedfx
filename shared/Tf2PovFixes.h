@@ -53,39 +53,6 @@ constexpr bool ShouldSuppressDeathcam(bool supportedGame, bool playingDemo, bool
            (observerMode == DeathcamObserverMode || observerMode == FreezeCamObserverMode);
 }
 
-// TF2 uses this IViewRender material slot for both player-condition effects
-// and unrelated overlays such as env_screenoverlay. Suppress only the former.
-inline bool IsPlayerConditionOverlayMaterial(const char *materialName)
-{
-    if (!materialName) return false;
-    static constexpr const char *names[] = {
-        "effects/imcookin",
-        "effects/invuln_overlay_red",
-        "effects/invuln_overlay_blue",
-        "effects/milk_screen",
-        "effects/jarate_overlay",
-        "effects/bleed_overlay",
-        "effects/stealth_overlay",
-        "effects/gas_overlay",
-        "effects/dodge_overlay"
-    };
-    for (const char *candidate : names)
-    {
-        const unsigned char *a = reinterpret_cast<const unsigned char *>(materialName);
-        const unsigned char *b = reinterpret_cast<const unsigned char *>(candidate);
-        while (*a && *b)
-        {
-            const unsigned char ca = (*a >= 'A' && *a <= 'Z') ? *a - 'A' + 'a' : *a;
-            const unsigned char cb = (*b >= 'A' && *b <= 'Z') ? *b - 'A' + 'a' : *b;
-            if (ca != cb) break;
-            ++a;
-            ++b;
-        }
-        if (!*a && !*b) return true;
-    }
-    return false;
-}
-
 // Shared gate for the extra POV-only presentation filters. This leaves ordinary
 // playback, live play, HLTV, other players and the native POV camera untouched.
 constexpr bool ShouldIsolatePovPlayerEffects(bool fixEnabled, bool supportedGame, bool playingDemo,
@@ -94,52 +61,29 @@ constexpr bool ShouldIsolatePovPlayerEffects(bool fixEnabled, bool supportedGame
     return fixEnabled && supportedGame && playingDemo && !hltv && localPlayer && independentCamera;
 }
 
-// TF2 paints its scope as separate VGUI HUD panels, not as a screen material.
-inline bool IsSniperScopeHudPanelName(const char *panelName)
-{
-    if (!panelName) return false;
-    const char *names[] = {"HudScope", "HudScopeCharge"};
-    for (const char *candidate : names)
-    {
-        const unsigned char *a = reinterpret_cast<const unsigned char *>(panelName);
-        const unsigned char *b = reinterpret_cast<const unsigned char *>(candidate);
-        while (*a && *b)
-        {
-            const unsigned char ca = (*a >= 'A' && *a <= 'Z') ? *a - 'A' + 'a' : *a;
-            const unsigned char cb = (*b >= 'A' && *b <= 'Z') ? *b - 'A' + 'a' : *b;
-            if (ca != cb) break;
-            ++a;
-            ++b;
-        }
-        if (!*a && !*b) return true;
-    }
-    return false;
-}
-
-// TF2's ordinary teleporter arrival flash is white, alpha 100, with a 0.25s
-// fade and 0.4s hold. The Eureka Effect's teleport-home flash uses opaque white
-// with a 0.25s fade and 0.25s hold. Match only those two exact ScreenFade
-// messages; leave other screen fades untouched.
-constexpr bool IsTf2TeleporterScreenFade(unsigned short duration, unsigned short holdTime,
-                                          short fadeFlags, unsigned char red, unsigned char green,
-                                          unsigned char blue, unsigned char alpha)
-{
-    const bool white = red == 255 && green == 255 && blue == 255;
-    const bool regularTeleporter = duration == 128 && holdTime == 204 &&
-                                   fadeFlags == 0x0001 && alpha == 100;
-    const bool eurekaTeleportHome = duration == 128 && holdTime == 128 &&
-                                    fadeFlags == 0x0001 && alpha == 255;
-    return white && (regularTeleporter || eurekaTeleportHome);
-}
-
-// Suppress only recognized player-condition materials on the shared screen
-// overlay slot. Other material overlays retain their native rendering.
+// Any material assigned to the screen-overlay slot is considered an overlay.
+// Suppression is decided by the render-stage hook, not by material names.
 constexpr bool ShouldSuppressScreenOverlay(bool fixEnabled, bool supportedGame, bool playingDemo,
                                            bool hltv, bool localPlayer, bool independentCamera,
-                                           bool playerConditionOverlay)
+                                           bool overlayMaterialPresent)
 {
     return ShouldIsolatePovPlayerEffects(fixEnabled, supportedGame, playingDemo, hltv,
-                                         localPlayer, independentCamera) && playerConditionOverlay;
+                                         localPlayer, independentCamera) && overlayMaterialPresent;
+}
+
+// A HUD panel is treated as a screen overlay when it is a full-screen leaf.
+// This captures full-screen HUD effects without maintaining a list of names,
+// while leaving normal HUD widgets and layout containers alone.
+constexpr bool IsFullscreenHudOverlayPanel(int x, int y, int width, int height,
+                                           int viewportWidth, int viewportHeight, int childCount)
+{
+    if (viewportWidth <= 0 || viewportHeight <= 0 || childCount != 0)
+        return false;
+    const int horizontalTolerance = viewportWidth / 100;
+    const int verticalTolerance = viewportHeight / 100;
+    return x <= horizontalTolerance && y <= verticalTolerance &&
+           width >= viewportWidth - horizontalTolerance &&
+           height >= viewportHeight - verticalTolerance;
 }
 
 } // namespace Tf2PovFixes

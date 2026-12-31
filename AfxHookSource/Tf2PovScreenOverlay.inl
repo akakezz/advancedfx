@@ -1,6 +1,5 @@
-// Hide selected local-player screen effects while an HLAE camera override is
-// active. Unrelated map/underwater overlays, HUD elements and ordinary screen
-// fades keep their native rendering paths.
+// Isolate the independent POV camera from screen overlays. Suppression is
+// applied at the material, screen-fade and full-screen HUD rendering stages.
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -11,37 +10,20 @@ namespace
 constexpr std::size_t kTf2ViewRenderSetScreenOverlaySlot = 20;
 constexpr std::size_t kTf2ViewRenderGetScreenOverlaySlot = 21;
 // IPanel inherits IBaseInterface's virtual destructor (slot 0).
-constexpr std::size_t kTf2VguiPanelGetNameSlot = 36;
+constexpr std::size_t kTf2VguiPanelGetSizeSlot = 5;
+constexpr std::size_t kTf2VguiPanelGetAbsPosSlot = 10;
+constexpr std::size_t kTf2VguiPanelGetChildCountSlot = 17;
 constexpr std::size_t kTf2VguiPanelPaintTraverseSlot = 41;
-// IViewEffects::Fade is the fifth virtual method (slot 4).
-constexpr std::size_t kTf2ViewEffectsFadeSlot = 4;
-
-struct Tf2ScreenFadeData
-{
-    unsigned short Duration;
-    unsigned short HoldTime;
-    short Flags;
-    unsigned char Red, Green, Blue, Alpha;
-};
-static_assert(sizeof(Tf2ScreenFadeData) == 10, "Source ScreenFade_t layout changed");
+// IViewEffects::GetFadeParams is the third virtual method (slot 2).
+constexpr std::size_t kTf2ViewEffectsGetFadeParamsSlot = 2;
 
 // Source's public IMaterial interface places GetName, IncrementReferenceCount
 // and DecrementReferenceCount at slots 0, 12 and 13 respectively.
 #ifdef _WIN64
-using Tf2MaterialGetName = const char *(*)(void *);
 using Tf2MaterialReference = void (*)(void *);
 #else
-using Tf2MaterialGetName = const char *(__thiscall *)(void *);
 using Tf2MaterialReference = void(__thiscall *)(void *);
 #endif
-
-const char *Tf2PovScreenOverlayMaterialName(void *material)
-{
-	if (!material) return nullptr;
-	auto vtable = *reinterpret_cast<void ***>(material);
-	return vtable && vtable[0]
-		? reinterpret_cast<Tf2MaterialGetName>(vtable[0])(material) : nullptr;
-}
 
 void Tf2PovScreenOverlayMaterialAddRef(void *material)
 {
@@ -76,27 +58,38 @@ Tf2ViewRenderGetScreenOverlay g_Tf2ViewRenderGetScreenOverlay = nullptr;
 void *g_Tf2ViewRenderInstance = nullptr;
 
 #ifdef _WIN64
-using Tf2VguiPanelGetName = const char *(*)(void *, std::uintptr_t);
+using Tf2VguiPanelGetSize = void (*)(void *, std::uintptr_t, int *, int *);
+using Tf2VguiPanelGetAbsPos = void (*)(void *, std::uintptr_t, int *, int *);
+using Tf2VguiPanelGetChildCount = int (*)(void *, std::uintptr_t);
 using Tf2VguiPanelPaintTraverse = void (*)(void *, std::uintptr_t, bool, bool);
 void Tf2VguiPanelPaintTraverseHook(void *self, std::uintptr_t panel, bool forceRepaint, bool allowForce);
-using Tf2ViewEffectsFade = void (*)(void *, Tf2ScreenFadeData &);
-void Tf2ViewEffectsFadeHook(void *self, Tf2ScreenFadeData &fade);
+using Tf2ViewEffectsGetFadeParams = void (*)(void *, unsigned char *, unsigned char *, unsigned char *,
+                                              unsigned char *, bool *);
+void Tf2ViewEffectsGetFadeParamsHook(void *self, unsigned char *red, unsigned char *green,
+                                     unsigned char *blue, unsigned char *alpha, bool *blend);
 #else
-using Tf2VguiPanelGetName = const char *(__thiscall *)(void *, std::uintptr_t);
+using Tf2VguiPanelGetSize = void(__thiscall *)(void *, std::uintptr_t, int *, int *);
+using Tf2VguiPanelGetAbsPos = void(__thiscall *)(void *, std::uintptr_t, int *, int *);
+using Tf2VguiPanelGetChildCount = int(__thiscall *)(void *, std::uintptr_t);
 using Tf2VguiPanelPaintTraverse = void(__thiscall *)(void *, std::uintptr_t, bool, bool);
 void __fastcall Tf2VguiPanelPaintTraverseHook(void *self, void *edx, std::uintptr_t panel,
                                              bool forceRepaint, bool allowForce);
-using Tf2ViewEffectsFade = void(__thiscall *)(void *, Tf2ScreenFadeData &);
-void __fastcall Tf2ViewEffectsFadeHook(void *self, void *edx, Tf2ScreenFadeData &fade);
+using Tf2ViewEffectsGetFadeParams = void(__thiscall *)(void *, unsigned char *, unsigned char *,
+                                                         unsigned char *, unsigned char *, bool *);
+void __fastcall Tf2ViewEffectsGetFadeParamsHook(void *self, void *edx, unsigned char *red,
+                                                unsigned char *green, unsigned char *blue,
+                                                unsigned char *alpha, bool *blend);
 #endif
 void *g_Tf2VguiPanelInterface = nullptr;
-Tf2VguiPanelGetName g_Tf2VguiPanelGetName = nullptr;
+Tf2VguiPanelGetSize g_Tf2VguiPanelGetSize = nullptr;
+Tf2VguiPanelGetAbsPos g_Tf2VguiPanelGetAbsPos = nullptr;
+Tf2VguiPanelGetChildCount g_Tf2VguiPanelGetChildCount = nullptr;
 Tf2VguiPanelPaintTraverse g_Tf2VguiPanelPaintTraverse = nullptr;
-Tf2ViewEffectsFade g_Tf2ViewEffectsFade = nullptr;
-bool g_Tf2ScopeHudHookInstalled = false;
-bool g_Tf2TeleportFadeHookInstalled = false;
-const char *g_Tf2ScopeHudStatus = "Not initialized.";
-const char *g_Tf2TeleportFadeStatus = "Not initialized.";
+Tf2ViewEffectsGetFadeParams g_Tf2ViewEffectsGetFadeParams = nullptr;
+bool g_Tf2HudOverlayHookInstalled = false;
+bool g_Tf2ScreenFadeHookInstalled = false;
+const char *g_Tf2HudOverlayStatus = "Not initialized.";
+const char *g_Tf2ScreenFadeStatus = "Not initialized.";
 void *g_Tf2LogicalScreenOverlayMaterial = nullptr;
 bool g_Tf2ScreenOverlayInitialized = false;
 bool g_Tf2ScreenOverlaySuppressed = false;
@@ -120,9 +113,7 @@ bool Tf2PovPlayerEffectIsolationActive()
 
 bool Tf2PovScreenOverlayShouldSuppress(void *material)
 {
-    const bool playerConditionOverlay = advancedfx::Tf2PovFixes::IsPlayerConditionOverlayMaterial(
-        Tf2PovScreenOverlayMaterialName(material));
-    return Tf2PovPlayerEffectIsolationActive() && playerConditionOverlay;
+    return material && Tf2PovPlayerEffectIsolationActive();
 }
 
 void Tf2PovScreenOverlayStoreMaterial(void *material)
@@ -196,43 +187,49 @@ bool Tf2PovScreenOverlayIsExecutableInModule(void *address, HMODULE module)
         protection == PAGE_EXECUTE_READWRITE || protection == PAGE_EXECUTE_WRITECOPY;
 }
 
-void Tf2PovScopeHudInstall()
+void Tf2PovHudOverlayInstall()
 {
-    if (g_Tf2ScopeHudHookInstalled)
+    if (g_Tf2HudOverlayHookInstalled)
         return;
     HMODULE vguiModule = GetModuleHandleA("vgui2.dll");
     if (!vguiModule)
     {
-        g_Tf2ScopeHudStatus = "Unavailable: vgui2.dll is not loaded.";
+        g_Tf2HudOverlayStatus = "Unavailable: vgui2.dll is not loaded.";
         return;
     }
     using CreateInterfaceFn = void *(*)(const char *, int *);
     auto factory = reinterpret_cast<CreateInterfaceFn>(GetProcAddress(vguiModule, "CreateInterface"));
     if (!factory)
     {
-        g_Tf2ScopeHudStatus = "Unavailable: vgui2.dll CreateInterface was not found.";
+        g_Tf2HudOverlayStatus = "Unavailable: vgui2.dll CreateInterface was not found.";
         return;
     }
     int returnCode = 0;
     g_Tf2VguiPanelInterface = factory("VGUI_Panel009", &returnCode);
     if (!g_Tf2VguiPanelInterface)
     {
-        g_Tf2ScopeHudStatus = "Unavailable: VGUI_Panel009 was not found.";
+        g_Tf2HudOverlayStatus = "Unavailable: VGUI_Panel009 was not found.";
         return;
     }
 
     auto vtable = *reinterpret_cast<void ***>(g_Tf2VguiPanelInterface);
-    auto getName = vtable ? vtable[kTf2VguiPanelGetNameSlot] : nullptr;
+    auto getSize = vtable ? vtable[kTf2VguiPanelGetSizeSlot] : nullptr;
+    auto getAbsPos = vtable ? vtable[kTf2VguiPanelGetAbsPosSlot] : nullptr;
+    auto getChildCount = vtable ? vtable[kTf2VguiPanelGetChildCountSlot] : nullptr;
     auto paintTraverse = vtable ? vtable[kTf2VguiPanelPaintTraverseSlot] : nullptr;
-    if (!Tf2PovScreenOverlayIsExecutableInModule(getName, vguiModule) ||
+    if (!Tf2PovScreenOverlayIsExecutableInModule(getSize, vguiModule) ||
+        !Tf2PovScreenOverlayIsExecutableInModule(getAbsPos, vguiModule) ||
+        !Tf2PovScreenOverlayIsExecutableInModule(getChildCount, vguiModule) ||
         !Tf2PovScreenOverlayIsExecutableInModule(paintTraverse, vguiModule))
     {
         g_Tf2VguiPanelInterface = nullptr;
-        g_Tf2ScopeHudStatus = "Unavailable: VGUI panel methods failed module validation.";
+        g_Tf2HudOverlayStatus = "Unavailable: VGUI panel methods failed module validation.";
         return;
     }
 
-    g_Tf2VguiPanelGetName = reinterpret_cast<Tf2VguiPanelGetName>(getName);
+    g_Tf2VguiPanelGetSize = reinterpret_cast<Tf2VguiPanelGetSize>(getSize);
+    g_Tf2VguiPanelGetAbsPos = reinterpret_cast<Tf2VguiPanelGetAbsPos>(getAbsPos);
+    g_Tf2VguiPanelGetChildCount = reinterpret_cast<Tf2VguiPanelGetChildCount>(getChildCount);
     g_Tf2VguiPanelPaintTraverse = reinterpret_cast<Tf2VguiPanelPaintTraverse>(paintTraverse);
     LONG error = DetourTransactionBegin();
     if (error == NO_ERROR)
@@ -249,79 +246,98 @@ void Tf2PovScopeHudInstall()
     if (error != NO_ERROR)
     {
         g_Tf2VguiPanelInterface = nullptr;
-        g_Tf2VguiPanelGetName = nullptr;
+        g_Tf2VguiPanelGetSize = nullptr;
+        g_Tf2VguiPanelGetAbsPos = nullptr;
+        g_Tf2VguiPanelGetChildCount = nullptr;
         g_Tf2VguiPanelPaintTraverse = nullptr;
-        g_Tf2ScopeHudStatus = "Unavailable: VGUI PaintTraverse hook failed.";
-        Tier0_Warning("POV Sniper scope suppression unavailable (VGUI Detours error %ld).\n",
+        g_Tf2HudOverlayStatus = "Unavailable: VGUI PaintTraverse hook failed.";
+        Tier0_Warning("POV full-screen HUD overlay suppression unavailable (VGUI Detours error %ld).\n",
                       static_cast<long>(error));
         return;
     }
-    g_Tf2ScopeHudHookInstalled = true;
-    g_Tf2ScopeHudStatus = "Installed; HudScope and HudScopeCharge are skipped during POV camera isolation.";
+    g_Tf2HudOverlayHookInstalled = true;
+    g_Tf2HudOverlayStatus = "Installed; full-screen leaf HUD panels are skipped during POV camera isolation.";
+}
+
+bool Tf2PovIsFullscreenHudOverlayPanel(void *self, std::uintptr_t panel)
+{
+    if (!g_Tf2VguiPanelGetSize || !g_Tf2VguiPanelGetAbsPos || !g_Tf2VguiPanelGetChildCount)
+        return false;
+    int x = 0, y = 0, width = 0, height = 0;
+    g_Tf2VguiPanelGetAbsPos(self, panel, &x, &y);
+    g_Tf2VguiPanelGetSize(self, panel, &width, &height);
+    const int childCount = g_Tf2VguiPanelGetChildCount(self, panel);
+    return advancedfx::Tf2PovFixes::IsFullscreenHudOverlayPanel(
+        x, y, width, height, g_Hook_VClient_RenderView.LastWidth,
+        g_Hook_VClient_RenderView.LastHeight, childCount);
 }
 
 #ifdef _WIN64
 void Tf2VguiPanelPaintTraverseHook(void *self, std::uintptr_t panel, bool forceRepaint, bool allowForce)
 #else
 void __fastcall Tf2VguiPanelPaintTraverseHook(void *self, void *edx, std::uintptr_t panel,
-                                             bool forceRepaint, bool allowForce)
+                                              bool forceRepaint, bool allowForce)
 #endif
 {
     if (!g_Tf2VguiPanelPaintTraverse)
         return;
-    if (g_Tf2VguiPanelGetName)
-    {
-        const char *name = g_Tf2VguiPanelGetName(self, panel);
-        if (advancedfx::Tf2PovFixes::IsSniperScopeHudPanelName(name) &&
-            Tf2PovPlayerEffectIsolationActive())
-            return;
-    }
+    if (Tf2PovPlayerEffectIsolationActive() && Tf2PovIsFullscreenHudOverlayPanel(self, panel))
+        return;
     g_Tf2VguiPanelPaintTraverse(self, panel, forceRepaint, allowForce);
 }
 
 #ifdef _WIN64
-void Tf2ViewEffectsFadeHook(void *self, Tf2ScreenFadeData &fade)
+void Tf2ViewEffectsGetFadeParamsHook(void *self, unsigned char *red, unsigned char *green,
+                                     unsigned char *blue, unsigned char *alpha, bool *blend)
 #else
-void __fastcall Tf2ViewEffectsFadeHook(void *self, void *edx, Tf2ScreenFadeData &fade)
+void __fastcall Tf2ViewEffectsGetFadeParamsHook(void *self, void *edx, unsigned char *red,
+                                                unsigned char *green, unsigned char *blue,
+                                                unsigned char *alpha, bool *blend)
 #endif
 {
-    if (!g_Tf2ViewEffectsFade)
+    if (!g_Tf2ViewEffectsGetFadeParams)
         return;
-    if (Tf2PovPlayerEffectIsolationActive() &&
-        advancedfx::Tf2PovFixes::IsTf2TeleporterScreenFade(
-            fade.Duration, fade.HoldTime, fade.Flags,
-            fade.Red, fade.Green, fade.Blue, fade.Alpha))
+    g_Tf2ViewEffectsGetFadeParams(self, red, green, blue, alpha, blend);
+    if (!Tf2PovPlayerEffectIsolationActive())
         return;
-    g_Tf2ViewEffectsFade(self, fade);
+
+    // Mask the final composed screen fade, irrespective of which game effect
+    // requested it. The fade remains in the engine's list and resumes normally
+    // after camera isolation ends.
+    if (red) *red = 0;
+    if (green) *green = 0;
+    if (blue) *blue = 0;
+    if (alpha) *alpha = 0;
+    if (blend) *blend = false;
 }
 
-void Tf2PovTeleportFadeInstall(HMODULE clientModule)
+void Tf2PovScreenFadeInstall(HMODULE clientModule)
 {
-    if (g_Tf2TeleportFadeHookInstalled)
+    if (g_Tf2ScreenFadeHookInstalled)
         return;
     size_t vtableAddress = Afx::BinUtils::FindClassVtable(
         clientModule, ".?AVCViewEffects@@", 0, 0);
     if (!vtableAddress)
     {
-        g_Tf2TeleportFadeStatus = "Unavailable: CViewEffects RTTI vtable was not found.";
+        g_Tf2ScreenFadeStatus = "Unavailable: CViewEffects RTTI vtable was not found.";
         return;
     }
     auto vtable = reinterpret_cast<void **>(vtableAddress);
-    auto fadeMethod = vtable[kTf2ViewEffectsFadeSlot];
-    if (!Tf2PovScreenOverlayIsExecutableInModule(fadeMethod, clientModule))
+    auto getFadeParams = vtable[kTf2ViewEffectsGetFadeParamsSlot];
+    if (!Tf2PovScreenOverlayIsExecutableInModule(getFadeParams, clientModule))
     {
-        g_Tf2TeleportFadeStatus = "Unavailable: IViewEffects::Fade failed module validation.";
+        g_Tf2ScreenFadeStatus = "Unavailable: IViewEffects::GetFadeParams failed module validation.";
         return;
     }
 
-    g_Tf2ViewEffectsFade = reinterpret_cast<Tf2ViewEffectsFade>(fadeMethod);
+    g_Tf2ViewEffectsGetFadeParams = reinterpret_cast<Tf2ViewEffectsGetFadeParams>(getFadeParams);
     LONG error = DetourTransactionBegin();
     if (error == NO_ERROR)
     {
         error = DetourUpdateThread(GetCurrentThread());
         if (error == NO_ERROR)
-            error = DetourAttach(reinterpret_cast<PVOID *>(&g_Tf2ViewEffectsFade),
-                                 reinterpret_cast<PVOID>(Tf2ViewEffectsFadeHook));
+            error = DetourAttach(reinterpret_cast<PVOID *>(&g_Tf2ViewEffectsGetFadeParams),
+                                 reinterpret_cast<PVOID>(Tf2ViewEffectsGetFadeParamsHook));
         if (error == NO_ERROR)
             error = DetourTransactionCommit();
         else
@@ -329,14 +345,14 @@ void Tf2PovTeleportFadeInstall(HMODULE clientModule)
     }
     if (error != NO_ERROR)
     {
-        g_Tf2ViewEffectsFade = nullptr;
-        g_Tf2TeleportFadeStatus = "Unavailable: screen-fade hook failed.";
-        Tier0_Warning("POV teleport-flash suppression unavailable (screen-fade Detours error %ld).\n",
+        g_Tf2ViewEffectsGetFadeParams = nullptr;
+        g_Tf2ScreenFadeStatus = "Unavailable: screen-fade output hook failed.";
+        Tier0_Warning("POV screen-fade isolation unavailable (Detours error %ld).\n",
                       static_cast<long>(error));
         return;
     }
-    g_Tf2TeleportFadeHookInstalled = true;
-    g_Tf2TeleportFadeStatus = "Installed; exact TF2 teleporter and Eureka teleport-home fades are skipped during POV camera isolation.";
+    g_Tf2ScreenFadeHookInstalled = true;
+    g_Tf2ScreenFadeStatus = "Installed; all composed screen fades are hidden during POV camera isolation.";
 }
 
 void Tf2PovScreenOverlayInstall()
@@ -348,8 +364,8 @@ void Tf2PovScreenOverlayInstall()
     if (!clientModule)
     {
         g_Tf2ScreenOverlayStatus = "Unavailable: client.dll is not loaded.";
-        g_Tf2ScopeHudStatus = "Not attempted: client.dll is not loaded.";
-        g_Tf2TeleportFadeStatus = "Not attempted: client.dll is not loaded.";
+        g_Tf2HudOverlayStatus = "Not attempted: client.dll is not loaded.";
+        g_Tf2ScreenFadeStatus = "Not attempted: client.dll is not loaded.";
         return;
     }
 
@@ -402,15 +418,15 @@ void Tf2PovScreenOverlayInstall()
                 {
                     g_Tf2ScreenOverlayHookInstalled = true;
                     g_Tf2ScreenOverlayStatus =
-                        "Installed; recognized local-player condition materials are hidden during POV camera isolation.";
+                        "Installed; all materials assigned to the screen-overlay slot are hidden during POV camera isolation.";
                 }
             }
         }
     }
 
-    Tf2PovScopeHudInstall();
-    if (!g_Tf2TeleportFadeHookInstalled)
-        Tf2PovTeleportFadeInstall(clientModule);
+    Tf2PovHudOverlayInstall();
+    if (!g_Tf2ScreenFadeHookInstalled)
+        Tf2PovScreenFadeInstall(clientModule);
 }
 void Tf2PovScreenOverlayUpdate()
 {
@@ -443,16 +459,16 @@ bool Tf2PovScreenOverlayEnabled()
 
 bool Tf2PovScreenOverlayAvailable()
 {
-    return g_Tf2ScreenOverlayHookInstalled && g_Tf2ScopeHudHookInstalled &&
-           g_Tf2TeleportFadeHookInstalled;
+    return g_Tf2ScreenOverlayHookInstalled && g_Tf2HudOverlayHookInstalled &&
+           g_Tf2ScreenFadeHookInstalled;
 }
 
 const char *Tf2PovScreenOverlayStatus()
 {
     static char status[768];
     std::snprintf(status, sizeof(status),
-                  "Screen-material hook: %s; Sniper scope HUD hook: %s; teleport-flash hook: %s",
-                  g_Tf2ScreenOverlayStatus, g_Tf2ScopeHudStatus, g_Tf2TeleportFadeStatus);
+                  "Screen-overlay material hook: %s; full-screen HUD panel hook: %s; screen-fade output hook: %s",
+                  g_Tf2ScreenOverlayStatus, g_Tf2HudOverlayStatus, g_Tf2ScreenFadeStatus);
     return status;
 }
 } // namespace

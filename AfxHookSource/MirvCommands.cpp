@@ -7317,7 +7317,7 @@ CON_COMMAND(mirv_fix, "Various fixes")
 				Tier0_Msg("Usage: mirv_fix povScreenOverlay 0|1|status\n");
 				return;
 			}
-			Tier0_Msg("POV screen-effect isolation: %s; hooks: %s; current material: %s.\n",
+			Tier0_Msg("POV screen-effect isolation: %s; render hooks: %s; screen-overlay material: %s.\n",
 				MirvFix_GetPovScreenOverlay() ? "enabled" : "disabled",
 				MirvFix_PovScreenOverlayAvailable() ? "installed" : "unavailable",
 				g_Tf2ScreenOverlaySuppressed ? "suppressed" : "visible");

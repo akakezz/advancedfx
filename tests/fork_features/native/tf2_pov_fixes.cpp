@@ -63,21 +63,8 @@ int main()
     Check(!ShouldSuppressScreenOverlay(true, false, true, false, true, true, true),
           "Unsupported games retain player-condition overlays");
 
-    Check(IsPlayerConditionOverlayMaterial("effects/imcookin") &&
-              IsPlayerConditionOverlayMaterial("EFFECTS/INVULN_OVERLAY_RED") &&
-              IsPlayerConditionOverlayMaterial("effects/jarate_overlay") &&
-              IsPlayerConditionOverlayMaterial("effects/bleed_overlay") &&
-              IsPlayerConditionOverlayMaterial("effects/stealth_overlay") &&
-              IsPlayerConditionOverlayMaterial("effects/gas_overlay") &&
-              IsPlayerConditionOverlayMaterial("effects/dodge_overlay") &&
-              IsPlayerConditionOverlayMaterial("effects/milk_screen"),
-          "Known TF2 player-condition overlay materials are recognized");
-    Check(!IsPlayerConditionOverlayMaterial("overlays/env_screenoverlay") &&
-              !IsPlayerConditionOverlayMaterial("effects/unrelated_overlay") &&
-              !IsPlayerConditionOverlayMaterial(nullptr),
-          "Map and unrelated screen overlays are excluded from suppression");
     Check(!ShouldSuppressScreenOverlay(true, true, true, false, true, true, false),
-          "An unrelated overlay remains visible during an independent camera override");
+          "A null screen-overlay slot has nothing to suppress");
 
     Check(ShouldIsolatePovPlayerEffects(true, true, true, false, true, true),
           "POV player-effect isolation activates for supported independent-camera demos");
@@ -86,25 +73,13 @@ int main()
               !ShouldIsolatePovPlayerEffects(true, false, true, false, true, true),
           "Native camera, HLTV and unsupported games keep their player effects");
 
-    Check(IsSniperScopeHudPanelName("HudScope") &&
-              IsSniperScopeHudPanelName("HudScopeCharge") &&
-              IsSniperScopeHudPanelName("HUDSCOPE"),
-          "Only the Sniper scope HUD panels are selected");
-    Check(!IsSniperScopeHudPanelName("HudScopeBackground") &&
-              !IsSniperScopeHudPanelName("HudCrosshair") &&
-              !IsSniperScopeHudPanelName(nullptr),
-          "Unrelated HUD panels are excluded");
-
-    Check(IsTf2TeleporterScreenFade(128, 204, 0x0001, 255, 255, 255, 100),
-          "The regular TF2 teleporter arrival flash is recognized");
-    Check(IsTf2TeleporterScreenFade(128, 128, 0x0001, 255, 255, 255, 255),
-          "The Eureka Effect teleport-home white fade is recognized");
-    Check(!IsTf2TeleporterScreenFade(128, 204, 0x0001, 255, 255, 255, 255) &&
-              !IsTf2TeleporterScreenFade(128, 128, 0x0001, 255, 255, 255, 100) &&
-              !IsTf2TeleporterScreenFade(128, 204, 0x0002, 255, 255, 255, 100) &&
-              !IsTf2TeleporterScreenFade(256, 204, 0x0001, 255, 255, 255, 100) &&
-              !IsTf2TeleporterScreenFade(128, 204, 0x0001, 255, 0, 0, 100),
-          "Non-teleport fades with different alpha, flags, color or timing are preserved");
+    Check(IsFullscreenHudOverlayPanel(0, 0, 1920, 1080, 1920, 1080, 0),
+          "A full-screen leaf HUD panel is recognized as an overlay");
+    Check(!IsFullscreenHudOverlayPanel(0, 0, 1920, 1080, 1920, 1080, 2) &&
+              !IsFullscreenHudOverlayPanel(20, 20, 1880, 1060, 1920, 1080, 0) &&
+              !IsFullscreenHudOverlayPanel(0, 0, 640, 40, 1920, 1080, 0) &&
+              !IsFullscreenHudOverlayPanel(0, 0, 1920, 1080, 0, 1080, 0),
+          "HUD containers, inset widgets, small widgets and invalid viewports are not classified as full-screen overlays");
 
     if (failures)
     {
