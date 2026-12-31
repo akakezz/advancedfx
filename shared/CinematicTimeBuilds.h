@@ -135,35 +135,8 @@ const unsigned char kX64_TF2C_w7_mask[9]={0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x0
 const unsigned char kX64_TF2C_w8_mask[8]={0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff};
 const unsigned char kX64_TF2C_w9_mask[45]={0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff,0x00,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff};
 const unsigned char kX64_TF2C_a0_mask[16]={0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0x00,0x00,0x00,0x00,0xff,0xff,0xff,0xff};
- const Window kX64_TF2C_w[]={
-     {0x1a4046,28,kX64_2026_12_w0_b,nullptr,0,kX64_TF2C_w0_mask},
-     {0x1a4075,28,kX64_2026_12_w1_b,nullptr,0,kX64_TF2C_w1_mask},
-     {0x1a4097,17,kX64_2026_12_w2_b,nullptr,0,kX64_TF2C_w2_mask},
-     {0x41574,32,kX64_2026_12_w3_b,nullptr,0,kX64_TF2C_w3_mask},
-     {0x41596,9,kX64_2026_12_w4_b,nullptr,0,kX64_TF2C_w4_mask},
-     {0x41707,23,kX64_2026_12_w5_b,nullptr,0,kX64_TF2C_w5_mask},
-     {0x41819,8,kX64_2026_12_w6_b,nullptr,0,kX64_TF2C_w6_mask},
-     {0x73f80,9,kX64_2026_12_w7_b,nullptr,0,kX64_TF2C_w7_mask},
-     {0x74a80,8,kX64_2026_12_w8_b,nullptr,0,kX64_TF2C_w8_mask},
-     {0x1a4213,45,kX64_2026_12_w9_b,nullptr,0,kX64_TF2C_w9_mask},
- };
- const Window kX64_TF2C_a[]={
-     {0x18f40,16,kX64_2026_12_a0_b,nullptr,0,kX64_TF2C_a0_mask},
-     {0x18f80,5,kX64_2026_12_a1_b,nullptr,0,nullptr},
-     {0x18fa0,6,kX64_2026_12_a2_b,nullptr,0,nullptr},
- };
- const Build kX64_TF2C_latest={
-     "TF2C x64 (latest tested build; signature-discovered)",Game::TF2Classified,true,0x6b170455,0x802000,
-     0x1a4091,0x10c,0x41594,0x9,
-     kX64_TF2C_w,sizeof(kX64_TF2C_w)/sizeof(kX64_TF2C_w[0]),kX64_TF2C_a,sizeof(kX64_TF2C_a)/sizeof(kX64_TF2C_a[0]),
-     0x523f08,0x369838,0x60,0x73f80,0x5b0,
-     0x471aa0,0x755948,0x54,
-     0x461010,0x35e030,0x38,0x30,0x18f40,0x18fa0,0x1a4240
- };
- 
 
-
- // TF2 x64 build reported by the Dec 23 2026 runtime signature scan.
+// TF2 x64 build reported by the Dec 23 2026 runtime signature scan.
 // Its host timing block and movie call site moved +0x10 from the Dec 15 profile;
 // mixer, getters, audio-clock code, globals and live interface layout are unchanged.
 // Variable operands are masked only where the scanner does so; VerifyBuildReferences,
@@ -194,6 +167,35 @@ const Build kX64_2026_12_23={
     0x471aa0,0x7558c8,0x54,
     0x461010,0x35e030,0x38,0x30,0x18f40,0x18fa0,0x1a4220
 };
+ const Window kX64_TF2C_w[]={
+     {0x1a4046,28,kX64_2026_12_w0_b,nullptr,0,kX64_TF2C_w0_mask},
+     {0x1a4075,28,kX64_2026_12_w1_b,nullptr,0,kX64_TF2C_w1_mask},
+     {0x1a4097,17,kX64_2026_12_w2_b,nullptr,0,kX64_TF2C_w2_mask},
+     {0x41574,32,kX64_2026_12_w3_b,nullptr,0,kX64_TF2C_w3_mask},
+     {0x41596,9,kX64_2026_12_w4_b,nullptr,0,kX64_TF2C_w4_mask},
+     {0x41707,23,kX64_2026_12_w5_b,nullptr,0,kX64_TF2C_w5_mask},
+     {0x41819,8,kX64_2026_12_w6_b,nullptr,0,kX64_TF2C_w6_mask},
+     {0x73f80,9,kX64_2026_12_w7_b,nullptr,0,kX64_TF2C_w7_mask},
+     {0x74a80,8,kX64_2026_12_w8_b,nullptr,0,kX64_TF2C_w8_mask},
+     {0x1a4213,45,kX64_2026_12_w9_b,nullptr,0,kX64_TF2C_w9_mask},
+ };
+ const Window kX64_TF2C_a[]={
+     {0x18f40,16,kX64_2026_12_a0_b,nullptr,0,kX64_TF2C_a0_mask},
+     {0x18f80,5,kX64_2026_12_a1_b,nullptr,0,nullptr},
+     {0x18fa0,6,kX64_2026_12_a2_b,nullptr,0,nullptr},
+ };
+ const Build kX64_TF2C_latest={
+     "TF2C x64 (latest tested build; signature-discovered)",Game::TF2Classified,true,0x6b170455,0x802000,
+     0x1a4091,0x10c,0x41594,0x9,
+     kX64_TF2C_w,sizeof(kX64_TF2C_w)/sizeof(kX64_TF2C_w[0]),kX64_TF2C_a,sizeof(kX64_TF2C_a)/sizeof(kX64_TF2C_a[0]),
+     0x523f08,0x369838,0x60,0x73f80,0x5b0,
+     0x471aa0,0x755948,0x54,
+     0x461010,0x35e030,0x38,0x30,0x18f40,0x18fa0,0x1a4240
+ };
+ 
+
+
+ 
 
 // TF2C x64 3.1.0. Derived from the user-supplied engine.dll; all timing/mixer,
  // getter, audio-clock and object-vtable relationships are recorded exactly.
