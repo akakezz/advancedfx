@@ -4522,6 +4522,11 @@ void New_HostError(const char * fmt, ...) {
 
 // TF2 POV recorder sound mute. The spatialization override uses the Tool Framework
 // interface to retain native player entity sound positioning.
+bool MirvFix_ArmRecorderSoundMute(bool enabled);
+bool MirvFix_GetRecorderSoundMute();
+bool MirvFix_SetRecorderSoundMute(bool enabled);
+bool MirvFix_GetRecorderSoundPosition();
+bool MirvFix_SetRecorderSoundPosition(bool enabled);
 namespace
 {
 struct Tf2ActiveSound
@@ -5061,7 +5066,7 @@ bool MirvFix_SetRecorderSoundTrace(bool enabled)
 	    "Recording sound starts from the POV player's entity index; playback and listener are unchanged.";
 	return true;
 }
-bool MirvFix_SetRecorderSoundPosition(bool enabled)
+bool Tf2SetRecorderSoundPosition(bool enabled)
 {
 	if (!enabled)
 	{
@@ -5089,6 +5094,11 @@ bool MirvFix_SetRecorderSoundPosition(bool enabled)
 		    "Tool Framework spatialization hook unavailable; native sound parameters left unchanged.";
 		return false;
 	}
+	// Switching to World-space restores any prior mute and disables its
+	// pre-playback filter before native Tool Framework spatialization takes over.
+	MirvFix_ArmRecorderSoundMute(false);
+	if (MirvFix_GetRecorderSoundMute())
+		MirvFix_SetRecorderSoundMute(false);
 	g_Tf2RecorderSoundPositioned.store(0, std::memory_order_relaxed);
 	g_Tf2RecorderSoundPositionEnabled.store(true, std::memory_order_relaxed);
 	if (!Tf2RecorderSoundTraceUpdate())
@@ -5130,8 +5140,18 @@ void Tf2RecorderSoundRestore(const Tf2ActiveSound &sound)
 		Tf2RecorderSoundVolume(sound.Guid, found->second.Volume);
 }
 } // namespace
+bool MirvFix_GetRecorderSoundPosition()
+{
+	return g_Tf2RecorderSoundPositionEnabled.load(std::memory_order_relaxed);
+}
+bool MirvFix_SetRecorderSoundPosition(bool enabled)
+{
+	return Tf2SetRecorderSoundPosition(enabled);
+}
 bool MirvFix_ArmRecorderSoundMute(bool enabled)
 {
+	if (enabled && MirvFix_GetRecorderSoundPosition())
+		MirvFix_SetRecorderSoundPosition(false);
 	g_Tf2RecorderMuteArmed.store(enabled);
 	if (!enabled)
 		return true;
@@ -5168,6 +5188,8 @@ bool MirvFix_SetRecorderSoundMute(bool enabled)
 		g_Tf2RecorderSoundStatus = "Disabled; restored volumes of surviving sounds still owned by the mute.";
 		return true;
 	}
+	if (MirvFix_GetRecorderSoundPosition())
+		MirvFix_SetRecorderSoundPosition(false);
 	if (g_Tf2RecorderSoundMute)
 		return true;
 	if (!Tf2RecorderSoundPov() || !SOURCESDK::L4D2::g_pMemAlloc || !CClientToolsTf2::Instance() ||
@@ -7119,25 +7141,67 @@ CON_COMMAND(mirv_fix, "Various fixes")
 		// TF2 recorder sound command.
 		if (!_stricmp(cmd1, "recorderSounds"))
 		{
+			if (argc >= 3 && !_stricmp(args->ArgV(2), "mode"))
+			{
+				if (argc == 4)
+				{
+					const char *modeArg = args->ArgV(3);
+					if (!_stricmp(modeArg, "default"))
+						AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+						    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
+						    static_cast<double>(AfxHookSource::CameraOverlay::RecorderSoundMode::Default));
+					else if (!_stricmp(modeArg, "worldspace") || !_stricmp(modeArg, "world-space"))
+						AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+						    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
+						    static_cast<double>(AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace));
+					else if (!_stricmp(modeArg, "muted"))
+						AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+						    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
+						    static_cast<double>(AfxHookSource::CameraOverlay::RecorderSoundMode::Muted));
+					else if (_stricmp(modeArg, "status"))
+					{
+						Tier0_Warning("Usage: mirv_fix recorderSounds mode default|worldspace|muted|status\n");
+						return;
+					}
+				}
+				else if (argc != 3)
+				{
+					Tier0_Warning("Usage: mirv_fix recorderSounds mode default|worldspace|muted|status\n");
+					return;
+				}
+				const auto mode = AfxHookSource::CameraOverlay::GetRecorderSoundMode();
+				const char *name = mode == AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace ? "world-space" :
+				                   mode == AfxHookSource::CameraOverlay::RecorderSoundMode::Muted ? "muted" : "default";
+				Tier0_Msg("POV recorder audio mode: %s.\n", name);
+				if (mode == AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace)
+					Tier0_Msg("Native spatialization: %s; Tool-mode queries: %llu. %s\n",
+					          MirvFix_GetRecorderSoundPosition() ? "active" : "saved; waiting for POV playback",
+					          g_Tf2RecorderSoundPositioned.load(), g_Tf2RecorderSoundTraceStatus);
+				else if (mode == AfxHookSource::CameraOverlay::RecorderSoundMode::Muted)
+					Tier0_Msg("Recorder mute: %s. %s\n",
+					          MirvFix_GetRecorderSoundMute() ? "active" : "saved; waiting for POV playback",
+					          MirvFix_RecorderSoundStatus());
+				return;
+			}
+			// Backward-compatible alias: position 1 selects World-space; 0 selects Default.
 			if (argc >= 3 && !_stricmp(args->ArgV(2), "position"))
 			{
 				if (argc == 4 && (!std::strcmp(args->ArgV(3), "0") || !std::strcmp(args->ArgV(3), "1")))
+					AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+					    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
+					    static_cast<double>(std::strcmp(args->ArgV(3), "1")
+					        ? AfxHookSource::CameraOverlay::RecorderSoundMode::Default
+					        : AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace));
+				else if (argc != 3 && !(argc == 4 && !_stricmp(args->ArgV(3), "status")))
 				{
-					const bool enabled = !std::strcmp(args->ArgV(3), "1");
-					if (!MirvFix_SetRecorderSoundPosition(enabled))
-						Tier0_Warning("Recorder sound position override unavailable: %s\n",
-						              g_Tf2RecorderSoundTraceStatus);
-					else
-						Tier0_Msg("Recorder sound position override: %s; Tool-mode queries during POV audio mode %llu. %s\n",
-						          g_Tf2RecorderSoundPositionEnabled.load() ? "enabled" : "disabled",
-						          g_Tf2RecorderSoundPositioned.load(), g_Tf2RecorderSoundTraceStatus);
-				}
-				else if (argc == 3 || (argc == 4 && !_stricmp(args->ArgV(3), "status")))
-					Tier0_Msg("Recorder sound position override: %s; Tool-mode queries during POV audio mode %llu. %s\n",
-					          g_Tf2RecorderSoundPositionEnabled.load() ? "enabled" : "disabled",
-					          g_Tf2RecorderSoundPositioned.load(), g_Tf2RecorderSoundTraceStatus);
-				else
 					Tier0_Warning("Usage: mirv_fix recorderSounds position 1|0|status\n");
+					return;
+				}
+				const auto mode = AfxHookSource::CameraOverlay::GetRecorderSoundMode();
+				Tier0_Msg("POV recorder audio mode: %s; Tool-mode queries: %llu. %s\n",
+				          mode == AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace ? "world-space" :
+				          mode == AfxHookSource::CameraOverlay::RecorderSoundMode::Muted ? "muted" : "default",
+				          g_Tf2RecorderSoundPositioned.load(), g_Tf2RecorderSoundTraceStatus);
 				return;
 			}
 			if (argc >= 3 && !_stricmp(args->ArgV(2), "trace"))
@@ -7171,22 +7235,26 @@ CON_COMMAND(mirv_fix, "Various fixes")
 					Tier0_Warning("Usage: mirv_fix recorderSounds trace 1|0|status|dump\n");
 				return;
 			}
+			// Legacy root alias: 0 selects Muted; 1 selects Default.
 			if (argc == 3 && (!std::strcmp(args->ArgV(2), "0") || !std::strcmp(args->ArgV(2), "1")))
-			{
-				if (!MirvFix_SetRecorderSoundMute(!std::strcmp(args->ArgV(2), "0")))
-					Tier0_Warning("Recorder sound mute could not be enabled.\n");
-				else
-					AfxHookSource::CameraOverlay::RememberDemoFixPreference(
-					    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderMute,
-					    !std::strcmp(args->ArgV(2), "0"));
-			}
+				AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+				    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
+				    static_cast<double>(std::strcmp(args->ArgV(2), "0")
+				        ? AfxHookSource::CameraOverlay::RecorderSoundMode::Default
+				        : AfxHookSource::CameraOverlay::RecorderSoundMode::Muted));
 			else if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
-				Tier0_Warning("Usage: mirv_fix recorderSounds 0|1|status (0 mutes, 1 restores)\n");
-			Tier0_Msg("Recorder sounds: %s; active muted sounds %zu; blocked starts %llu. %s\n",
-				MirvFix_GetRecorderSoundMute() ? "muted" : "normal", g_Tf2MutedSounds.size(),
+			{
+				Tier0_Warning("Usage: mirv_fix recorderSounds mode default|worldspace|muted|status\n");
+				return;
+			}
+			const auto mode = AfxHookSource::CameraOverlay::GetRecorderSoundMode();
+			Tier0_Msg("POV recorder audio mode: %s; muted sounds: %zu; blocked starts: %llu. %s\n",
+				mode == AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace ? "world-space" :
+				mode == AfxHookSource::CameraOverlay::RecorderSoundMode::Muted ? "muted" : "default",
+				g_Tf2MutedSounds.size(),
 				static_cast<unsigned long long>(g_Tf2RecorderSoundsBlocked.load()),
 				MirvFix_RecorderSoundStatus());
-			Tier0_Msg("POV demos only. New recorder sounds are blocked before playback; existing sounds are muted/restored by GUID.\n");
+			Tier0_Msg("POV demos only. Use mode to choose one of the three mutually exclusive behaviors.\n");
 			return;
 		}
 		// End TF2 recorder sound command.

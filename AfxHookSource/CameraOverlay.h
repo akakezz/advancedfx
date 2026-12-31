@@ -15,15 +15,22 @@ void SetOpen(bool value);
 bool IsMouseLook();
 void SetMouseLook(bool value);
 void Initialize();
+enum class RecorderSoundMode
+{
+	Default,
+	WorldSpace,
+	Muted
+};
 enum class DemoFixPreference
 {
-	RecorderMute,
+	RecorderSoundMode,
 	Deathcam,
 	SniperPov,
 	NoStaticPropFade,
 	PovScreenOverlay,
 	PlayerInterpolation
 };
+RecorderSoundMode GetRecorderSoundMode();
 void RememberDemoFixPreference(DemoFixPreference setting, double value);
 void PreferencesFrame(); // Engine FRAME_START, including when the overlay is closed.
 void Draw();

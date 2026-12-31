@@ -65,6 +65,8 @@ extern bool GetDemoTickFromClientTime(double, double, int &);
 extern bool MirvFix_SetPovScreenOverlay(bool);
 extern bool MirvFix_GetPovScreenOverlay();
 extern bool MirvFix_PovScreenOverlayAvailable();
+extern bool MirvFix_SetRecorderSoundPosition(bool);
+extern bool MirvFix_GetRecorderSoundPosition();
 namespace AfxHookSource
 {
 namespace CameraOverlay
@@ -2152,7 +2154,9 @@ static double g_ExportFps = 120;
 // operations deliberately stay in memory; saved fixes are armed only for compatible demos.
 static bool g_OverlayPreferencesReady = false;
 static bool g_NoStaticPropFade = false;
-static bool g_DemoMute = false, g_DemoDeathcam = false, g_DemoSmooth = false;
+static RecorderSoundMode g_DemoRecorderSoundMode = RecorderSoundMode::Default;
+static bool g_DemoRecorderSoundModeExplicit = false;
+static bool g_DemoDeathcam = false, g_DemoSmooth = false;
 static bool g_DemoSniperPov = true, g_DemoPovScreenOverlay = true;
 static double g_DemoInterpolation = .1;
 static auto g_DemoFixAttempt = std::chrono::steady_clock::time_point{};
@@ -2166,7 +2170,8 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 	for (bool value : {g_ScenePlayerModels, g_SceneProjectiles, g_SceneWeapons, g_SceneCosmetics,
 	                   g_SceneRagdolls, g_SceneGibs, g_SceneBuildings, g_SceneProps, g_SceneSmoothAnimation,
 	                   g_SceneDrawModels.load(), g_ShowProjectWindow, g_ShowSettingsWindow, g_ShowSequencer, g_ShowCameraControl,
-	                   g_ShowCurveEditor, g_ShowEditorInspector, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums, g_DemoMute, g_DemoDeathcam, g_DemoPovScreenOverlay, g_DemoSniperPov, g_NoStaticPropFade, g_DemoSmooth})
+	                   g_ShowCurveEditor, g_ShowEditorInspector, g_ShowGizmo, g_PreviewHudEnabled, g_ShowCameraGuides, g_CameraFrustums,
+	                   g_DemoRecorderSoundMode != RecorderSoundMode::Default, g_DemoDeathcam, g_DemoPovScreenOverlay, g_DemoSniperPov, g_NoStaticPropFade, g_DemoSmooth})
 	{
 		if (value)
 			bits |= 1ull << bit;
@@ -2204,6 +2209,7 @@ static std::pair<std::uint64_t, size_t> OverlayPreferenceStamp()
 		mixValue(value.size());
 		for (unsigned char c : value) mixValue(c);
 	};
+	mixValue(static_cast<std::uint64_t>(g_DemoRecorderSoundMode));
 	mixValue(static_cast<std::uint64_t>(std::lround(std::clamp(g_OverlayAppearance.Accent.x, 0.0f, 1.0f) * 1000.0f)));
 	mixValue(static_cast<std::uint64_t>(std::lround(std::clamp(g_OverlayAppearance.Accent.y, 0.0f, 1.0f) * 1000.0f)));
 	mixValue(static_cast<std::uint64_t>(std::lround(std::clamp(g_OverlayAppearance.Accent.z, 0.0f, 1.0f) * 1000.0f)));
@@ -2254,13 +2260,52 @@ static void CheckOverlayPreferences()
 		ImGui::MarkIniSettingsDirty();
 	}
 }
+static bool RecorderSoundModePlaybackActive()
+{
+	return g_VEngineClient && g_VEngineClient->IsPlayingDemo() &&
+	       !g_VEngineClient->IsHLTV() && !g_VEngineClient->IsDrawingLoadingImage();
+}
+static void ApplyDemoRecorderSoundMode()
+{
+	switch (g_DemoRecorderSoundMode)
+	{
+	case RecorderSoundMode::Default:
+		if (MirvFix_GetRecorderSoundPosition())
+			MirvFix_SetRecorderSoundPosition(false);
+		MirvFix_ArmRecorderSoundMute(false);
+		if (MirvFix_GetRecorderSoundMute())
+			MirvFix_SetRecorderSoundMute(false);
+		break;
+	case RecorderSoundMode::WorldSpace:
+		MirvFix_ArmRecorderSoundMute(false);
+		if (MirvFix_GetRecorderSoundMute())
+			MirvFix_SetRecorderSoundMute(false);
+		// The hook requires an active TF2/TF2C POV demo. PreferencesFrame retries
+		// so selecting this mode before starting a demo still takes effect.
+		if (RecorderSoundModePlaybackActive() && !MirvFix_GetRecorderSoundPosition())
+			MirvFix_SetRecorderSoundPosition(true);
+		break;
+	case RecorderSoundMode::Muted:
+		if (MirvFix_GetRecorderSoundPosition())
+			MirvFix_SetRecorderSoundPosition(false);
+		MirvFix_ArmRecorderSoundMute(true);
+		if (RecorderSoundModePlaybackActive() && !MirvFix_GetRecorderSoundMute())
+			MirvFix_SetRecorderSoundMute(true);
+		break;
+	}
+}
+RecorderSoundMode GetRecorderSoundMode()
+{
+	return g_DemoRecorderSoundMode;
+}
 void RememberDemoFixPreference(DemoFixPreference setting, double value)
 {
-	if (setting == DemoFixPreference::RecorderMute)
+	if (setting == DemoFixPreference::RecorderSoundMode)
 	{
-		g_DemoMute = value != 0;
-		if (!g_DemoMute)
-			MirvFix_ArmRecorderSoundMute(false);
+		if (!std::isfinite(value) || value < 0 || value > 2 || std::floor(value) != value)
+			return;
+		g_DemoRecorderSoundMode = static_cast<RecorderSoundMode>(static_cast<int>(value));
+		ApplyDemoRecorderSoundMode();
 	}
 	else if (setting == DemoFixPreference::NoStaticPropFade)
 		g_NoStaticPropFade = value != 0;
@@ -2301,15 +2346,13 @@ void PreferencesFrame()
 		MirvFix_SetNoStaticPropFade(g_NoStaticPropFade);
 	if (g_DemoPovScreenOverlay != MirvFix_GetPovScreenOverlay())
 		MirvFix_SetPovScreenOverlay(g_DemoPovScreenOverlay);
-	MirvFix_ArmRecorderSoundMute(g_DemoMute);
+	ApplyDemoRecorderSoundMode();
 	if (g_DemoDeathcam && !MirvFix_GetPovDeathcam())
 		MirvFix_SetPovDeathcam(true);
 	if (g_DemoSniperPov != MirvFix_GetSniperPov())
 		MirvFix_SetSniperPov(g_DemoSniperPov);
 	if (!g_VEngineClient || !g_VEngineClient->IsPlayingDemo() || g_VEngineClient->IsDrawingLoadingImage())
 		return;
-	if (g_DemoMute && !g_VEngineClient->IsHLTV() && !MirvFix_GetRecorderSoundMute())
-		MirvFix_SetRecorderSoundMute(true);
 	if (g_DemoSmooth && MirvFix_PlayerInterpolationAvailable() &&
 	    std::abs(MirvFix_GetPlayerInterpolation() - g_DemoInterpolation) > 1e-6)
 		MirvFix_SetPlayerInterpolation(g_DemoInterpolation);
@@ -2724,8 +2767,22 @@ static void OverlayPaths_ReadLine(ImGuiContext *, ImGuiSettingsHandler *, void *
 	if (key == "CameraFrustums") option=&g_CameraFrustums;
 	if (key == "PreviewHud")
 		option = &g_PreviewHudEnabled;
+	if (key == "FixRecorderSoundMode")
+	{
+		if (val == "0" || val == "1" || val == "2")
+		{
+			g_DemoRecorderSoundMode = static_cast<RecorderSoundMode>(std::atoi(val.c_str()));
+			g_DemoRecorderSoundModeExplicit = true;
+		}
+		return;
+	}
+	// Migrate the old boolean preference when no new-format value is present.
 	if (key == "FixRecorderMute")
-		option = &g_DemoMute;
+	{
+		if (!g_DemoRecorderSoundModeExplicit && (val == "0" || val == "1"))
+			g_DemoRecorderSoundMode = val == "1" ? RecorderSoundMode::Muted : RecorderSoundMode::Default;
+		return;
+	}
 	if (key == "FixNoStaticPropFade")
 		option = &g_NoStaticPropFade;
 	if (key == "FixDeathcam")
@@ -2965,7 +3022,7 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("ShowGizmo=%d\n", int(g_ShowGizmo));
 	out_buf->appendf("PreviewHud=%d\n", int(g_PreviewHudEnabled));
 	out_buf->appendf("CameraGuides=%d\nCameraFrustums=%d\n",int(g_ShowCameraGuides),int(g_CameraFrustums));
-	out_buf->appendf("FixRecorderMute=%d\n", int(g_DemoMute));
+	out_buf->appendf("FixRecorderSoundMode=%d\n", static_cast<int>(g_DemoRecorderSoundMode));
 	out_buf->appendf("FixNoStaticPropFade=%d\n", int(g_NoStaticPropFade));
 	out_buf->appendf("FixDeathcam=%d\n", int(g_DemoDeathcam));
 	out_buf->appendf("FixSniperPov=%d\n", int(g_DemoSniperPov));
@@ -10956,16 +11013,18 @@ static void DrawDemoFixesPanel()
 	ImGui::TextUnformatted("Demo playback fixes");
 	ImGui::Separator();
 
-				bool muteRecorder = g_DemoMute;
-				if (ImGui::Checkbox("Mute recorder sounds", &muteRecorder))
-				{
-					RememberDemoFixPreference(DemoFixPreference::RecorderMute, muteRecorder);
-					MirvFix_SetRecorderSoundMute(muteRecorder);
-				}
-				if (g_DemoMute && !MirvFix_GetRecorderSoundMute())
+				int recorderSoundMode = static_cast<int>(g_DemoRecorderSoundMode);
+				static const char *recorderSoundModes[] = {"Default", "World-space", "Muted"};
+				if (ImGui::Combo("POV player audio", &recorderSoundMode, recorderSoundModes,
+				                 IM_ARRAYSIZE(recorderSoundModes)))
+					RememberDemoFixPreference(DemoFixPreference::RecorderSoundMode, recorderSoundMode);
+				if (g_DemoRecorderSoundMode == RecorderSoundMode::WorldSpace &&
+				    !MirvFix_GetRecorderSoundPosition())
+					TextSecondary("Saved; activates during compatible POV demo playback.");
+				if (g_DemoRecorderSoundMode == RecorderSoundMode::Muted && !MirvFix_GetRecorderSoundMute())
 					TextSecondary("Saved; waiting for compatible POV playback.");
-				TextSecondary("TF2/TF2C POV only; mutes recorder and owned-weapon sounds.");
-				DrawOverlayHint("Blocks new recorder/owned-weapon sounds before playback and mutes surviving sounds. The preference remains enabled for subsequent demos.");
+				TextSecondary("TF2/TF2C POV demos only; choose normal, world-space, or muted recorder audio.");
+				DrawOverlayHint("Default leaves audio unchanged. World-space uses native POV-player entity spatialization. Muted blocks recorder and owned-weapon sounds. These modes are mutually exclusive, and the selected mode is saved for later compatible demos.");
 				bool deathcam = g_DemoDeathcam;
 				if (ImGui::Checkbox("Suppress POV deathcam", &deathcam))
 				{

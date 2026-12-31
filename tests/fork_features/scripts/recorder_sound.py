@@ -20,8 +20,13 @@ resolver=code[code.index('void *Tf2FindStartSound('):code.index('bool Tf2Install
 code=code[:platform_a]+'bool Tf2InstallRecorderSoundHook(void *);\n'+code[platform_b:]
 command = native[native.index('// TF2 recorder sound command.'):native.index('// End TF2 recorder sound command.')]
 preamble = r'''
+RECORDER_SOUND_MODE_ENUM
 DEMO_FIX_PREFERENCE_ENUM
-namespace AfxHookSource{namespace CameraOverlay{void RememberDemoFixPreference(DemoFixPreference,double){}}}
+namespace AfxHookSource{namespace CameraOverlay{
+static RecorderSoundMode g_TestRecorderSoundMode = RecorderSoundMode::Default;
+RecorderSoundMode GetRecorderSoundMode(){return g_TestRecorderSoundMode;}
+void RememberDemoFixPreference(DemoFixPreference,double);
+}}
 namespace advancedfx{namespace Tf2PovFixes{inline bool IsFreezeCamSoundName(const char*){return false;}}}
 #include <algorithm>
 #include <atomic>
@@ -111,6 +116,33 @@ struct CClientToolsTf2 {
 void*SoundFactory(const char*,int*);
 void*(*g_AppSystemFactory)(const char*,int*)=SoundFactory;
 void MirvFix_RecorderSoundUpdate();
+bool MirvFix_SetRecorderSoundPosition(bool);
+bool MirvFix_GetRecorderSoundPosition();
+bool MirvFix_SetRecorderSoundMute(bool);
+bool MirvFix_GetRecorderSoundMute();
+bool MirvFix_ArmRecorderSoundMute(bool);
+namespace AfxHookSource{namespace CameraOverlay{
+void RememberDemoFixPreference(DemoFixPreference setting,double value){
+ if(setting!=DemoFixPreference::RecorderSoundMode)return;
+ if(!std::isfinite(value)||value<0||value>2||std::floor(value)!=value)return;
+ g_TestRecorderSoundMode=static_cast<RecorderSoundMode>(static_cast<int>(value));
+ if(g_TestRecorderSoundMode==RecorderSoundMode::Default){
+  MirvFix_SetRecorderSoundPosition(false);
+  MirvFix_ArmRecorderSoundMute(false);
+  if(MirvFix_GetRecorderSoundMute())MirvFix_SetRecorderSoundMute(false);
+ }else if(g_TestRecorderSoundMode==RecorderSoundMode::WorldSpace){
+  MirvFix_ArmRecorderSoundMute(false);
+  if(MirvFix_GetRecorderSoundMute())MirvFix_SetRecorderSoundMute(false);
+  if(engine.Playing&&!engine.Hltv&&!engine.Loading&&!MirvFix_GetRecorderSoundPosition())
+   MirvFix_SetRecorderSoundPosition(true);
+ }else{
+  MirvFix_SetRecorderSoundPosition(false);
+  MirvFix_ArmRecorderSoundMute(true);
+  if(engine.Playing&&!engine.Hltv&&!engine.Loading&&!MirvFix_GetRecorderSoundMute())
+   MirvFix_SetRecorderSoundMute(true);
+ }
+}
+}}
 '''
 resolver_test = r"""
 std::map<uintptr_t,std::vector<unsigned char>> soundCode;
@@ -384,7 +416,20 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Emit(1,2,4)==77,"disabled stop request still reaches native playback");
  Check(nativeStartSources.size()==beforeDisabledStops+1&&nativeStartSources[beforeDisabledStops]==1,
        "disabled stop request uses only its original source identity");
- puts("Recorder sound mute, POV trace and position override tests passed");return 0;
+ Check(MirvFix_SetRecorderSoundMute(true),"mute can be re-enabled before testing mode transitions");
+ Call({"mirv_fix","recorderSounds","mode","worldspace"});
+ Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace&&
+       MirvFix_GetRecorderSoundPosition()&&!MirvFix_GetRecorderSoundMute(),
+       "world-space selection enables positioning and disables the recorder mute");
+ Call({"mirv_fix","recorderSounds","mode","muted"});
+ Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::Muted&&
+       !MirvFix_GetRecorderSoundPosition()&&MirvFix_GetRecorderSoundMute(),
+       "muted selection disables positioning before enabling the recorder mute");
+ Call({"mirv_fix","recorderSounds","mode","default"});
+ Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::Default&&
+       !MirvFix_GetRecorderSoundPosition()&&!MirvFix_GetRecorderSoundMute(),
+       "default selection disables both POV audio behaviors");
+ puts("Recorder sound mute, POV trace, position override and exclusive mode tests passed");return 0;
 }catch(const std::exception&e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
 '''
 with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
@@ -450,7 +495,9 @@ with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
         image_file.write_bytes(image)
         engine_cases.append(f'RunEngineCase({json.dumps(str(image_file))}, {base}ull, {ambient}ull, {str(arch==64).lower()});')
     preference_header = (root / 'AfxHookSource/CameraOverlay.h').read_text()
+    mode_enum = preference_header[preference_header.index('enum class RecorderSoundMode'):].split(';', 1)[0] + ';'
     preference_enum = preference_header[preference_header.index('enum class DemoFixPreference'):].split(';', 1)[0] + ';'
+    preamble = preamble.replace('RECORDER_SOUND_MODE_ENUM', 'namespace AfxHookSource{namespace CameraOverlay{' + mode_enum + '}}')
     preamble = preamble.replace('DEMO_FIX_PREFERENCE_ENUM', 'namespace AfxHookSource{namespace CameraOverlay{' + preference_enum + '}}')
     source.write_text(preamble + code + resolver_test + test.replace('ENGINE_CASES', ''.join(engine_cases)))
     subprocess.run(['g++', '-std=c++17', '-pthread', '-g', '-I', str(root), '-fsanitize=address,undefined', '-fno-omit-frame-pointer', str(source), '-o', str(out/'recorder_sound')], check=True)
