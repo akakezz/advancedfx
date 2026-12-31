@@ -269,10 +269,11 @@ void __fastcall Tf2VguiPanelPaintTraverseHook(void *self, void *edx, std::uintpt
 {
     if (!g_Tf2VguiPanelPaintTraverse)
         return;
-    if (Tf2PovPlayerEffectIsolationActive() && g_Tf2VguiPanelGetName)
+    if (g_Tf2VguiPanelGetName)
     {
         const char *name = g_Tf2VguiPanelGetName(self, panel);
-        if (advancedfx::Tf2PovFixes::IsSniperScopeHudPanelName(name))
+        if (advancedfx::Tf2PovFixes::IsSniperScopeHudPanelName(name) &&
+            Tf2PovPlayerEffectIsolationActive())
             return;
     }
     g_Tf2VguiPanelPaintTraverse(self, panel, forceRepaint, allowForce);
@@ -442,7 +443,8 @@ bool Tf2PovScreenOverlayEnabled()
 
 bool Tf2PovScreenOverlayAvailable()
 {
-	return g_Tf2ScreenOverlayHookInstalled;
+    return g_Tf2ScreenOverlayHookInstalled && g_Tf2ScopeHudHookInstalled &&
+           g_Tf2TeleportFadeHookInstalled;
 }
 
 const char *Tf2PovScreenOverlayStatus()

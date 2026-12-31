@@ -11043,7 +11043,7 @@ static void DrawDemoFixesPanel()
 					MirvFix_SetPovScreenOverlay(povScreenOverlay);
 				}
 				if (g_DemoPovScreenOverlay && !MirvFix_PovScreenOverlayAvailable())
-					TextSecondary("Saved; waiting for a compatible TF2/TF2C view renderer.");
+					TextSecondary("Saved; one or more screen-effect hooks are unavailable. Check mirv_fix povScreenOverlay status.");
 				TextSecondary("TF2/TF2C POV demos only; hides recognized player-condition effects, the Sniper scope and the Eureka teleport-home flash during independent-camera playback.");
 				DrawOverlayHint("Suppresses recognized player-condition screen materials, the HudScope and HudScopeCharge panels, and the exact Eureka Effect teleport-home white flash. Unrelated HUD elements, map/underwater overlays and other screen fades remain visible. Live play and HLTV are unaffected.");
 
