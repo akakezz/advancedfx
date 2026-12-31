@@ -434,12 +434,14 @@ bool MirvTime_SetTf2CinematicEnabled(bool enabled){
         return fail("Stop recording and invoke on the engine frame thread.");
     Address base=0;std::uint32_t stamp=0,size=0;
     if(!EngineIdentity(base,stamp,size))return fail("Unavailable: requires TF2 or TF2C and its engine.dll.");
-    const TimeBuild *build=B::Find(sizeof(void*)==8,stamp,size);
+    const B::Game game = g_SourceSdkVer == SourceSdkVer_TF2Classified
+        ? B::Game::TF2Classified : B::Game::TF2;
+    const TimeBuild *build=B::Find(game,sizeof(void*)==8,stamp,size);
     // The PE timestamp may differ between games built from the same engine
     // layout. A matching image size is only a candidate selector: every code
     // window, patched branch, and runtime object/vtable is still verified below.
     const bool imageSizeCandidate = !build;
-    if(!build) build=B::FindByImageSize(sizeof(void*)==8,size);
+    if(!build) build=B::FindByImageSize(game,sizeof(void*)==8,size);
     if(!build){
         std::snprintf(g_CinematicStatusText,sizeof(g_CinematicStatusText),
             "Unsupported engine.dll build (%s, PE timestamp 0x%08x, image size 0x%x); no code was patched. See doc/CINEMATIC_TIMESCALE.md.",

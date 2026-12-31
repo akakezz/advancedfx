@@ -92,9 +92,11 @@ static void TableSanity() {
     for (std::size_t i = 0; i < n; ++i) {
         const Build &b = *all[i];
         for (std::size_t j = i + 1; j < n; ++j) CHECK(!(all[j]->is64 == b.is64 && all[j]->timestamp == b.timestamp && all[j]->imageSize == b.imageSize));
-        CHECK(Find(b.is64, b.timestamp, b.imageSize) == &b);
-        CHECK(Find(b.is64, b.timestamp + 1, b.imageSize) == nullptr);
-        CHECK(Find(!b.is64, b.timestamp, b.imageSize) == nullptr);
+        CHECK(Find(b.game, b.is64, b.timestamp, b.imageSize) == &b);
+        CHECK(Find(b.game, b.is64, b.timestamp + 1, b.imageSize) == nullptr);
+        CHECK(Find(b.game, !b.is64, b.timestamp, b.imageSize) == nullptr);
+        const Game otherGame = b.game == Game::TF2 ? Game::TF2Classified : Game::TF2;
+        CHECK(Find(otherGame, b.is64, b.timestamp, b.imageSize) == nullptr);
         auto checkWindows = [&](const Window *w, std::size_t c) {
             for (std::size_t k = 0; k < c; ++k) {
                 CHECK(w[k].size > 0 && w[k].bytes);
@@ -116,22 +118,28 @@ static void TableSanity() {
         CHECK(b.windowCount >= 10 && b.audioWindowCount >= 3);
         CHECK(b.fixedStock != 0 && b.mixStock != 0);
     }
-    // TF2C has an exact identity entry but shares its image size with the
-    // December TF2 x64 profile. Keep both profiles in the fallback list so an
-    // unknown timestamp remains ambiguous rather than guessing which game it is.
+    // TF2 and TF2C can share an image size. Exact and fallback profile
+    // selection must stay within the detected game family.
+    const Build &tf2 = detail::kX64_2026_12;
     const Build &tf2c = detail::kX64_TF2C_latest;
-    CHECK(Find(tf2c.is64, tf2c.timestamp, tf2c.imageSize) == &tf2c);
-    CHECK(Find(tf2c.is64, tf2c.timestamp + 1, tf2c.imageSize) == nullptr);
-    CHECK(Find(!tf2c.is64, tf2c.timestamp, tf2c.imageSize) == nullptr);
-    CHECK(FindByImageSize(tf2c.is64, tf2c.imageSize) == nullptr);
+    CHECK(tf2.imageSize == tf2c.imageSize);
+    CHECK(Find(Game::TF2, tf2.is64, tf2.timestamp, tf2.imageSize) == &tf2);
+    CHECK(Find(Game::TF2Classified, tf2c.is64, tf2c.timestamp, tf2c.imageSize) == &tf2c);
+    CHECK(Find(Game::TF2, tf2c.is64, tf2c.timestamp, tf2c.imageSize) == nullptr);
+    CHECK(Find(Game::TF2Classified, tf2.is64, tf2.timestamp, tf2.imageSize) == nullptr);
+    CHECK(Find(Game::TF2Classified, tf2c.is64, tf2c.timestamp + 1, tf2c.imageSize) == nullptr);
+    CHECK(Find(Game::TF2Classified, !tf2c.is64, tf2c.timestamp, tf2c.imageSize) == nullptr);
+    CHECK(FindByImageSize(Game::TF2, tf2.is64, tf2.imageSize) == &tf2);
+    CHECK(FindByImageSize(Game::TF2Classified, tf2c.is64, tf2c.imageSize) == &tf2c);
 
     // TF2C 3.1.0 has a distinct image size, so it is a unique fallback
     // candidate; the full exact-byte and runtime-object checks still gate patching.
     const Build &tf2c310 = detail::kX64_TF2C_3_1_0;
-    CHECK(Find(tf2c310.is64, tf2c310.timestamp, tf2c310.imageSize) == &tf2c310);
-    CHECK(Find(tf2c310.is64, tf2c310.timestamp + 1, tf2c310.imageSize) == nullptr);
-    CHECK(Find(!tf2c310.is64, tf2c310.timestamp, tf2c310.imageSize) == nullptr);
-    CHECK(FindByImageSize(tf2c310.is64, tf2c310.imageSize) == &tf2c310);
+    CHECK(Find(Game::TF2Classified, tf2c310.is64, tf2c310.timestamp, tf2c310.imageSize) == &tf2c310);
+    CHECK(Find(Game::TF2Classified, tf2c310.is64, tf2c310.timestamp + 1, tf2c310.imageSize) == nullptr);
+    CHECK(Find(Game::TF2Classified, !tf2c310.is64, tf2c310.timestamp, tf2c310.imageSize) == nullptr);
+    CHECK(FindByImageSize(Game::TF2Classified, tf2c310.is64, tf2c310.imageSize) == &tf2c310);
+    CHECK(FindByImageSize(Game::TF2, tf2c310.is64, tf2c310.imageSize) == nullptr);
 }
 
 // Table values that are not read back from a byte window must still agree with the code
@@ -192,11 +200,11 @@ static void LinkChecks(const Build &b, Emu &e, std::uintptr_t B, std::uint32_t i
     CHECK(b.audioGetSlot == 6 * ps && b.audioSetSlot == 7 * ps);
 }
 
-static void TestImage(const char *label, const char *path, bool want64) {
+static void TestImage(const char *label, const char *path, Game game, bool want64) {
     Image im = Load(path);
     if (!im.ok) { std::printf("%s: cannot read %s\n", label, path); ++g_failures; return; }
     CHECK(im.is64 == want64);
-    const Build *b = Find(im.is64, im.timestamp, im.imageSize);
+    const Build *b = Find(game, im.is64, im.timestamp, im.imageSize);
     std::printf("%s: timestamp 0x%08x image size 0x%x -> %s\n", label, im.timestamp, im.imageSize, b ? b->name : "NOT SUPPORTED");
     if (!b) { ++g_failures; return; }
 
@@ -290,9 +298,9 @@ static void TestImage(const char *label, const char *path, bool want64) {
 
 int main() {
     TableSanity();
-    if (const char *p = std::getenv("TF2_ENGINE_X64")) TestImage("TF2 x64", p, true); else std::printf("TF2 x64: TF2_ENGINE_X64 not set, skipped\n");
-    if (const char *p = std::getenv("TF2_ENGINE_X86")) TestImage("TF2 x86", p, false); else std::printf("TF2 x86: TF2_ENGINE_X86 not set, skipped\n");
-    if (const char *p = std::getenv("TF2C_ENGINE_X64")) TestImage("TF2C x64", p, true); else std::printf("TF2C x64: TF2C_ENGINE_X64 not set, skipped\n");
+    if (const char *p = std::getenv("TF2_ENGINE_X64")) TestImage("TF2 x64", p, Game::TF2, true); else std::printf("TF2 x64: TF2_ENGINE_X64 not set, skipped\n");
+    if (const char *p = std::getenv("TF2_ENGINE_X86")) TestImage("TF2 x86", p, Game::TF2, false); else std::printf("TF2 x86: TF2_ENGINE_X86 not set, skipped\n");
+    if (const char *p = std::getenv("TF2C_ENGINE_X64")) TestImage("TF2C x64", p, Game::TF2Classified, true); else std::printf("TF2C x64: TF2C_ENGINE_X64 not set, skipped\n");
     if (g_failures) { std::printf("%d failure(s)\n", g_failures); return 1; }
     std::printf("cinematic_timebuilds_test PASS\n"); return 0;
 }
