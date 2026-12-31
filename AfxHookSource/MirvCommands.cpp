@@ -7187,11 +7187,18 @@ CON_COMMAND(mirv_fix, "Various fixes")
 			if (argc >= 3 && !_stricmp(args->ArgV(2), "position"))
 			{
 				if (argc == 4 && (!std::strcmp(args->ArgV(3), "0") || !std::strcmp(args->ArgV(3), "1")))
-					AfxHookSource::CameraOverlay::RememberDemoFixPreference(
-					    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
-					    static_cast<double>(std::strcmp(args->ArgV(3), "1")
-					        ? AfxHookSource::CameraOverlay::RecorderSoundMode::Default
-					        : AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace));
+				{
+					const auto currentMode = AfxHookSource::CameraOverlay::GetRecorderSoundMode();
+					// The old position switch only controlled positioning. Turning it
+					// off must not also cancel a previously selected Muted mode.
+					if (!std::strcmp(args->ArgV(3), "1") ||
+					    currentMode == AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace)
+						AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+						    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
+						    static_cast<double>(!std::strcmp(args->ArgV(3), "1")
+						        ? AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace
+						        : AfxHookSource::CameraOverlay::RecorderSoundMode::Default));
+				}
 				else if (argc != 3 && !(argc == 4 && !_stricmp(args->ArgV(3), "status")))
 				{
 					Tier0_Warning("Usage: mirv_fix recorderSounds position 1|0|status\n");
@@ -7235,13 +7242,19 @@ CON_COMMAND(mirv_fix, "Various fixes")
 					Tier0_Warning("Usage: mirv_fix recorderSounds trace 1|0|status|dump\n");
 				return;
 			}
-			// Legacy root alias: 0 selects Muted; 1 selects Default.
-			if (argc == 3 && (!std::strcmp(args->ArgV(2), "0") || !std::strcmp(args->ArgV(2), "1")))
+			// Legacy root alias: 0 selects Muted; 1 only restores it, leaving World-space alone.
+			if (argc == 3 && !std::strcmp(args->ArgV(2), "0"))
 				AfxHookSource::CameraOverlay::RememberDemoFixPreference(
 				    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
-				    static_cast<double>(std::strcmp(args->ArgV(2), "0")
-				        ? AfxHookSource::CameraOverlay::RecorderSoundMode::Default
-				        : AfxHookSource::CameraOverlay::RecorderSoundMode::Muted));
+				    static_cast<double>(AfxHookSource::CameraOverlay::RecorderSoundMode::Muted));
+			else if (argc == 3 && !std::strcmp(args->ArgV(2), "1"))
+			{
+				if (AfxHookSource::CameraOverlay::GetRecorderSoundMode() ==
+				    AfxHookSource::CameraOverlay::RecorderSoundMode::Muted)
+					AfxHookSource::CameraOverlay::RememberDemoFixPreference(
+					    AfxHookSource::CameraOverlay::DemoFixPreference::RecorderSoundMode,
+					    static_cast<double>(AfxHookSource::CameraOverlay::RecorderSoundMode::Default));
+			}
 			else if (argc != 2 && !(argc == 3 && !_stricmp(args->ArgV(2), "status")))
 			{
 				Tier0_Warning("Usage: mirv_fix recorderSounds mode default|worldspace|muted|status\n");

@@ -416,19 +416,30 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Emit(1,2,4)==77,"disabled stop request still reaches native playback");
  Check(nativeStartSources.size()==beforeDisabledStops+1&&nativeStartSources[beforeDisabledStops]==1,
        "disabled stop request uses only its original source identity");
- Check(MirvFix_SetRecorderSoundMute(true),"mute can be re-enabled before testing mode transitions");
- Call({"mirv_fix","recorderSounds","mode","worldspace"});
+ Call({"mirv_fix","recorderSounds","0"});
+ Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::Muted&&
+       !MirvFix_GetRecorderSoundPosition()&&MirvFix_GetRecorderSoundMute(),
+       "legacy mute command selects Muted mode");
+ Call({"mirv_fix","recorderSounds","position","0"});
+ Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::Muted&&
+       !MirvFix_GetRecorderSoundPosition()&&MirvFix_GetRecorderSoundMute(),
+       "legacy position-off command does not cancel Muted mode");
+ Call({"mirv_fix","recorderSounds","position","1"});
  Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace&&
        MirvFix_GetRecorderSoundPosition()&&!MirvFix_GetRecorderSoundMute(),
-       "world-space selection enables positioning and disables the recorder mute");
+       "legacy position-on command selects World-space and disables mute");
+ Call({"mirv_fix","recorderSounds","1"});
+ Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::WorldSpace&&
+       MirvFix_GetRecorderSoundPosition()&&!MirvFix_GetRecorderSoundMute(),
+       "legacy mute-off command does not cancel World-space mode");
  Call({"mirv_fix","recorderSounds","mode","muted"});
  Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::Muted&&
        !MirvFix_GetRecorderSoundPosition()&&MirvFix_GetRecorderSoundMute(),
-       "muted selection disables positioning before enabling the recorder mute");
+       "Muted selection disables positioning before enabling the recorder mute");
  Call({"mirv_fix","recorderSounds","mode","default"});
  Check(AfxHookSource::CameraOverlay::GetRecorderSoundMode()==AfxHookSource::CameraOverlay::RecorderSoundMode::Default&&
        !MirvFix_GetRecorderSoundPosition()&&!MirvFix_GetRecorderSoundMute(),
-       "default selection disables both POV audio behaviors");
+       "Default selection disables both POV audio behaviors");
  puts("Recorder sound mute, POV trace, position override and exclusive mode tests passed");return 0;
 }catch(const std::exception&e){fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
 '''
