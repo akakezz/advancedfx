@@ -5287,8 +5287,12 @@ bool Tf2SetRecorderSoundPosition(bool enabled)
 		                  std::shared_ptr<const Tf2RecorderSoundTraceSnapshot>{});
 		return false;
 	}
-	g_Tf2RecorderSoundTraceStatus =
-	    "Native player spatialization enabled; microphone voices use their speaker entities and announcer dialogue stays global.";
+	if (g_Tf2RecorderVoiceChannels.load(std::memory_order_acquire))
+		g_Tf2RecorderSoundTraceStatus =
+		    "Native player spatialization enabled; microphone voices use their speaker entities and announcer dialogue stays global.";
+	else
+		g_Tf2RecorderSoundTraceStatus =
+		    "Native player spatialization enabled; announcer dialogue stays global. Speaker-relative microphone voice is unavailable on this engine build.";
 	return true;
 }
 bool Tf2RecorderSoundQuery()
