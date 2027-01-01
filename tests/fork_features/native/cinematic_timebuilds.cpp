@@ -91,7 +91,7 @@ static void TableSanity() {
     CHECK(n >= 3);
     for (std::size_t i = 0; i < n; ++i) {
         const Build &b = *all[i];
-        for (std::size_t j = i + 1; j < n; ++j) CHECK(!(all[j]->is64 == b.is64 && all[j]->timestamp == b.timestamp && all[j]->imageSize == b.imageSize));
+        for (std::size_t j = i + 1; j < n; ++j) CHECK(!(all[j]->game == b.game && all[j]->is64 == b.is64 && all[j]->timestamp == b.timestamp && all[j]->imageSize == b.imageSize));
         CHECK(Find(b.game, b.is64, b.timestamp, b.imageSize) == &b);
         CHECK(Find(b.game, b.is64, b.timestamp + 1, b.imageSize) == nullptr);
         CHECK(Find(b.game, !b.is64, b.timestamp, b.imageSize) == nullptr);
