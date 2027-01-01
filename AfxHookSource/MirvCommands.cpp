@@ -5100,7 +5100,7 @@ bool Tf2ResolveRecorderVoiceChannels()
 			    0 != std::memcmp(code + 2, "\x48\x8D\x05", 3) ||
 			    0 != std::memcmp(code + 9, "\x4C\x8D\x05", 3) ||
 			    0 != std::memcmp(code + 16, "\x39\x08\x74", 3) ||
-			    0 != std::memcmp(code + 20, "\xFF\xC2\x48\x05\xC0\xAC\x00\x00\x49\x3B\xC0\x7C", 13) ||
+			    0 != std::memcmp(code + 20, "\xFF\xC2\x48\x05\xC0\xAC\x00\x00\x49\x3B\xC0\x7C", 12) ||
 			    code[33] != 0xB8 || 0 != std::memcmp(code + 34, "\xFF\xFF\xFF\xFF", 4) ||
 			    0 != std::memcmp(code + 38, "\xC3\x8B\xC2\xC3", 4))
 				continue;
