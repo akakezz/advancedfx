@@ -6400,48 +6400,134 @@ namespace
 {
 struct RepairDemoIdentity
 {
-	std::string Key, Map;
+	std::string Key, Map, Error;
 	int Ticks = 0;
+	bool Valid = false;
 };
+
+// TF2's Source 1 filesystem exposes VFileSystem022. IFileSystem derives from
+// IAppSystem first and IBaseFileSystem second; keep that base order and the
+// leading IBaseFileSystem virtual slots aligned with tf2_src/public/filesystem.h.
+// Only the operations needed for demo identity are declared here.
+class RepairBaseFileSystem_TF2
+{
+public:
+	virtual int Read(void *output, int size, void *file) = 0;
+	virtual int Write(const void *input, int size, void *file) = 0;
+	virtual void *Open(const char *fileName, const char *options, const char *pathId = nullptr) = 0;
+	virtual void Close(void *file) = 0;
+	virtual void Seek(void *file, int position, int seekType) = 0;
+	virtual unsigned int Tell(void *file) = 0;
+	virtual unsigned int Size(void *file) = 0;
+};
+
+class RepairFileSystem_TF2 : public SOURCESDK::IAppSystem, public RepairBaseFileSystem_TF2
+{
+};
+
 RepairDemoIdentity ReadRepairDemoIdentity(const char *name)
 {
+	RepairDemoIdentity result;
 	if (!name || !*name)
-		throw std::runtime_error("Choose the .dem file currently playing.");
-	std::filesystem::path file(name);
-	if (!file.has_extension())
-		file += ".dem";
-	if (file.is_relative())
 	{
-		auto directory = g_VEngineClient ? g_VEngineClient->GetGameDirectory() : nullptr;
-		if (!directory || !*directory)
-			throw std::runtime_error("The game directory is unavailable; choose an absolute demo filename.");
-		file = std::filesystem::path(directory) / file;
+		result.Error = "Choose the .dem file currently playing.";
+		return result;
 	}
-	file = std::filesystem::weakly_canonical(file);
-	std::ifstream input(file, std::ios::binary);
+
+	std::string fileName(name);
+	if (!std::filesystem::path(fileName).has_extension())
+		fileName += ".dem";
+
+	if (!g_AppSystemFactory)
+	{
+		result.Error = "The engine filesystem is unavailable.";
+		return result;
+	}
+
+	auto fileSystem = reinterpret_cast<RepairFileSystem_TF2 *>(
+	    g_AppSystemFactory("VFileSystem022", nullptr));
+	if (!fileSystem)
+	{
+		result.Error = "Could not access the TF2 engine filesystem (VFileSystem022).";
+		return result;
+	}
+
+	// A null path ID searches every mounted Source filesystem path. Do not
+	// prepend GetGameDirectory() here: the engine's own search paths resolve
+	// the same virtual path that playdemo uses.
+	void *handle = fileSystem->Open(fileName.c_str(), "rb", nullptr);
+	if (!handle)
+	{
+		result.Error = "The selected demo could not be opened through the engine filesystem.";
+		return result;
+	}
+
+	struct FileHandleGuard
+	{
+		RepairFileSystem_TF2 *FileSystem;
+		void *Handle;
+		~FileHandleGuard()
+		{
+			if (Handle)
+				FileSystem->Close(Handle);
+		}
+	} handleGuard{fileSystem, handle};
+
 	unsigned char header[1072];
-	if (!input.read(reinterpret_cast<char *>(header), sizeof(header)) || std::memcmp(header, "HL2DEMO\0", 8))
-		throw std::runtime_error("Cannot read the selected Source demo header.");
+	const int headerSize = static_cast<int>(sizeof(header));
+	const int bytesRead = fileSystem->Read(header, headerSize, handle);
+	if (bytesRead != headerSize)
+	{
+		result.Error = "The engine filesystem returned only " + std::to_string(bytesRead) +
+		               " of 1072 demo-header bytes.";
+		return result;
+	}
+
+	if (0 != std::memcmp(header, "HL2DEMO\0", 8))
+	{
+		result.Error = "The selected file does not contain a Source demo header.";
+		return result;
+	}
+
 	auto integer = [&](int at) {
 		return uint32_t(header[at]) | uint32_t(header[at + 1]) << 8 | uint32_t(header[at + 2]) << 16 |
 		       uint32_t(header[at + 3]) << 24;
 	};
-	if (integer(8) != 3 || integer(1060) > INT_MAX)
-		throw std::runtime_error("The selected file is not a supported Source demo.");
+	const uint32_t protocolVersion = integer(8);
+	const uint32_t playbackTicks = integer(1060);
+	if (protocolVersion != 3 || playbackTicks > INT_MAX)
+	{
+		result.Error = "The selected file uses an unsupported Source demo header.";
+		return result;
+	}
+
 	unsigned long long hash = 14695981039346656037ull;
 	for (auto byte : header)
 	{
 		hash ^= byte;
 		hash *= 1099511628211ull;
 	}
-	RepairDemoIdentity result;
-	result.Key =
-	    file.u8string() + "|" + std::to_string(std::filesystem::file_size(file)) + "|" + std::to_string(hash);
+
+	// Normalize the key only; the demo itself was opened through IFileSystem.
+	// This preserves a stable identity for the relative playdemo paths used by
+	// TF2 while avoiding OS filesystem access for the actual header read.
+	std::filesystem::path keyFile(fileName);
+	if (keyFile.is_relative())
+	{
+		auto directory = g_VEngineClient ? g_VEngineClient->GetGameDirectory() : nullptr;
+		if (directory && *directory)
+			keyFile = std::filesystem::path(directory) / keyFile;
+	}
+	const auto keyPath = keyFile.lexically_normal().generic_u8string();
+	const auto fileSize = fileSystem->Size(handle);
+
+	result.Key = keyPath + "|" + std::to_string(fileSize) + "|" + std::to_string(hash);
 	result.Map.assign(reinterpret_cast<char *>(header + 536), 260);
 	auto end = result.Map.find('\0');
 	if (end != std::string::npos)
 		result.Map.resize(end);
-	result.Ticks = int(integer(1060));
+	result.Ticks = int(playbackTicks);
+	result.Valid = true;
 	return result;
 }
 void BindRepairDemoIdentity(const RepairDemoIdentity &file)
@@ -6465,7 +6551,8 @@ void MirvFix_PlayerRepairNewDemo(const char *name)
 	{
 		try
 		{
-			if (ReadRepairDemoIdentity(name).Key == g_RepairDemo)
+			auto identity = ReadRepairDemoIdentity(name);
+			if (identity.Valid && identity.Key == g_RepairDemo)
 				return;
 		}
 		catch (const std::exception &)
@@ -6482,12 +6569,20 @@ void MirvFix_PlayerRepairNewDemo(const char *name)
 		MirvFix_PlayerAngleTraceEnd();
 	if (!name || !*name)
 		return;
+
 	try
 	{
-		BindRepairDemoIdentity(ReadRepairDemoIdentity(name));
+		auto identity = ReadRepairDemoIdentity(name);
+		if (!identity.Valid)
+		{
+			g_RepairStatus = identity.Error;
+			return;
+		}
+		BindRepairDemoIdentity(identity);
 	}
 	catch (const std::exception &e)
 	{
+		// Keep unexpected filesystem/path failures from escaping the engine callback.
 		g_RepairStatus = e.what();
 	}
 }
@@ -6501,6 +6596,8 @@ bool MirvFix_PlayerRepairBindPlayingDemo(const char *name)
 	try
 	{
 		auto file = ReadRepairDemoIdentity(name);
+		if (!file.Valid)
+			throw std::runtime_error(file.Error);
 		auto demo = g_VEngineClient->GetDemoInfoEx();
 		auto level = g_VEngineClient->GetLevelName();
 		if (!demo || !level || !*level)
