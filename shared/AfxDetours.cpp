@@ -163,7 +163,8 @@ BOOL AfxDetourPtr(PVOID* ptr, PVOID myFunc, PVOID* outTrueFunc)
 		if(outTrueFunc) *outTrueFunc = *ptr;
 		*ptr = myFunc;
 
-		return VirtualProtect(ptr, sizeof(PVOID), oldProtect, NULL);
+		DWORD restoredProtect;
+		return VirtualProtect(ptr, sizeof(PVOID), oldProtect, &restoredProtect);
 	}
 
 	return FALSE;
@@ -191,7 +192,8 @@ BOOL CAfxImportFuncHookBase::Apply(PVOID* ppvFunc)
 		*GetTrueFunc() = *ppvFunc;
 		*ppvFunc = *GetMyFunc();
 
-		return VirtualProtect(ppvFunc, sizeof(*ppvFunc), oldProtect, NULL);
+		DWORD restoredProtect;
+		return VirtualProtect(ppvFunc, sizeof(*ppvFunc), oldProtect, &restoredProtect);
 	}
 
 	return FALSE;
@@ -208,7 +210,8 @@ BOOL CAfxImportFuncHookBase::Unapply(PVOID* ppvFunc)
 			*ppvFunc = *GetTrueFunc();
 			*GetTrueFunc() = nullptr;
 
-			return VirtualProtect(ppvFunc, sizeof(*ppvFunc), oldProtect, NULL);
+			DWORD restoredProtect;
+			return VirtualProtect(ppvFunc, sizeof(*ppvFunc), oldProtect, &restoredProtect);
 		}
 
 		return FALSE;

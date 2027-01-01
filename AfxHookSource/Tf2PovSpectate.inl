@@ -317,8 +317,18 @@ void MirvPovSpectate_InstallEngine(void *engine)
  if (g_PovOriginalAngles.count(table)) return; // Versions can alias one vtable.
  // TF2's client requests 014; HLAE may use 015. All share GetViewAngles at 19 (slot 18 is IsStreaming).
  auto &original = g_PovOriginalAngles[table];
- if (!AfxDetourPtr(reinterpret_cast<PVOID *>(&table[19]), reinterpret_cast<PVOID>(PovGetViewAngles), reinterpret_cast<PVOID *>(&original)))
-  g_PovOriginalAngles.erase(table);
+ auto slot = reinterpret_cast<PVOID *>(&table[19]);
+ const auto hook = reinterpret_cast<PVOID>(PovGetViewAngles);
+ if (!AfxDetourPtr(slot, hook, reinterpret_cast<PVOID *>(&original))) {
+  // The pointer may already be replaced when restoring page protection fails.
+  // Retain the original only if this slot now points at our hook.
+  if (*slot != hook || !original) {
+   g_PovOriginalAngles.erase(table);
+   Tier0_Warning("POV spectating: failed to install the engine GetViewAngles hook.\n");
+  } else {
+   Tier0_Warning("POV spectating: GetViewAngles was hooked, but page protection restoration failed.\n");
+  }
+ }
 }
 
 // Source's local-player visibility and viewmodel selection already consult this
