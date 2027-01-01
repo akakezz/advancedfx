@@ -550,7 +550,7 @@ with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
             virtual_size, rva, size, offset = struct.unpack_from('<IIII', raw, header + 8)
             image[rva:rva + size] = raw[offset:offset + size]
         voice_channels = []
-        for offset in range(len(image) - 42):
+        for offset in range(len(image) - 41):
             code = image[offset:offset + 42]
             if (code[:5] == bytes.fromhex('33 D2 48 8D 05') and
                 code[9:12] == bytes.fromhex('4C 8D 05') and
