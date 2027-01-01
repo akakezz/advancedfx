@@ -17,7 +17,7 @@ code = native[native.index('// TF2 POV recorder sound mute.'):native.index('// E
 platform_a=code.index('// Platform-specific resolver')
 platform_b=code.index('// End platform-specific recorder sound resolver.')
 resolver=code[code.index('void *Tf2FindStartSound('):code.index('bool Tf2InstallRecorderSoundHook(')]
-code=code[:platform_a]+'bool Tf2InstallRecorderSoundHook(void *);\n'+code[platform_b:]
+code=code[:platform_a]+'bool Tf2InstallRecorderSoundHook(void *);\nbool Tf2ResolveRecorderVoiceChannels(){return true;}\n'+code[platform_b:]
 command = native[native.index('// TF2 recorder sound command.'):native.index('// End TF2 recorder sound command.')]
 preamble = r'''
 RECORDER_SOUND_MODE_ENUM
@@ -256,6 +256,58 @@ void Call(std::initializer_list<const char*> words){struct Args{std::vector<cons
 '''+command+r'''
 }
 int main(){try{ResolverTests();ENGINE_CASES
+ // Native network voice channels are reattached to the corresponding speaker entity.
+ std::vector<unsigned char> fakeVoiceChannels(g_Tf2VoiceChannelCount*g_Tf2VoiceChannelStride,0);
+ auto voiceBase=reinterpret_cast<std::uintptr_t>(fakeVoiceChannels.data());
+ int speakerA=2,speakerB=3,speakerC=4,unused=-1;
+ memcpy(fakeVoiceChannels.data(),&speakerA,sizeof(speakerA));
+ memcpy(fakeVoiceChannels.data()+4*g_Tf2VoiceChannelStride,&speakerB,sizeof(speakerB));
+ memcpy(fakeVoiceChannels.data()+g_Tf2VoiceChannelStride,&speakerC,sizeof(speakerC));
+ memcpy(fakeVoiceChannels.data()+2*g_Tf2VoiceChannelStride,&unused,sizeof(unused));
+ g_Tf2RecorderSoundPositionEnabled.store(true);
+ g_Tf2RecorderSoundPositionPlayer.store(1);
+ Tf2StartSoundPrefix microphone{};microphone.Source=1;microphone.Channel=g_Tf2ChanVoiceBase;
+ microphone.SoundLevel=60;microphone.UpdatePositions=false;microphone.Volume=.7f;microphone.Pitch=100;
+ Check(Tf2RecorderSoundPositionSpecialChannels(&microphone,voiceBase),"network microphone channel is intercepted");
+ Check(microphone.Source==speakerA&&microphone.SoundLevel==g_Tf2SoundLevelTalking&&microphone.UpdatePositions,
+       "microphone audio uses the actual speaking player's entity and native talking attenuation");
+ Check(fakeVoiceChannels[g_Tf2VoiceChannelProximityOffset]==1,
+       "voice-channel proximity state is synchronized for native channel cleanup");
+ Tf2StartSoundPrefix fourthChannel{};fourthChannel.Source=1;fourthChannel.Channel=g_Tf2ChanVoiceBase+4;
+ Check(Tf2RecorderSoundPositionSpecialChannels(&fourthChannel,voiceBase)&&fourthChannel.Source==speakerB,
+       "last native voice channel maps to its fifth speaker slot");
+ Tf2StartSoundPrefix alreadyProximity{};alreadyProximity.Source=speakerC;
+ alreadyProximity.Channel=g_Tf2ChanVoiceBase+1;
+ Check(Tf2RecorderSoundPositionSpecialChannels(&alreadyProximity,voiceBase)&&alreadyProximity.Source==speakerC,
+       "already speaker-relative voice remains on the same speaker");
+ Tf2StartSoundPrefix unusedChannel{};unusedChannel.Source=1;
+ unusedChannel.Channel=g_Tf2ChanVoiceBase+2;unusedChannel.SoundLevel=60;
+ Check(!Tf2RecorderSoundPositionSpecialChannels(&unusedChannel,voiceBase)&&
+       unusedChannel.Source==1&&unusedChannel.SoundLevel==60,
+       "inactive voice channel slots are left unchanged");
+ Tf2StartSoundPrefix unrelatedChannel{};unrelatedChannel.Source=1;unrelatedChannel.Channel=13;
+ Check(!Tf2RecorderSoundPositionSpecialChannels(&unrelatedChannel,voiceBase)&&unrelatedChannel.Source==1,
+       "ordinary game sound channels are not treated as microphone voice");
+ Tf2StartSoundPrefix announcer{};announcer.Source=1;announcer.Channel=g_Tf2ChanVoice2;
+ announcer.SoundLevel=g_Tf2SoundLevelTalking;announcer.UpdatePositions=true;
+ announcer.Origin[0]=10;announcer.Origin[1]=20;announcer.Origin[2]=30;
+ announcer.Volume=.65f;announcer.Pitch=112;
+ Check(Tf2RecorderSoundPositionSpecialChannels(&announcer,voiceBase),"announcer voice channel is intercepted");
+ Check(announcer.Source==0&&announcer.SoundLevel==g_Tf2SoundLevelNone&&!announcer.UpdatePositions&&
+       announcer.Origin[0]==0&&announcer.Origin[1]==0&&announcer.Origin[2]==0&&
+       announcer.Volume==.65f&&announcer.Pitch==112,
+       "announcer dialogue remains global without changing its volume or pitch");
+ engine.Playing=false;
+ Tf2StartSoundPrefix liveVoice{};liveVoice.Source=1;liveVoice.Channel=g_Tf2ChanVoiceBase;
+ Check(!Tf2RecorderSoundPositionSpecialChannels(&liveVoice,voiceBase)&&liveVoice.Source==1,
+       "live gameplay voice is never rewritten");
+ engine.Playing=true;engine.Hltv=true;
+ Tf2StartSoundPrefix stvVoice{};stvVoice.Source=1;stvVoice.Channel=g_Tf2ChanVoiceBase;
+ Check(!Tf2RecorderSoundPositionSpecialChannels(&stvVoice,voiceBase)&&stvVoice.Source==1,
+       "STV voice is never rewritten");
+ engine.Hltv=false;
+ g_Tf2RecorderSoundPositionEnabled.store(false);
+ g_Tf2RecorderSoundPositionPlayer.store(0);
  table[16]=(void*)Volume;table[17]=(void*)Query;
  Check(!MirvFix_GetRecorderSoundMute(),"default off");
  Check(MirvFix_ArmRecorderSoundMute(true),"saved preference prepares the verified hook before activation");Check(!MirvFix_GetRecorderSoundMute()&&Emit(1)==0&&Emit(3)==0,"armed preference suppresses first POV recorder/owned-weapon onsets before per-frame activation");Check(Emit(1,8)==77&&Emit(-1,6,0,true)==77&&Emit(1,2,32)==77,"arming preserves microphone voice, ambient and stop requests");engine.Hltv=true;Check(Emit(1)==77,"armed preference never mutes STV");engine.Hltv=false;engine.Playing=false;Check(Emit(1)==77,"armed preference never mutes live play");engine.Playing=true;MirvFix_ArmRecorderSoundMute(false);Check(Emit(1)==77,"disarming immediately restores starts");starts=0;
@@ -479,6 +531,19 @@ with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
             header = pe + 24 + opt + i * 40
             virtual_size, rva, size, offset = struct.unpack_from('<IIII', raw, header + 8)
             image[rva:rva + size] = raw[offset:offset + size]
+        voice_channels = []
+        for offset in range(len(image) - 42):
+            code = image[offset:offset + 42]
+            if (code[:5] == bytes.fromhex('33 D2 48 8D 05') and
+                code[9:12] == bytes.fromhex('4C 8D 05') and
+                code[16:19] == bytes.fromhex('39 08 74') and
+                code[20:33] == bytes.fromhex('FF C2 48 05 C0 AC 00 00 49 3B C0 7C 00')[:12] + code[32:33] and
+                code[33:42] == bytes.fromhex('B8 FF FF FF FF C3 8B C2 C3')):
+                start_rva = offset + 9 + struct.unpack_from('<i', image, offset + 5)[0]
+                end_rva = offset + 16 + struct.unpack_from('<i', image, offset + 12)[0]
+                if 0 <= start_rva < end_rva <= len(image) and end_rva - start_rva == 5 * 0xACC0:
+                    voice_channels.append((start_rva, end_rva))
+        assert len(voice_channels) == 1, f'Unique verified five-channel voice array in {engine_file}'
         name = base + image.index(b'IEngineSoundClient003\\0')
         factories = []
         if arch == 64:
