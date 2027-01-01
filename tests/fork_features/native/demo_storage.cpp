@@ -209,6 +209,22 @@ void TestBookmarks(const std::filesystem::path &root)
           jsonOnlyBookmarks[0].RecordedAt.empty(),
           "The recovery operation returns only genuine JSON-only bookmarks");
 
+    // TF2 bookmark JSON can also omit the optional ds_mark description.
+    // In that case recovery should retain TF2's normal "General" fallback.
+    const auto defaultValueFolder = root / "bookmark-json-default-value";
+    WriteText(defaultValueFolder / "default.json",
+        "{\n"
+        "  \"events\": [\n"
+        "    {\"name\": \"Bookmark\", \"tick\": 7}\n"
+        "  ]\n"
+        "}\n");
+    std::vector<FolderBookmark> defaultValueBookmarks;
+    Check(ListFolderJsonOnlyBookmarks(defaultValueFolder, defaultValueBookmarks, &error) &&
+          defaultValueBookmarks.size() == 1 &&
+          defaultValueBookmarks[0].Label == "General" &&
+          defaultValueBookmarks[0].Tick == 7,
+          "JSON-only bookmarks without a value use TF2's default General description");
+
     // Windows demo filenames are case-insensitive for ordinary ASCII names,
     // while master and per-demo JSON filenames can retain different casing. Duplicate ticks must
     // still reconcile one-to-one in their original master-list order.
