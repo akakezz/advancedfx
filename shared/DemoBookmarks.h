@@ -52,18 +52,23 @@ struct Document
     bool Loaded = false;
 };
 
-// Read TF2's per-demo JSON bookmark records, attaching their master-listing
-// timestamps when available. If the JSON file is absent, _events.txt is used
-// as a recovery/fallback source for this demo.
+// Read TF2's per-demo JSON bookmark records, preferring the current tick,
+// label and timestamp from _events.txt when the two files differ. If the JSON
+// file is absent, _events.txt is used as a recovery/fallback source.
 bool Load(const std::filesystem::path &demoFile, Document &document,
           std::string *error = nullptr);
 
-// Read the folder-wide _events.txt and per-demo JSON files and return every
-// bookmark in the folder, including JSON-only entries and demos that have not
-// been indexed by DemoLibrary. Entries present in both files are returned once.
+// Read only the folder-wide _events.txt. This is the fast, authoritative
+// source for the normal bookmark browser and preserves master-file line order.
 bool ListFolderBookmarks(const std::filesystem::path &demoFolder,
                          std::vector<FolderBookmark> &bookmarks,
                          std::string *error = nullptr);
+
+// Explicit recovery scan for bookmarks that exist in per-demo JSON but have
+// no corresponding master-list record. This enumerates and parses JSON files.
+bool ListFolderJsonOnlyBookmarks(const std::filesystem::path &demoFolder,
+                                 std::vector<FolderBookmark> &bookmarks,
+                                 std::string *error = nullptr);
 
 // Persist the current bookmark list to both the per-demo JSON and the folder's
 // _events.txt. Refuses to overwrite either file if it changed since Load().

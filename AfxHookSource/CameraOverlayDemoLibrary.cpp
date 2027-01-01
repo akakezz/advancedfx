@@ -90,6 +90,36 @@ struct DemoBookmarkListEntry
     std::string SearchKey;
 };
 
+static constexpr std::size_t NoDemoBookmarkIndex = static_cast<std::size_t>(-1);
+
+static bool DemoBookmarkListEntryLess(const DemoBookmarkListEntry &a,
+                                      const DemoBookmarkListEntry &b)
+{
+    if (a.SourceRoot.u8string() != b.SourceRoot.u8string())
+        return a.SourceRoot.u8string() < b.SourceRoot.u8string();
+    const bool aHasMaster = a.MasterLineIndex != NoDemoBookmarkIndex;
+    const bool bHasMaster = b.MasterLineIndex != NoDemoBookmarkIndex;
+    if (aHasMaster != bHasMaster) return aHasMaster;
+    if (aHasMaster && a.MasterLineIndex != b.MasterLineIndex)
+        return a.MasterLineIndex < b.MasterLineIndex;
+    if (!aHasMaster && a.DemoFile.u8string() != b.DemoFile.u8string())
+        return a.DemoFile.u8string() < b.DemoFile.u8string();
+    if (!aHasMaster && a.JsonEventIndex != b.JsonEventIndex)
+        return a.JsonEventIndex < b.JsonEventIndex;
+    if (a.DemoFile.u8string() != b.DemoFile.u8string())
+        return a.DemoFile.u8string() < b.DemoFile.u8string();
+    return a.Tick < b.Tick;
+}
+
+static std::string DemoBookmarkListSearchKey(const DemoBookmarkListEntry &item)
+{
+    std::string key = item.Label + " " + item.DemoFile.filename().u8string() + " " +
+        item.SourceRoot.u8string() + " " + item.RecordedAt + " " + std::to_string(item.Tick);
+    for (auto &c : key)
+        if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
+    return key;
+}
+
 struct DemoBookmarkRootScanTiming
 {
     std::filesystem::path Root;
@@ -104,6 +134,8 @@ struct DemoBookmarkScanResult
     std::vector<DemoBookmarkRootScanTiming> RootTimings;
     std::string Status;
     std::uint64_t RequestGeneration = 0;
+    std::size_t JsonOnlyBookmarkCount = 0;
+    bool IncludesJsonOnly = false;
     bool Completed = false;
 };
 
@@ -213,7 +245,11 @@ struct DemoLibraryUiState
     int BookmarkSelectedTick = -1;
     std::string BookmarkSelectedLabel;
     std::string BookmarkSelectedRecordedAt;
-    std::size_t BookmarkSelectedJsonEventIndex = static_cast<std::size_t>(-1);
+    std::size_t BookmarkSelectedJsonEventIndex = NoDemoBookmarkIndex;
+    std::size_t BookmarkSelectedMasterLineIndex = NoDemoBookmarkIndex;
+    std::size_t BookmarkJsonOnlyRecoveryCount = 0;
+    bool BookmarkJsonOnlyRecoveryLoaded = false;
+    bool BookmarkScanIncludesJsonOnly = false;
     bool BookmarkSelectionPending = false;
     bool BookmarkListLoaded = false;
     bool BookmarkListDirty = true;
@@ -223,6 +259,21 @@ struct DemoLibraryUiState
     bool PendingDeleteEnabledCaches = false;
 };
 static DemoLibraryUiState g_DemoLibraryUi;
+
+static bool DemoBookmarkResultMatchesSelection(
+    const DemoBookmarkListEntry &candidate, const DemoLibraryUiState &ui)
+{
+    if (candidate.DemoFile != ui.BookmarkDemoFile ||
+        candidate.Tick != ui.BookmarkSelectedTick ||
+        candidate.Label != ui.BookmarkSelectedLabel ||
+        candidate.RecordedAt != ui.BookmarkSelectedRecordedAt)
+        return false;
+    if (ui.BookmarkSelectedMasterLineIndex != NoDemoBookmarkIndex)
+        return candidate.MasterLineIndex == ui.BookmarkSelectedMasterLineIndex;
+    if (ui.BookmarkSelectedJsonEventIndex != NoDemoBookmarkIndex)
+        return candidate.JsonEventIndex == ui.BookmarkSelectedJsonEventIndex;
+    return true;
+}
 
 struct DemoBookmarkEditorState
 {
@@ -314,6 +365,68 @@ static bool ReloadDemoBookmarkEditor(DemoBookmarkEditorState &editor)
     return reloaded.Document.Loaded;
 }
 
+static void UpdateDemoBookmarkResultsAfterSave(const DemoBookmarkEditorState &editor)
+{
+    auto &ui = g_DemoLibraryUi;
+    if (ui.BookmarkWorker.valid())
+    {
+        // Saving while an initial/refresh scan is active invalidates that
+        // snapshot so its pre-save rows cannot replace the updated bookmark.
+        ++ui.BookmarkRequestGeneration;
+        ui.BookmarkListDirty = true;
+        if (ui.BookmarkCancel) ui.BookmarkCancel->store(true);
+        return;
+    }
+    if (!ui.BookmarkListLoaded)
+    {
+        ui.BookmarkListDirty = true;
+        return;
+    }
+    const auto roots = g_DemoLibrary.Roots();
+    const auto rootKey = DemoBookmarkEditorKey(editor.File.parent_path());
+    const auto root = std::find_if(roots.begin(), roots.end(), [&](const auto &candidate) {
+        return DemoBookmarkEditorKey(candidate) == rootKey;
+    });
+    if (root == roots.end()) return;
+
+    const auto fileKey = DemoBookmarkEditorKey(editor.File);
+    ui.BookmarkResults.erase(std::remove_if(ui.BookmarkResults.begin(), ui.BookmarkResults.end(),
+        [&](const DemoBookmarkListEntry &item) {
+            return DemoBookmarkEditorKey(item.DemoFile) == fileKey;
+        }), ui.BookmarkResults.end());
+
+    for (const auto &bookmark : editor.Document.Bookmarks)
+    {
+        if (bookmark.MasterLineIndex == NoDemoBookmarkIndex) continue;
+        DemoBookmarkListEntry item;
+        item.DemoFile = editor.File;
+        item.SourceRoot = *root;
+        item.Label = bookmark.Label;
+        item.RecordedAt = bookmark.RecordedAt;
+        item.Tick = bookmark.Tick;
+        item.MasterLineIndex = bookmark.MasterLineIndex;
+        item.JsonEventIndex = bookmark.JsonEventIndex;
+        item.SearchKey = DemoBookmarkListSearchKey(item);
+        ui.BookmarkResults.emplace_back(std::move(item));
+    }
+    std::stable_sort(ui.BookmarkResults.begin(), ui.BookmarkResults.end(), DemoBookmarkListEntryLess);
+    ui.BookmarkJsonOnlyRecoveryCount = static_cast<std::size_t>(std::count_if(
+        ui.BookmarkResults.begin(), ui.BookmarkResults.end(),
+        [](const DemoBookmarkListEntry &item) {
+            return item.MasterLineIndex == NoDemoBookmarkIndex &&
+                item.JsonEventIndex != NoDemoBookmarkIndex;
+        }));
+    ui.SelectedBookmarkResult = -1;
+    for (std::size_t i = 0; i < ui.BookmarkResults.size(); ++i)
+        if (DemoBookmarkResultMatchesSelection(ui.BookmarkResults[i], ui))
+        {
+            ui.SelectedBookmarkResult = static_cast<int>(i);
+            break;
+        }
+    ++ui.BookmarkResultsGeneration;
+    ui.BookmarkFilterGeneration = 0;
+}
+
 static bool SaveDemoBookmarkEditor(DemoBookmarkEditorState &editor)
 {
     std::string error;
@@ -323,7 +436,6 @@ static bool SaveDemoBookmarkEditor(DemoBookmarkEditorState &editor)
         return false;
     }
     editor.Status = editor.Document.Warning.empty() ? "TF2 bookmark files updated." : editor.Document.Warning;
-    g_DemoLibraryUi.BookmarkListDirty = true;
     if (editor.Selected >= static_cast<int>(editor.Document.Bookmarks.size()))
         editor.Selected = editor.Document.Bookmarks.empty() ? -1 : int(editor.Document.Bookmarks.size() - 1);
     if (editor.Selected >= 0)
@@ -336,14 +448,17 @@ static bool SaveDemoBookmarkEditor(DemoBookmarkEditorState &editor)
         g_DemoLibraryUi.BookmarkSelectedLabel = bookmark.Label;
         g_DemoLibraryUi.BookmarkSelectedRecordedAt = bookmark.RecordedAt;
         g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = bookmark.JsonEventIndex;
+        g_DemoLibraryUi.BookmarkSelectedMasterLineIndex = bookmark.MasterLineIndex;
     }
     else if (g_DemoLibraryUi.BookmarkDemoFile == editor.File)
     {
         g_DemoLibraryUi.BookmarkSelectedTick = -1;
         g_DemoLibraryUi.BookmarkSelectedLabel.clear();
         g_DemoLibraryUi.BookmarkSelectedRecordedAt.clear();
-        g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = static_cast<std::size_t>(-1);
+        g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = NoDemoBookmarkIndex;
+        g_DemoLibraryUi.BookmarkSelectedMasterLineIndex = NoDemoBookmarkIndex;
     }
+    UpdateDemoBookmarkResultsAfterSave(editor);
     return true;
 }
 
@@ -359,7 +474,8 @@ static void SelectDemoBookmark(DemoBookmarkEditorState &editor, int index)
             g_DemoLibraryUi.BookmarkSelectedTick = -1;
             g_DemoLibraryUi.BookmarkSelectedLabel.clear();
             g_DemoLibraryUi.BookmarkSelectedRecordedAt.clear();
-            g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = static_cast<std::size_t>(-1);
+            g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = NoDemoBookmarkIndex;
+            g_DemoLibraryUi.BookmarkSelectedMasterLineIndex = NoDemoBookmarkIndex;
         }
         return;
     }
@@ -372,6 +488,7 @@ static void SelectDemoBookmark(DemoBookmarkEditorState &editor, int index)
     g_DemoLibraryUi.BookmarkSelectedLabel = bookmark.Label;
     g_DemoLibraryUi.BookmarkSelectedRecordedAt = bookmark.RecordedAt;
     g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = bookmark.JsonEventIndex;
+    g_DemoLibraryUi.BookmarkSelectedMasterLineIndex = bookmark.MasterLineIndex;
 }
 
 static void ResetDemoLibrarySearchResults()
@@ -834,16 +951,30 @@ static std::string DemoLibraryUniqueSourceFolderLabel(
 static DemoBookmarkScanResult BuildDemoBookmarkList(
     const std::vector<std::filesystem::path> &roots,
     const std::shared_ptr<std::atomic_bool> &cancel,
-    std::uint64_t requestGeneration)
+    std::uint64_t requestGeneration,
+    bool includeJsonOnly)
 {
     DemoBookmarkScanResult result;
     result.RequestGeneration = requestGeneration;
-    auto lower = [](std::string value) {
-        for (auto &c : value)
-            if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
-        return value;
-    };
+    result.IncludesJsonOnly = includeJsonOnly;
     std::size_t folderErrors = 0;
+    auto append = [&](const std::filesystem::path &root,
+                      std::vector<advancedfx::DemoBookmarks::FolderBookmark> &bookmarks) {
+        for (auto &bookmark : bookmarks)
+        {
+            DemoBookmarkListEntry item;
+            item.DemoFile = std::move(bookmark.DemoFile);
+            item.SourceRoot = root;
+            item.Label = std::move(bookmark.Label);
+            item.RecordedAt = std::move(bookmark.RecordedAt);
+            item.Tick = bookmark.Tick;
+            item.MasterLineIndex = bookmark.MasterLineIndex;
+            item.JsonEventIndex = bookmark.JsonEventIndex;
+            item.SearchKey = DemoBookmarkListSearchKey(item);
+            result.Results.emplace_back(std::move(item));
+        }
+    };
+
     for (const auto &root : roots)
     {
         if (cancel && cancel->load())
@@ -852,16 +983,12 @@ static DemoBookmarkScanResult BuildDemoBookmarkList(
             return result;
         }
         const auto start = std::chrono::steady_clock::now();
-        std::vector<advancedfx::DemoBookmarks::FolderBookmark> folderBookmarks;
-        std::string error;
-        const bool success = advancedfx::DemoBookmarks::ListFolderBookmarks(root, folderBookmarks, &error);
         DemoBookmarkRootScanTiming timing;
         timing.Root = root;
-        timing.ElapsedMilliseconds = static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - start).count());
-        timing.BookmarkCount = folderBookmarks.size();
-        if (!success)
+        const auto resultCountBeforeRoot = result.Results.size();
+        std::vector<advancedfx::DemoBookmarks::FolderBookmark> folderBookmarks;
+        std::string error;
+        if (!advancedfx::DemoBookmarks::ListFolderBookmarks(root, folderBookmarks, &error))
         {
             ++folderErrors;
             timing.Error = error;
@@ -869,37 +996,41 @@ static DemoBookmarkScanResult BuildDemoBookmarkList(
         }
         else
         {
-            for (auto &bookmark : folderBookmarks)
+            append(root, folderBookmarks);
+            if (includeJsonOnly)
             {
-                DemoBookmarkListEntry item;
-                item.DemoFile = std::move(bookmark.DemoFile);
-                item.SourceRoot = root;
-                item.Label = std::move(bookmark.Label);
-                item.RecordedAt = std::move(bookmark.RecordedAt);
-                item.Tick = bookmark.Tick;
-                item.MasterLineIndex = bookmark.MasterLineIndex;
-                item.JsonEventIndex = bookmark.JsonEventIndex;
-                item.SearchKey = lower(item.Label + " " + item.DemoFile.filename().u8string() + " " +
-                    item.SourceRoot.u8string() + " " + item.RecordedAt + " " +
-                    std::to_string(item.Tick));
-                result.Results.emplace_back(std::move(item));
+                std::vector<advancedfx::DemoBookmarks::FolderBookmark> jsonOnlyBookmarks;
+                std::string recoveryError;
+                if (advancedfx::DemoBookmarks::ListFolderJsonOnlyBookmarks(root, jsonOnlyBookmarks, &recoveryError))
+                {
+                    result.JsonOnlyBookmarkCount += jsonOnlyBookmarks.size();
+                    append(root, jsonOnlyBookmarks);
+                }
+                else
+                {
+                    ++folderErrors;
+                    timing.Error = recoveryError;
+                    if (result.Status.empty()) result.Status = recoveryError;
+                }
             }
         }
+        timing.ElapsedMilliseconds = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count());
+        timing.BookmarkCount = result.Results.size() - resultCountBeforeRoot;
         result.RootTimings.emplace_back(std::move(timing));
     }
 
-    std::stable_sort(result.Results.begin(), result.Results.end(),
-        [](const DemoBookmarkListEntry &a, const DemoBookmarkListEntry &b) {
-            if (a.RecordedAt != b.RecordedAt) return a.RecordedAt > b.RecordedAt;
-            if (a.SourceRoot != b.SourceRoot) return a.SourceRoot < b.SourceRoot;
-            if (a.DemoFile != b.DemoFile) return a.DemoFile < b.DemoFile;
-            return a.Tick < b.Tick;
-        });
-
+    // Group folders and preserve each _events.txt file's exact line order.
+    // Explicit JSON-only rows follow master rows within their folder.
+    std::stable_sort(result.Results.begin(), result.Results.end(), DemoBookmarkListEntryLess);
     std::string status = std::to_string(result.Results.size()) + " bookmarks loaded from " +
         std::to_string(roots.size()) + " source folder(s).";
+    if (includeJsonOnly)
+        status += " JSON-only recovery found " + std::to_string(result.JsonOnlyBookmarkCount) +
+            " additional bookmark(s).";
     if (folderErrors)
-        status += " " + std::to_string(folderErrors) + " folder(s) could not be read.";
+        status += " " + std::to_string(folderErrors) + " folder scan(s) reported errors.";
     result.Status = status;
     result.Completed = !(cancel && cancel->load());
     return result;
@@ -910,26 +1041,39 @@ static void StartDemoBookmarkListRefresh(DemoLibraryUiState &ui,
 {
     if (ui.BookmarkWorker.valid())
         return;
-    std::vector<std::filesystem::path> scanRoots;
-    if (!ui.BookmarkSourceRoot.empty())
-    {
-        if (std::find(roots.begin(), roots.end(), ui.BookmarkSourceRoot) != roots.end())
-            scanRoots.push_back(ui.BookmarkSourceRoot);
-    }
-    else
-        scanRoots = roots;
+    // Cache all configured roots; source-folder selection is a view filter.
+    const std::vector<std::filesystem::path> scanRoots = roots;
+    const bool includeJsonOnly = ui.BookmarkScanIncludesJsonOnly;
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
     ui.BookmarkCancel = cancel;
     ui.BookmarkRetryBlocked = false;
     ui.BookmarkRunningGeneration = ui.BookmarkRequestGeneration;
     const auto requestGeneration = ui.BookmarkRunningGeneration;
-    ui.BookmarkListStatus = "Scanning native bookmarks in the selected source folder(s)...";
+    ui.BookmarkListStatus = includeJsonOnly
+        ? "Scanning per-demo JSON files for recovery entries..."
+        : "Reading folder-wide _events.txt files...";
     try
     {
         ui.BookmarkWorker = std::async(std::launch::async,
-            [scanRoots = std::move(scanRoots), cancel, requestGeneration]() {
-                return BuildDemoBookmarkList(scanRoots, cancel, requestGeneration);
+            [scanRoots, cancel, requestGeneration, includeJsonOnly]() {
+#if defined(_WIN32)
+                // Bookmark reconciliation is disk/CPU intensive on large folders.
+                // Keep it in background scheduling mode so it yields to Source's
+                // frame, audio and rendering threads in this same process.
+                const bool backgroundMode =
+                    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) != 0;
+                struct BackgroundModeGuard
+                {
+                    bool Enabled;
+                    ~BackgroundModeGuard()
+                    {
+                        if (Enabled)
+                            SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+                    }
+                } backgroundModeGuard{backgroundMode};
+#endif
+                return BuildDemoBookmarkList(scanRoots, cancel, requestGeneration, includeJsonOnly);
             });
     }
     catch (const std::exception &error)
@@ -946,9 +1090,10 @@ static void StartDemoBookmarkListRefresh(DemoLibraryUiState &ui,
     }
 }
 
-static void RequestDemoBookmarkListRefresh(DemoLibraryUiState &ui)
+static void RequestDemoBookmarkListRefresh(DemoLibraryUiState &ui, bool includeJsonOnly = false)
 {
     ++ui.BookmarkRequestGeneration;
+    ui.BookmarkScanIncludesJsonOnly = includeJsonOnly;
     ui.BookmarkListDirty = true;
     ui.BookmarkRetryBlocked = false;
     if (ui.BookmarkCancel)
@@ -962,10 +1107,7 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
         ui.BookmarkWorker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
     {
         DemoBookmarkScanResult result;
-        try
-        {
-            result = ui.BookmarkWorker.get();
-        }
+        try { result = ui.BookmarkWorker.get(); }
         catch (const std::exception &error)
         {
             ui.BookmarkListStatus = std::string("Bookmark scan failed: ") + error.what();
@@ -980,36 +1122,26 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
         }
         const bool cancelled = ui.BookmarkCancel && ui.BookmarkCancel->load();
         ui.BookmarkCancel.reset();
-        if (result.Completed && !cancelled &&
-            result.RequestGeneration == ui.BookmarkRequestGeneration)
+        if (result.Completed && !cancelled && result.RequestGeneration == ui.BookmarkRequestGeneration)
         {
-            const auto selectedFile = ui.BookmarkDemoFile;
-            const int selectedTick = ui.BookmarkSelectedTick;
-            const auto selectedLabel = ui.BookmarkSelectedLabel;
-            const auto selectedRecordedAt = ui.BookmarkSelectedRecordedAt;
-            const auto selectedJsonEventIndex = ui.BookmarkSelectedJsonEventIndex;
             ui.BookmarkResults = std::move(result.Results);
             ui.BookmarkRootTimings = std::move(result.RootTimings);
             ui.BookmarkListStatus = std::move(result.Status);
+            ui.BookmarkJsonOnlyRecoveryLoaded = result.IncludesJsonOnly;
+            ui.BookmarkJsonOnlyRecoveryCount = result.JsonOnlyBookmarkCount;
             ui.SelectedBookmarkResult = -1;
             for (std::size_t i = 0; i < ui.BookmarkResults.size(); ++i)
-            {
-                const auto &item = ui.BookmarkResults[i];
-                if (item.DemoFile == selectedFile && item.Tick == selectedTick &&
-                    item.Label == selectedLabel && item.RecordedAt == selectedRecordedAt &&
-                    item.JsonEventIndex == selectedJsonEventIndex)
+                if (DemoBookmarkResultMatchesSelection(ui.BookmarkResults[i], ui))
                 {
                     ui.SelectedBookmarkResult = static_cast<int>(i);
                     break;
                 }
-            }
             ui.BookmarkListLoaded = true;
             ui.BookmarkListDirty = false;
             ++ui.BookmarkResultsGeneration;
             ui.BookmarkFilterGeneration = 0;
         }
-        }
-
+    }
     if (ui.BookmarkListDirty && !ui.BookmarkWorker.valid() && !ui.BookmarkRetryBlocked)
         StartDemoBookmarkListRefresh(ui, roots);
 }
@@ -1906,10 +2038,10 @@ void ApplyDemoLibraryOverlaySettings(const DemoLibraryOverlayContext &context)
 	ui.BookmarkSelectedLabel = saved.BookmarkSelectedLabel;
 	ui.BookmarkSelectedRecordedAt = saved.BookmarkSelectedRecordedAt;
 	ui.BookmarkSelectedTick = saved.BookmarkSelectedTick;
-	const auto invalidJsonEventIndex = static_cast<unsigned long long>(static_cast<std::size_t>(-1));
-	ui.BookmarkSelectedJsonEventIndex = saved.BookmarkSelectedJsonEventIndex == invalidJsonEventIndex
-	    ? static_cast<std::size_t>(-1)
-	    : static_cast<std::size_t>(saved.BookmarkSelectedJsonEventIndex);
+	ui.BookmarkSelectedJsonEventIndex = NoDemoBookmarkIndex;
+	ui.BookmarkSelectedMasterLineIndex = saved.BookmarkSelectedMasterLineIndex == ~0ull
+	    ? NoDemoBookmarkIndex
+	    : static_cast<std::size_t>(saved.BookmarkSelectedMasterLineIndex);
 	ui.BookmarkSelectionPending = !ui.BookmarkDemoFile.empty() && ui.BookmarkSelectedTick >= 0;
 	ui.RestoreSelectedResult = !saved.SelectedResultFile.empty() && saved.SelectedResultTick >= 0;
 	g_DemoCollectionsUi.SelectedCollectionId = saved.SelectedCollectionId;
@@ -2010,10 +2142,9 @@ void CaptureDemoLibraryOverlaySettings(const DemoLibraryOverlayContext &context)
 	captureText(saved.BookmarkSelectedLabel, ui.BookmarkSelectedLabel.c_str());
 	captureText(saved.BookmarkSelectedRecordedAt, ui.BookmarkSelectedRecordedAt.c_str());
 	captureInt(saved.BookmarkSelectedTick, ui.BookmarkSelectedTick);
-	const auto bookmarkJsonEventIndex = ui.BookmarkSelectedJsonEventIndex == static_cast<std::size_t>(-1)
-	    ? static_cast<unsigned long long>(static_cast<std::size_t>(-1))
-	    : static_cast<unsigned long long>(ui.BookmarkSelectedJsonEventIndex);
-	captureUnsigned(saved.BookmarkSelectedJsonEventIndex, bookmarkJsonEventIndex);
+	const auto bookmarkMasterLineIndex = ui.BookmarkSelectedMasterLineIndex == NoDemoBookmarkIndex
+	    ? ~0ull : static_cast<unsigned long long>(ui.BookmarkSelectedMasterLineIndex);
+	captureUnsigned(saved.BookmarkSelectedMasterLineIndex, bookmarkMasterLineIndex);
 	if (ui.SelectedResult >= 0 && static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size())
 	{
 		const auto &selectedResult = ui.Results[static_cast<std::size_t>(ui.SelectedResult)];
@@ -2592,11 +2723,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
         static_cast<std::size_t>(g_DemoLibraryUi.SelectedBookmarkResult) < g_DemoLibraryUi.BookmarkResults.size())
     {
         const auto &candidate = g_DemoLibraryUi.BookmarkResults[static_cast<std::size_t>(g_DemoLibraryUi.SelectedBookmarkResult)];
-        if (candidate.DemoFile == g_DemoLibraryUi.BookmarkDemoFile &&
-            candidate.Tick == g_DemoLibraryUi.BookmarkSelectedTick &&
-            candidate.Label == g_DemoLibraryUi.BookmarkSelectedLabel &&
-            candidate.RecordedAt == g_DemoLibraryUi.BookmarkSelectedRecordedAt &&
-            candidate.JsonEventIndex == g_DemoLibraryUi.BookmarkSelectedJsonEventIndex)
+        if (DemoBookmarkResultMatchesSelection(candidate, g_DemoLibraryUi))
             selectedBookmark = &candidate;
     }
     auto collectionMapForFile = [&](const std::filesystem::path &file) -> std::string {
@@ -4874,7 +5001,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         PollDemoBookmarkListRefresh(ui, roots);
         if (ui.BookmarkWorker.valid())
         {
-            TextSecondary("Scanning bookmark files in the background. Existing results remain available until the new scan completes.");
+            TextSecondary(ui.BookmarkScanIncludesJsonOnly
+                ? "Scanning per-demo JSON files for recovery entries. Existing results remain available until the scan completes."
+                : "Reading folder-wide _events.txt files. Existing results remain available until the refresh completes.");
             ImGui::SameLine();
             if (ImGui::SmallButton("Cancel bookmark scan"))
             {
@@ -4887,7 +5016,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         else if (!ui.BookmarkListStatus.empty())
             TextSecondary("%s", ui.BookmarkListStatus.c_str());
         if (ui.BookmarkRetryBlocked && !ui.BookmarkWorker.valid() && ImGui::SmallButton("Retry bookmark scan"))
-            RequestDemoBookmarkListRefresh(ui);
+            RequestDemoBookmarkListRefresh(ui, ui.BookmarkScanIncludesJsonOnly);
         ImGui::SetNextItemWidth(230.0f);
         if (ImGui::BeginCombo("Bookmark source folder", ui.BookmarkSourceRoot.empty()
                 ? "All source folders"
@@ -4897,7 +5026,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             {
                 ui.BookmarkSourceRoot.clear();
                 ui.SelectedBookmarkResult = -1;
-                RequestDemoBookmarkListRefresh(ui);
+                ui.BookmarkFilterGeneration = 0;
             }
             for (const auto &root : roots)
             {
@@ -4907,7 +5036,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 {
                     ui.BookmarkSourceRoot = root;
                     ui.SelectedBookmarkResult = -1;
-                    RequestDemoBookmarkListRefresh(ui);
+                    ui.BookmarkFilterGeneration = 0;
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", root.u8string().c_str());
                 ImGui::PopID();
@@ -4919,6 +5048,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         {
             RequestDemoBookmarkListRefresh(ui);
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Find JSON-only bookmarks"))
+        {
+            RequestDemoBookmarkListRefresh(ui, true);
+        }
+        if (ui.BookmarkJsonOnlyRecoveryLoaded)
+            TextSecondary("%zu JSON-only recovery bookmark(s) included.", ui.BookmarkJsonOnlyRecoveryCount);
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputTextWithHint("##bookmark_query", "Search bookmark label, demo name, folder or tick...",
             ui.BookmarkQuery, sizeof(ui.BookmarkQuery));
@@ -4943,11 +5079,24 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ui.BookmarkFilterGeneration = ui.BookmarkResultsGeneration;
         }
         const auto &visibleBookmarks = ui.VisibleBookmarkResults;
+        const bool showBookmarkEmptyState = !roots.empty() &&
+            ui.BookmarkListLoaded && !ui.BookmarkListDirty && !ui.BookmarkWorker.valid() &&
+            !ui.BookmarkRetryBlocked && query.empty() && visibleBookmarks.empty();
         TextSecondary("%zu matching bookmarks | %zu total", visibleBookmarks.size(), ui.BookmarkResults.size());
         ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.25f, 0.19f, 0.09f, 0.48f));
         ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.34f, 0.25f, 0.11f, 0.62f));
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.42f, 0.30f, 0.12f, 0.74f));
-        if (ImGui::BeginChild("Demo bookmark results", ImVec2(0, 190), true))
+        if (showBookmarkEmptyState)
+        {
+            if (ImGui::BeginChild("Demo bookmark results", ImVec2(0, 190), true))
+            {
+                TextSecondary("No bookmarks found.");
+                ImGui::TextWrapped(
+                    "Bookmarks are listed from _events.txt. Per-demo .json files are needed to load and edit bookmark details; "
+                    "keep both alongside the demos in the indexed folder.");
+            }
+        }
+        else if (ImGui::BeginChild("Demo bookmark results", ImVec2(0, 190), true))
         {
             const float width = ImGui::GetContentRegionAvail().x;
             ImGui::Columns(5, "DemoBookmarkResultsColumns", false);
@@ -4991,6 +5140,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         ui.BookmarkSelectedLabel = bookmark.Label;
                         ui.BookmarkSelectedRecordedAt = bookmark.RecordedAt;
                         ui.BookmarkSelectedJsonEventIndex = bookmark.JsonEventIndex;
+                        ui.BookmarkSelectedMasterLineIndex = bookmark.MasterLineIndex;
                         ui.BookmarkSelectionPending = true;
                         auto &editor = GetDemoBookmarkEditor(bookmark.DemoFile);
                         if (editor.Document.Loaded)
@@ -4999,11 +5149,15 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                             for (std::size_t n = 0; n < editor.Document.Bookmarks.size(); ++n)
                             {
                                 const auto &candidate = editor.Document.Bookmarks[n];
-                                if ((bookmark.JsonEventIndex != static_cast<std::size_t>(-1) &&
+                                if ((bookmark.MasterLineIndex != NoDemoBookmarkIndex &&
+                                     candidate.MasterLineIndex == bookmark.MasterLineIndex) ||
+                                    (bookmark.MasterLineIndex == NoDemoBookmarkIndex &&
+                                     bookmark.JsonEventIndex != NoDemoBookmarkIndex &&
                                      candidate.JsonEventIndex == bookmark.JsonEventIndex) ||
-                                    (bookmark.JsonEventIndex == static_cast<std::size_t>(-1) &&
-                                     candidate.MasterLineIndex == bookmark.MasterLineIndex &&
-                                     candidate.Tick == bookmark.Tick && candidate.Label == bookmark.Label))
+                                    (bookmark.MasterLineIndex == NoDemoBookmarkIndex &&
+                                     bookmark.JsonEventIndex == NoDemoBookmarkIndex &&
+                                     candidate.Tick == bookmark.Tick && candidate.Label == bookmark.Label &&
+                                     candidate.RecordedAt == bookmark.RecordedAt))
                                 {
                                     selectedIndex = static_cast<int>(n);
                                     break;
@@ -5025,7 +5179,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ImGui::NextColumn();
                     ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.53f, 1.0f), "%d", bookmark.Tick);
                     ImGui::NextColumn();
-                    TextSecondary("%s", bookmark.RecordedAt.empty() ? "-" : bookmark.RecordedAt.c_str());
+                    TextSecondary("%s", bookmark.RecordedAt.empty()
+                ? (bookmark.MasterLineIndex == NoDemoBookmarkIndex ? "JSON only" : "-")
+                : bookmark.RecordedAt.c_str());
                     ImGui::NextColumn();
                     ImGui::PopID();
                 }
@@ -5045,9 +5201,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 for (std::size_t i = 0; i < selectedBookmarkEditor.Document.Bookmarks.size(); ++i)
                 {
                     const auto &candidate = selectedBookmarkEditor.Document.Bookmarks[i];
-                    if ((ui.BookmarkSelectedJsonEventIndex != static_cast<std::size_t>(-1) &&
+                    if ((ui.BookmarkSelectedMasterLineIndex != NoDemoBookmarkIndex &&
+                         candidate.MasterLineIndex == ui.BookmarkSelectedMasterLineIndex) ||
+                        (ui.BookmarkSelectedMasterLineIndex == NoDemoBookmarkIndex &&
+                         ui.BookmarkSelectedJsonEventIndex != NoDemoBookmarkIndex &&
                          candidate.JsonEventIndex == ui.BookmarkSelectedJsonEventIndex) ||
-                        (ui.BookmarkSelectedJsonEventIndex == static_cast<std::size_t>(-1) &&
+                        (ui.BookmarkSelectedMasterLineIndex == NoDemoBookmarkIndex &&
+                         ui.BookmarkSelectedJsonEventIndex == NoDemoBookmarkIndex &&
                          candidate.Tick == ui.BookmarkSelectedTick &&
                          candidate.Label == ui.BookmarkSelectedLabel &&
                          candidate.RecordedAt == ui.BookmarkSelectedRecordedAt))
@@ -5073,11 +5233,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 static_cast<std::size_t>(ui.SelectedBookmarkResult) < ui.BookmarkResults.size())
             {
                 const auto &candidate = ui.BookmarkResults[static_cast<std::size_t>(ui.SelectedBookmarkResult)];
-                if (candidate.DemoFile == ui.BookmarkDemoFile &&
-                    candidate.Tick == ui.BookmarkSelectedTick &&
-                    candidate.Label == ui.BookmarkSelectedLabel &&
-                    candidate.RecordedAt == ui.BookmarkSelectedRecordedAt &&
-                    candidate.JsonEventIndex == ui.BookmarkSelectedJsonEventIndex)
+                if (DemoBookmarkResultMatchesSelection(candidate, ui))
                     selectedBookmarkForQuickAdd = &candidate;
             }
             if (selectedBookmarkForQuickAdd)

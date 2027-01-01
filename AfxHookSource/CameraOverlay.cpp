@@ -2475,8 +2475,10 @@ static bool OverlayPaths_ReadDemoLibraryLine(OverlayPathsSettings *settings,
 	else if (key == "DemoLibrarySequencerEventVictimName") targetText = &d.SequencerEventVictimName;
 	else if (key == "DemoLibrarySequencerEventAssisterName") targetText = &d.SequencerEventAssisterName;
 	if (targetText) { *targetText = value; return true; }
-	if (key == "DemoLibrarySelectedCollectionId" || key == "DemoLibrarySelectedReferenceId" ||
-	    key == "DemoLibraryBookmarkSelectedJsonEventIndex" ||
+	if (key == "DemoLibraryBookmarkSelectedJsonEventIndex")
+		return true; // Legacy JSON-array selection index is no longer persisted.
+	if (key == "DemoLibraryBookmarkSelectedMasterLineIndex" ||
+	    key == "DemoLibrarySelectedCollectionId" || key == "DemoLibrarySelectedReferenceId" ||
 	    key == "DemoLibrarySequencerEventCategoriesMask" ||
 	    key == "DemoLibrarySelectedResultSummaryHash")
 	{
@@ -2484,9 +2486,9 @@ static bool OverlayPaths_ReadDemoLibraryLine(OverlayPathsSettings *settings,
 		errno = 0;
 		const auto parsed = std::strtoull(value.c_str(), &end, 10);
 		if (errno || end == value.c_str() || *end) return false;
-		if (key == "DemoLibrarySelectedCollectionId") d.SelectedCollectionId = parsed;
+		if (key == "DemoLibraryBookmarkSelectedMasterLineIndex") d.BookmarkSelectedMasterLineIndex = parsed;
+		else if (key == "DemoLibrarySelectedCollectionId") d.SelectedCollectionId = parsed;
 		else if (key == "DemoLibrarySelectedReferenceId") d.SelectedReferenceId = parsed;
-		else if (key == "DemoLibraryBookmarkSelectedJsonEventIndex") d.BookmarkSelectedJsonEventIndex = parsed;
 		else if (key == "DemoLibrarySequencerEventCategoriesMask") d.SequencerEventCategoriesMask = parsed;
 		else d.SelectedResultSummaryHash = parsed;
 		return true;
@@ -3043,13 +3045,13 @@ static void OverlayPaths_WriteAll(ImGuiContext *, ImGuiSettingsHandler *handler,
 	out_buf->appendf("DemoLibrarySearchSourceRoot=%s\nDemoLibraryBookmarkQuery=%s\n"
 	                 "DemoLibraryBookmarkSourceRoot=%s\nDemoLibraryBookmarkDemoFile=%s\n"
 	                 "DemoLibraryBookmarkSelectedLabel=%s\nDemoLibraryBookmarkSelectedRecordedAt=%s\n"
-	                 "DemoLibraryBookmarkSelectedTick=%d\nDemoLibraryBookmarkSelectedJsonEventIndex=%llu\n"
+	                 "DemoLibraryBookmarkSelectedTick=%d\nDemoLibraryBookmarkSelectedMasterLineIndex=%llu\n"
 	                 "DemoLibrarySelectedCollectionId=%llu\nDemoLibrarySelectedReferenceId=%llu\n"
 	                 "DemoLibraryCollectionSourceFilter=%s\n"
 	                 "DemoLibrarySequencerDetailsTab=%d\nDemoLibraryNewMomentEndTick=%d\n",
 		d.SearchSourceRoot.c_str(), d.BookmarkQuery.c_str(), d.BookmarkSourceRoot.c_str(),
 		d.BookmarkDemoFile.c_str(), d.BookmarkSelectedLabel.c_str(), d.BookmarkSelectedRecordedAt.c_str(),
-		d.BookmarkSelectedTick, d.BookmarkSelectedJsonEventIndex,
+		d.BookmarkSelectedTick, d.BookmarkSelectedMasterLineIndex,
 		d.SelectedCollectionId, d.SelectedReferenceId, d.CollectionSourceFilter.c_str(),
 		d.SequencerDetailsTab, d.NewMomentEndTick);
 	out_buf->appendf("DemoLibrarySelectedResultFile=%s\nDemoLibrarySelectedResultSourceRoot=%s\n"

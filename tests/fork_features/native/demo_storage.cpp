@@ -176,17 +176,132 @@ void TestBookmarks(const std::filesystem::path &root)
     Check(std::filesystem::exists(folder / "recovered.json"),
           "The recovery save materializes a per-demo JSON bookmark file");
 
+    WriteText(folder / "json-only.json",
+        "{\n"
+        "  \"events\": [\n"
+        "    {\"name\": \"Bookmark\", \"value\": \"Orphaned mark\", \"tick\": 99}\n"
+        "  ]\n"
+        "}\n");
+
     std::vector<FolderBookmark> folderBookmarks;
     Check(ListFolderBookmarks(folder, folderBookmarks, &error),
-          "The folder-wide native bookmark browser can merge master and per-demo JSON data");
+          "The normal folder bookmark browser reads the master file without scanning per-demo JSON");
     Check(folderBookmarks.size() == 4,
-          "Folder bookmark enumeration includes the master list and JSON-only demo records without duplicates");
-    Check(std::count_if(folderBookmarks.begin(), folderBookmarks.end(),
-              [&](const FolderBookmark &item) { return item.DemoFile == demo && item.Tick == 10; }) == 1,
-          "A bookmark present in both native files appears only once in the folder listing");
+          "The normal bookmark listing contains all four master-file records and excludes per-demo JSON-only rows");
+    Check(folderBookmarks[0].DemoFile == demo && folderBookmarks[0].Tick == 10 &&
+          folderBookmarks[0].RecordedAt == "2026/12/10 12:00" &&
+          folderBookmarks[0].MasterLineIndex == 0,
+          "The master-file listing preserves its original row and line order");
     Check(std::any_of(folderBookmarks.begin(), folderBookmarks.end(),
               [&](const FolderBookmark &item) { return item.DemoFile.filename() == "another-demo.dem"; }),
-          "The folder listing preserves master records for demos that are not currently indexed");
+          "The listing preserves master records for demos that are not currently indexed");
+    Check(std::none_of(folderBookmarks.begin(), folderBookmarks.end(),
+              [&](const FolderBookmark &item) { return item.DemoFile.filename() == "json-only.dem"; }),
+          "JSON-only bookmarks are excluded from the normal browser listing");
+
+    std::vector<FolderBookmark> jsonOnlyBookmarks;
+    Check(ListFolderJsonOnlyBookmarks(folder, jsonOnlyBookmarks, &error),
+          "The explicit recovery operation can scan per-demo JSON files");
+    Check(jsonOnlyBookmarks.size() == 1 &&
+          jsonOnlyBookmarks[0].DemoFile.filename() == "json-only.dem" &&
+          jsonOnlyBookmarks[0].Label == "Orphaned mark" &&
+          jsonOnlyBookmarks[0].Tick == 99 &&
+          jsonOnlyBookmarks[0].RecordedAt.empty(),
+          "The recovery operation returns only genuine JSON-only bookmarks");
+
+    // Windows demo filenames are case-insensitive for ordinary ASCII names,
+    // while master and per-demo JSON filenames can retain different casing. Duplicate ticks must
+    // still reconcile one-to-one in their original master-list order.
+    const auto caseFolder = root / "bookmark-case-match";
+    WriteText(caseFolder / "CaseDemo.dem", "case-sensitive demo fixture");
+    WriteText(caseFolder / "CaseDemo.json",
+        "{\n"
+        "  \"events\": [\n"
+        "    {\"name\": \"Bookmark\", \"value\": \"General\", \"tick\": 55},\n"
+        "    {\"name\": \"Bookmark\", \"value\": \"General\", \"tick\": 55}\n"
+        "  ]\n"
+        "}\n");
+    WriteText(caseFolder / "_events.txt",
+        "[2026/12/10 12:03] Bookmark First case mark (\"casedemo\" at 55)\n"
+        "[2026/12/10 12:04] Bookmark Second case mark (\"casedemo\" at 55)\n");
+    std::vector<FolderBookmark> caseBookmarks;
+    Check(ListFolderBookmarks(caseFolder, caseBookmarks, &error),
+          "Mixed-case master and per-demo names can be reconciled");
+    Check(caseBookmarks.size() == 2 &&
+          caseBookmarks[0].RecordedAt == "2026/12/10 12:03" &&
+          caseBookmarks[1].RecordedAt == "2026/12/10 12:04",
+          "Mixed-case bookmark reconciliation retains both master timestamps without JSON-only duplicates");
+    Check(caseBookmarks[0].MasterLineIndex == 0 && caseBookmarks[1].MasterLineIndex == 1,
+          "Duplicate-tick bookmarks retain the exact order of the master file");
+    Check(caseBookmarks[0].DemoFile.filename() == "casedemo.dem" &&
+          caseBookmarks[1].DemoFile.filename() == "casedemo.dem",
+          "The normal browser derives demo paths directly from the master-file stem");
+    std::vector<FolderBookmark> caseJsonOnly;
+    Check(ListFolderJsonOnlyBookmarks(caseFolder, caseJsonOnly, &error) && caseJsonOnly.empty(),
+          "Explicit recovery does not misclassify JSON events whose ticks are already in the master file");
+
+    // Direct editor loads may use the demo/JSON filename casing while _events.txt
+    // uses another casing. Saving must still update the correct records.
+    Document differentlyCasedDocument;
+    Check(Load(caseFolder / "CaseDemo.dem", differentlyCasedDocument, &error),
+          "A direct editor load reconciles master records with different demo-name casing");
+    differentlyCasedDocument.Bookmarks[0].Label = "First case mark updated";
+    Check(Save(differentlyCasedDocument, &error),
+          "Saving bookmarks tolerates case differences between the demo filename and master records");
+    const auto caseMasterAfterSave = ReadText(caseFolder / "_events.txt");
+    Check(caseMasterAfterSave.find("First case mark updated") != std::string::npos &&
+          caseMasterAfterSave.find("Second case mark") != std::string::npos,
+          "Case-insensitive saving updates the selected record and preserves other bookmarks");
+
+    // Some TF2C workflows update the folder-wide master record while leaving
+    // the original per-demo JSON tick and value untouched.
+    const auto staleFolder = root / "bookmark-stale-json";
+    const auto staleDemo = staleFolder / "updated-demo.dem";
+    WriteText(staleDemo, "stale bookmark reconciliation fixture");
+    WriteText(staleFolder / "updated-demo.json",
+        "{\n"
+        "  \"events\": [\n"
+        "    {\"name\": \"Bookmark\", \"value\": \"original description\", \"tick\": 7337}\n"
+        "  ]\n"
+        "}\n");
+    WriteText(staleFolder / "orphan-demo.json",
+        "{\n"
+        "  \"events\": [\n"
+        "    {\"name\": \"Bookmark\", \"value\": \"JSON-only note\", \"tick\": 8000}\n"
+        "  ]\n"
+        "}\n");
+    WriteText(staleFolder / "_events.txt",
+        "[2026/09/14 01:40] Bookmark dropped_their_uber (\"updated-demo\" at 6337)\n");
+
+    Document staleDocument;
+    Check(Load(staleDemo, staleDocument, &error),
+          "A stale per-demo JSON bookmark can be reconciled with its updated master record");
+    Check(staleDocument.Bookmarks.size() == 1 &&
+          staleDocument.Bookmarks[0].Tick == 6337 &&
+          staleDocument.Bookmarks[0].Label == "dropped_their_uber" &&
+          staleDocument.Bookmarks[0].RecordedAt == "2026/09/14 01:40" &&
+          staleDocument.Bookmarks[0].JsonEventIndex == 0,
+          "The master record supplies the current tick, label and date without duplicating the stale JSON event");
+
+    std::vector<FolderBookmark> staleFolderBookmarks;
+    Check(ListFolderBookmarks(staleFolder, staleFolderBookmarks, &error),
+          "The folder bookmark browser can reconcile stale JSON metadata");
+    Check(staleFolderBookmarks.size() == 1 &&
+          staleFolderBookmarks[0].Tick == 6337 &&
+          staleFolderBookmarks[0].Label == "dropped_their_uber" &&
+          staleFolderBookmarks[0].RecordedAt == "2026/09/14 01:40" &&
+          staleFolderBookmarks[0].MasterLineIndex == 0 &&
+          staleFolderBookmarks[0].JsonEventIndex == static_cast<std::size_t>(-1),
+          "The normal browser lists the updated master record without reading stale JSON metadata");
+
+    std::vector<FolderBookmark> staleJsonOnly;
+    Check(ListFolderJsonOnlyBookmarks(staleFolder, staleJsonOnly, &error),
+          "The explicit recovery operation can inspect the stale-record fixture");
+    Check(staleJsonOnly.size() == 1 &&
+          staleJsonOnly[0].DemoFile.filename() == "orphan-demo.dem" &&
+          staleJsonOnly[0].Tick == 8000 &&
+          staleJsonOnly[0].Label == "JSON-only note",
+          "Recovery excludes the stale JSON bookmark paired to a master record and returns only the orphan");
 }
 
 advancedfx::DemoCollections::Reference MakeMoment(

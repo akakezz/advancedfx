@@ -564,6 +564,14 @@ std::string Trim(std::string value)
     return std::string(begin, end);
 }
 
+std::string NormalizeDemoStem(std::string demoStem)
+{
+    for (auto &ch : demoStem)
+        if ('A' <= ch && ch <= 'Z') ch = char(ch - 'A' + 'a');
+    return demoStem;
+}
+
+
 struct MasterBookmark
 {
     std::string Timestamp;
@@ -596,6 +604,16 @@ bool ParseMasterBookmark(const std::string &line, MasterBookmark &out)
     out.Demo = prefix.substr(demoOpen + 3, tickOpen - (demoOpen + 3));
     out.Tick = static_cast<int>(tick);
     return !out.Demo.empty();
+}
+
+void ApplyMasterBookmark(Bookmark &bookmark, const MasterBookmark &master)
+{
+    bookmark.Tick = master.Tick;
+    bookmark.Label = master.Label;
+    bookmark.RecordedAt = master.Timestamp;
+    bookmark.MasterLineIndex = master.LineIndex;
+    bookmark.OriginalTick = master.Tick;
+    bookmark.OriginalLabel = master.Label;
 }
 
 std::string NowTimestamp()
@@ -779,13 +797,15 @@ bool BuildMasterForSave(const std::string &source, bool exists, const Document &
         if (bookmark.MasterLineIndex != NoIndex && bookmark.MasterLineIndex < lines.size())
         {
             MasterBookmark existing;
-            if (!ParseMasterBookmark(lines[bookmark.MasterLineIndex], existing) || existing.Demo != demoName)
+            if (!ParseMasterBookmark(lines[bookmark.MasterLineIndex], existing) ||
+                NormalizeDemoStem(existing.Demo) != NormalizeDemoStem(demoName))
             {
                 error = "The bookmark's original _events.txt line no longer identifies this demo. Reload before saving.";
                 return false;
             }
+            // Keep the master file's original demo-stem casing when editing a row.
             lines[bookmark.MasterLineIndex] = MakeMasterLine(timestamp, bookmark.Label,
-                demoName, bookmark.Tick);
+                existing.Demo, bookmark.Tick);
             retainedBookmarkLine[bookmark.MasterLineIndex] = true;
         }
         else
@@ -799,7 +819,9 @@ bool BuildMasterForSave(const std::string &source, bool exists, const Document &
     for (std::size_t i = 0; i < lines.size(); ++i)
     {
         MasterBookmark parsed;
-        if (ParseMasterBookmark(lines[i], parsed) && parsed.Demo == demoName && !retainedBookmarkLine[i])
+        if (ParseMasterBookmark(lines[i], parsed) &&
+            NormalizeDemoStem(parsed.Demo) == NormalizeDemoStem(demoName) &&
+            !retainedBookmarkLine[i])
             continue;
         retained.push_back(std::move(lines[i]));
     }
@@ -996,7 +1018,8 @@ bool Load(const std::filesystem::path &demoFile, Document &document, std::string
     for (std::size_t lineIndex = 0; lineIndex < masterLines.size(); ++lineIndex)
     {
         MasterBookmark parsed;
-        if (ParseMasterBookmark(masterLines[lineIndex], parsed) && parsed.Demo == demoFile.stem().u8string())
+        if (ParseMasterBookmark(masterLines[lineIndex], parsed) &&
+            NormalizeDemoStem(parsed.Demo) == NormalizeDemoStem(demoFile.stem().u8string()))
         {
             parsed.LineIndex = lineIndex;
             masterBookmarks.emplace_back(std::move(parsed));
@@ -1033,43 +1056,53 @@ bool Load(const std::filesystem::path &demoFile, Document &document, std::string
             }
         }
 
-        // Reconcile the two native files as a multiset by tick. The JSON
-        // `value` field is native metadata (usually "General"), whereas the
-        // master listing contains the user's bookmark description. Several
-        // bookmarks can share a tick, so consume matching master entries one
-        // at a time in their original order.
+        // Match exact ticks first. Some tools update _events.txt without
+        // rewriting the corresponding per-demo JSON event, so remaining
+        // records are paired one-to-one in their original order. The master
+        // listing supplies the current tick, description and recorded time.
         std::vector<bool> used(masterBookmarks.size(), false);
-        for (auto &bookmark : document.Bookmarks)
+        std::vector<bool> matchedJson(document.Bookmarks.size(), false);
+        for (std::size_t jsonIndex = 0; jsonIndex < document.Bookmarks.size(); ++jsonIndex)
         {
+            auto &bookmark = document.Bookmarks[jsonIndex];
             for (std::size_t i = 0; i < masterBookmarks.size(); ++i)
             {
-                if (used[i]) continue;
-                if (masterBookmarks[i].Tick == bookmark.Tick)
-                {
-                    bookmark.Label = masterBookmarks[i].Label;
-                    bookmark.OriginalLabel = bookmark.Label;
-                    bookmark.RecordedAt = masterBookmarks[i].Timestamp;
-                    bookmark.MasterLineIndex = masterBookmarks[i].LineIndex;
-                    used[i] = true;
-                    break;
-                }
+                if (used[i] || masterBookmarks[i].Tick != bookmark.Tick) continue;
+                ApplyMasterBookmark(bookmark, masterBookmarks[i]);
+                used[i] = true;
+                matchedJson[jsonIndex] = true;
+                break;
             }
         }
+
+        // A changed tick makes an otherwise valid JSON event look unrelated.
+        // Pair only the still-unmatched records, preserving each file's order.
+        std::size_t nextJson = 0;
+        std::size_t nextMaster = 0;
+        while (true)
+        {
+            while (nextJson < matchedJson.size() && matchedJson[nextJson]) ++nextJson;
+            while (nextMaster < used.size() && used[nextMaster]) ++nextMaster;
+            if (nextJson >= matchedJson.size() || nextMaster >= used.size()) break;
+
+            ApplyMasterBookmark(document.Bookmarks[nextJson], masterBookmarks[nextMaster]);
+            matchedJson[nextJson] = true;
+            used[nextMaster] = true;
+            ++nextJson;
+            ++nextMaster;
+        }
+
         std::size_t recoveredFromMaster = 0;
         for (std::size_t i = 0; i < masterBookmarks.size(); ++i)
         {
             if (used[i]) continue;
             Bookmark bookmark;
-            bookmark.Tick = bookmark.OriginalTick = masterBookmarks[i].Tick;
-            bookmark.Label = bookmark.OriginalLabel = masterBookmarks[i].Label;
-            bookmark.RecordedAt = masterBookmarks[i].Timestamp;
-            bookmark.MasterLineIndex = masterBookmarks[i].LineIndex;
+            ApplyMasterBookmark(bookmark, masterBookmarks[i]);
             document.Bookmarks.emplace_back(std::move(bookmark));
             ++recoveredFromMaster;
         }
-        const auto missingMasterEntries = static_cast<std::size_t>(std::count_if(
-            document.Bookmarks.begin(), document.Bookmarks.end(),
-            [](const Bookmark &bookmark) { return bookmark.RecordedAt.empty(); }));
+        const auto missingMasterEntries = static_cast<std::size_t>(
+            std::count(matchedJson.begin(), matchedJson.end(), false));
         if (recoveredFromMaster)
             document.Warning = std::to_string(recoveredFromMaster) +
                 " bookmark entr" + (recoveredFromMaster == 1 ? "y was" : "ies were") +
@@ -1133,65 +1166,87 @@ bool ListFolderBookmarks(const std::filesystem::path &demoFolder,
     bookmarks.clear();
     if (error) error->clear();
 
-    std::vector<MasterBookmark> masterRecords;
-    std::vector<std::size_t> masterOutputIndices;
-    const auto masterFile = demoFolder / L"_events.txt";
+    // The folder-wide master file is the authoritative index for the browser.
+    // Do not enumerate or parse per-demo JSON here; that is deferred until a
+    // demo is selected in the editor.
     std::string masterContents, failure;
     bool masterExists = false;
-    if (!ReadTextFile(masterFile, masterContents, masterExists, failure))
+    if (!ReadTextFile(demoFolder / L"_events.txt", masterContents, masterExists, failure))
+    {
+        if (error) *error = failure;
+        return false;
+    }
+    if (!masterExists) return true;
+
+    const auto lines = SplitLines(masterContents);
+    for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex)
+    {
+        MasterBookmark parsed;
+        if (!ParseMasterBookmark(lines[lineIndex], parsed)) continue;
+
+        // The master listing stores a demo stem, not a relative or absolute path.
+        const std::filesystem::path demoStem = std::filesystem::u8path(parsed.Demo);
+        if (demoStem.empty() || demoStem.has_parent_path() ||
+            demoStem.filename().u8string() != parsed.Demo || demoStem.has_extension())
+            continue;
+
+        FolderBookmark entry;
+        entry.DemoFile = demoFolder / demoStem;
+        entry.DemoFile += L".dem";
+        entry.Label = std::move(parsed.Label);
+        entry.RecordedAt = std::move(parsed.Timestamp);
+        entry.Tick = parsed.Tick;
+        entry.MasterLineIndex = lineIndex;
+        bookmarks.emplace_back(std::move(entry));
+    }
+
+    return true;
+}
+
+bool ListFolderJsonOnlyBookmarks(const std::filesystem::path &demoFolder,
+                                 std::vector<FolderBookmark> &bookmarks,
+                                 std::string *error)
+{
+    bookmarks.clear();
+    if (error) error->clear();
+
+    // This deliberately expensive recovery path is only called by the
+    // explicit "Find JSON-only bookmarks" action in the overlay.
+    std::vector<FolderBookmark> masterBookmarks;
+    std::string failure;
+    if (!ListFolderBookmarks(demoFolder, masterBookmarks, &failure))
     {
         if (error) *error = failure;
         return false;
     }
 
-    if (masterExists)
-    {
-        const auto lines = SplitLines(masterContents);
-        for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex)
-        {
-            MasterBookmark parsed;
-            if (!ParseMasterBookmark(lines[lineIndex], parsed)) continue;
-            // The TF2 listing stores a demo stem, not a relative or absolute path.
-            // Reject path-like values rather than allowing them to escape this root.
-            const std::filesystem::path demoStem(parsed.Demo);
-            if (demoStem.empty() || demoStem.has_parent_path() ||
-                demoStem.filename().u8string() != parsed.Demo || demoStem.has_extension())
-                continue;
+    std::unordered_map<std::string, std::vector<std::size_t>> masterByDemo;
+    masterByDemo.reserve(masterBookmarks.size());
+    for (std::size_t i = 0; i < masterBookmarks.size(); ++i)
+        masterByDemo[NormalizeDemoStem(masterBookmarks[i].DemoFile.stem().u8string())].push_back(i);
 
-            parsed.LineIndex = lineIndex;
-            FolderBookmark entry;
-            entry.DemoFile = demoFolder / demoStem;
-            entry.DemoFile += L".dem";
-            entry.Label = parsed.Label;
-            entry.RecordedAt = parsed.Timestamp;
-            entry.Tick = parsed.Tick;
-            entry.MasterLineIndex = lineIndex;
-            masterOutputIndices.push_back(bookmarks.size());
-            masterRecords.emplace_back(std::move(parsed));
-            bookmarks.emplace_back(std::move(entry));
-        }
-    }
-
-    // _events.txt is the folder-wide index, but it can lag behind a per-demo
-    // JSON file (for example after a game crash). Merge JSON-only bookmarks so
-    // the browser really shows every native bookmark, without duplicating the
-    // entries already represented in the master listing.
-    std::vector<bool> matchedMaster(masterRecords.size(), false);
     std::error_code iteratorError;
     std::filesystem::directory_iterator it(demoFolder, iteratorError), end;
     if (iteratorError)
     {
-        if (error) *error = "Cannot enumerate bookmark folder '" + demoFolder.u8string() +
+        if (error) *error = "Cannot enumerate JSON bookmark recovery folder '" + demoFolder.u8string() +
             "': " + iteratorError.message();
         return false;
     }
+
+    struct JsonBookmarkRecord
+    {
+        std::size_t EventIndex = 0;
+        std::string Label;
+        int Tick = 0;
+    };
 
     for (; it != end; it.increment(iteratorError))
     {
         if (iteratorError)
         {
             if (error && error->empty())
-                *error = "Error while enumerating bookmark folder '" + demoFolder.u8string() +
+                *error = "Error while enumerating JSON bookmark recovery folder '" + demoFolder.u8string() +
                     "': " + iteratorError.message();
             iteratorError.clear();
             continue;
@@ -1206,6 +1261,7 @@ bool ListFolderBookmarks(const std::filesystem::path &demoFolder,
 
         const auto demoStem = it->path().stem().u8string();
         if (demoStem.empty()) continue;
+
         std::string jsonText, jsonFailure;
         bool jsonExists = false;
         if (!ReadTextFile(it->path(), jsonText, jsonExists, jsonFailure) || !jsonExists)
@@ -1223,35 +1279,55 @@ bool ListFolderBookmarks(const std::filesystem::path &demoFolder,
         const auto *events = FindMember(root, "events");
         if (!events || events->Kind != JsonValue::Type::Array) continue;
 
+        std::vector<JsonBookmarkRecord> jsonBookmarks;
         for (std::size_t eventIndex = 0; eventIndex < events->Array.size(); ++eventIndex)
         {
-            std::string label;
-            int tick = 0;
-            if (!IsBookmarkJsonEvent(events->Array[eventIndex], &label, &tick)) continue;
+            JsonBookmarkRecord record;
+            record.EventIndex = eventIndex;
+            if (IsBookmarkJsonEvent(events->Array[eventIndex], &record.Label, &record.Tick))
+                jsonBookmarks.emplace_back(std::move(record));
+        }
+        if (jsonBookmarks.empty()) continue;
 
-            std::size_t matchingMaster = NoIndex;
-            for (std::size_t m = 0; m < masterRecords.size(); ++m)
-            {
-                if (matchedMaster[m]) continue;
-                if (masterRecords[m].Demo == demoStem && masterRecords[m].Tick == tick)
-                {
-                    matchingMaster = m;
-                    break;
-                }
-            }
-            if (matchingMaster != NoIndex)
-            {
-                matchedMaster[matchingMaster] = true;
-                bookmarks[masterOutputIndices[matchingMaster]].JsonEventIndex = eventIndex;
-                continue;
-            }
+        std::vector<std::size_t> matchedMaster;
+        const auto masters = masterByDemo.find(NormalizeDemoStem(demoStem));
+        if (masters != masterByDemo.end()) matchedMaster = masters->second;
+        std::vector<bool> usedJson(jsonBookmarks.size(), false);
+        std::vector<bool> usedMaster(matchedMaster.size(), false);
 
+        // Match exact ticks first, including duplicates, then pair leftovers
+        // by their original order for workflows that update only _events.txt.
+        for (std::size_t j = 0; j < jsonBookmarks.size(); ++j)
+        {
+            for (std::size_t m = 0; m < matchedMaster.size(); ++m)
+            {
+                if (usedMaster[m] ||
+                    masterBookmarks[matchedMaster[m]].Tick != jsonBookmarks[j].Tick)
+                    continue;
+                usedJson[j] = true;
+                usedMaster[m] = true;
+                break;
+            }
+        }
+        std::size_t nextJson = 0, nextMaster = 0;
+        while (true)
+        {
+            while (nextJson < usedJson.size() && usedJson[nextJson]) ++nextJson;
+            while (nextMaster < usedMaster.size() && usedMaster[nextMaster]) ++nextMaster;
+            if (nextJson >= usedJson.size() || nextMaster >= usedMaster.size()) break;
+            usedJson[nextJson++] = true;
+            usedMaster[nextMaster++] = true;
+        }
+
+        for (std::size_t j = 0; j < jsonBookmarks.size(); ++j)
+        {
+            if (usedJson[j]) continue;
             FolderBookmark entry;
             entry.DemoFile = it->path();
             entry.DemoFile.replace_extension(".dem");
-            entry.Label = std::move(label);
-            entry.Tick = tick;
-            entry.JsonEventIndex = eventIndex;
+            entry.Label = std::move(jsonBookmarks[j].Label);
+            entry.Tick = jsonBookmarks[j].Tick;
+            entry.JsonEventIndex = jsonBookmarks[j].EventIndex;
             bookmarks.emplace_back(std::move(entry));
         }
     }

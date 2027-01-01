@@ -35,7 +35,7 @@ struct DemoLibraryOverlaySettings
 	unsigned long long SelectedCollectionId = 0, SelectedReferenceId = 0;
 	unsigned long long SelectedResultSummaryHash = 0;
 	unsigned long long SequencerEventCategoriesMask = 0x3f7ull;
-	unsigned long long BookmarkSelectedJsonEventIndex = ~0ull;
+	unsigned long long BookmarkSelectedMasterLineIndex = ~0ull;
 	int BookmarkSelectedTick = -1;
 	int SelectedResultTick = -1;
 	int SequencerDetailsTab = 0;
