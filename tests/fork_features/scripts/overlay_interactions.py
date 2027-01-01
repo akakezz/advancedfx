@@ -654,7 +654,66 @@ struct CollisionFakeTrace:CMirvTf2EngineTrace{
   }
  }
 }collisionTrace;
-void*CollisionFactory(const char*name,int*){return collisionFactoryAvailable&&!strcmp(name,"EngineTraceClient003")?&collisionTrace:nullptr;}
+class OverlayRepairFileSystem : public RepairFileSystem_TF2
+{
+public:
+	int Read(void *output, int size, void *file) override
+	{
+		auto &stream = *static_cast<std::fstream *>(file);
+		stream.read(static_cast<char *>(output), size);
+		return static_cast<int>(stream.gcount());
+	}
+	int Write(const void *input, int size, void *file) override
+	{
+		auto &stream = *static_cast<std::fstream *>(file);
+		stream.write(static_cast<const char *>(input), size);
+		return stream ? size : 0;
+	}
+	void *Open(const char *fileName, const char *options, const char *) override
+	{
+		if (!fileName || !*fileName) return nullptr;
+		std::ios::openmode mode = std::ios::binary;
+		if (!options || std::strchr(options, 'r')) mode |= std::ios::in;
+		if (options && std::strchr(options, 'w')) mode |= std::ios::out | std::ios::trunc;
+		if (options && std::strchr(options, 'a')) mode |= std::ios::out | std::ios::app;
+		if (options && std::strchr(options, '+')) mode |= std::ios::in | std::ios::out;
+		auto stream = std::make_unique<std::fstream>(fileName, mode);
+		if (!*stream) return nullptr;
+		return stream.release();
+	}
+	void Close(void *file) override { delete static_cast<std::fstream *>(file); }
+	void Seek(void *file, int position, int seekType) override
+	{
+		auto &stream = *static_cast<std::fstream *>(file);
+		const auto direction = seekType == 1 ? std::ios::cur : seekType == 2 ? std::ios::end : std::ios::beg;
+		stream.clear();
+		stream.seekg(position, direction);
+	}
+	unsigned int Tell(void *file) override
+	{
+		auto position = static_cast<std::fstream *>(file)->tellg();
+		return position == std::streampos(-1) ? 0u : static_cast<unsigned int>(position);
+	}
+	unsigned int Size(void *file) override
+	{
+		auto &stream = *static_cast<std::fstream *>(file);
+		const auto current = stream.tellg();
+		stream.clear();
+		stream.seekg(0, std::ios::end);
+		const auto end = stream.tellg();
+		stream.clear();
+		if (current != std::streampos(-1)) stream.seekg(current);
+		return end == std::streampos(-1) ? 0u : static_cast<unsigned int>(end);
+	}
+};
+OverlayRepairFileSystem overlayRepairFileSystem;
+void*CollisionFactory(const char*name,int*)
+{
+	if (!name) return nullptr;
+	if (collisionFactoryAvailable && !strcmp(name,"EngineTraceClient003")) return &collisionTrace;
+	if (!strcmp(name,"VFileSystem022")) return &overlayRepairFileSystem;
+	return nullptr;
+}
 void collisionCommand(std::initializer_list<const char*>v){struct Args:IWrpCommandArgs{std::vector<const char*>V;int ArgC()override{return V.size();}const char*ArgV(int i)override{return V[i];}}a;a.V=v;if(a.V.size()>1&&!strcmp(a.V[1],"attach"))MirvCameraAttachFollowCommand(&a);else MirvCameraCollisionCommand(&a);}
 """
 collision_code=collision_header+collision_stub+collision_abi+collision_core+collision_command+collision_fake
