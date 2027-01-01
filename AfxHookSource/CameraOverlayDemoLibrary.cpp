@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <future>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -89,6 +90,36 @@ struct DemoBookmarkListEntry
     std::string SearchKey;
 };
 
+static constexpr std::size_t NoDemoBookmarkIndex = static_cast<std::size_t>(-1);
+
+static bool DemoBookmarkListEntryLess(const DemoBookmarkListEntry &a,
+                                      const DemoBookmarkListEntry &b)
+{
+    if (a.SourceRoot.u8string() != b.SourceRoot.u8string())
+        return a.SourceRoot.u8string() < b.SourceRoot.u8string();
+    const bool aHasMaster = a.MasterLineIndex != NoDemoBookmarkIndex;
+    const bool bHasMaster = b.MasterLineIndex != NoDemoBookmarkIndex;
+    if (aHasMaster != bHasMaster) return aHasMaster;
+    if (aHasMaster && a.MasterLineIndex != b.MasterLineIndex)
+        return a.MasterLineIndex < b.MasterLineIndex;
+    if (!aHasMaster && a.DemoFile.u8string() != b.DemoFile.u8string())
+        return a.DemoFile.u8string() < b.DemoFile.u8string();
+    if (!aHasMaster && a.JsonEventIndex != b.JsonEventIndex)
+        return a.JsonEventIndex < b.JsonEventIndex;
+    if (a.DemoFile.u8string() != b.DemoFile.u8string())
+        return a.DemoFile.u8string() < b.DemoFile.u8string();
+    return a.Tick < b.Tick;
+}
+
+static std::string DemoBookmarkListSearchKey(const DemoBookmarkListEntry &item)
+{
+    std::string key = item.Label + " " + item.DemoFile.filename().u8string() + " " +
+        item.SourceRoot.u8string() + " " + item.RecordedAt + " " + std::to_string(item.Tick);
+    for (auto &c : key)
+        if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
+    return key;
+}
+
 struct DemoBookmarkRootScanTiming
 {
     std::filesystem::path Root;
@@ -103,6 +134,8 @@ struct DemoBookmarkScanResult
     std::vector<DemoBookmarkRootScanTiming> RootTimings;
     std::string Status;
     std::uint64_t RequestGeneration = 0;
+    std::size_t JsonOnlyBookmarkCount = 0;
+    bool IncludesJsonOnly = false;
     bool Completed = false;
 };
 
@@ -151,6 +184,11 @@ struct DemoLibraryUiState
     std::uint64_t SearchGeneration = 0;
     std::uint64_t SearchWorkerGeneration = 0;
     std::vector<advancedfx::DemoLibrary::SearchResult> Results;
+    std::filesystem::path SearchInspectorFile;
+    std::uint32_t SearchInspectorEventIndex = (std::numeric_limits<std::uint32_t>::max)();
+    std::uint64_t SearchInspectorGeneration = 0;
+    std::shared_ptr<advancedfx::DemoTimeline::Event> SearchInspectorEvent;
+    std::string SearchInspectorStatus;
     advancedfx::DemoLibrary::SearchFilters LastSearchFilters;
     advancedfx::DemoLibrary::SearchCursor SearchCursor;
     bool SearchHasMore = false;
@@ -159,6 +197,7 @@ struct DemoLibraryUiState
     advancedfx::DemoTimeline::IndexOptions IndexConfig;
     bool IndexConfigLoaded = false;
     std::string SearchStatus;
+    advancedfx::DemoLibrary::SearchDiagnostics LastSearchDiagnostics;
     std::future<DemoLibrarySearchCatalogResult> SearchCatalogWorker;
     std::uint64_t SearchCatalogRequestGeneration = 0;
     std::uint64_t SearchCatalogReadyGeneration = 0;
@@ -206,7 +245,11 @@ struct DemoLibraryUiState
     int BookmarkSelectedTick = -1;
     std::string BookmarkSelectedLabel;
     std::string BookmarkSelectedRecordedAt;
-    std::size_t BookmarkSelectedJsonEventIndex = static_cast<std::size_t>(-1);
+    std::size_t BookmarkSelectedJsonEventIndex = NoDemoBookmarkIndex;
+    std::size_t BookmarkSelectedMasterLineIndex = NoDemoBookmarkIndex;
+    std::size_t BookmarkJsonOnlyRecoveryCount = 0;
+    bool BookmarkJsonOnlyRecoveryLoaded = false;
+    bool BookmarkScanIncludesJsonOnly = false;
     bool BookmarkSelectionPending = false;
     bool BookmarkListLoaded = false;
     bool BookmarkListDirty = true;
@@ -216,6 +259,21 @@ struct DemoLibraryUiState
     bool PendingDeleteEnabledCaches = false;
 };
 static DemoLibraryUiState g_DemoLibraryUi;
+
+static bool DemoBookmarkResultMatchesSelection(
+    const DemoBookmarkListEntry &candidate, const DemoLibraryUiState &ui)
+{
+    if (candidate.DemoFile != ui.BookmarkDemoFile ||
+        candidate.Tick != ui.BookmarkSelectedTick ||
+        candidate.Label != ui.BookmarkSelectedLabel ||
+        candidate.RecordedAt != ui.BookmarkSelectedRecordedAt)
+        return false;
+    if (ui.BookmarkSelectedMasterLineIndex != NoDemoBookmarkIndex)
+        return candidate.MasterLineIndex == ui.BookmarkSelectedMasterLineIndex;
+    if (ui.BookmarkSelectedJsonEventIndex != NoDemoBookmarkIndex)
+        return candidate.JsonEventIndex == ui.BookmarkSelectedJsonEventIndex;
+    return true;
+}
 
 struct DemoBookmarkEditorState
 {
@@ -307,6 +365,68 @@ static bool ReloadDemoBookmarkEditor(DemoBookmarkEditorState &editor)
     return reloaded.Document.Loaded;
 }
 
+static void UpdateDemoBookmarkResultsAfterSave(const DemoBookmarkEditorState &editor)
+{
+    auto &ui = g_DemoLibraryUi;
+    if (ui.BookmarkWorker.valid())
+    {
+        // Saving while an initial/refresh scan is active invalidates that
+        // snapshot so its pre-save rows cannot replace the updated bookmark.
+        ++ui.BookmarkRequestGeneration;
+        ui.BookmarkListDirty = true;
+        if (ui.BookmarkCancel) ui.BookmarkCancel->store(true);
+        return;
+    }
+    if (!ui.BookmarkListLoaded)
+    {
+        ui.BookmarkListDirty = true;
+        return;
+    }
+    const auto roots = g_DemoLibrary.Roots();
+    const auto rootKey = DemoBookmarkEditorKey(editor.File.parent_path());
+    const auto root = std::find_if(roots.begin(), roots.end(), [&](const auto &candidate) {
+        return DemoBookmarkEditorKey(candidate) == rootKey;
+    });
+    if (root == roots.end()) return;
+
+    const auto fileKey = DemoBookmarkEditorKey(editor.File);
+    ui.BookmarkResults.erase(std::remove_if(ui.BookmarkResults.begin(), ui.BookmarkResults.end(),
+        [&](const DemoBookmarkListEntry &item) {
+            return DemoBookmarkEditorKey(item.DemoFile) == fileKey;
+        }), ui.BookmarkResults.end());
+
+    for (const auto &bookmark : editor.Document.Bookmarks)
+    {
+        if (bookmark.MasterLineIndex == NoDemoBookmarkIndex) continue;
+        DemoBookmarkListEntry item;
+        item.DemoFile = editor.File;
+        item.SourceRoot = *root;
+        item.Label = bookmark.Label;
+        item.RecordedAt = bookmark.RecordedAt;
+        item.Tick = bookmark.Tick;
+        item.MasterLineIndex = bookmark.MasterLineIndex;
+        item.JsonEventIndex = bookmark.JsonEventIndex;
+        item.SearchKey = DemoBookmarkListSearchKey(item);
+        ui.BookmarkResults.emplace_back(std::move(item));
+    }
+    std::stable_sort(ui.BookmarkResults.begin(), ui.BookmarkResults.end(), DemoBookmarkListEntryLess);
+    ui.BookmarkJsonOnlyRecoveryCount = static_cast<std::size_t>(std::count_if(
+        ui.BookmarkResults.begin(), ui.BookmarkResults.end(),
+        [](const DemoBookmarkListEntry &item) {
+            return item.MasterLineIndex == NoDemoBookmarkIndex &&
+                item.JsonEventIndex != NoDemoBookmarkIndex;
+        }));
+    ui.SelectedBookmarkResult = -1;
+    for (std::size_t i = 0; i < ui.BookmarkResults.size(); ++i)
+        if (DemoBookmarkResultMatchesSelection(ui.BookmarkResults[i], ui))
+        {
+            ui.SelectedBookmarkResult = static_cast<int>(i);
+            break;
+        }
+    ++ui.BookmarkResultsGeneration;
+    ui.BookmarkFilterGeneration = 0;
+}
+
 static bool SaveDemoBookmarkEditor(DemoBookmarkEditorState &editor)
 {
     std::string error;
@@ -316,7 +436,6 @@ static bool SaveDemoBookmarkEditor(DemoBookmarkEditorState &editor)
         return false;
     }
     editor.Status = editor.Document.Warning.empty() ? "TF2 bookmark files updated." : editor.Document.Warning;
-    g_DemoLibraryUi.BookmarkListDirty = true;
     if (editor.Selected >= static_cast<int>(editor.Document.Bookmarks.size()))
         editor.Selected = editor.Document.Bookmarks.empty() ? -1 : int(editor.Document.Bookmarks.size() - 1);
     if (editor.Selected >= 0)
@@ -329,14 +448,17 @@ static bool SaveDemoBookmarkEditor(DemoBookmarkEditorState &editor)
         g_DemoLibraryUi.BookmarkSelectedLabel = bookmark.Label;
         g_DemoLibraryUi.BookmarkSelectedRecordedAt = bookmark.RecordedAt;
         g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = bookmark.JsonEventIndex;
+        g_DemoLibraryUi.BookmarkSelectedMasterLineIndex = bookmark.MasterLineIndex;
     }
     else if (g_DemoLibraryUi.BookmarkDemoFile == editor.File)
     {
         g_DemoLibraryUi.BookmarkSelectedTick = -1;
         g_DemoLibraryUi.BookmarkSelectedLabel.clear();
         g_DemoLibraryUi.BookmarkSelectedRecordedAt.clear();
-        g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = static_cast<std::size_t>(-1);
+        g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = NoDemoBookmarkIndex;
+        g_DemoLibraryUi.BookmarkSelectedMasterLineIndex = NoDemoBookmarkIndex;
     }
+    UpdateDemoBookmarkResultsAfterSave(editor);
     return true;
 }
 
@@ -352,7 +474,8 @@ static void SelectDemoBookmark(DemoBookmarkEditorState &editor, int index)
             g_DemoLibraryUi.BookmarkSelectedTick = -1;
             g_DemoLibraryUi.BookmarkSelectedLabel.clear();
             g_DemoLibraryUi.BookmarkSelectedRecordedAt.clear();
-            g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = static_cast<std::size_t>(-1);
+            g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = NoDemoBookmarkIndex;
+            g_DemoLibraryUi.BookmarkSelectedMasterLineIndex = NoDemoBookmarkIndex;
         }
         return;
     }
@@ -365,6 +488,7 @@ static void SelectDemoBookmark(DemoBookmarkEditorState &editor, int index)
     g_DemoLibraryUi.BookmarkSelectedLabel = bookmark.Label;
     g_DemoLibraryUi.BookmarkSelectedRecordedAt = bookmark.RecordedAt;
     g_DemoLibraryUi.BookmarkSelectedJsonEventIndex = bookmark.JsonEventIndex;
+    g_DemoLibraryUi.BookmarkSelectedMasterLineIndex = bookmark.MasterLineIndex;
 }
 
 static void ResetDemoLibrarySearchResults()
@@ -827,16 +951,30 @@ static std::string DemoLibraryUniqueSourceFolderLabel(
 static DemoBookmarkScanResult BuildDemoBookmarkList(
     const std::vector<std::filesystem::path> &roots,
     const std::shared_ptr<std::atomic_bool> &cancel,
-    std::uint64_t requestGeneration)
+    std::uint64_t requestGeneration,
+    bool includeJsonOnly)
 {
     DemoBookmarkScanResult result;
     result.RequestGeneration = requestGeneration;
-    auto lower = [](std::string value) {
-        for (auto &c : value)
-            if ('A' <= c && c <= 'Z') c = char(c - 'A' + 'a');
-        return value;
-    };
+    result.IncludesJsonOnly = includeJsonOnly;
     std::size_t folderErrors = 0;
+    auto append = [&](const std::filesystem::path &root,
+                      std::vector<advancedfx::DemoBookmarks::FolderBookmark> &bookmarks) {
+        for (auto &bookmark : bookmarks)
+        {
+            DemoBookmarkListEntry item;
+            item.DemoFile = std::move(bookmark.DemoFile);
+            item.SourceRoot = root;
+            item.Label = std::move(bookmark.Label);
+            item.RecordedAt = std::move(bookmark.RecordedAt);
+            item.Tick = bookmark.Tick;
+            item.MasterLineIndex = bookmark.MasterLineIndex;
+            item.JsonEventIndex = bookmark.JsonEventIndex;
+            item.SearchKey = DemoBookmarkListSearchKey(item);
+            result.Results.emplace_back(std::move(item));
+        }
+    };
+
     for (const auto &root : roots)
     {
         if (cancel && cancel->load())
@@ -845,16 +983,12 @@ static DemoBookmarkScanResult BuildDemoBookmarkList(
             return result;
         }
         const auto start = std::chrono::steady_clock::now();
-        std::vector<advancedfx::DemoBookmarks::FolderBookmark> folderBookmarks;
-        std::string error;
-        const bool success = advancedfx::DemoBookmarks::ListFolderBookmarks(root, folderBookmarks, &error);
         DemoBookmarkRootScanTiming timing;
         timing.Root = root;
-        timing.ElapsedMilliseconds = static_cast<std::uint64_t>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - start).count());
-        timing.BookmarkCount = folderBookmarks.size();
-        if (!success)
+        const auto resultCountBeforeRoot = result.Results.size();
+        std::vector<advancedfx::DemoBookmarks::FolderBookmark> folderBookmarks;
+        std::string error;
+        if (!advancedfx::DemoBookmarks::ListFolderBookmarks(root, folderBookmarks, &error))
         {
             ++folderErrors;
             timing.Error = error;
@@ -862,37 +996,41 @@ static DemoBookmarkScanResult BuildDemoBookmarkList(
         }
         else
         {
-            for (auto &bookmark : folderBookmarks)
+            append(root, folderBookmarks);
+            if (includeJsonOnly)
             {
-                DemoBookmarkListEntry item;
-                item.DemoFile = std::move(bookmark.DemoFile);
-                item.SourceRoot = root;
-                item.Label = std::move(bookmark.Label);
-                item.RecordedAt = std::move(bookmark.RecordedAt);
-                item.Tick = bookmark.Tick;
-                item.MasterLineIndex = bookmark.MasterLineIndex;
-                item.JsonEventIndex = bookmark.JsonEventIndex;
-                item.SearchKey = lower(item.Label + " " + item.DemoFile.filename().u8string() + " " +
-                    item.SourceRoot.u8string() + " " + item.RecordedAt + " " +
-                    std::to_string(item.Tick));
-                result.Results.emplace_back(std::move(item));
+                std::vector<advancedfx::DemoBookmarks::FolderBookmark> jsonOnlyBookmarks;
+                std::string recoveryError;
+                if (advancedfx::DemoBookmarks::ListFolderJsonOnlyBookmarks(root, jsonOnlyBookmarks, &recoveryError))
+                {
+                    result.JsonOnlyBookmarkCount += jsonOnlyBookmarks.size();
+                    append(root, jsonOnlyBookmarks);
+                }
+                else
+                {
+                    ++folderErrors;
+                    timing.Error = recoveryError;
+                    if (result.Status.empty()) result.Status = recoveryError;
+                }
             }
         }
+        timing.ElapsedMilliseconds = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count());
+        timing.BookmarkCount = result.Results.size() - resultCountBeforeRoot;
         result.RootTimings.emplace_back(std::move(timing));
     }
 
-    std::stable_sort(result.Results.begin(), result.Results.end(),
-        [](const DemoBookmarkListEntry &a, const DemoBookmarkListEntry &b) {
-            if (a.RecordedAt != b.RecordedAt) return a.RecordedAt > b.RecordedAt;
-            if (a.SourceRoot != b.SourceRoot) return a.SourceRoot < b.SourceRoot;
-            if (a.DemoFile != b.DemoFile) return a.DemoFile < b.DemoFile;
-            return a.Tick < b.Tick;
-        });
-
+    // Group folders and preserve each _events.txt file's exact line order.
+    // Explicit JSON-only rows follow master rows within their folder.
+    std::stable_sort(result.Results.begin(), result.Results.end(), DemoBookmarkListEntryLess);
     std::string status = std::to_string(result.Results.size()) + " bookmarks loaded from " +
         std::to_string(roots.size()) + " source folder(s).";
+    if (includeJsonOnly)
+        status += " JSON-only recovery found " + std::to_string(result.JsonOnlyBookmarkCount) +
+            " additional bookmark(s).";
     if (folderErrors)
-        status += " " + std::to_string(folderErrors) + " folder(s) could not be read.";
+        status += " " + std::to_string(folderErrors) + " folder scan(s) reported errors.";
     result.Status = status;
     result.Completed = !(cancel && cancel->load());
     return result;
@@ -903,26 +1041,39 @@ static void StartDemoBookmarkListRefresh(DemoLibraryUiState &ui,
 {
     if (ui.BookmarkWorker.valid())
         return;
-    std::vector<std::filesystem::path> scanRoots;
-    if (!ui.BookmarkSourceRoot.empty())
-    {
-        if (std::find(roots.begin(), roots.end(), ui.BookmarkSourceRoot) != roots.end())
-            scanRoots.push_back(ui.BookmarkSourceRoot);
-    }
-    else
-        scanRoots = roots;
+    // Cache all configured roots; source-folder selection is a view filter.
+    const std::vector<std::filesystem::path> scanRoots = roots;
+    const bool includeJsonOnly = ui.BookmarkScanIncludesJsonOnly;
 
     auto cancel = std::make_shared<std::atomic_bool>(false);
     ui.BookmarkCancel = cancel;
     ui.BookmarkRetryBlocked = false;
     ui.BookmarkRunningGeneration = ui.BookmarkRequestGeneration;
     const auto requestGeneration = ui.BookmarkRunningGeneration;
-    ui.BookmarkListStatus = "Scanning native bookmarks in the selected source folder(s)...";
+    ui.BookmarkListStatus = includeJsonOnly
+        ? "Scanning per-demo JSON files for recovery entries..."
+        : "Reading folder-wide _events.txt files...";
     try
     {
         ui.BookmarkWorker = std::async(std::launch::async,
-            [scanRoots = std::move(scanRoots), cancel, requestGeneration]() {
-                return BuildDemoBookmarkList(scanRoots, cancel, requestGeneration);
+            [scanRoots, cancel, requestGeneration, includeJsonOnly]() {
+#if defined(_WIN32)
+                // Bookmark reconciliation is disk/CPU intensive on large folders.
+                // Keep it in background scheduling mode so it yields to Source's
+                // frame, audio and rendering threads in this same process.
+                const bool backgroundMode =
+                    SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) != 0;
+                struct BackgroundModeGuard
+                {
+                    bool Enabled;
+                    ~BackgroundModeGuard()
+                    {
+                        if (Enabled)
+                            SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+                    }
+                } backgroundModeGuard{backgroundMode};
+#endif
+                return BuildDemoBookmarkList(scanRoots, cancel, requestGeneration, includeJsonOnly);
             });
     }
     catch (const std::exception &error)
@@ -939,9 +1090,10 @@ static void StartDemoBookmarkListRefresh(DemoLibraryUiState &ui,
     }
 }
 
-static void RequestDemoBookmarkListRefresh(DemoLibraryUiState &ui)
+static void RequestDemoBookmarkListRefresh(DemoLibraryUiState &ui, bool includeJsonOnly = false)
 {
     ++ui.BookmarkRequestGeneration;
+    ui.BookmarkScanIncludesJsonOnly = includeJsonOnly;
     ui.BookmarkListDirty = true;
     ui.BookmarkRetryBlocked = false;
     if (ui.BookmarkCancel)
@@ -955,10 +1107,7 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
         ui.BookmarkWorker.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
     {
         DemoBookmarkScanResult result;
-        try
-        {
-            result = ui.BookmarkWorker.get();
-        }
+        try { result = ui.BookmarkWorker.get(); }
         catch (const std::exception &error)
         {
             ui.BookmarkListStatus = std::string("Bookmark scan failed: ") + error.what();
@@ -973,36 +1122,26 @@ static void PollDemoBookmarkListRefresh(DemoLibraryUiState &ui,
         }
         const bool cancelled = ui.BookmarkCancel && ui.BookmarkCancel->load();
         ui.BookmarkCancel.reset();
-        if (result.Completed && !cancelled &&
-            result.RequestGeneration == ui.BookmarkRequestGeneration)
+        if (result.Completed && !cancelled && result.RequestGeneration == ui.BookmarkRequestGeneration)
         {
-            const auto selectedFile = ui.BookmarkDemoFile;
-            const int selectedTick = ui.BookmarkSelectedTick;
-            const auto selectedLabel = ui.BookmarkSelectedLabel;
-            const auto selectedRecordedAt = ui.BookmarkSelectedRecordedAt;
-            const auto selectedJsonEventIndex = ui.BookmarkSelectedJsonEventIndex;
             ui.BookmarkResults = std::move(result.Results);
             ui.BookmarkRootTimings = std::move(result.RootTimings);
             ui.BookmarkListStatus = std::move(result.Status);
+            ui.BookmarkJsonOnlyRecoveryLoaded = result.IncludesJsonOnly;
+            ui.BookmarkJsonOnlyRecoveryCount = result.JsonOnlyBookmarkCount;
             ui.SelectedBookmarkResult = -1;
             for (std::size_t i = 0; i < ui.BookmarkResults.size(); ++i)
-            {
-                const auto &item = ui.BookmarkResults[i];
-                if (item.DemoFile == selectedFile && item.Tick == selectedTick &&
-                    item.Label == selectedLabel && item.RecordedAt == selectedRecordedAt &&
-                    item.JsonEventIndex == selectedJsonEventIndex)
+                if (DemoBookmarkResultMatchesSelection(ui.BookmarkResults[i], ui))
                 {
                     ui.SelectedBookmarkResult = static_cast<int>(i);
                     break;
                 }
-            }
             ui.BookmarkListLoaded = true;
             ui.BookmarkListDirty = false;
             ++ui.BookmarkResultsGeneration;
             ui.BookmarkFilterGeneration = 0;
         }
-        }
-
+    }
     if (ui.BookmarkListDirty && !ui.BookmarkWorker.valid() && !ui.BookmarkRetryBlocked)
         StartDemoBookmarkListRefresh(ui, roots);
 }
@@ -1227,6 +1366,20 @@ void EnsureDemoLibrary()
     initialized = true;
 }
 
+void PollDemoLibrary()
+{
+    EnsureDemoLibrary();
+    auto &library = GetDemoLibrary();
+    library.Poll();
+
+    // Start the first catalogue scan as soon as the overlay frame loop is
+    // available. This intentionally does not depend on Studio being open or
+    // the game having entered a map.
+    static bool initialScanStarted = false;
+    if (!initialScanStarted && !library.IsBusy())
+        initialScanStarted = library.StartRefresh() || !library.RefreshError().empty();
+}
+
 void PollDemoLibraryPendingSeek(const DemoLibraryOverlayContext &context)
 {
     auto &ui = g_DemoLibraryUi;
@@ -1315,7 +1468,7 @@ static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, b
 
     if (seek && ui.PendingSeek && ui.PendingFile == canonicalFile)
     {
-        ui.PendingTick = result.EventValue.Tick;
+        ui.PendingTick = result.EventTick();
         ui.PendingSeekLeadIn = true;
         ui.PendingSeekRequiresIndex = true;
         ui.PendingSeekWaitFrames = 0;
@@ -1350,7 +1503,7 @@ static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, b
         activePlayback == canonicalFile && activeIndex == canonicalFile &&
         TimelineMatchesDemo(context))
     {
-        const int targetTick = (std::max)(0, result.EventValue.Tick - (std::max)(0, timeline.EventLeadTicks));
+        const int targetTick = (std::max)(0, result.EventTick() - (std::max)(0, timeline.EventLeadTicks));
         if (context.TryGoToDemoTick(targetTick))
         {
             ui.SearchStatus = "Sought to the selected event.";
@@ -1360,7 +1513,7 @@ static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, b
         // temporarily unavailable (for example during a playback transition).
         ui.PendingSeek = true;
         ui.PendingFile = canonicalFile;
-        ui.PendingTick = result.EventValue.Tick;
+        ui.PendingTick = result.EventTick();
         ui.PendingSeekLeadIn = true;
         ui.PendingSeekRequiresIndex = true;
         ui.PendingSeekWaitFrames = 0;
@@ -1380,7 +1533,7 @@ static void ActivateDemoSearchResult(const DemoLibraryOverlayContext &context, b
     NotifyDemoPlaybackFile(path.c_str());
     ui.PendingSeek = seek;
     ui.PendingFile = canonicalFile;
-    ui.PendingTick = result.EventValue.Tick;
+    ui.PendingTick = result.EventTick();
     ui.PendingSeekLeadIn = true;
     ui.PendingSeekRequiresIndex = true;
     ui.PendingSeekWaitFrames = seek ? 2 : 0;
@@ -1885,10 +2038,10 @@ void ApplyDemoLibraryOverlaySettings(const DemoLibraryOverlayContext &context)
 	ui.BookmarkSelectedLabel = saved.BookmarkSelectedLabel;
 	ui.BookmarkSelectedRecordedAt = saved.BookmarkSelectedRecordedAt;
 	ui.BookmarkSelectedTick = saved.BookmarkSelectedTick;
-	const auto invalidJsonEventIndex = static_cast<unsigned long long>(static_cast<std::size_t>(-1));
-	ui.BookmarkSelectedJsonEventIndex = saved.BookmarkSelectedJsonEventIndex == invalidJsonEventIndex
-	    ? static_cast<std::size_t>(-1)
-	    : static_cast<std::size_t>(saved.BookmarkSelectedJsonEventIndex);
+	ui.BookmarkSelectedJsonEventIndex = NoDemoBookmarkIndex;
+	ui.BookmarkSelectedMasterLineIndex = saved.BookmarkSelectedMasterLineIndex == ~0ull
+	    ? NoDemoBookmarkIndex
+	    : static_cast<std::size_t>(saved.BookmarkSelectedMasterLineIndex);
 	ui.BookmarkSelectionPending = !ui.BookmarkDemoFile.empty() && ui.BookmarkSelectedTick >= 0;
 	ui.RestoreSelectedResult = !saved.SelectedResultFile.empty() && saved.SelectedResultTick >= 0;
 	g_DemoCollectionsUi.SelectedCollectionId = saved.SelectedCollectionId;
@@ -1989,19 +2142,18 @@ void CaptureDemoLibraryOverlaySettings(const DemoLibraryOverlayContext &context)
 	captureText(saved.BookmarkSelectedLabel, ui.BookmarkSelectedLabel.c_str());
 	captureText(saved.BookmarkSelectedRecordedAt, ui.BookmarkSelectedRecordedAt.c_str());
 	captureInt(saved.BookmarkSelectedTick, ui.BookmarkSelectedTick);
-	const auto bookmarkJsonEventIndex = ui.BookmarkSelectedJsonEventIndex == static_cast<std::size_t>(-1)
-	    ? static_cast<unsigned long long>(static_cast<std::size_t>(-1))
-	    : static_cast<unsigned long long>(ui.BookmarkSelectedJsonEventIndex);
-	captureUnsigned(saved.BookmarkSelectedJsonEventIndex, bookmarkJsonEventIndex);
+	const auto bookmarkMasterLineIndex = ui.BookmarkSelectedMasterLineIndex == NoDemoBookmarkIndex
+	    ? ~0ull : static_cast<unsigned long long>(ui.BookmarkSelectedMasterLineIndex);
+	captureUnsigned(saved.BookmarkSelectedMasterLineIndex, bookmarkMasterLineIndex);
 	if (ui.SelectedResult >= 0 && static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size())
 	{
 		const auto &selectedResult = ui.Results[static_cast<std::size_t>(ui.SelectedResult)];
 		capturePath(saved.SelectedResultFile, selectedResult.File);
 		capturePath(saved.SelectedResultSourceRoot, selectedResult.SourceRoot);
-		captureText(saved.SelectedResultName, selectedResult.EventValue.Name.c_str());
-		captureInt(saved.SelectedResultTick, selectedResult.EventValue.Tick);
+		captureText(saved.SelectedResultName, selectedResult.EventName().c_str());
+		captureInt(saved.SelectedResultTick, selectedResult.EventTick());
 		captureUnsigned(saved.SelectedResultSummaryHash,
-			DemoLibrarySettingsStringHash(selectedResult.EventValue.Summary));
+			DemoLibrarySettingsStringHash(selectedResult.EventSummary()));
 		ui.RestoreSelectedResult = false;
 	}
 	else if (!ui.RestoreSelectedResult)
@@ -2571,11 +2723,7 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
         static_cast<std::size_t>(g_DemoLibraryUi.SelectedBookmarkResult) < g_DemoLibraryUi.BookmarkResults.size())
     {
         const auto &candidate = g_DemoLibraryUi.BookmarkResults[static_cast<std::size_t>(g_DemoLibraryUi.SelectedBookmarkResult)];
-        if (candidate.DemoFile == g_DemoLibraryUi.BookmarkDemoFile &&
-            candidate.Tick == g_DemoLibraryUi.BookmarkSelectedTick &&
-            candidate.Label == g_DemoLibraryUi.BookmarkSelectedLabel &&
-            candidate.RecordedAt == g_DemoLibraryUi.BookmarkSelectedRecordedAt &&
-            candidate.JsonEventIndex == g_DemoLibraryUi.BookmarkSelectedJsonEventIndex)
+        if (DemoBookmarkResultMatchesSelection(candidate, g_DemoLibraryUi))
             selectedBookmark = &candidate;
     }
     auto collectionMapForFile = [&](const std::filesystem::path &file) -> std::string {
@@ -2924,9 +3072,9 @@ static void DrawDemoCollectionsPanel(const DemoLibraryOverlayContext &context, c
     {
         AddDemoCollectionReference(ui.SelectedCollectionId, selectedSearchResult->File,
             selectedSearchResult->SourceRoot, advancedfx::DemoCollections::ReferenceKind::Moment,
-            advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent, selectedSearchResult->EventValue.Tick,
-            ui.NewMomentEndTick, DemoLibraryEventDisplayName(selectedSearchResult->EventValue.Name) +
-                " - " + advancedfx::DemoTimeline::DisplaySummary(selectedSearchResult->EventValue),
+            advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent, selectedSearchResult->EventTick(),
+            ui.NewMomentEndTick, DemoLibraryEventDisplayName(selectedSearchResult->EventName()) +
+                " - " + selectedSearchResult->DisplaySummary(),
             selectedSearchResult->Map, selectedSearchResult->TotalTicks, selectedSearchResult->Interval);
         ui.NewMomentEndTick = -1;
     }
@@ -3497,12 +3645,8 @@ static bool BookmarkDemoMatchesPlayback(const DemoLibraryOverlayContext &context
 void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
 {
     ApplyDemoLibraryOverlaySettings(context);
-    EnsureDemoLibrary();
+    PollDemoLibrary();
     auto &library = GetDemoLibrary();
-    static bool initialScanStarted = false;
-    library.Poll();
-    if (!initialScanStarted && !library.IsBusy())
-        initialScanStarted = library.StartRefresh() || !library.RefreshError().empty();
     auto &ui = g_DemoLibraryUi;
     const bool searchWorkerActive = ui.SearchWorker.valid() &&
         ui.SearchWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
@@ -3524,6 +3668,11 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                                            ImGuiFileBrowserFlags_EditPathString |
                                            ImGuiFileBrowserFlags_SelectDirectory |
                                            ImGuiFileBrowserFlags_HideRegularFiles);
+    static ImGui::FileBrowser relinkFolderDialog(ImGuiFileBrowserFlags_CloseOnEsc |
+                                                   ImGuiFileBrowserFlags_EditPathString |
+                                                   ImGuiFileBrowserFlags_SelectDirectory |
+                                                   ImGuiFileBrowserFlags_HideRegularFiles);
+    static std::filesystem::path relinkFolderSource;
     ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
     if (ImGui::Button("Add demo folder..."))
     {
@@ -3595,7 +3744,20 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         if (ImGui::Button("Cancel batch"))
             library.Cancel();
         const auto current = library.CurrentFile();
-        ImGui::ProgressBar(library.Progress(), ImVec2(-1, 0), current.empty() ? "Indexing demos..." : current.c_str());
+        const char *progressLabel = current.empty() ? "Indexing demos..." : current.c_str();
+        ImGui::ProgressBar(library.Progress(), ImVec2(-1, 0), "");
+        const ImVec2 progressMin = ImGui::GetItemRectMin();
+        const ImVec2 progressMax = ImGui::GetItemRectMax();
+        const ImVec2 progressTextSize = ImGui::CalcTextSize(progressLabel);
+        ImDrawList *progressDrawList = ImGui::GetWindowDrawList();
+        progressDrawList->PushClipRect(progressMin, progressMax, true);
+        progressDrawList->AddText(
+            ImVec2((progressMin.x + progressMax.x - progressTextSize.x) * 0.5f,
+                   (progressMin.y + progressMax.y - progressTextSize.y) * 0.5f),
+            ImGui::GetColorU32(ImGuiCol_Text), progressLabel);
+        progressDrawList->PopClipRect();
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", progressLabel);
         ImGui::Text("Completed %zu of %zu demos", library.CompletedCount(), library.TotalCount());
     }
 
@@ -3613,6 +3775,47 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 : error;
         }
         folderDialog.ClearSelected();
+    }
+
+    relinkFolderDialog.Display();
+    if (relinkFolderDialog.HasSelected())
+    {
+        const auto oldRoot = relinkFolderSource;
+        const auto newRoot = relinkFolderDialog.GetSelected();
+        std::string error;
+        EnsureDemoCollections();
+        if (!g_DemoCollections.IsInitialized())
+        {
+            ui.SearchStatus = "Folder was not relinked because collection storage is unavailable: " +
+                g_DemoCollections.Status();
+        }
+        else if (library.RelinkFolder(oldRoot, newRoot, &error))
+        {
+            std::string collectionError;
+            const bool collectionsRelinked =
+                g_DemoCollections.RelinkSourceRoot(oldRoot, newRoot, &collectionError);
+            ResetDemoLibrarySearchResults();
+            const auto updatedRoots = library.Roots();
+            if (!ui.SearchSourceRoot.empty() &&
+                std::find(updatedRoots.begin(), updatedRoots.end(), ui.SearchSourceRoot) == updatedRoots.end())
+                ui.SearchSourceRoot.clear();
+            if (!ui.BookmarkSourceRoot.empty() &&
+                std::find(updatedRoots.begin(), updatedRoots.end(), ui.BookmarkSourceRoot) == updatedRoots.end())
+                ui.BookmarkSourceRoot.clear();
+            ui.BookmarkRootSignature.clear();
+            RequestDemoBookmarkListRefresh(ui);
+            g_DemoCollectionsUi.CollectionsLoaded = false;
+            g_DemoCollectionsUi.CollectionsSourceIndexDirty = true;
+            g_DemoCollectionsUi.Status = collectionsRelinked
+                ? "Source folder relinked. Matching indexes were retained; changed or missing demos may need re-indexing. Collections and bookmarks are refreshing."
+                : "Source folder relinked, but collection references were left unchanged because their update failed: " +
+                    collectionError + " Use each affected collection's Locate / relink source action to repair it.";
+            ui.SearchStatus = g_DemoCollectionsUi.Status;
+        }
+        else
+            ui.SearchStatus = error;
+        relinkFolderDialog.ClearSelected();
+        relinkFolderSource.clear();
     }
 
     const auto indexedCount = std::count_if(entries.begin(), entries.end(), [](const auto &entry) {
@@ -3694,6 +3897,15 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             if (sourceFolderOpen)
             {
                 TextSecondary("%s", rootKey.c_str());
+                ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
+                if (ImGui::SmallButton("Relink moved folder..."))
+                {
+                    relinkFolderSource = root;
+                    relinkFolderDialog.SetTitle("Locate moved demo source folder");
+                    relinkFolderDialog.SetDirectory(root.parent_path());
+                    relinkFolderDialog.Open();
+                }
+                ImGui::EndDisabled();
                 ImGui::BeginDisabled(library.IsBusy() || searchWorkerActive);
                 if (ImGui::SmallButton("Enable all")) library.SetFolderIndexEnabled(root, true);
                 ImGui::SameLine();
@@ -4015,8 +4227,15 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     }
     DrawDemoLibraryAccentLabel("EVENT SEARCH", demoLibraryAccent,
         "Query completed indexes and browse recorded event types");
+    // Keep the table and both column children on one fixed viewport height.
+    // Auto-sizing the children from remaining content can make the right pane's
+    // scroll extent change while it is being scrolled.
+    const float eventSearchLayoutHeight = (std::max)(1.0f, ImGui::GetContentRegionAvail().y);
+    const float eventSearchColumnHeight = (std::max)(1.0f,
+        eventSearchLayoutHeight - 2.0f * ImGui::GetStyle().CellPadding.y);
     if (!ImGui::BeginTable("##demo_event_search_layout", 2,
-                           ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV))
+                           ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV,
+                           ImVec2(0.0f, eventSearchLayoutHeight)))
     {
         ImGui::EndTabItem();
         return;
@@ -4025,7 +4244,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     ImGui::TableSetupColumn("Results and inspector", ImGuiTableColumnFlags_WidthStretch);
     ImGui::TableNextRow();
     ImGui::TableSetColumnIndex(0);
-    ImGui::BeginChild("##demo_event_filters", ImVec2(0, 0), false);
+    ImGui::BeginChild("##demo_event_filters", ImVec2(0.0f, eventSearchColumnHeight), false);
     TextSecondary("Text matches event names, summaries and indexed fields within the selected scope.");
     TextSecondary("Search scope");
     ImGui::SameLine(120.0f);
@@ -4311,7 +4530,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
 
     ImGui::EndChild();
     ImGui::TableSetColumnIndex(1);
-    ImGui::BeginChild("##demo_event_results_inspector", ImVec2(0, 0), false);
+    ImGui::BeginChild("##demo_event_results_inspector", ImVec2(0.0f, eventSearchColumnHeight), false);
     const bool searchRunning = ui.SearchWorker.valid() &&
         ui.SearchWorker.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
     const bool invalidTickRange = ui.MinTick >= 0 && ui.MaxTick >= 0 && ui.MinTick > ui.MaxTick;
@@ -4324,6 +4543,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             catch (const std::exception &e) { ui.SearchStatus = std::string("Previous search failed: ") + e.what(); }
         }
         ui.Results.clear();
+        ui.LastSearchDiagnostics = {};
         ui.SelectedResult = -1;
         ui.SearchCursor = advancedfx::DemoLibrary::SearchCursor();
         ui.SearchHasMore = false;
@@ -4350,6 +4570,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 ui.Results.insert(ui.Results.end(), std::make_move_iterator(batch.Results.begin()),
                                   std::make_move_iterator(batch.Results.end()));
                 ui.SearchCursor = batch.Next;
+                ui.LastSearchDiagnostics = batch.Diagnostics;
                 ui.SearchHasMore = !batch.Next.Complete;
                 ui.SearchStatus = "Showing " + std::to_string(ui.Results.size()) + " matching events" +
                     (ui.SearchHasMore ? " (more available)." : ".");
@@ -4359,9 +4580,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     auto selected = std::find_if(ui.Results.begin(), ui.Results.end(), [&](const auto &result) {
                         return result.File.u8string() == savedSelection.SelectedResultFile &&
                             result.SourceRoot.u8string() == savedSelection.SelectedResultSourceRoot &&
-                            result.EventValue.Tick == savedSelection.SelectedResultTick &&
-                            result.EventValue.Name == savedSelection.SelectedResultName &&
-                            DemoLibrarySettingsStringHash(result.EventValue.Summary) ==
+                            result.EventTick() == savedSelection.SelectedResultTick &&
+                            result.EventName() == savedSelection.SelectedResultName &&
+                            DemoLibrarySettingsStringHash(result.EventSummary()) ==
                                 savedSelection.SelectedResultSummaryHash;
                     });
                     if (selected != ui.Results.end())
@@ -4410,27 +4631,52 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         ImGui::Text("%zu results", ui.Results.size());
         ImGui::SameLine();
         TextSecondary("Single-click to select; double-click to seek.");
-        if (ImGui::BeginChild("Demo library results", ImVec2(0, 210), true, ImGuiWindowFlags_HorizontalScrollbar))
+        const ImVec4 sourceFolderTextColor(0.62f, 0.65f, 0.68f, 1.0f); // Quiet neutral grey for path context.
+        const ImVec4 demoFileTextColor(0.66f, 0.78f, 0.90f, 1.0f); // Muted blue-grey to make demo files easy to scan.
+        // GetContentRegionAvail() is expressed in window content coordinates;
+        // ImGui already accounts for scrolling when converting cursor positions.
+        // Keep this sizing independent of the current scroll offset.
+        const float resultsAvailableHeight = (std::max)(0.0f, ImGui::GetContentRegionAvail().y);
+        const float resultsSplitterHeight = 7.0f;
+        const float minimumResultsHeight = 88.0f;
+        const float minimumInspectorHeight = 110.0f;
+        const float footerReserveHeight = 56.0f;
+        const float verticalItemSpacing = ImGui::GetStyle().ItemSpacing.y;
+        const float maximumResultsHeight = (std::max)(minimumResultsHeight,
+            resultsAvailableHeight - minimumInspectorHeight - footerReserveHeight -
+            resultsSplitterHeight - 2.0f * verticalItemSpacing);
+        auto &savedResultsHeight = context.OverlayPaths.demoLibrary.SearchResultsHeight;
+        float resultsHeight = std::clamp(savedResultsHeight, minimumResultsHeight, maximumResultsHeight);
+        const float inspectorHeight = (std::max)(minimumInspectorHeight,
+            resultsAvailableHeight - resultsHeight - resultsSplitterHeight -
+            footerReserveHeight - 2.0f * verticalItemSpacing);
+        if (ImGui::BeginTable("DemoLibraryResultColumns", 6,
+                ImGuiTableFlags_Resizable | ImGuiTableFlags_ScrollX | ImGuiTableFlags_ScrollY |
+                ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_BordersOuter,
+                ImVec2(0.0f, resultsHeight)))
         {
-            const float width = ImGui::GetContentRegionAvail().x;
-            ImGui::Columns(6, "DemoLibraryResultColumns", false);
-            ImGui::SetColumnWidth(0, width * 0.14f);
-            ImGui::SetColumnWidth(1, width * 0.15f);
-            ImGui::SetColumnWidth(2, width * 0.23f);
-            ImGui::SetColumnWidth(3, width * 0.08f);
-            ImGui::SetColumnWidth(4, width * 0.10f);
-            TextSecondary("MAP"); ImGui::NextColumn();
-            TextSecondary("SOURCE FOLDER"); ImGui::NextColumn();
-            TextSecondary("DEMO FILE"); ImGui::NextColumn();
-            TextSecondary("TICK"); ImGui::NextColumn();
-            TextSecondary("TYPE"); ImGui::NextColumn();
-            TextSecondary("EVENT"); ImGui::NextColumn();
-            ImGui::Separator();
+            ImGui::TableSetupColumn("MAP", ImGuiTableColumnFlags_WidthFixed, 125.0f);
+            ImGui::TableSetupColumn("SOURCE FOLDER", ImGuiTableColumnFlags_WidthFixed, 190.0f);
+            ImGui::TableSetupColumn("DEMO FILE", ImGuiTableColumnFlags_WidthFixed, 220.0f);
+            ImGui::TableSetupColumn("TICK", ImGuiTableColumnFlags_WidthFixed, 72.0f);
+            ImGui::TableSetupColumn("TYPE", ImGuiTableColumnFlags_WidthFixed, 125.0f);
+            ImGui::TableSetupColumn("EVENT", ImGuiTableColumnFlags_WidthFixed, 420.0f);
+            ImGui::TableSetupScrollFreeze(0, 1);
+            ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+            ImGui::TableSetColumnIndex(0);
+            TextSecondary("MAP"); ImGui::TableNextColumn();
+            TextSecondary("SOURCE FOLDER"); ImGui::TableNextColumn();
+            TextSecondary("DEMO FILE"); ImGui::TableNextColumn();
+            TextSecondary("TICK"); ImGui::TableNextColumn();
+            TextSecondary("TYPE"); ImGui::TableNextColumn();
+            TextSecondary("EVENT");
             ImGuiListClipper clipper;
             clipper.Begin(int(g_DemoLibraryUi.Results.size()));
             while (clipper.Step())
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
                 {
+                    ImGui::TableNextRow();
+                    ImGui::TableSetColumnIndex(0);
                     const auto &result = ui.Results[std::size_t(i)];
                     const auto mapName = result.Map.empty() ? std::string("(unknown)") : result.Map;
                     const auto filename = result.File.filename().u8string();
@@ -4450,31 +4696,33 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                             ActivateDemoSearchResult(context, true);
                     }
-                    ImGui::NextColumn();
+                    ImGui::TableNextColumn();
                     const auto sourceFolder = DemoLibraryUniqueSourceFolderLabel(result.SourceRoot, searchRoots);
-                    TextSecondary("%s", sourceFolder.empty() ? result.SourceRoot.u8string().c_str() : sourceFolder.c_str());
+                    ImGui::TextColored(sourceFolderTextColor, "%s",
+                        sourceFolder.empty() ? result.SourceRoot.u8string().c_str() : sourceFolder.c_str());
                     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", result.SourceRoot.u8string().c_str());
-                    ImGui::NextColumn();
-                    TextSecondary("%s", filename.c_str());
-                    ImGui::NextColumn();
-                    ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.42f, 1.0f), "%d", result.EventValue.Tick);
-                    ImGui::NextColumn();
-                    ImGui::TextColored(DemoLibraryCategoryColor(result.EventValue.Kind), "%s",
-                                       DemoLibraryCategoryName(result.EventValue.Kind));
-                    ImGui::NextColumn();
-                    const std::string displaySummary = advancedfx::DemoTimeline::DisplaySummary(result.EventValue);
-                    ImGui::Text("%s - %s", DemoLibraryEventDisplayName(result.EventValue.Name).c_str(), displaySummary.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextColored(demoFileTextColor, "%s", filename.c_str());
+                    ImGui::TableNextColumn();
+                    ImGui::TextColored(ImVec4(1.0f, 0.82f, 0.42f, 1.0f), "%d", result.EventTick());
+                    ImGui::TableNextColumn();
+                    ImGui::TextColored(DemoLibraryCategoryColor(result.EventKind()), "%s",
+                                       DemoLibraryCategoryName(result.EventKind()));
+                    ImGui::TableNextColumn();
+                    const std::string &displaySummary = result.DisplaySummary();
+                    ImGui::Text("%s - %s", DemoLibraryEventDisplayName(result.EventName()).c_str(), displaySummary.c_str());
                     if (ImGui::IsItemHovered())
                     {
+                        const auto eventView = result.EventView();
                         auto findField = [&](const std::string &key) -> const std::string * {
-                            return advancedfx::DemoTimeline::GetField(result.EventValue, key);
+                            return advancedfx::DemoTimeline::GetField(eventView, key);
                         };
                         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 10.0f));
                         ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(0.075f, 0.085f, 0.105f, 0.98f));
                         ImGui::BeginTooltip();
-                        ImGui::TextUnformatted(DemoLibraryEventDisplayName(result.EventValue.Name).c_str());
-                        TextSecondary("%s", result.EventValue.Name.c_str());
-                        ImGui::TextColored(ImVec4(0.55f, 0.78f, 1.0f, 1.0f), "%s", result.EventValue.Name.c_str());
+                        ImGui::TextUnformatted(DemoLibraryEventDisplayName(result.EventName()).c_str());
+                        TextSecondary("%s", result.EventName().c_str());
+                        ImGui::TextColored(ImVec4(0.55f, 0.78f, 1.0f, 1.0f), "%s", result.EventName().c_str());
                         ImGui::Separator();
                         ImGui::TextWrapped("%s", displaySummary.c_str());
                         static const char *const contextRoles[] = {
@@ -4562,10 +4810,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         for (const char *key : {"weapon_def_index", "projectileType", "projectile_weapon_id", "deflection_weapon_id", "projectile_entindex", "deflected_object_entindex", "num_hit", "num_direct_hit"})
                             if (const auto *value = findField(key))
                                 ImGui::Text("%s: %s", key, value->c_str());
-                        if (std::any_of(result.EventValue.EnrichedFields.begin(), result.EventValue.EnrichedFields.end(),
-                                [](const advancedfx::DemoTimeline::EnrichedField &field) {
-                                    return field.Layer == advancedfx::DemoTimeline::FieldLayer::Derived;
-                                }))
+                        if (result.HasDerivedFields())
                         {
                             ImGui::Separator();
                             TextSecondary("INTERPRETATIONS");
@@ -4582,39 +4827,95 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                             };
                             for (const auto &entry : interpretedLabels)
                             {
-                                const auto *found = advancedfx::DemoTimeline::GetDerivedField(result.EventValue, entry.first);
+                                const auto *found = advancedfx::DemoTimeline::GetDerivedField(eventView, entry.first);
                                 if (!found || *found != "1") continue;
                                 ImGui::TextUnformatted(entry.second);
                             }
-                            if (const auto *kill = advancedfx::DemoTimeline::GetDerivedField(result.EventValue, "special_kill"))
+                            if (const auto *kill = advancedfx::DemoTimeline::GetDerivedField(eventView, "special_kill"))
                                 ImGui::Text("Kill type: %s", kill->c_str());
-                            if (const auto *medigunType = advancedfx::DemoTimeline::GetField(result.EventValue, "medigun_type"))
+                            if (const auto *medigunType = advancedfx::DemoTimeline::GetField(eventView, "medigun_type"))
                                 ImGui::Text("Medigun type: %s", medigunType->c_str());
-                            if (const auto *segments = advancedfx::DemoTimeline::GetField(result.EventValue, "vaccinator_charge_segments_ready"))
+                            if (const auto *segments = advancedfx::DemoTimeline::GetField(eventView, "vaccinator_charge_segments_ready"))
                                 ImGui::Text("Vaccinator charge segments ready: %s", segments->c_str());
-                            if (const auto *resist = advancedfx::DemoTimeline::GetField(result.EventValue, "vaccinator_resist_type"))
+                            if (const auto *resist = advancedfx::DemoTimeline::GetField(eventView, "vaccinator_resist_type"))
                                 ImGui::Text("Vaccinator resistance: %s", resist->c_str());
                         }
-                        if (!result.EventValue.Fields.empty())
+                        bool hasRawFields = false;
+                        if (eventView.Strings && eventView.Fields)
+                        {
+                            const auto fieldEnd = static_cast<std::size_t>(eventView.FirstField) + eventView.FieldCount;
+                            for (std::size_t fieldIndex = eventView.FirstField; fieldIndex < fieldEnd; ++fieldIndex)
+                                if ((*eventView.Fields)[fieldIndex].Layer == 0xff)
+                                { hasRawFields = true; break; }
+                        }
+                        if (hasRawFields)
                         {
                             ImGui::Separator();
                             TextSecondary("RAW RECORDED FIELDS");
-                            for (const auto &field : result.EventValue.Fields)
-                                ImGui::Text("%s: %s", field.first.c_str(), field.second.c_str());
+                            const auto fieldEnd = static_cast<std::size_t>(eventView.FirstField) + eventView.FieldCount;
+                            for (std::size_t fieldIndex = eventView.FirstField; fieldIndex < fieldEnd; ++fieldIndex)
+                            {
+                                const auto &field = (*eventView.Fields)[fieldIndex];
+                                if (field.Layer != 0xff || field.NameId >= eventView.Strings->size() ||
+                                    field.ValueId >= eventView.Strings->size())
+                                    continue;
+                                ImGui::Text("%s: %s", (*eventView.Strings)[field.NameId].c_str(),
+                                    (*eventView.Strings)[field.ValueId].c_str());
+                            }
                         }
                         ImGui::EndTooltip();
                         ImGui::PopStyleColor();
                         ImGui::PopStyleVar();
                     }
-                    ImGui::NextColumn();
                     ImGui::PopID();
                 }
-            ImGui::Columns(1);
+            ImGui::EndTable();
         }
-        ImGui::EndChild();
+        ImGui::InvisibleButton("##demo_library_results_splitter",
+            ImVec2(ImGui::GetContentRegionAvail().x, resultsSplitterHeight));
+        const bool resultsSplitterHovered = ImGui::IsItemHovered();
+        const bool resultsSplitterActive = ImGui::IsItemActive();
+        if (resultsSplitterHovered || resultsSplitterActive)
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
+        const ImVec2 resultsSplitterMin = ImGui::GetItemRectMin();
+        const ImVec2 resultsSplitterMax = ImGui::GetItemRectMax();
+        const ImU32 resultsSplitterColor = ImGui::GetColorU32(
+            resultsSplitterActive ? ImGuiCol_SeparatorActive
+                : resultsSplitterHovered ? ImGuiCol_SeparatorHovered : ImGuiCol_Separator);
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            ImVec2(resultsSplitterMin.x, (resultsSplitterMin.y + resultsSplitterMax.y) * 0.5f - 1.0f),
+            ImVec2(resultsSplitterMax.x, (resultsSplitterMin.y + resultsSplitterMax.y) * 0.5f + 1.0f),
+            resultsSplitterColor);
+        if (resultsSplitterHovered)
+            ImGui::SetTooltip("Drag to resize the event results and selected-event panels.");
+        static bool resultsSplitterWasActive = false;
+        static bool resultsSplitterChanged = false;
+        if (resultsSplitterActive)
+        {
+            const float nextHeight = std::clamp(resultsHeight + ImGui::GetIO().MouseDelta.y,
+                minimumResultsHeight, maximumResultsHeight);
+            if (std::abs(nextHeight - savedResultsHeight) > 0.1f)
+            {
+                savedResultsHeight = nextHeight;
+                resultsHeight = nextHeight;
+                resultsSplitterChanged = true;
+            }
+            resultsSplitterWasActive = true;
+        }
+        else if (resultsSplitterWasActive)
+        {
+            resultsSplitterWasActive = false;
+            if (resultsSplitterChanged)
+            {
+                ImGui::MarkIniSettingsDirty();
+                if (context.SaveOverlayPreferences)
+                    context.SaveOverlayPreferences();
+            }
+            resultsSplitterChanged = false;
+        }
         const bool haveSelectedEvent = ui.SelectedResult >= 0 &&
             static_cast<std::size_t>(ui.SelectedResult) < ui.Results.size();
-        if (ImGui::BeginChild("##demo_selected_event_inspector", ImVec2(0, -56), true))
+        if (ImGui::BeginChild("##demo_selected_event_inspector", ImVec2(0.0f, inspectorHeight), true))
         {
             if (haveSelectedEvent)
             {
@@ -4623,7 +4924,30 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 TextSecondary("%s | %s",
                     selectedEvent.File.filename().u8string().c_str(),
                     selectedEvent.Map.empty() ? "(unknown map)" : selectedEvent.Map.c_str());
-                DrawDemoLibrarySelectedEventInspector(selectedEvent.EventValue);
+                const bool inspectorIdentityChanged = ui.SearchInspectorFile != selectedEvent.File ||
+                    ui.SearchInspectorEventIndex != selectedEvent.EventIndex ||
+                    ui.SearchInspectorGeneration != ui.SearchGeneration;
+                if (inspectorIdentityChanged)
+                {
+                    ui.SearchInspectorFile = selectedEvent.File;
+                    ui.SearchInspectorEventIndex = selectedEvent.EventIndex;
+                    ui.SearchInspectorGeneration = ui.SearchGeneration;
+                    ui.SearchInspectorEvent.reset();
+                    ui.SearchInspectorStatus.clear();
+                    auto fullEvent = std::make_shared<advancedfx::DemoTimeline::Event>();
+                    if (GetDemoLibrary().LoadEventAt(selectedEvent.File, selectedEvent.EventIndex,
+                            selectedEvent.EventTick(), selectedEvent.EventName(), *fullEvent))
+                        ui.SearchInspectorEvent = std::move(fullEvent);
+                    else
+                        ui.SearchInspectorStatus = "Full event details are unavailable; showing compact search fields.";
+                }
+                if (ui.SearchInspectorEvent)
+                    DrawDemoLibrarySelectedEventInspector(*ui.SearchInspectorEvent);
+                else
+                {
+                    DrawDemoLibrarySelectedEventInspector(selectedEvent.EventValue());
+                    if (!ui.SearchInspectorStatus.empty()) TextSecondary("%s", ui.SearchInspectorStatus.c_str());
+                }
             }
             else
                 TextSecondary("Select an event result to inspect its recorded fields and reconstructed context.");
@@ -4634,9 +4958,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             const auto &selectedEvent = ui.Results[static_cast<std::size_t>(ui.SelectedResult)];
             DrawDemoCollectionQuickAdd("event",
                 selectedEvent.File, selectedEvent.SourceRoot,
-                selectedEvent.EventValue.Tick,
-                DemoLibraryEventDisplayName(selectedEvent.EventValue.Name) + " - " +
-                    advancedfx::DemoTimeline::DisplaySummary(selectedEvent.EventValue),
+                selectedEvent.EventTick(),
+                DemoLibraryEventDisplayName(selectedEvent.EventName()) + " - " +
+                    selectedEvent.DisplaySummary(),
                 selectedEvent.Map, selectedEvent.TotalTicks, selectedEvent.Interval,
                 advancedfx::DemoCollections::ReferenceOrigin::IndexedEvent);
         }
@@ -4677,7 +5001,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         PollDemoBookmarkListRefresh(ui, roots);
         if (ui.BookmarkWorker.valid())
         {
-            TextSecondary("Scanning bookmark files in the background. Existing results remain available until the new scan completes.");
+            TextSecondary(ui.BookmarkScanIncludesJsonOnly
+                ? "Scanning per-demo JSON files for recovery entries. Existing results remain available until the scan completes."
+                : "Reading folder-wide _events.txt files. Existing results remain available until the refresh completes.");
             ImGui::SameLine();
             if (ImGui::SmallButton("Cancel bookmark scan"))
             {
@@ -4690,7 +5016,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         else if (!ui.BookmarkListStatus.empty())
             TextSecondary("%s", ui.BookmarkListStatus.c_str());
         if (ui.BookmarkRetryBlocked && !ui.BookmarkWorker.valid() && ImGui::SmallButton("Retry bookmark scan"))
-            RequestDemoBookmarkListRefresh(ui);
+            RequestDemoBookmarkListRefresh(ui, ui.BookmarkScanIncludesJsonOnly);
         ImGui::SetNextItemWidth(230.0f);
         if (ImGui::BeginCombo("Bookmark source folder", ui.BookmarkSourceRoot.empty()
                 ? "All source folders"
@@ -4700,7 +5026,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             {
                 ui.BookmarkSourceRoot.clear();
                 ui.SelectedBookmarkResult = -1;
-                RequestDemoBookmarkListRefresh(ui);
+                ui.BookmarkFilterGeneration = 0;
             }
             for (const auto &root : roots)
             {
@@ -4710,7 +5036,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 {
                     ui.BookmarkSourceRoot = root;
                     ui.SelectedBookmarkResult = -1;
-                    RequestDemoBookmarkListRefresh(ui);
+                    ui.BookmarkFilterGeneration = 0;
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", root.u8string().c_str());
                 ImGui::PopID();
@@ -4722,6 +5048,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
         {
             RequestDemoBookmarkListRefresh(ui);
         }
+        ImGui::SameLine();
+        if (ImGui::Button("Find JSON-only bookmarks"))
+        {
+            RequestDemoBookmarkListRefresh(ui, true);
+        }
+        if (ui.BookmarkJsonOnlyRecoveryLoaded)
+            TextSecondary("%zu JSON-only recovery bookmark(s) included.", ui.BookmarkJsonOnlyRecoveryCount);
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputTextWithHint("##bookmark_query", "Search bookmark label, demo name, folder or tick...",
             ui.BookmarkQuery, sizeof(ui.BookmarkQuery));
@@ -4746,11 +5079,24 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
             ui.BookmarkFilterGeneration = ui.BookmarkResultsGeneration;
         }
         const auto &visibleBookmarks = ui.VisibleBookmarkResults;
+        const bool showBookmarkEmptyState = !roots.empty() &&
+            ui.BookmarkListLoaded && !ui.BookmarkListDirty && !ui.BookmarkWorker.valid() &&
+            !ui.BookmarkRetryBlocked && query.empty() && visibleBookmarks.empty();
         TextSecondary("%zu matching bookmarks | %zu total", visibleBookmarks.size(), ui.BookmarkResults.size());
         ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.25f, 0.19f, 0.09f, 0.48f));
         ImGui::PushStyleColor(ImGuiCol_HeaderHovered, ImVec4(0.34f, 0.25f, 0.11f, 0.62f));
         ImGui::PushStyleColor(ImGuiCol_HeaderActive, ImVec4(0.42f, 0.30f, 0.12f, 0.74f));
-        if (ImGui::BeginChild("Demo bookmark results", ImVec2(0, 190), true))
+        if (showBookmarkEmptyState)
+        {
+            if (ImGui::BeginChild("Demo bookmark results", ImVec2(0, 190), true))
+            {
+                TextSecondary("No bookmarks found.");
+                ImGui::TextWrapped(
+                    "Bookmarks are listed from _events.txt. Per-demo .json files are needed to load and edit bookmark details; "
+                    "keep both alongside the demos in the indexed folder.");
+            }
+        }
+        else if (ImGui::BeginChild("Demo bookmark results", ImVec2(0, 190), true))
         {
             const float width = ImGui::GetContentRegionAvail().x;
             ImGui::Columns(5, "DemoBookmarkResultsColumns", false);
@@ -4794,6 +5140,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                         ui.BookmarkSelectedLabel = bookmark.Label;
                         ui.BookmarkSelectedRecordedAt = bookmark.RecordedAt;
                         ui.BookmarkSelectedJsonEventIndex = bookmark.JsonEventIndex;
+                        ui.BookmarkSelectedMasterLineIndex = bookmark.MasterLineIndex;
                         ui.BookmarkSelectionPending = true;
                         auto &editor = GetDemoBookmarkEditor(bookmark.DemoFile);
                         if (editor.Document.Loaded)
@@ -4802,11 +5149,15 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                             for (std::size_t n = 0; n < editor.Document.Bookmarks.size(); ++n)
                             {
                                 const auto &candidate = editor.Document.Bookmarks[n];
-                                if ((bookmark.JsonEventIndex != static_cast<std::size_t>(-1) &&
+                                if ((bookmark.MasterLineIndex != NoDemoBookmarkIndex &&
+                                     candidate.MasterLineIndex == bookmark.MasterLineIndex) ||
+                                    (bookmark.MasterLineIndex == NoDemoBookmarkIndex &&
+                                     bookmark.JsonEventIndex != NoDemoBookmarkIndex &&
                                      candidate.JsonEventIndex == bookmark.JsonEventIndex) ||
-                                    (bookmark.JsonEventIndex == static_cast<std::size_t>(-1) &&
-                                     candidate.MasterLineIndex == bookmark.MasterLineIndex &&
-                                     candidate.Tick == bookmark.Tick && candidate.Label == bookmark.Label))
+                                    (bookmark.MasterLineIndex == NoDemoBookmarkIndex &&
+                                     bookmark.JsonEventIndex == NoDemoBookmarkIndex &&
+                                     candidate.Tick == bookmark.Tick && candidate.Label == bookmark.Label &&
+                                     candidate.RecordedAt == bookmark.RecordedAt))
                                 {
                                     selectedIndex = static_cast<int>(n);
                                     break;
@@ -4828,7 +5179,9 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                     ImGui::NextColumn();
                     ImGui::TextColored(ImVec4(0.98f, 0.82f, 0.53f, 1.0f), "%d", bookmark.Tick);
                     ImGui::NextColumn();
-                    TextSecondary("%s", bookmark.RecordedAt.empty() ? "-" : bookmark.RecordedAt.c_str());
+                    TextSecondary("%s", bookmark.RecordedAt.empty()
+                ? (bookmark.MasterLineIndex == NoDemoBookmarkIndex ? "JSON only" : "-")
+                : bookmark.RecordedAt.c_str());
                     ImGui::NextColumn();
                     ImGui::PopID();
                 }
@@ -4848,9 +5201,13 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 for (std::size_t i = 0; i < selectedBookmarkEditor.Document.Bookmarks.size(); ++i)
                 {
                     const auto &candidate = selectedBookmarkEditor.Document.Bookmarks[i];
-                    if ((ui.BookmarkSelectedJsonEventIndex != static_cast<std::size_t>(-1) &&
+                    if ((ui.BookmarkSelectedMasterLineIndex != NoDemoBookmarkIndex &&
+                         candidate.MasterLineIndex == ui.BookmarkSelectedMasterLineIndex) ||
+                        (ui.BookmarkSelectedMasterLineIndex == NoDemoBookmarkIndex &&
+                         ui.BookmarkSelectedJsonEventIndex != NoDemoBookmarkIndex &&
                          candidate.JsonEventIndex == ui.BookmarkSelectedJsonEventIndex) ||
-                        (ui.BookmarkSelectedJsonEventIndex == static_cast<std::size_t>(-1) &&
+                        (ui.BookmarkSelectedMasterLineIndex == NoDemoBookmarkIndex &&
+                         ui.BookmarkSelectedJsonEventIndex == NoDemoBookmarkIndex &&
                          candidate.Tick == ui.BookmarkSelectedTick &&
                          candidate.Label == ui.BookmarkSelectedLabel &&
                          candidate.RecordedAt == ui.BookmarkSelectedRecordedAt))
@@ -4876,11 +5233,7 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
                 static_cast<std::size_t>(ui.SelectedBookmarkResult) < ui.BookmarkResults.size())
             {
                 const auto &candidate = ui.BookmarkResults[static_cast<std::size_t>(ui.SelectedBookmarkResult)];
-                if (candidate.DemoFile == ui.BookmarkDemoFile &&
-                    candidate.Tick == ui.BookmarkSelectedTick &&
-                    candidate.Label == ui.BookmarkSelectedLabel &&
-                    candidate.RecordedAt == ui.BookmarkSelectedRecordedAt &&
-                    candidate.JsonEventIndex == ui.BookmarkSelectedJsonEventIndex)
+                if (DemoBookmarkResultMatchesSelection(candidate, ui))
                     selectedBookmarkForQuickAdd = &candidate;
             }
             if (selectedBookmarkForQuickAdd)
@@ -4913,6 +5266,14 @@ void DrawDemoLibraryTab(const DemoLibraryOverlayContext &context)
     DrawDemoCollectionsPanel(context, roots, entries, selectedSearchResult);
     if (!g_DemoLibraryUi.SearchStatus.empty())
         ImGui::TextWrapped("%s", g_DemoLibraryUi.SearchStatus.c_str());
+    if (g_DemoLibraryUi.LastSearchDiagnostics.EntriesVisited ||
+        g_DemoLibraryUi.LastSearchDiagnostics.SearchRowsExamined)
+    {
+        const auto &stats = g_DemoLibraryUi.LastSearchDiagnostics;
+        TextSecondary("Search scan: %zu demos visited | %zu rows examined | %llu ms total",
+            stats.EntriesVisited, stats.SearchRowsExamined,
+            static_cast<unsigned long long>(stats.TotalMilliseconds));
+    }
         ImGui::EndTabItem();
     }
     EndSubTabBar();

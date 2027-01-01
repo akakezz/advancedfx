@@ -68,21 +68,41 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: HLAE TF2 Tools ${{ inputs.tag_name || github.ref_name }}
           body: |
-            ## HLAE TF2 Tools 0.1.2
+            ## HLAE TF2 Tools 0.1.3
 
-            This update focuses on Sequencer reliability, Demo Library responsiveness, and demo playback fixes.
+            Improvements to the Demo Library, POV demo playback, and audio, along with fixes for compatibility and existing features.
 
-            - **Sequencer editing:** Improved multi-selection and group operations across adjustment clips, camera clips, and nested camera effects. Group movement, batch actions, and shared-edge resizing now work across selected items.
-            - **Camera clips:** Create and insert camera clips directly from the Sequencer. Keep each clip's source/target inspector state isolated when switching selections.
-            - **Camera transitions:** Preserve frozen outgoing camera poses while scrubbing and seeking across transitions, and correct the 3D guide's outgoing endpoint.
-            - **Demo Library:** Remove the first-open catalogue stall and related responsiveness problems during scanning and catalogue publication.
-            - **TF2C global demo timescale:** Add a verified profile for TF2C x64 3.1.0. The user confirmed in-game behavior on that exact build. Unknown and unprofiled TF2C builds remain rejected; this does not claim support for arbitrary TF2C versions.
-            - **Sniper POV demo fix:** Keep the local Sniper model and locally owned wearables visible while scoped during POV demo playback. Adds a persistent Demo Fixes checkbox and the `mirv_fix sniperPov` status/on/off commands.
-            - **Sequencer interaction refinements:** Prevent campath keyframe clicks and drags from unintentionally clearing independent clip selections while retaining empty-timeline selection clearing.
+            ### Demo Library
 
-            The ZIP includes Win32 and x64 builds. Extract it before running HLAE. FFmpeg is required for video recording.
+            - **Relink moved demo folders:** Reconnect a Demo Library folder after moving it, without losing its indexed demos, events, bookmarks, or collections.
+            - Improved search responsiveness.
+            - Improved bookmark listing, editing, and recovery, including bookmarks that were missing from the Library.
+            - Made minor improvements to search results and the indexing progress display.
 
-            This is an unofficial HLAE modification. Do not use it on VAC-protected servers.
+            ### POV Demo Playback Fixes
+
+            **Changed:**
+
+            - Removed unwanted deathcam and FreezeCam sounds without muting other audio.
+
+            **New:**
+
+            - **POV screen-effect isolation:** Independent camera views now hide POV-only screen effects, including full-screen overlays, fades, and the Sniper scope charge meter.
+            - **POV audio positioning:** Sounds from the POV recorder and other players' voice chat can now play from their positions in the game world.
+
+            **Fixes:**
+
+            - Fixed mouse-look and third-person camera issues when controlling the view during POV demo playback.
+
+            ### Compatibility and other fixes
+
+            - Fixed a crash when using Player Repair with demos opened through DemoUI on some older TF2C versions.
+
+            ### Installation
+
+            The package includes Win32 and x64 builds. Extract the ZIP before running HLAE. FFmpeg is required for video recording.
+
+            **Warning:** Do not use HLAE on VAC-protected servers.
           prerelease: ${{ contains(inputs.tag_name || github.ref_name, '-alpha.') || contains(inputs.tag_name || github.ref_name, '-beta.') || contains(inputs.tag_name || github.ref_name, '-rc.') }}
           files: |
             dist/hlae-${{ inputs.tag_name || github.ref_name }}.zip

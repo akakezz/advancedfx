@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DemoTimeline.h"
+#include "DemoLibraryCache.h"
 
 #include <array>
 #include <atomic>
@@ -9,8 +9,10 @@
 #include <memory>
 #include <cstdint>
 #include <map>
+#include <list>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -35,6 +37,9 @@ struct Entry
     // provenance on the entry avoids flattening different game installations
     // into an indistinguishable list.
     std::filesystem::path SourceRoot;
+    // Precomputed canonical lookup keys keep filesystem canonicalization out of search.
+    std::string SearchKey;
+    std::string SourceRootKey;
     // Disabled entries remain visible/searchable when already indexed, but
     // are excluded from future indexing batches until explicitly re-enabled.
     bool IndexEnabled = true;
@@ -43,6 +48,7 @@ struct Entry
     std::int64_t Modified = 0;
     std::size_t EventCount = 0;
     std::uint64_t CacheBytes = 0;
+    std::int64_t CacheModified = 0;
     std::array<std::uint32_t, DemoTimeline::CategoryCount> CategoryCounts{};
     std::string Map;
     std::string Error;
@@ -98,6 +104,8 @@ struct SearchCursor
     bool Complete = false;
 };
 
+struct SearchCatalogItem;
+
 struct SearchResult
 {
     std::filesystem::path File;
@@ -107,14 +115,68 @@ struct SearchResult
     double Interval = 1.0 / 66.0;
     std::uintmax_t SourceSize = 0;
     std::int64_t SourceModified = 0;
-    DemoTimeline::Event EventValue;
+    std::uint32_t EventIndex = 0;
+    // Lightweight reference into the immutable catalogue. Full Event maps are
+    // materialized only if the selected-event inspector actually requests them.
+    std::shared_ptr<const SearchCatalogItem> CatalogItem;
+    mutable std::shared_ptr<const DemoTimeline::Event> EventData;
+    mutable std::string DisplaySummaryCache;
+    mutable bool DisplaySummaryReady = false;
+
+    const DemoTimeline::SearchEventRow &Row() const;
+    DemoTimeline::SearchEventView EventView() const;
+    const std::string &EventName() const;
+    const std::string &EventSummary() const;
+    int EventTick() const;
+    DemoTimeline::Category EventKind() const;
+    const std::string &DisplaySummary() const;
+    bool HasDerivedFields() const;
+    const DemoTimeline::Event &EventValue() const;
+};
+
+struct SearchDiagnostics
+{
+    std::size_t EntriesVisited = 0;
+    // Event-payload load counts include only blocks read and deserialized
+    // from disk; directory and decoded-block LRU reuse are tracked separately.
+    std::size_t CacheHeaderReads = 0;
+    std::size_t FullIndexLoads = 0;
+    std::size_t PartialIndexLoads = 0;
+    std::size_t EventBlocksRead = 0;
+    std::size_t EventBlocksSkipped = 0;
+    std::size_t EventsDecoded = 0;
+    std::size_t LookupCandidates = 0;
+    std::size_t SearchRowsExamined = 0;
+    std::size_t DirectoryCacheHits = 0;
+    std::size_t DirectoryCacheMisses = 0;
+    std::size_t DecodedBlockCacheHits = 0;
+    std::size_t DecodedBlockCacheMisses = 0;
+    std::uint64_t DecodedBlockCacheMemoryBytes = 0;
+    std::uint64_t CacheHeaderReadMilliseconds = 0;
+    std::uint64_t FullIndexLoadMilliseconds = 0;
+    std::uint64_t TotalMilliseconds = 0;
 };
 
 struct SearchBatch
 {
     std::vector<SearchResult> Results;
     SearchCursor Next;
+    SearchDiagnostics Diagnostics;
 };
+
+// Immutable, hydrated search data for one indexed demo. Every string is stored
+// once, while flat field references and event rows contain only integer IDs.
+struct SearchCatalogItem
+{
+    int TotalTicks = 0;
+    double Interval = 1.0 / 66.0;
+    std::uint64_t OptionsFingerprint = 0;
+    std::vector<std::string> Strings;
+    std::vector<DemoTimeline::SearchFieldRef> Fields;
+    std::vector<DemoTimeline::SearchEventRow> Rows;
+    DemoTimeline::Index RoleIndex; // PlayerStates only; no full Events payload.
+};
+using SearchCatalog = std::unordered_map<std::string, std::shared_ptr<const SearchCatalogItem>>;
 
 // Aggregate diagnostics read from the indexed cache headers. These are counts
 // across the indexed library, not per-demo event records.
@@ -154,6 +216,11 @@ public:
 
     void Initialize(const std::filesystem::path &cacheDirectory);
     bool AddFolder(const std::filesystem::path &folder, std::string *error = nullptr);
+    // Re-associate a moved registered source root with its new directory while
+    // preserving curation and only reusing caches whose source identity still matches.
+    bool RelinkFolder(const std::filesystem::path &oldFolder,
+                      const std::filesystem::path &newFolder,
+                      std::string *error = nullptr);
     bool RemoveFolder(const std::filesystem::path &folder, std::string *error = nullptr);
     // Refresh() is retained for synchronous callers/tests. UI callers should
     // use StartRefresh() so recursive filesystem discovery never blocks rendering.
@@ -194,8 +261,12 @@ public:
     SuggestionCatalog AutocompleteCatalog(
         const std::filesystem::path &sourceRoot = {}) const;
 
-    bool LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out) const;
-    bool SaveCached(const DemoTimeline::Index &index, std::string *failureReason = nullptr) const;
+    bool LoadCached(const std::filesystem::path &file, DemoTimeline::Index &out,
+                    bool retainPlayerStates = true) const;
+    bool LoadEventAt(const std::filesystem::path &file, std::uint32_t eventIndex,
+                     int tick, const std::string &eventName, DemoTimeline::Event &out) const;
+    bool SaveCached(const DemoTimeline::Index &index, std::string *failureReason = nullptr,
+                    std::array<std::uint32_t, DemoTimeline::CategoryCount> *categoryCounts = nullptr);
     std::filesystem::path CacheDirectory() const;
 
 private:
@@ -207,8 +278,12 @@ private:
     void SaveIndexOptions() const;
     void UpdateEntry(const std::filesystem::path &file, EntryState state,
                      std::size_t eventCount = 0, const std::string &map = std::string(),
-                     const std::string &error = std::string());
+                     const std::string &error = std::string(),
+                     std::size_t knownEntryIndex = static_cast<std::size_t>(-1),
+                     const DemoTimeline::Index *indexedIndex = nullptr,
+                     const std::array<std::uint32_t, DemoTimeline::CategoryCount> *indexedCategoryCounts = nullptr);
     void IndexFiles(const std::vector<std::filesystem::path> &files,
+                    const std::vector<std::size_t> &entryIndices,
                     const std::shared_ptr<std::atomic_bool> &cancel,
                     const std::shared_ptr<std::atomic<float>> &progress,
                     const DemoTimeline::IndexOptions &options);
@@ -219,6 +294,8 @@ private:
     std::vector<std::filesystem::path> m_Roots;
     std::unordered_set<std::string> m_DisabledIndexFiles;
     std::vector<Entry> m_Entries;
+    std::shared_ptr<const SearchCatalog> m_SearchCatalog = std::make_shared<const SearchCatalog>();
+    bool m_SearchCatalogReady = true;
     DemoTimeline::IndexOptions m_IndexOptions;
     std::uint64_t m_CatalogGeneration = 1;
     mutable std::map<std::string,
@@ -226,11 +303,6 @@ private:
     mutable bool m_NetworkDiagnosticsDirty = true;
     mutable NetworkDiagnosticsSummary m_NetworkDiagnostics;
     mutable std::map<std::string, std::pair<std::uint64_t, SuggestionCatalog>> m_AutocompleteCatalogs;
-    std::shared_ptr<DemoTimeline::Index> m_SearchSessionIndex;
-    std::size_t m_SearchSessionEntryIndex = static_cast<std::size_t>(-1);
-    std::uint64_t m_SearchSessionFilterFingerprint = 0;
-    std::uintmax_t m_SearchSessionSourceSize = 0;
-    std::int64_t m_SearchSessionSourceModified = 0;
     // StartIndexing, Cancel, Poll and Progress are controlled by the owning
     // UI thread. The worker consumes immutable inputs and communicates through
     // the shared cancellation/progress atomics and m_Mutex; do not call these

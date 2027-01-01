@@ -47,8 +47,16 @@ preamble=r'''
 #include "shared/DemoLibrary.h"
 #include "shared/DemoBookmarks.h"
 #include "shared/DemoCollections.h"
+#include "shared/Tf2PovFixes.h"
+// Engine-facing POV screen-overlay hooks are outside this headless UI fixture.
+// Keep the extracted frame/update paths linkable while exercising their policy separately.
+void Tf2PovScreenOverlayInstall() {}
+void Tf2PovScreenOverlayUpdate() {}
+void Tf2PovScreenOverlaySetEnabled(bool) {}
+bool Tf2PovScreenOverlayEnabled() { return true; }
+bool Tf2PovScreenOverlayAvailable() { return true; }
 namespace advancedfx { namespace DemoTimeline {
-void EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &, std::atomic<float> &, bool) {}
+bool EnrichEntityState(const std::filesystem::path &, Index &, const std::atomic_bool &, std::atomic<float> &, bool, NativeEventSink *) { return false; }
 void EnrichNetworkEventContext(Index &) {}
 }}
 bool MirvTime_Tf2CinematicEnabled(){return false;}
@@ -79,6 +87,16 @@ bool Mirv_Tf2_CaptureScenePose(int,advancedfx::SceneCache::Entity&entity,std::st
 bool sceneQueueAvailable=true,sceneQueueDeferred=false;std::vector<std::unique_ptr<CMaterialSystemFunctor>> sceneQueued;
 bool Mirv_Tf2_DrawScenePose(const advancedfx::SceneCache::Entity&entity,std::string&status,const advancedfx::SceneCache::Entity*owner=nullptr){if(!sceneQueueAvailable){status="Material-system render queue unavailable";return false;}++scenePoseDraws;sceneLastDrawn=entity.ModelPose;status="Pose drawn";return true;}
 bool MaterialSystem_ExecuteOnRenderThread(CMaterialSystemFunctor*functor){std::unique_ptr<CMaterialSystemFunctor>owned(functor);if(!sceneQueueAvailable)return false;if(sceneQueueDeferred)sceneQueued.push_back(std::move(owned));else (*owned)();return true;}
+#include <atomic>
+extern void *(*g_AppSystemFactory)(const char *, int *);
+std::atomic_bool g_Tf2RecorderSoundTraceEnabled{false};
+std::atomic<int> g_Tf2RecorderSoundPositionPlayer{0};
+std::atomic_bool g_Tf2RecorderSoundPositionEnabled{false};
+bool Tf2RecorderSoundTraceUpdate(){return false;}
+bool MirvFix_SetRecorderSoundTrace(bool enabled){g_Tf2RecorderSoundTraceEnabled.store(enabled,std::memory_order_relaxed);return true;}
+bool testRecorderSoundPosition=false;
+bool MirvFix_GetRecorderSoundPosition(){return testRecorderSoundPosition;}
+bool MirvFix_SetRecorderSoundPosition(bool enabled){testRecorderSoundPosition=enabled;g_Tf2RecorderSoundPositionEnabled.store(enabled,std::memory_order_relaxed);return true;}
 bool testMuteArmed=false;bool MirvFix_ArmRecorderSoundMute(bool enabled){testMuteArmed=enabled;return true;}
 bool MirvFix_GetRecorderSoundMute(){return false;}
 bool MirvFix_SetRecorderSoundMute(bool b){return !b;}
@@ -314,10 +332,18 @@ void FixMessage(const char*f,va_list a){char b[2048];vsnprintf(b,sizeof(b),f,a);
 void Tier0_Msg(const char*f,...){va_list a;va_start(a,f);FixMessage(f,a);va_end(a);}
 void Tier0_Warning(const char*f,...){va_list a;va_start(a,f);FixMessage(f,a);va_end(a);}
 enum{SourceSdkVer_TF2=1,SourceSdkVer_TF2Classified=2};int g_SourceSdkVer=SourceSdkVer_TF2;
+// The extracted POV-deathcam implementation uses these globals from the
+// recorder StartSound hook, which is intentionally outside this headless fixture.
+std::atomic_bool g_Tf2PovDeathcamSoundFilter{false};
+std::atomic<DWORD> g_Tf2PovDeathcamSoundThread{0};
+std::atomic<unsigned long long> g_Tf2DeathcamSoundsBlocked{0};
+void *g_Tf2StartSound=nullptr;
+DWORD GetCurrentThreadId(){return 1;}
+bool Tf2InstallRecorderSoundHook(void*){return false;}
 struct FakeConVar{float Value=0,Maximum=-1;bool Writable=true;float GetFloat(){return Value;}void SetValue(float value){if(Writable)Value=Maximum<0?value:(std::min)(Maximum,value);}};
 struct FakeCvar{std::map<std::string,FakeConVar> Vars{{"cl_interpolate",{1}},{"cl_interp",{.015f}},{"cl_interp_ratio",{1}}};FakeConVar *FindVar(const char*name){auto it=Vars.find(name);return it==Vars.end()?nullptr:&it->second;}}fakeCvar;
 namespace AfxHookSource{namespace CameraOverlay{void NotifyDemoPlaybackFile(const char*);}}
-namespace SOURCESDK{struct matrix3x4_t{float m_flMatVal[3][4];};struct CCommand_004{int Count=2;const char*File="";int ArgC()const{return Count;}const char*Arg(int)const{return File;}};namespace CSS{FakeCvar*g_pCVar=&fakeCvar;}namespace L4D2{FakeCvar*g_pCVar=nullptr;}}
+namespace SOURCESDK{struct IAppSystem{virtual ~IAppSystem()=default;};struct matrix3x4_t{float m_flMatVal[3][4];};struct CCommand_004{int Count=2;const char*File="";int ArgC()const{return Count;}const char*Arg(int)const{return File;}};namespace CSS{FakeCvar*g_pCVar=&fakeCvar;}namespace L4D2{FakeCvar*g_pCVar=nullptr;}}
 bool testRecording=false;
 #include "AfxHookSource/RecordingResolution.h"
 namespace RecordingResolution { State GetState(){State s;s.Supported=true;s.Windowed=true;s.MaxWidth=8192;s.MaxHeight=8192;return s;} bool CanStart(){return true;} bool FitPresentation(void *){return false;} }
@@ -628,7 +654,66 @@ struct CollisionFakeTrace:CMirvTf2EngineTrace{
   }
  }
 }collisionTrace;
-void*CollisionFactory(const char*name,int*){return collisionFactoryAvailable&&!strcmp(name,"EngineTraceClient003")?&collisionTrace:nullptr;}
+class OverlayRepairFileSystem : public RepairFileSystem_TF2
+{
+public:
+	int Read(void *output, int size, void *file) override
+	{
+		auto &stream = *static_cast<std::fstream *>(file);
+		stream.read(static_cast<char *>(output), size);
+		return static_cast<int>(stream.gcount());
+	}
+	int Write(const void *input, int size, void *file) override
+	{
+		auto &stream = *static_cast<std::fstream *>(file);
+		stream.write(static_cast<const char *>(input), size);
+		return stream ? size : 0;
+	}
+	void *Open(const char *fileName, const char *options, const char *) override
+	{
+		if (!fileName || !*fileName) return nullptr;
+		std::ios::openmode mode = std::ios::binary;
+		if (!options || std::strchr(options, 'r')) mode |= std::ios::in;
+		if (options && std::strchr(options, 'w')) mode |= std::ios::out | std::ios::trunc;
+		if (options && std::strchr(options, 'a')) mode |= std::ios::out | std::ios::app;
+		if (options && std::strchr(options, '+')) mode |= std::ios::in | std::ios::out;
+		auto stream = std::make_unique<std::fstream>(fileName, mode);
+		if (!*stream) return nullptr;
+		return stream.release();
+	}
+	void Close(void *file) override { delete static_cast<std::fstream *>(file); }
+	void Seek(void *file, int position, int seekType) override
+	{
+		auto &stream = *static_cast<std::fstream *>(file);
+		const auto direction = seekType == 1 ? std::ios::cur : seekType == 2 ? std::ios::end : std::ios::beg;
+		stream.clear();
+		stream.seekg(position, direction);
+	}
+	unsigned int Tell(void *file) override
+	{
+		auto position = static_cast<std::fstream *>(file)->tellg();
+		return position == std::streampos(-1) ? 0u : static_cast<unsigned int>(position);
+	}
+	unsigned int Size(void *file) override
+	{
+		auto &stream = *static_cast<std::fstream *>(file);
+		const auto current = stream.tellg();
+		stream.clear();
+		stream.seekg(0, std::ios::end);
+		const auto end = stream.tellg();
+		stream.clear();
+		if (current != std::streampos(-1)) stream.seekg(current);
+		return end == std::streampos(-1) ? 0u : static_cast<unsigned int>(end);
+	}
+};
+OverlayRepairFileSystem overlayRepairFileSystem;
+void*CollisionFactory(const char*name,int*)
+{
+	if (!name) return nullptr;
+	if (collisionFactoryAvailable && !strcmp(name,"EngineTraceClient003")) return &collisionTrace;
+	if (!strcmp(name,"VFileSystem022")) return &overlayRepairFileSystem;
+	return nullptr;
+}
 void collisionCommand(std::initializer_list<const char*>v){struct Args:IWrpCommandArgs{std::vector<const char*>V;int ArgC()override{return V.size();}const char*ArgV(int i)override{return V[i];}}a;a.V=v;if(a.V.size()>1&&!strcmp(a.V[1],"attach"))MirvCameraAttachFollowCommand(&a);else MirvCameraCollisionCommand(&a);}
 """
 collision_code=collision_header+collision_stub+collision_abi+collision_core+collision_command+collision_fake
@@ -2092,7 +2177,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  // Round-trip the actual INI handler, excluding operations and demo-local identities.
  ImGuiSettingsHandler preferences;preferences.TypeName="HLAEOverlayPaths";preferences.TypeHash=ImHashStr(preferences.TypeName);preferences.ReadOpenFn=OverlayPaths_ReadOpen;preferences.ReadLineFn=OverlayPaths_ReadLine;preferences.WriteAllFn=OverlayPaths_WriteAll;ImGui::AddSettingsHandler(&preferences);
  g_ScenePlayerModels=true;g_SceneProjectiles=true;g_SceneWeapons=false;g_SceneCosmetics=true;g_SceneRagdolls=true;g_SceneGibs=false;g_SceneBuildings=true;g_SceneProps=false;g_SceneSmoothAnimation=false;g_SceneDrawModels=false;g_SceneCache.SetLimit(96*1048576);g_ShowCameraGuides=true;g_CameraFrustums=false;g_ShowSequencer=true;g_ShowCameraControl=false;g_ShowCurveEditor=true;g_ShowGizmo=false;
- RememberDemoFixPreference(DemoFixPreference::RecorderMute,1);RememberDemoFixPreference(DemoFixPreference::Deathcam,1);RememberDemoFixPreference(DemoFixPreference::PlayerInterpolation,.075);g_OverlayPaths.recordBrowseDir="E:/LastBrowser";SetRecordingOutputDirectory("D:/Captures");
+ RememberDemoFixPreference(DemoFixPreference::RecorderSoundMode,static_cast<double>(RecorderSoundMode::Muted));RememberDemoFixPreference(DemoFixPreference::Deathcam,1);RememberDemoFixPreference(DemoFixPreference::PlayerInterpolation,.075);g_OverlayPaths.recordBrowseDir="E:/LastBrowser";SetRecordingOutputDirectory("D:/Captures");
  g_OverlayPaths.recordFolderTemplate="{demo}_{map}";
  g_OverlayPaths.recordVideoFileTemplate="{index}{stream}";
  g_OverlayPaths.recordMergeAudioVideo=true;g_OverlayPaths.recordWavAudio=false;g_OverlayPaths.recordWavAudioKnown=true;
@@ -2106,14 +2191,14 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  g_ShowProjectWindow=g_ShowSettingsWindow=true;g_ShowEditorInspector=false;g_OverlayPaths.cameraInspectorTab=5;g_OverlayPaths.campathEditorTab=2;g_OverlayPaths.editorWorkspaceTab=2;g_OverlayPaths.editorInspectorContext=2;
  g_OverlayPaths.graphSideRailWidth=234.0f;
  std::string savedPreferences=ImGui::SaveIniSettingsToMemory();check(savedPreferences.find("CacheBounds=0")!=std::string::npos&&savedPreferences.find("CacheTrails=1")!=std::string::npos&&savedPreferences.find("CacheTrailSeconds=1.250")!=std::string::npos&&savedPreferences.find("CacheTrailCategory1=0")!=std::string::npos,"Drawing settings serialize in the existing INI");g_SceneDrawing.Bounds=true;g_SceneDrawing.Trails=false;g_SceneDrawing.TrailSeconds=3;g_SceneDrawing.TrailCategories.fill(true);g_SceneDrawing.BoundCategories.fill(true);g_SceneDrawing.BoundsMissingOnly=true;check(savedPreferences.find("CameraInspectorTab=5\n")!=std::string::npos&&savedPreferences.find("CampathEditorTab=2\n")!=std::string::npos&&savedPreferences.find("EditorWorkspaceTab=2\n")!=std::string::npos&&savedPreferences.find("EditorInspectorContext=2\n")!=std::string::npos&&savedPreferences.find("GraphSideRailWidth=234.0\n")!=std::string::npos&&savedPreferences.find("ShowEditorInspector=0\n")!=std::string::npos&&savedPreferences.find("ShowProjectWindow=1\n")!=std::string::npos&&savedPreferences.find("ShowSettingsWindow=1\n")!=std::string::npos,"Inspector visibility/context, Editor resources, Campath/camera selections and Project/Settings visibility serialize with workspace preferences");
- check(savedPreferences.find("FixRecorderMute=1")!=std::string::npos&&savedPreferences.find("CacheBudgetMiB=96")!=std::string::npos,"Actual INI serialization includes demo fixes and cache preferences");check(savedPreferences.find("RecordBrowseDir=E:/LastBrowser")!=std::string::npos&&savedPreferences.find("RecordOutputDir=D:/Captures")!=std::string::npos,"INI stores the active recording destination separately from the browser's last location");
+ check(savedPreferences.find("FixRecorderSoundMode=2")!=std::string::npos&&savedPreferences.find("CacheBudgetMiB=96")!=std::string::npos,"Actual INI serialization includes the POV audio mode and cache preferences");check(savedPreferences.find("RecordBrowseDir=E:/LastBrowser")!=std::string::npos&&savedPreferences.find("RecordOutputDir=D:/Captures")!=std::string::npos,"INI stores the active recording destination separately from the browser's last location");
  check(savedPreferences.find("RecordFolderTemplate={demo}_{map}\n")!=std::string::npos&&savedPreferences.find("RecordVideoFileTemplate={index}{stream}\n")!=std::string::npos&&savedPreferences.find("RecordMergeAudioVideo=1\n")!=std::string::npos&&savedPreferences.find("RecordWavAudio=0\n")!=std::string::npos,"Folder/video templates, merge toggle and WAV settings serialize");
  check(savedPreferences.find("RecordOrganizationMode=")==std::string::npos&&savedPreferences.find("RecordNamingMode=")==std::string::npos&&savedPreferences.find("RecordLabel=")==std::string::npos,"Removed modes and labels are no longer persisted");
  check(savedPreferences.find("RecordResolutionPreset=5\n")!=std::string::npos&&savedPreferences.find("RecordResolutionWidth=5120\n")!=std::string::npos&&savedPreferences.find("RecordResolutionHeight=2880\n")!=std::string::npos&&savedPreferences.find("RecordResolutionFit=0\n")!=std::string::npos,"Recording resolution choices serialize");
  check(savedPreferences.find("RecordPassMask=18\n")!=std::string::npos&&savedPreferences.find("RecordPassAlpha=1\n")!=std::string::npos&&savedPreferences.find("RecordPassBackground=255\n")!=std::string::npos,"Separate-pass settings serialize");
  check(savedPreferences.find("RecordPanelLogOpen=0\n")!=std::string::npos&&savedPreferences.find("RecordPanelBehaviorOpen=0\n")!=std::string::npos&&savedPreferences.find("RecordPanelNamingOpen=1\n")!=std::string::npos&&savedPreferences.find("RecordPanelProfileOpen=0\n")!=std::string::npos,"Recording panel expansion states serialize");check(savedPreferences.find("CacheRecord=")==std::string::npos&&savedPreferences.find("CachePreview=")==std::string::npos&&savedPreferences.find("CacheSelectedPlayers=")==std::string::npos,"INI excludes active operations and demo-local player identities");
  g_ShowProjectWindow=g_ShowSettingsWindow=false;
- g_ShowCameraGuides=false;g_CameraFrustums=true;g_ScenePlayerModels=g_SceneProjectiles=g_SceneCosmetics=g_SceneRagdolls=g_SceneBuildings=false;g_SceneWeapons=g_SceneGibs=g_SceneProps=g_SceneSmoothAnimation=true;g_SceneDrawModels=true;g_SceneCache.SetLimit(32*1048576);g_ShowSequencer=g_ShowCurveEditor=false;g_ShowCameraControl=g_ShowGizmo=true;g_DemoMute=g_DemoDeathcam=g_DemoSmooth=false;g_DemoInterpolation=.2;
+ g_ShowCameraGuides=false;g_CameraFrustums=true;g_ScenePlayerModels=g_SceneProjectiles=g_SceneCosmetics=g_SceneRagdolls=g_SceneBuildings=false;g_SceneWeapons=g_SceneGibs=g_SceneProps=g_SceneSmoothAnimation=true;g_SceneDrawModels=true;g_SceneCache.SetLimit(32*1048576);g_ShowSequencer=g_ShowCurveEditor=false;g_ShowCameraControl=g_ShowGizmo=true;g_DemoRecorderSoundMode=RecorderSoundMode::Default;g_DemoDeathcam=g_DemoSmooth=false;g_DemoInterpolation=.2;
  const bool recordBeforeLoad=g_SceneRecord,previewBeforeLoad=g_ScenePreview,rangeBeforeLoad=g_SceneRangeEnabled;const auto selectedBeforeLoad=g_ScenePlayers.size();g_OverlayPaths.recordBrowseDir.clear();g_OverlayPaths.recordOutputDir.clear();
  g_OverlayPaths.recordFolderTemplate.clear();g_OverlayPaths.recordVideoFileTemplate.clear();g_OverlayPaths.recordMergeAudioVideo=false;g_OverlayPaths.recordWavAudio=true;g_OverlayPaths.recordWavAudioKnown=false;
  g_OverlayPaths.recordResolutionPreset=3;g_OverlayPaths.recordResolutionWidth=3840;g_OverlayPaths.recordResolutionHeight=2160;g_OverlayPaths.recordResolutionFit=true;g_OverlayPaths.recordResolutionConfigured=false;
@@ -2131,9 +2216,9 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  RestoreRecordingPreferences();
  check(Recording::testFolderTemplate=="{demo}_{map}"&&Recording::testVideoFileTemplate=="{index}{stream}"&&Recording::testMergeAudioVideo&&!Recording::testWavAudio,"Loaded folder/video naming and merge-format preferences are applied to the live recording backend");
  check(Recording::testGpuCapture&&Recording::testPasses[1]&&Recording::testPasses[4]&&Recording::testReference&&Recording::testPassAlpha&&Recording::testPassBackground==0xff0000ffu,"Loaded GPU and TF2 output preferences are applied to the backend");RestoreRecordingOutputDirectory();check(std::string(Recording::GetName())=="D:/Captures","Restoring overlay preferences applies the saved active recording destination");
- check(g_ScenePlayerModels&&g_SceneProjectiles&&!g_SceneWeapons&&g_SceneCosmetics&&g_SceneRagdolls&&!g_SceneGibs&&g_SceneBuildings&&!g_SceneProps&&!g_SceneSmoothAnimation&&!g_SceneDrawModels&&g_SceneCache.Limit()==96*1048576,"Cache capture, preview and memory preferences restore");check(g_SceneDrawing.BoundCategories[8]&&!g_SceneDrawing.BoundCategories[0]&&!g_SceneDrawing.BoundsMissingOnly,"Bound category and missing-mesh preferences restore");check(!g_SceneDrawing.Bounds&&g_SceneDrawing.Trails&&g_SceneDrawing.TrailSeconds==1.25&&!g_SceneDrawing.TrailCategories[1],"Drawing options restore across sessions");check(g_ShowProjectWindow&&g_ShowSettingsWindow&&g_ShowSequencer&&!g_ShowCameraControl&&g_ShowCurveEditor&&!g_ShowGizmo,"Project/settings window visibility restores alongside layout");check(g_ShowCameraGuides&&!g_CameraFrustums,"Camera guide preferences restore without starting preview");check(g_DemoMute&&g_DemoDeathcam&&g_DemoSmooth&&std::abs(g_DemoInterpolation-.075)<1e-6,"Demo fixes and interpolation delay restore as requested preferences");check(g_SceneRecord==recordBeforeLoad&&g_ScenePreview==previewBeforeLoad&&g_SceneRangeEnabled==rangeBeforeLoad&&g_ScenePlayers.size()==selectedBeforeLoad,"Loading preferences cannot start recording, enable preview, or change session selections/range");
+ check(g_ScenePlayerModels&&g_SceneProjectiles&&!g_SceneWeapons&&g_SceneCosmetics&&g_SceneRagdolls&&!g_SceneGibs&&g_SceneBuildings&&!g_SceneProps&&!g_SceneSmoothAnimation&&!g_SceneDrawModels&&g_SceneCache.Limit()==96*1048576,"Cache capture, preview and memory preferences restore");check(g_SceneDrawing.BoundCategories[8]&&!g_SceneDrawing.BoundCategories[0]&&!g_SceneDrawing.BoundsMissingOnly,"Bound category and missing-mesh preferences restore");check(!g_SceneDrawing.Bounds&&g_SceneDrawing.Trails&&g_SceneDrawing.TrailSeconds==1.25&&!g_SceneDrawing.TrailCategories[1],"Drawing options restore across sessions");check(g_ShowProjectWindow&&g_ShowSettingsWindow&&g_ShowSequencer&&!g_ShowCameraControl&&g_ShowCurveEditor&&!g_ShowGizmo,"Project/settings window visibility restores alongside layout");check(g_ShowCameraGuides&&!g_CameraFrustums,"Camera guide preferences restore without starting preview");check(g_DemoRecorderSoundMode==RecorderSoundMode::Muted&&g_DemoDeathcam&&g_DemoSmooth&&std::abs(g_DemoInterpolation-.075)<1e-6,"Demo fixes and interpolation delay restore as requested preferences");check(g_SceneRecord==recordBeforeLoad&&g_ScenePreview==previewBeforeLoad&&g_SceneRangeEnabled==rangeBeforeLoad&&g_ScenePlayers.size()==selectedBeforeLoad,"Loading preferences cannot start recording, enable preview, or change session selections/range");
  for(const char*line:{"CachePlayers=garbage","CacheModels=2","CacheBudgetMiB=-1","CacheBudgetMiB=9999999999999999999999","FixInterpolationSeconds=nan","FixInterpolationSeconds=20","FixRecorderMute=2"})OverlayPaths_ReadLine(ImGui::GetCurrentContext(),&preferences,&g_OverlayPaths,line);
- check(g_ScenePlayerModels&&!g_SceneDrawModels&&g_SceneCache.Limit()==96*1048576&&g_DemoMute&&std::abs(g_DemoInterpolation-.075)<1e-6,"Malformed or out-of-bounds saved values leave existing preferences intact");
+ check(g_ScenePlayerModels&&!g_SceneDrawModels&&g_SceneCache.Limit()==96*1048576&&g_DemoRecorderSoundMode==RecorderSoundMode::Muted&&std::abs(g_DemoInterpolation-.075)<1e-6,"Malformed or out-of-bounds saved values leave existing preferences intact");
  OverlayPathsSettings legacySettings;
   OverlayPaths_ReadLine(ImGui::GetCurrentContext(),&preferences,&legacySettings,"CampathEditorTab=3");
   check(legacySettings.campathEditorTab==0,"Removed interpolation settings tab migrates old preferences to the Path inspector page");
@@ -2143,7 +2228,7 @@ g_RepairProperties.clear();g_RepairHooks=false;diagnosticObject=nullptr;g_Repair
  check(legacySettings.recordFolderTemplate=="{demo}_{map}"&&legacySettings.recordVideoFileTemplate=="{index}{stream}","Legacy grouped recording preferences migrate to the two-template model");
  g_OverlayPreferencesReady=true;g_SavedTrailSeconds=g_SceneDrawing.TrailSeconds;g_OverlayPreferenceStamp=OverlayPreferenceStamp();ImGui::GetCurrentContext()->SettingsDirtyTimer=0;CheckOverlayPreferences();check(ImGui::GetCurrentContext()->SettingsDirtyTimer==0,"Idle preferences do not request repeated writes");g_SceneGibs=true;CheckOverlayPreferences();check(ImGui::GetCurrentContext()->SettingsDirtyTimer>0,"Preferences detect changes even with overlay closed");const auto oldMergePreference=g_OverlayPaths.recordMergeAudioVideo;g_OverlayPaths.recordMergeAudioVideo=!oldMergePreference;CheckOverlayPreferences();check(ImGui::GetCurrentContext()->SettingsDirtyTimer>0,"Recording-tab merge preference participates in the closed-overlay dirty check");g_OverlayPaths.recordMergeAudioVideo=oldMergePreference;g_OverlayPreferenceStamp=OverlayPreferenceStamp();
  // Save-on-close uses the configured INI immediately instead of waiting for the timer.
- const auto preferenceFile=std::filesystem::temp_directory_path()/"hlae-overlay-preferences-test.ini";std::string preferencePath=preferenceFile.string();ImGui::GetIO().IniFilename=preferencePath.c_str();SetOpen(true);SetOpen(false);std::ifstream preferenceInput(preferenceFile);std::string preferenceContents((std::istreambuf_iterator<char>(preferenceInput)),{});preferenceInput.close();check(preferenceContents.find("CacheGibs=1")!=std::string::npos&&preferenceContents.find("FixRecorderMute=1")!=std::string::npos,"Closing the overlay saves cache and demo fixes immediately");ImGui::GetIO().IniFilename=nullptr;std::filesystem::remove(preferenceFile);g_OverlayPreferencesReady=false;
+ const auto preferenceFile=std::filesystem::temp_directory_path()/"hlae-overlay-preferences-test.ini";std::string preferencePath=preferenceFile.string();ImGui::GetIO().IniFilename=preferencePath.c_str();SetOpen(true);SetOpen(false);std::ifstream preferenceInput(preferenceFile);std::string preferenceContents((std::istreambuf_iterator<char>(preferenceInput)),{});preferenceInput.close();check(preferenceContents.find("CacheGibs=1")!=std::string::npos&&preferenceContents.find("FixRecorderSoundMode=2")!=std::string::npos,"Closing the overlay saves cache and demo fixes immediately");ImGui::GetIO().IniFilename=nullptr;std::filesystem::remove(preferenceFile);g_OverlayPreferencesReady=false;
  {
  // Exercise the recording panels through their extracted production module.
  testRecording=false;

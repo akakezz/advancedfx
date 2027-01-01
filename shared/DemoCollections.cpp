@@ -67,6 +67,54 @@ std::filesystem::path NormalizePath(const std::filesystem::path &path)
     return result.lexically_normal();
 }
 
+bool PathComponentEqual(const std::filesystem::path &left, const std::filesystem::path &right)
+{
+    auto a = left.u8string();
+    auto b = right.u8string();
+#ifdef _WIN32
+    return LowerAscii(std::move(a)) == LowerAscii(std::move(b));
+#else
+    return a == b;
+#endif
+}
+
+std::filesystem::path RelativePathUnderRoot(const std::filesystem::path &root,
+                                            const std::filesystem::path &path)
+{
+    const auto canonicalRoot = NormalizePath(root);
+    const auto canonicalPath = NormalizePath(path);
+    auto rootPart = canonicalRoot.begin();
+    const auto rootEnd = canonicalRoot.end();
+    auto pathPart = canonicalPath.begin();
+    if (rootPart == rootEnd || pathPart == canonicalPath.end())
+        return {};
+    for (; rootPart != rootEnd && pathPart != canonicalPath.end(); ++rootPart, ++pathPart)
+        if (!PathComponentEqual(*rootPart, *pathPart))
+            return {};
+    if (rootPart != rootEnd)
+        return {};
+    std::filesystem::path relative;
+    for (; pathPart != canonicalPath.end(); ++pathPart)
+        relative /= *pathPart;
+    return relative;
+}
+
+bool IsAtOrBelowRoot(const std::filesystem::path &root, const std::filesystem::path &path)
+{
+    return SamePath(NormalizePath(root), NormalizePath(path)) ||
+        !RelativePathUnderRoot(root, path).empty();
+}
+
+std::filesystem::path MovePathUnderRoot(const std::filesystem::path &oldRoot,
+                                        const std::filesystem::path &newRoot,
+                                        const std::filesystem::path &path)
+{
+    if (SamePath(NormalizePath(oldRoot), NormalizePath(path)))
+        return NormalizePath(newRoot);
+    const auto relative = RelativePathUnderRoot(oldRoot, path);
+    return relative.empty() ? NormalizePath(path) : NormalizePath(newRoot / relative);
+}
+
 bool IsValidText(const std::string &value, std::size_t maxBytes, bool allowEmpty)
 {
     if ((!allowEmpty && value.empty()) || value.size() > maxBytes)
@@ -971,6 +1019,74 @@ bool Store::RelinkReference(std::uint64_t collectionId, std::uint64_t referenceI
     m_Collections = std::move(updated);
     return true;
 }
+
+
+bool Store::RelinkSourceRoot(const std::filesystem::path &oldRoot,
+                             const std::filesystem::path &newRoot,
+                             std::string *error)
+{
+    if (error) error->clear();
+    if (SamePath(NormalizePath(oldRoot), NormalizePath(newRoot)))
+    {
+        if (error) *error = "The replacement folder is the same as the existing source folder.";
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (!m_Initialized)
+    {
+        if (error) *error = "The collection store is not initialized.";
+        return false;
+    }
+
+    auto updated = m_Collections;
+    bool changed = false;
+    for (auto &collection : updated)
+    {
+        bool collectionChanged = false;
+        if (!collection.SourceRoot.empty() && IsAtOrBelowRoot(oldRoot, collection.SourceRoot))
+        {
+            collection.SourceRoot = MovePathUnderRoot(oldRoot, newRoot, collection.SourceRoot);
+            collectionChanged = true;
+        }
+        for (auto &reference : collection.References)
+        {
+            if (IsAtOrBelowRoot(oldRoot, reference.DemoFile))
+            {
+                reference.DemoFile = MovePathUnderRoot(oldRoot, newRoot, reference.DemoFile);
+                collectionChanged = true;
+            }
+            if (!reference.SourceRoot.empty() && IsAtOrBelowRoot(oldRoot, reference.SourceRoot))
+            {
+                reference.SourceRoot = MovePathUnderRoot(oldRoot, newRoot, reference.SourceRoot);
+                collectionChanged = true;
+            }
+        }
+        if (collectionChanged)
+        {
+            collection.UpdatedAt = NowSeconds();
+            changed = true;
+        }
+    }
+
+    if (!changed)
+        return true;
+
+    for (const auto &collection : updated)
+        for (std::size_t i = 0; i < collection.References.size(); ++i)
+            for (std::size_t j = i + 1; j < collection.References.size(); ++j)
+                if (EquivalentReference(collection.References[i], collection.References[j]))
+                {
+                    if (error) *error = "Relinking would create duplicate demo/moment references in collection '" +
+                        collection.Name + "'. No curation data was changed.";
+                    return false;
+                }
+
+    if (!Persist(updated, m_NextId, error))
+        return false;
+    m_Collections = std::move(updated);
+    return true;
+}
+
 
 } // namespace DemoCollections
 } // namespace advancedfx

@@ -177,6 +177,60 @@ def main():
     check("DrawDemoLibraryTab(MakeDemoLibraryOverlayContext());" in demo_library and
           "DrawCurrentDemoEventsPanel" not in demo_library,
           "The primary Demo Library workspace opens the multi-demo library directly")
+    bookmark_builder = braced_region(
+        library_overlay, "static DemoBookmarkScanResult BuildDemoBookmarkList(",
+        "native bookmark list builder")
+    bookmark_worker = braced_region(
+        library_overlay, "static void StartDemoBookmarkListRefresh(",
+        "native bookmark scan worker")
+    bookmark_storage = (root / "shared/DemoBookmarks.cpp").read_text(encoding="utf-8")
+    bookmark_listing = braced_region(
+        bookmark_storage, "bool ListFolderBookmarks(",
+        "folder bookmark reconciliation")
+    bookmark_recovery = braced_region(
+        bookmark_storage, "bool ListFolderJsonOnlyBookmarks(",
+        "explicit JSON-only bookmark recovery")
+    check("THREAD_MODE_BACKGROUND_BEGIN" in bookmark_worker and
+          "THREAD_MODE_BACKGROUND_END" in bookmark_worker,
+          "Bookmark scans use Windows background scheduling and restore the worker priority")
+    check("ReadTextFile(demoFolder / L\"_events.txt\"" in bookmark_listing and
+          "ReadJson(" not in bookmark_listing and
+          "directory_iterator" not in bookmark_listing,
+          "Normal bookmark listing reads only the folder-wide master file")
+    check("directory_iterator" in bookmark_recovery and
+          "ReadJson(" in bookmark_recovery and "usedJson" in bookmark_recovery,
+          "The explicit recovery path alone scans per-demo JSON for orphan bookmarks")
+    check("DemoBookmarkListEntryLess" in bookmark_builder and
+          "ListFolderJsonOnlyBookmarks" in bookmark_builder and
+          "if (includeJsonOnly)" in bookmark_builder,
+          "The browser preserves master-line ordering and only scans JSON on explicit recovery")
+    check("DemoBookmarkListEntryLess" in library_overlay and
+          "MasterLineIndex < b.MasterLineIndex" in library_overlay and
+          "RecordedAt <" not in bookmark_builder,
+          "Bookmark results group source folders and preserve exact master-file line order")
+    bookmark_tab = braced_region(library_overlay, 'if (ImGui::BeginTabItem("Bookmarks"))',
+                                 "Demo Library bookmarks tab")
+    check('ImGui::Button("Refresh bookmarks")' in bookmark_tab and
+          'ImGui::Button("Find JSON-only bookmarks")' in bookmark_tab,
+          "The overlay exposes normal refresh separately from JSON-only recovery")
+    check("!roots.empty()" in bookmark_tab and
+          "ui.BookmarkListLoaded" in bookmark_tab and
+          "!ui.BookmarkListDirty" in bookmark_tab and
+          "!ui.BookmarkWorker.valid()" in bookmark_tab and
+          "!ui.BookmarkRetryBlocked" in bookmark_tab and
+          "query.empty() && visibleBookmarks.empty()" in bookmark_tab and
+          '"No bookmarks found."' in bookmark_tab and
+          'Bookmarks are listed from _events.txt.' in bookmark_tab and
+          'Per-demo .json files are needed to load and edit bookmark details' in bookmark_tab,
+          "Bookmark storage guidance appears only for an empty, fully loaded unfiltered list")
+    check("RequestDemoBookmarkListRefresh(ui);" not in bookmark_tab[
+              bookmark_tab.index('if (ImGui::BeginCombo("Bookmark source folder"'):
+              bookmark_tab.index('if (ImGui::Button("Refresh bookmarks"))')],
+          "Changing the source-folder filter reuses cached bookmark results")
+    check("UpdateDemoBookmarkResultsAfterSave(editor)" in library_overlay and
+          "ui.BookmarkListDirty = true;" not in braced_region(
+              library_overlay, "static bool SaveDemoBookmarkEditor(", "bookmark editor save"),
+          "Saving one demo updates its cached rows instead of rescanning every source folder")
     inspector = braced_region(overlay, "static void DrawEditorInspectorWindow()", "Inspector window")
     check('beginContextTab("Events", 6)' in inspector and
           "DrawCurrentDemoEventsPanel(currentDemoPlayhead);" in inspector and

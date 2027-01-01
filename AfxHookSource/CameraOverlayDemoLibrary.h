@@ -12,6 +12,7 @@ namespace CameraOverlay
 // Shared Demo Library instance used by the Sequencer's persistent event index.
 advancedfx::DemoLibrary::Library &GetDemoLibrary();
 void EnsureDemoLibrary();
+void PollDemoLibrary();
 
 // Entry points consumed by the camera overlay and Sequencer UI.
 void PollDemoLibraryPendingSeek(const DemoLibraryOverlayContext &context);

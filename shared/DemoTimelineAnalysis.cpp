@@ -322,11 +322,10 @@ void AttachBuildingSnapshot(std::map<std::string, std::string> &fields, int tick
 
 } // namespace
 
-std::size_t EnrichEvents(std::vector<Event> &events)
+void EnrichEvents(std::vector<Event> &events)
 {
     std::map<int, PlayerState> players;
     std::map<int, BuildingState> buildings;
-    std::size_t addedBytes = 0;
 
     // Preserve every native jump event, including markers whose counterpart is
     // outside the recorded interval. Only matched, sufficiently long jumps (or
@@ -384,15 +383,6 @@ std::size_t EnrichEvents(std::vector<Event> &events)
     for (std::size_t eventIndex = 0; eventIndex < events.size(); ++eventIndex)
     {
         Event &event = events[eventIndex];
-        auto fieldBytes = [](const std::map<std::string, std::string> &values) {
-            std::size_t bytes = 0;
-            for (const auto &field : values)
-                bytes += field.first.size() + field.second.size() + 64;
-            return bytes;
-        };
-        std::size_t oldFieldBytes = fieldBytes(event.Fields);
-        for (const auto &field : event.EnrichedFields)
-            oldFieldBytes += field.Name.size() + field.Value.size() + 32;
         const int userId = UserId(event, "userid");
         // Build a temporary unified view for analysis. Only new or changed
         // values are stored back as compact, tagged enrichment records.
@@ -862,30 +852,19 @@ std::size_t EnrichEvents(std::vector<Event> &events)
             "deflection_kill", "medic_pick"
         };
         event.EnrichedFields.clear();
-        std::size_t enrichedCount = 0;
+        auto native = event.Fields.begin();
         for (const auto &field : fields)
         {
-            const auto native = event.Fields.find(field.first);
-            if (native == event.Fields.end() || native->second != field.second)
-                ++enrichedCount;
-        }
-        event.EnrichedFields.reserve(enrichedCount);
-        for (const auto &field : fields)
-        {
-            const auto native = event.Fields.find(field.first);
-            if (native != event.Fields.end() && native->second == field.second)
+            while (native != event.Fields.end() && native->first < field.first)
+                ++native;
+            if (native != event.Fields.end() && native->first == field.first &&
+                native->second == field.second)
                 continue;
             const FieldLayer layer = derivedFieldNames.count(field.first)
                 ? FieldLayer::Derived : FieldLayer::Context;
             event.EnrichedFields.push_back({field.first, field.second, layer});
         }
-        std::size_t newFieldBytes = fieldBytes(event.Fields);
-        for (const auto &field : event.EnrichedFields)
-            newFieldBytes += field.Name.size() + field.Value.size() + 32;
-        if (newFieldBytes > oldFieldBytes)
-            addedBytes += newFieldBytes - oldFieldBytes;
     }
-    return addedBytes;
 }
 
 } // namespace DemoTimeline

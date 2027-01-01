@@ -120,8 +120,6 @@ const Build kX64_2026_12={
     0x461010,0x35e030,0x38,0x30,0x18f40,0x18fa0,0x1a4210
 };
 
-
-
  // TF2C x64 latest engine.dll, located by the in-game signature scan.
  // The timing host block is 0x30 bytes later than TF2; mixer and audio code
  // retain their TF2 RVAs. Masked operands are independently checked by
@@ -197,7 +195,9 @@ const Build kX64_2026_12_23={
  
 
 
- // TF2C x64 3.1.0. Derived from the user-supplied engine.dll; all timing/mixer,
+ 
+
+// TF2C x64 3.1.0. Derived from the user-supplied engine.dll; all timing/mixer,
  // getter, audio-clock and object-vtable relationships are recorded exactly.
  // The profile is still opt-in and requires the normal runtime byte/object checks.
 const unsigned char kX64_TF2C_3_1_0_w0_b[]={
@@ -363,6 +363,7 @@ const Build kX64_2026_06={
 } // namespace detail
 
 inline const Build *const *All(std::size_t &count);
+
 inline const Build *Find(Game game, bool is64, std::uint32_t timestamp, std::uint32_t imageSize) {
     std::size_t count = 0;
     const Build *const *all = All(count);

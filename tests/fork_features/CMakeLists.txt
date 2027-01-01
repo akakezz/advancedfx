@@ -42,6 +42,7 @@ enable_testing()
 add_executable(cinematic_timebuilds_tests native/cinematic_timebuilds.cpp)
 target_include_directories(cinematic_timebuilds_tests PRIVATE ../..)
 add_test(NAME cinematic_timebuilds_regressions COMMAND cinematic_timebuilds_tests)
+
 add_executable(cinematic_tests native/camera_core.cpp ../../shared/CamPath.cpp ../../shared/AfxMath.cpp ../../shared/MirvCampath.cpp)
 target_include_directories(cinematic_tests PRIVATE ../.. ../../AfxHookSource)
 if(NOT MSVC)
@@ -133,6 +134,12 @@ add_test(NAME demo_playback_clock_regressions COMMAND demo_playback_clock_tests)
 add_executable(tf2_sniper_pov_tests native/tf2_sniper_pov.cpp)
 target_include_directories(tf2_sniper_pov_tests PRIVATE ../..)
 add_test(NAME tf2_sniper_pov_conditions COMMAND tf2_sniper_pov_tests)
+
+# POV deathcam and player-overlay policy is kept portable so its demo/HLTV/player
+# scope can be regression-tested independently from the engine-facing hooks.
+add_executable(tf2_pov_fix_tests native/tf2_pov_fixes.cpp)
+target_include_directories(tf2_pov_fix_tests PRIVATE ../..)
+add_test(NAME tf2_pov_demo_fixes COMMAND tf2_pov_fix_tests)
 
 # Pure campath demo-seek progression used by the engine-facing MirvCommands adapter.
 add_executable(demo_seek_state_tests

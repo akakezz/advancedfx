@@ -137,7 +137,7 @@ static void TableSanity() {
     CHECK(FindByImageSize(Game::TF2Classified, tf2c.is64, tf2c.imageSize) == &tf2c);
 
     // TF2C 3.1.0 has a distinct image size, so it is a unique fallback
-    // candidate within its game family; full byte and runtime checks still gate patching.
+    // candidate; the full exact-byte and runtime-object checks still gate patching.
     const Build &tf2c310 = detail::kX64_TF2C_3_1_0;
     CHECK(Find(Game::TF2Classified, tf2c310.is64, tf2c310.timestamp, tf2c310.imageSize) == &tf2c310);
     CHECK(Find(Game::TF2Classified, tf2c310.is64, tf2c310.timestamp + 1, tf2c310.imageSize) == nullptr);

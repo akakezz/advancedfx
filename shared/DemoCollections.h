@@ -115,6 +115,11 @@ public:
                          const std::filesystem::path &newDemoFile,
                          const std::filesystem::path &newSourceRoot,
                          std::string *error = nullptr);
+    // Rewrites all collection/reference paths beneath a moved source root without
+    // discarding titles, notes, ratings, tick ranges, or source fingerprints.
+    bool RelinkSourceRoot(const std::filesystem::path &oldRoot,
+                          const std::filesystem::path &newRoot,
+                          std::string *error = nullptr);
 
 private:
     bool Persist(const std::vector<Collection> &collections, std::uint64_t nextId,

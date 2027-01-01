@@ -2,13 +2,14 @@ name: Build Release
 
 on:
   push:
-    branches: [main, feature/cinematic-campath, feature/demo-003-sniper-pov]
+    branches: [main, 'release/**', feature/cinematic-campath, feature/demo-003-sniper-pov, 'integration/demo-005-audio-positioning-v013']
     paths:
       # Full Windows builds are expensive; run them when build configuration
       # or this workflow changes, not on every source-only or documentation commit.
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'AfxHookSource/CMakeLists.txt'
+      - '.github/workflows/ci.yml'
       - 'AfxHookSource/MirvCalcs.cpp'
       - 'AfxHookSource/MirvCalcs.h'
       - 'AfxHookSource/MirvCam.cpp'
@@ -20,8 +21,12 @@ on:
       - 'AfxHookSource/RecordingResolution.h'
       - 'AfxHookSource/Tf2RenderPass.inl'
       - 'AfxHookSource/Tf2PovSpectate.inl'
+      - 'AfxHookSource/Tf2PovScreenOverlay.inl'
+      - 'AfxHookSource/RenderView.h'
       - 'AfxHookSource/Tf2SniperPov.inl'
       - 'shared/Tf2SniperPov.h'
+      - 'shared/Tf2PovFixes.h'
+      - 'tests/fork_features/native/tf2_pov_fixes.cpp'
       - 'tests/fork_features/native/tf2_sniper_pov.cpp'
       - 'AfxHookSource/AfxStreams.cpp'
       - 'AfxHookSource/AfxStreams.h'
@@ -105,7 +110,7 @@ on:
       - '.github/workflows/ci.yml'
   merge_group:
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**']
 
 jobs:
   build:
@@ -137,7 +142,16 @@ jobs:
         run: cmake -S tests/fork_features -B build-demo-storage-tests -A x64
 
       - name: Build all portable fork C++ tests
-        run: cmake --build build-demo-storage-tests --config Release --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests demo_entity_state_parser_tests sampler_tests camera_motion_tests campath_visualization_tests cinematic_timebuilds_tests
+        run: cmake --build build-demo-storage-tests --config Release --target cinematic_tests sequencer_tests scene_cache_tests demo_storage_tests campath_label_layout_tests demo_playback_clock_tests demo_seek_state_tests demo_entity_state_parser_tests sampler_tests camera_motion_tests campath_visualization_tests cinematic_timebuilds_tests tf2_sniper_pov_tests tf2_pov_fix_tests
 
       - name: Run all portable cinematic C++ tests
-        run: ctest --test-dir build-demo-storage-tests -C Release -R 'camera_core|sequencer_core|scene_cache_core|demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_seek_state_regressions|demo_entity_state_parser_regressions|sampler_core|camera_motion_core|campath_visualization|cinematic_timebuilds_regressions' --output-on-failure
+        run: ctest --test-dir build-demo-storage-tests -C Release -R 'camera_core|sequencer_core|scene_cache_core|demo_storage_regressions|campath_label_layout_regressions|demo_playback_clock_regressions|demo_seek_state_regressions|demo_entity_state_parser_regressions|sampler_core|camera_motion_core|campath_visualization|cinematic_timebuilds_regressions|tf2_sniper_pov_conditions|tf2_pov_demo_fixes' --output-on-failure
+
+  recorder-sound-regressions:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run portable TF2 recorder sound regression harness
+        run: python3 tests/fork_features/scripts/recorder_sound.py

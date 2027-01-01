@@ -629,6 +629,17 @@ int main()
     std::filesystem::path medigunFile;
     try
     {
+        const std::vector<advancedfx::DemoTimeline::PlayerStateSnapshot> lookupStates = {
+            {7, 10, 3, 2, 0, 0}, {7, 20, 5, 3, 1, 1}, {42, 15, 1, 2, 1, 0}
+        };
+        const auto *stateBeforeFirst = advancedfx::DemoTimeline::FindPlayerStateAt(lookupStates, 7, 9);
+        const auto *stateBetween = advancedfx::DemoTimeline::FindPlayerStateAt(lookupStates, 7, 15);
+        const auto *stateAtTick = advancedfx::DemoTimeline::FindPlayerStateAt(lookupStates, 7, 20);
+        const auto *stateMissingUser = advancedfx::DemoTimeline::FindPlayerStateAt(lookupStates, 8, 30);
+        Check(!stateBeforeFirst && stateBetween && stateBetween->Tick == 10 &&
+              stateAtTick && stateAtTick->Class == 5 && !stateMissingUser,
+              "Player-state lookup finds the latest matching userid/tick with a single sorted-range search");
+
         file = WritePlayerConditionDemo();
         // Verify the generated wire fixture independently before asking the
         // HLAE collector to interpret it. This localizes encoding vs. collector
@@ -779,6 +790,27 @@ int main()
             Check(airborneIndex.EntityStateParsed,
                   airborneIndex.EntityStateError.empty() ? "Airborne fixture network pass succeeds" :
                   airborneIndex.EntityStateError.c_str());
+            const auto combinedHurtCount = std::count_if(
+                airborneIndex.Events.begin(), airborneIndex.Events.end(),
+                [](const auto &event) { return event.Name == "player_hurt"; });
+            const auto combinedDeathCount = std::count_if(
+                airborneIndex.Events.begin(), airborneIndex.Events.end(),
+                [](const auto &event) { return event.Name == "player_death"; });
+            Check(combinedHurtCount == std::count(nativeTrace.Names.begin(), nativeTrace.Names.end(), "player_hurt") &&
+                  combinedDeathCount == std::count(nativeTrace.Names.begin(), nativeTrace.Names.end(), "player_death"),
+                  "The single-pass library index preserves every native hurt and death event decoded by the parser");
+            const auto namedNativeDeath = std::find_if(
+                airborneIndex.Events.begin(), airborneIndex.Events.end(), [](const auto &event) {
+                    return event.Name == "player_death" &&
+                        advancedfx::DemoTimeline::GetField(event, "customkill") &&
+                        *advancedfx::DemoTimeline::GetField(event, "customkill") == "1";
+                });
+            Check(namedNativeDeath != airborneIndex.Events.end() &&
+                  advancedfx::DemoTimeline::GetField(*namedNativeDeath, "victim_name") &&
+                  *advancedfx::DemoTimeline::GetField(*namedNativeDeath, "victim_name") == "Soldier" &&
+                  advancedfx::DemoTimeline::GetField(*namedNativeDeath, "attacker_name") &&
+                  *advancedfx::DemoTimeline::GetField(*namedNativeDeath, "attacker_name") == "Pyro",
+                  "The single-pass native event path preserves player identities from userinfo callbacks");
 
             auto findHurt = [&](int attackerUserId, int damage, int tick)
                 -> const advancedfx::DemoTimeline::Event * {
@@ -888,6 +920,35 @@ int main()
             Check(medigunIndex.EntityStateParsed,
                   medigunIndex.EntityStateError.empty() ? "Medigun entity-state pass completes" :
                   medigunIndex.EntityStateError.c_str());
+            {
+                using namespace advancedfx::DemoTimeline;
+                Index tieBreakIndex;
+                Event earlierNative;
+                earlierNative.Tick = 8;
+                earlierNative.Name = "player_bleeding";
+                earlierNative.Fields["userid"] = "42";
+                tieBreakIndex.Events.push_back(earlierNative);
+
+                Event derived;
+                derived.Tick = 10;
+                derived.Name = "derived_player_bleeding";
+                derived.Fields["userid"] = "42";
+                derived.EnrichedFields.push_back({"reconciliation_marker", "derived", FieldLayer::Derived});
+                tieBreakIndex.Events.push_back(derived);
+
+                Event laterNative;
+                laterNative.Tick = 12;
+                laterNative.Name = "player_bleeding";
+                laterNative.Fields["userid"] = "42";
+                tieBreakIndex.Events.push_back(laterNative);
+
+                ReconcileNetworkDerivedEvents(tieBreakIndex);
+                const auto *earlierMarker = GetField(tieBreakIndex.Events.front(), "reconciliation_marker");
+                const auto *laterMarker = GetField(tieBreakIndex.Events.back(), "reconciliation_marker");
+                Check(tieBreakIndex.EntityDerivedEventMerged == 1 && tieBreakIndex.Events.size() == 2 &&
+                      earlierMarker && *earlierMarker == "derived" && !laterMarker,
+                      "Name-indexed reconciliation preserves the closest-tick tie break and merges into only one native event");
+            }
 
             const advancedfx::DemoTimeline::Event *drop = nullptr;
             for (const auto &event : medigunIndex.Events)

@@ -757,6 +757,7 @@ void Hook_VClient_RenderView::OnViewOverride(float &Tx, float &Ty, float &Tz, fl
 	// End collision correction stage.
 
 	static bool viewOverriding = false;
+	m_CameraOverrideActive = originOrAnglesOverriden;
 
 	if (originOrAnglesOverriden && (this->ForceViewOverride || this->ForceViewOverrideHltv))
 	{
