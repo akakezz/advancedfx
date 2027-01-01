@@ -417,9 +417,9 @@ int main(){try{ResolverTests();ENGINE_CASES
        "the native voice channel is marked proximity for matching cleanup");
  Check(Emit(1,g_Tf2ChanVoice2)==77&&nativeStartSources.back()==0,
        "the installed S_StartSound hook emits announcer dialogue from the global world source");
- memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ int announcerSource=0;memcpy(&announcerSource,lastStartParams+8,sizeof(announcerSource));
  int appliedAnnouncerLevel=-1;memcpy(&appliedAnnouncerLevel,lastStartParams+56,sizeof(appliedAnnouncerLevel));
- Check(appliedSource==0&&appliedAnnouncerLevel==g_Tf2SoundLevelNone,
+ Check(announcerSource==0&&appliedAnnouncerLevel==g_Tf2SoundLevelNone,
        "announcer StartSound parameters are non-attenuated world voiceovers");
  Check(Tf2RecorderToolFrameworkInToolMode(&toolFramework,nullptr),
        "Tool Framework reports tool mode while POV player spatialization is enabled");
