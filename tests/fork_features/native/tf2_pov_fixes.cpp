@@ -81,6 +81,27 @@ int main()
               !IsFullscreenHudOverlayPanel(0, 0, 1920, 1080, 0, 1080, 0),
           "HUD containers, inset widgets, small widgets and invalid viewports are not classified as full-screen overlays");
 
+    Check(IsSniperScopeChargeHudPanel("HudScopeCharge") &&
+              IsSniperScopeChargeHudPanel("hudscopecharge") &&
+              IsSniperScopeChargeHudPanel("HUDSCOPECHARGE") &&
+              !IsSniperScopeChargeHudPanel("HudScope") &&
+              !IsSniperScopeChargeHudPanel("HudMedicCharge") &&
+              !IsSniperScopeChargeHudPanel(nullptr),
+          "Only the named Sniper scope charge panel is selected, regardless of name casing");
+    Check(ShouldSuppressHudPanel(true, "HudScopeCharge", 20, 20, 40, 24,
+                                 1920, 1080, 0),
+          "The small Sniper charge meter is hidden during independent POV camera isolation");
+    Check(!ShouldSuppressHudPanel(false, "HudScopeCharge", 20, 20, 40, 24,
+                                  1920, 1080, 0) &&
+              !ShouldSuppressHudPanel(true, "HudMedicCharge", 20, 20, 40, 24,
+                                      1920, 1080, 0),
+          "Disabling isolation or drawing another small HUD widget leaves it visible");
+    Check(ShouldSuppressHudPanel(true, nullptr, 0, 0, 1920, 1080,
+                                 1920, 1080, 0) &&
+              !ShouldSuppressHudPanel(false, nullptr, 0, 0, 1920, 1080,
+                                      1920, 1080, 0),
+          "The existing full-screen overlay rule is retained and remains gated by camera isolation");
+
     if (failures)
     {
         std::cerr << failures << " POV demo-fix checks failed\n";
