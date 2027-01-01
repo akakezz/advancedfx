@@ -220,7 +220,8 @@ def main():
           "!ui.BookmarkRetryBlocked" in bookmark_tab and
           "query.empty() && visibleBookmarks.empty()" in bookmark_tab and
           '"No bookmarks found."' in bookmark_tab and
-          '"_events.txt"' in bookmark_tab and '".json"' in bookmark_tab,
+          'Bookmarks are listed from _events.txt.' in bookmark_tab and
+          'Per-demo .json files are needed to load and edit bookmark details' in bookmark_tab,
           "Bookmark storage guidance appears only for an empty, fully loaded unfiltered list")
     check("RequestDemoBookmarkListRefresh(ui);" not in bookmark_tab[
               bookmark_tab.index('if (ImGui::BeginCombo("Bookmark source folder"'):
