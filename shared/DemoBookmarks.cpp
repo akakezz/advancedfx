@@ -382,6 +382,8 @@ void SetMember(JsonValue &object, const char *name, JsonValue value)
     object.Object.emplace_back(name, std::move(value));
 }
 
+std::string CleanLabel(const std::string &label);
+
 bool IsBookmarkJsonEvent(const JsonValue &event, std::string *label = nullptr, int *tick = nullptr)
 {
     if (event.Kind != JsonValue::Type::Object) return false;
@@ -395,17 +397,19 @@ bool IsBookmarkJsonEvent(const JsonValue &event, std::string *label = nullptr, i
     if (end == tickValue->Scalar.c_str() || *end != '\0' ||
         parsed < 0 || parsed > (std::numeric_limits<int>::max)())
         return false;
-    // TF2's per-demo JSON `value` is a native event category (commonly
-    // "General"), not the user-facing description shown in _events.txt.
-    // The master listing is authoritative for descriptions. JSON-only
-    // bookmarks have no separate description and use the native fallback.
-    if (label) *label = "General";
+    // TF2 stores the optional ds_mark description in the per-demo JSON
+    // value field (defaulting to "General"). A matching _events.txt row
+    // remains authoritative; JSON-only recovery uses this value as its label.
+    if (label)
+    {
+        const auto *value = FindMember(event, "value");
+        *label = value && value->Kind == JsonValue::Type::String
+            ? CleanLabel(value->Scalar)
+            : "General";
+    }
     if (tick) *tick = static_cast<int>(parsed);
     return true;
 }
-
-std::string CleanLabel(const std::string &label);
-
 JsonValue MakeString(const std::string &value)
 {
     JsonValue result;
@@ -425,9 +429,10 @@ JsonValue MakeNumber(int value)
 void UpdateBookmarkJsonEvent(JsonValue &event, const Bookmark &bookmark)
 {
     SetMember(event, "name", MakeString("Bookmark"));
-    // Preserve TF2's native `value` metadata. It is not the bookmark
-    // description; the user-facing label lives in _events.txt. Newly created
-    // entries use TF2's ordinary default category value.
+    // Preserve the per-demo ds_mark description. The matching _events.txt
+    // row is authoritative when present; keeping this value allows a useful
+    // label to be recovered if that master row is missing. Older entries
+    // without a value use TF2's default "General" description.
     if (!FindMember(event, "value"))
         SetMember(event, "value", MakeString("General"));
     SetMember(event, "tick", MakeNumber(bookmark.Tick));
