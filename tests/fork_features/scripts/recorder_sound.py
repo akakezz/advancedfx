@@ -408,10 +408,10 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(Emit(1,g_Tf2ChanVoiceBase)==77&&nativeStartSources.size()==voiceStartCount+1&&
        nativeStartSources.back()==speakerA,
        "the installed S_StartSound hook forwards POV microphone playback from its actual speaker");
- memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ int voiceSource=0;memcpy(&voiceSource,lastStartParams+8,sizeof(voiceSource));
  int appliedVoiceLevel=0;memcpy(&appliedVoiceLevel,lastStartParams+56,sizeof(appliedVoiceLevel));
  bool appliedVoiceUpdate=false;memcpy(&appliedVoiceUpdate,lastStartParams+48,sizeof(appliedVoiceUpdate));
- Check(appliedSource==speakerA&&appliedVoiceLevel==g_Tf2SoundLevelTalking&&appliedVoiceUpdate,
+ Check(voiceSource==speakerA&&appliedVoiceLevel==g_Tf2SoundLevelTalking&&appliedVoiceUpdate,
        "native microphone StartSound parameters use speaker entity and talking attenuation");
  Check(fakeVoiceChannels[g_Tf2VoiceChannelProximityOffset]==1,
        "the native voice channel is marked proximity for matching cleanup");
