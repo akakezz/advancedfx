@@ -86,5 +86,39 @@ constexpr bool IsFullscreenHudOverlayPanel(int x, int y, int width, int height,
            height >= viewportHeight - verticalTolerance;
 }
 
+// TF2 draws the Sniper charge meter as its own small VGUI HUD panel rather than
+// as a full-screen leaf. Suppress that specific panel alongside full-screen
+// overlays; do not hide unrelated small HUD widgets.
+constexpr bool IsSniperScopeChargeHudPanel(const char *panelName)
+{
+    constexpr char expected[] = "HudScopeCharge";
+    if (!panelName)
+        return false;
+    for (int i = 0; expected[i]; ++i)
+    {
+        unsigned char actual = static_cast<unsigned char>(panelName[i]);
+        unsigned char wanted = static_cast<unsigned char>(expected[i]);
+        if (!actual)
+            return false;
+        if (actual >= 'A' && actual <= 'Z')
+            actual = static_cast<unsigned char>(actual - 'A' + 'a');
+        if (wanted >= 'A' && wanted <= 'Z')
+            wanted = static_cast<unsigned char>(wanted - 'A' + 'a');
+        if (actual != wanted)
+            return false;
+    }
+    return panelName[14] == 0;
+}
+
+constexpr bool ShouldSuppressHudPanel(bool isolationActive, const char *panelName,
+                                      int x, int y, int width, int height,
+                                      int viewportWidth, int viewportHeight, int childCount)
+{
+    return isolationActive &&
+        (IsSniperScopeChargeHudPanel(panelName) ||
+         IsFullscreenHudOverlayPanel(x, y, width, height,
+                                     viewportWidth, viewportHeight, childCount));
+}
+
 } // namespace Tf2PovFixes
 } // namespace advancedfx
