@@ -402,7 +402,25 @@ int main(){try{ResolverTests();ENGINE_CASES
  Check(!MirvFix_SetRecorderSoundPosition(true),"missing Tool Framework interface rejects positioning");
  toolFrameworkAvailable=true;
  Check(MirvFix_SetRecorderSoundPosition(true),"native entity spatialization starts on TF2/TF2C POV playback");
+ g_Tf2RecorderVoiceChannels.store(voiceBase,std::memory_order_release);
  Check(g_Tf2RecorderSoundPositionPlayer.load()==1,"position mode tracks the exact POV player entity index");
+ const size_t voiceStartCount=nativeStartSources.size();
+ Check(Emit(1,g_Tf2ChanVoiceBase)==77&&nativeStartSources.size()==voiceStartCount+1&&
+       nativeStartSources.back()==speakerA,
+       "the installed S_StartSound hook forwards POV microphone playback from its actual speaker");
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ int appliedVoiceLevel=0;memcpy(&appliedVoiceLevel,lastStartParams+56,sizeof(appliedVoiceLevel));
+ bool appliedVoiceUpdate=false;memcpy(&appliedVoiceUpdate,lastStartParams+48,sizeof(appliedVoiceUpdate));
+ Check(appliedSource==speakerA&&appliedVoiceLevel==g_Tf2SoundLevelTalking&&appliedVoiceUpdate,
+       "native microphone StartSound parameters use speaker entity and talking attenuation");
+ Check(fakeVoiceChannels[g_Tf2VoiceChannelProximityOffset]==1,
+       "the native voice channel is marked proximity for matching cleanup");
+ Check(Emit(1,g_Tf2ChanVoice2)==77&&nativeStartSources.back()==0,
+       "the installed S_StartSound hook emits announcer dialogue from the global world source");
+ memcpy(&appliedSource,lastStartParams+8,sizeof(appliedSource));
+ int appliedAnnouncerLevel=-1;memcpy(&appliedAnnouncerLevel,lastStartParams+56,sizeof(appliedAnnouncerLevel));
+ Check(appliedSource==0&&appliedAnnouncerLevel==g_Tf2SoundLevelNone,
+       "announcer StartSound parameters are non-attenuated world voiceovers");
  Check(Tf2RecorderToolFrameworkInToolMode(&toolFramework,nullptr),
        "Tool Framework reports tool mode while POV player spatialization is enabled");
  Check(g_Tf2RecorderSoundPositioned.load()==1,"spatialization override query is counted");
@@ -537,7 +555,7 @@ with tempfile.TemporaryDirectory(prefix='hlae-recorder-sound-') as temp:
             if (code[:5] == bytes.fromhex('33 D2 48 8D 05') and
                 code[9:12] == bytes.fromhex('4C 8D 05') and
                 code[16:19] == bytes.fromhex('39 08 74') and
-                code[20:33] == bytes.fromhex('FF C2 48 05 C0 AC 00 00 49 3B C0 7C 00')[:12] + code[32:33] and
+                code[20:32] == bytes.fromhex('FF C2 48 05 C0 AC 00 00 49 3B C0 7C') and
                 code[33:42] == bytes.fromhex('B8 FF FF FF FF C3 8B C2 C3')):
                 start_rva = offset + 9 + struct.unpack_from('<i', image, offset + 5)[0]
                 end_rva = offset + 16 + struct.unpack_from('<i', image, offset + 12)[0]
