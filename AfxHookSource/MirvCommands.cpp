@@ -4625,6 +4625,78 @@ std::atomic_bool g_Tf2RecorderSoundTraceEnabled{false};
 std::atomic_bool g_Tf2RecorderSoundPositionEnabled{false};
 std::atomic<int> g_Tf2RecorderSoundPositionPlayer{0};
 std::atomic<unsigned long long> g_Tf2RecorderSoundPositioned{0};
+
+// Native TF2 voice playback reserves five mixer channels for network voice.
+// The first is CHAN_VOICE_BASE; CHAN_VOICE2 is the separate announcer channel.
+static constexpr int g_Tf2ChanVoice2 = 7;
+static constexpr int g_Tf2ChanVoiceBase = 8;
+static constexpr int g_Tf2VoiceChannelCount = 5;
+static constexpr std::uintptr_t g_Tf2VoiceChannelStride = 0xACC0;
+static constexpr std::uintptr_t g_Tf2VoiceChannelProximityOffset = 0xACB0;
+static constexpr int g_Tf2SoundLevelNone = 0;
+static constexpr int g_Tf2SoundLevelTalking = 80;
+std::atomic<std::uintptr_t> g_Tf2RecorderVoiceChannels{0};
+std::atomic<unsigned long long> g_Tf2RecorderVoiceChannelsPositioned{0};
+std::atomic<unsigned long long> g_Tf2RecorderAnnouncerSoundsGlobalized{0};
+
+bool Tf2RecorderSoundPositionSpecialChannels(void *params, std::uintptr_t voiceChannels)
+{
+	if (!params || !g_Tf2RecorderSoundPositionEnabled.load(std::memory_order_relaxed) ||
+	    g_Tf2RecorderSoundPositionPlayer.load(std::memory_order_relaxed) <= 0 ||
+	    !Tf2RecorderSoundPov())
+		return false;
+
+	auto *bytes = static_cast<unsigned char *>(params);
+	int channel = 0;
+	std::memcpy(&channel, bytes + offsetof(Tf2StartSoundPrefix, Channel), sizeof(channel));
+
+	if (g_Tf2ChanVoice2 == channel)
+	{
+		// TF2 reserves CHAN_VOICE2 for announcer dialogue. These sounds are
+		// voiceovers, not speech emitted by the recorded player in the world.
+		const int worldSource = 0; // SOUND_FROM_WORLD
+		const bool updatePositions = false;
+		const float origin[3]{};
+		std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Source), &worldSource, sizeof(worldSource));
+		std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, SoundLevel), &g_Tf2SoundLevelNone,
+		            sizeof(g_Tf2SoundLevelNone));
+		std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, UpdatePositions), &updatePositions,
+		            sizeof(updatePositions));
+		std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Origin), origin, sizeof(origin));
+		g_Tf2RecorderAnnouncerSoundsGlobalized.fetch_add(1, std::memory_order_relaxed);
+		return true;
+	}
+
+	if (channel < g_Tf2ChanVoiceBase || channel >= g_Tf2ChanVoiceBase + g_Tf2VoiceChannelCount ||
+	    !voiceChannels)
+		return false;
+
+	const int voiceChannel = channel - g_Tf2ChanVoiceBase;
+	const std::uintptr_t voiceChannelAddress =
+	    voiceChannels + static_cast<std::uintptr_t>(voiceChannel) * g_Tf2VoiceChannelStride;
+	int speaker = -1;
+	std::memcpy(&speaker, reinterpret_cast<const void *>(voiceChannelAddress), sizeof(speaker));
+	if (speaker <= 0)
+		return false;
+
+	// The engine stores the recipient-relative proximity bit on the channel.
+	// Set it alongside the sound parameters so Voice_EndChannel later stops
+	// the audio using the same speaker entity.
+	const unsigned char proximity = 1;
+	std::memcpy(reinterpret_cast<void *>(voiceChannelAddress + g_Tf2VoiceChannelProximityOffset),
+	            &proximity, sizeof(proximity));
+
+	const bool updatePositions = true;
+	std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, Source), &speaker, sizeof(speaker));
+	std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, SoundLevel), &g_Tf2SoundLevelTalking,
+	            sizeof(g_Tf2SoundLevelTalking));
+	std::memcpy(bytes + offsetof(Tf2StartSoundPrefix, UpdatePositions), &updatePositions,
+	            sizeof(updatePositions));
+	g_Tf2RecorderVoiceChannelsPositioned.fetch_add(1, std::memory_order_relaxed);
+	return true;
+}
+
+bool Tf2ResolveRecorderVoiceChannels();
 using Tf2ToolFrameworkInToolMode = bool(__thiscall *)(void *);
 Tf2ToolFrameworkInToolMode g_Tf2OriginalToolFrameworkInToolMode = nullptr;
 std::atomic<unsigned long long> g_Tf2RecorderSoundTraceStartMs{0};
@@ -4815,6 +4887,12 @@ bool Tf2StartSoundIsFreezeCam(void *params)
 }
 int __cdecl Tf2RecorderStartSound(void *params)
 {
+	// Convert recorded network microphone audio to native speaker-relative
+	// playback, and keep TF2 announcer dialogue as a global voiceover.
+	if (params && g_Tf2RecorderSoundPositionEnabled.load(std::memory_order_relaxed))
+		Tf2RecorderSoundPositionSpecialChannels(
+		    params, g_Tf2RecorderVoiceChannels.load(std::memory_order_acquire));
+
 	// Exact-sample filtering is separate from recorder-owned audio mute.
 	// Query demo state only on the thread that armed the POV deathcam fix.
 	if (params && g_Tf2PovDeathcamSoundFilter.load(std::memory_order_relaxed) &&
@@ -4971,6 +5049,91 @@ bool Tf2InstallRecorderSoundHook(void *sound)
 	return error == NO_ERROR;
 }
 
+bool Tf2ResolveRecorderVoiceChannels()
+{
+	if (g_Tf2RecorderVoiceChannels.load(std::memory_order_acquire))
+		return true;
+
+#ifdef _WIN64
+	// Voice_GetChannel walks the engine's five CVoiceChannel objects using a
+	// fixed stride. Resolve its two RIP-relative array bounds rather than
+	// assuming an address that changes between TF2 and TF2C engine builds.
+	HMODULE engineModule = GetModuleHandleW(L"engine.dll");
+	if (!engineModule)
+		return false;
+
+	auto *dos = reinterpret_cast<IMAGE_DOS_HEADER *>(engineModule);
+	if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew <= 0 || dos->e_lfanew > 0x1000)
+		return false;
+	auto *nt = reinterpret_cast<IMAGE_NT_HEADERS64 *>(
+	    reinterpret_cast<unsigned char *>(engineModule) + dos->e_lfanew);
+	if (nt->Signature != IMAGE_NT_SIGNATURE ||
+	    nt->FileHeader.Machine != IMAGE_FILE_MACHINE_AMD64 ||
+	    nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC ||
+	    !nt->OptionalHeader.SizeOfImage || nt->FileHeader.NumberOfSections > 96)
+		return false;
+
+	const std::uintptr_t moduleStart = reinterpret_cast<std::uintptr_t>(engineModule);
+	const std::uintptr_t moduleEnd = moduleStart + nt->OptionalHeader.SizeOfImage;
+	std::uintptr_t resolved = 0;
+	const IMAGE_SECTION_HEADER *sections = IMAGE_FIRST_SECTION(nt);
+	for (unsigned sectionIndex = 0; sectionIndex < nt->FileHeader.NumberOfSections; ++sectionIndex)
+	{
+		const auto &section = sections[sectionIndex];
+		if (0 != std::memcmp(section.Name, ".text", 5))
+			continue;
+		const std::size_t textSize = section.Misc.VirtualSize
+		                                 ? section.Misc.VirtualSize
+		                                 : section.SizeOfRawData;
+		if (!textSize || section.VirtualAddress >= nt->OptionalHeader.SizeOfImage ||
+		    textSize > nt->OptionalHeader.SizeOfImage - section.VirtualAddress)
+			return false;
+
+		const auto *text = reinterpret_cast<const unsigned char *>(moduleStart + section.VirtualAddress);
+		// 42-byte Voice_GetChannel loop. The two disp32 operands are the
+		// channel-array start and end; short conditional-branch displacements
+		// intentionally remain wildcards.
+		for (std::size_t offset = 0; offset + 42 <= textSize; ++offset)
+		{
+			const unsigned char *code = text + offset;
+			if (code[0] != 0x33 || code[1] != 0xD2 ||
+			    0 != std::memcmp(code + 2, "\x48\x8D\x05", 3) ||
+			    0 != std::memcmp(code + 9, "\x4C\x8D\x05", 3) ||
+			    0 != std::memcmp(code + 16, "\x39\x08\x74", 3) ||
+			    0 != std::memcmp(code + 20, "\xFF\xC2\x48\x05\xC0\xAC\x00\x00\x49\x3B\xC0\x7C", 12) ||
+			    code[33] != 0xB8 || 0 != std::memcmp(code + 34, "\xFF\xFF\xFF\xFF", 4) ||
+			    0 != std::memcmp(code + 38, "\xC3\x8B\xC2\xC3", 4))
+				continue;
+
+			std::int32_t startDisplacement = 0, endDisplacement = 0;
+			std::memcpy(&startDisplacement, code + 5, sizeof(startDisplacement));
+			std::memcpy(&endDisplacement, code + 12, sizeof(endDisplacement));
+			const std::uintptr_t codeAddress = reinterpret_cast<std::uintptr_t>(code);
+			const std::uintptr_t arrayStart =
+			    static_cast<std::uintptr_t>(static_cast<std::intptr_t>(codeAddress + 9) + startDisplacement);
+			const std::uintptr_t arrayEnd =
+			    static_cast<std::uintptr_t>(static_cast<std::intptr_t>(codeAddress + 16) + endDisplacement);
+			if (arrayStart < moduleStart || arrayEnd > moduleEnd || arrayEnd < arrayStart ||
+			    arrayEnd - arrayStart != g_Tf2VoiceChannelCount * g_Tf2VoiceChannelStride ||
+			    (arrayStart & (alignof(void *) - 1)) != 0)
+				continue;
+			if (resolved)
+				return false; // Ambiguous function match: do not guess.
+			resolved = arrayStart;
+		}
+	}
+	if (!resolved)
+		return false;
+	g_Tf2RecorderVoiceChannels.store(resolved, std::memory_order_release);
+	return true;
+#else
+	// The native voice-channel array layout has only been verified for x64
+	// TF2/TF2C engine builds. Keep ordinary POV sound positioning available
+	// on x86, but do not attempt an unverified microphone-channel rewrite.
+	return true;
+#endif
+}
+
 // End platform-specific recorder sound resolver.
 
 // The engine deliberately spatializes its current view entity as 2D unless
@@ -5094,12 +5257,27 @@ bool Tf2SetRecorderSoundPosition(bool enabled)
 		    "Tool Framework spatialization hook unavailable; native sound parameters left unchanged.";
 		return false;
 	}
+	void *sound = g_AppSystemFactory ? g_AppSystemFactory("IEngineSoundClient003", nullptr) : nullptr;
+	if (!sound || !Tf2InstallRecorderSoundHook(sound))
+	{
+		g_Tf2RecorderSoundTraceStatus =
+		    "Native sound-start hook unavailable; recorder positioning was not enabled.";
+		return false;
+	}
+	if (!Tf2ResolveRecorderVoiceChannels())
+	{
+		g_Tf2RecorderSoundTraceStatus =
+		    "TF2/TF2C voice-channel layout could not be resolved; recorder positioning was not enabled.";
+		return false;
+	}
 	// Switching to World-space restores any prior mute and disables its
 	// pre-playback filter before native Tool Framework spatialization takes over.
 	MirvFix_ArmRecorderSoundMute(false);
 	if (MirvFix_GetRecorderSoundMute())
 		MirvFix_SetRecorderSoundMute(false);
 	g_Tf2RecorderSoundPositioned.store(0, std::memory_order_relaxed);
+	g_Tf2RecorderVoiceChannelsPositioned.store(0, std::memory_order_relaxed);
+	g_Tf2RecorderAnnouncerSoundsGlobalized.store(0, std::memory_order_relaxed);
 	g_Tf2RecorderSoundPositionEnabled.store(true, std::memory_order_relaxed);
 	if (!Tf2RecorderSoundTraceUpdate())
 	{
@@ -5109,8 +5287,12 @@ bool Tf2SetRecorderSoundPosition(bool enabled)
 		                  std::shared_ptr<const Tf2RecorderSoundTraceSnapshot>{});
 		return false;
 	}
-	g_Tf2RecorderSoundTraceStatus =
-	    "Native POV-player entity spatialization enabled through Tool Framework.";
+	if (g_Tf2RecorderVoiceChannels.load(std::memory_order_acquire))
+		g_Tf2RecorderSoundTraceStatus =
+		    "Native player spatialization enabled; microphone voices use their speaker entities and announcer dialogue stays global.";
+	else
+		g_Tf2RecorderSoundTraceStatus =
+		    "Native player spatialization enabled; announcer dialogue stays global. Speaker-relative microphone voice is unavailable on this engine build.";
 	return true;
 }
 bool Tf2RecorderSoundQuery()
