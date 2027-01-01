@@ -1,5 +1,5 @@
 // Isolate the independent POV camera from screen overlays. Suppression is
-// applied at the material, screen-fade and full-screen HUD rendering stages.
+// applied at the material, screen-fade and affected HUD-panel rendering stages.
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -13,6 +13,8 @@ constexpr std::size_t kTf2ViewRenderGetScreenOverlaySlot = 21;
 constexpr std::size_t kTf2VguiPanelGetSizeSlot = 5;
 constexpr std::size_t kTf2VguiPanelGetAbsPosSlot = 10;
 constexpr std::size_t kTf2VguiPanelGetChildCountSlot = 17;
+// IPanel::GetName follows Solve; IBaseInterface's virtual destructor is slot 0.
+constexpr std::size_t kTf2VguiPanelGetNameSlot = 36;
 constexpr std::size_t kTf2VguiPanelPaintTraverseSlot = 41;
 // IViewEffects::GetFadeParams is the third virtual method (slot 2).
 constexpr std::size_t kTf2ViewEffectsGetFadeParamsSlot = 2;
@@ -61,6 +63,7 @@ void *g_Tf2ViewRenderInstance = nullptr;
 using Tf2VguiPanelGetSize = void (*)(void *, std::uintptr_t, int *, int *);
 using Tf2VguiPanelGetAbsPos = void (*)(void *, std::uintptr_t, int *, int *);
 using Tf2VguiPanelGetChildCount = int (*)(void *, std::uintptr_t);
+using Tf2VguiPanelGetName = const char *(*)(void *, std::uintptr_t);
 using Tf2VguiPanelPaintTraverse = void (*)(void *, std::uintptr_t, bool, bool);
 void Tf2VguiPanelPaintTraverseHook(void *self, std::uintptr_t panel, bool forceRepaint, bool allowForce);
 using Tf2ViewEffectsGetFadeParams = void (*)(void *, unsigned char *, unsigned char *, unsigned char *,
@@ -71,6 +74,7 @@ void Tf2ViewEffectsGetFadeParamsHook(void *self, unsigned char *red, unsigned ch
 using Tf2VguiPanelGetSize = void(__thiscall *)(void *, std::uintptr_t, int *, int *);
 using Tf2VguiPanelGetAbsPos = void(__thiscall *)(void *, std::uintptr_t, int *, int *);
 using Tf2VguiPanelGetChildCount = int(__thiscall *)(void *, std::uintptr_t);
+using Tf2VguiPanelGetName = const char *(__thiscall *)(void *, std::uintptr_t);
 using Tf2VguiPanelPaintTraverse = void(__thiscall *)(void *, std::uintptr_t, bool, bool);
 void __fastcall Tf2VguiPanelPaintTraverseHook(void *self, void *edx, std::uintptr_t panel,
                                              bool forceRepaint, bool allowForce);
@@ -84,6 +88,7 @@ void *g_Tf2VguiPanelInterface = nullptr;
 Tf2VguiPanelGetSize g_Tf2VguiPanelGetSize = nullptr;
 Tf2VguiPanelGetAbsPos g_Tf2VguiPanelGetAbsPos = nullptr;
 Tf2VguiPanelGetChildCount g_Tf2VguiPanelGetChildCount = nullptr;
+Tf2VguiPanelGetName g_Tf2VguiPanelGetName = nullptr;
 Tf2VguiPanelPaintTraverse g_Tf2VguiPanelPaintTraverse = nullptr;
 Tf2ViewEffectsGetFadeParams g_Tf2ViewEffectsGetFadeParams = nullptr;
 bool g_Tf2HudOverlayHookInstalled = false;
@@ -216,10 +221,12 @@ void Tf2PovHudOverlayInstall()
     auto getSize = vtable ? vtable[kTf2VguiPanelGetSizeSlot] : nullptr;
     auto getAbsPos = vtable ? vtable[kTf2VguiPanelGetAbsPosSlot] : nullptr;
     auto getChildCount = vtable ? vtable[kTf2VguiPanelGetChildCountSlot] : nullptr;
+    auto getName = vtable ? vtable[kTf2VguiPanelGetNameSlot] : nullptr;
     auto paintTraverse = vtable ? vtable[kTf2VguiPanelPaintTraverseSlot] : nullptr;
     if (!Tf2PovScreenOverlayIsExecutableInModule(getSize, vguiModule) ||
         !Tf2PovScreenOverlayIsExecutableInModule(getAbsPos, vguiModule) ||
         !Tf2PovScreenOverlayIsExecutableInModule(getChildCount, vguiModule) ||
+        !Tf2PovScreenOverlayIsExecutableInModule(getName, vguiModule) ||
         !Tf2PovScreenOverlayIsExecutableInModule(paintTraverse, vguiModule))
     {
         g_Tf2VguiPanelInterface = nullptr;
@@ -230,6 +237,7 @@ void Tf2PovHudOverlayInstall()
     g_Tf2VguiPanelGetSize = reinterpret_cast<Tf2VguiPanelGetSize>(getSize);
     g_Tf2VguiPanelGetAbsPos = reinterpret_cast<Tf2VguiPanelGetAbsPos>(getAbsPos);
     g_Tf2VguiPanelGetChildCount = reinterpret_cast<Tf2VguiPanelGetChildCount>(getChildCount);
+    g_Tf2VguiPanelGetName = reinterpret_cast<Tf2VguiPanelGetName>(getName);
     g_Tf2VguiPanelPaintTraverse = reinterpret_cast<Tf2VguiPanelPaintTraverse>(paintTraverse);
     LONG error = DetourTransactionBegin();
     if (error == NO_ERROR)
@@ -249,6 +257,7 @@ void Tf2PovHudOverlayInstall()
         g_Tf2VguiPanelGetSize = nullptr;
         g_Tf2VguiPanelGetAbsPos = nullptr;
         g_Tf2VguiPanelGetChildCount = nullptr;
+        g_Tf2VguiPanelGetName = nullptr;
         g_Tf2VguiPanelPaintTraverse = nullptr;
         g_Tf2HudOverlayStatus = "Unavailable: VGUI PaintTraverse hook failed.";
         Tier0_Warning("POV full-screen HUD overlay suppression unavailable (VGUI Detours error %ld).\n",
@@ -256,19 +265,23 @@ void Tf2PovHudOverlayInstall()
         return;
     }
     g_Tf2HudOverlayHookInstalled = true;
-    g_Tf2HudOverlayStatus = "Installed; full-screen leaf HUD panels are skipped during POV camera isolation.";
+    g_Tf2HudOverlayStatus = "Installed; full-screen leaf panels and HudScopeCharge are skipped during POV camera isolation.";
 }
 
-bool Tf2PovIsFullscreenHudOverlayPanel(void *self, std::uintptr_t panel)
+bool Tf2PovShouldSuppressHudPanel(bool isolationActive, void *self, std::uintptr_t panel)
 {
-    if (!g_Tf2VguiPanelGetSize || !g_Tf2VguiPanelGetAbsPos || !g_Tf2VguiPanelGetChildCount)
+    if (!isolationActive || !g_Tf2VguiPanelGetSize || !g_Tf2VguiPanelGetAbsPos ||
+        !g_Tf2VguiPanelGetChildCount || !g_Tf2VguiPanelGetName)
         return false;
+
+    const char *panelName = g_Tf2VguiPanelGetName(self, panel);
     int x = 0, y = 0, width = 0, height = 0;
     g_Tf2VguiPanelGetAbsPos(self, panel, &x, &y);
     g_Tf2VguiPanelGetSize(self, panel, &width, &height);
     const int childCount = g_Tf2VguiPanelGetChildCount(self, panel);
-    return advancedfx::Tf2PovFixes::IsFullscreenHudOverlayPanel(
-        x, y, width, height, g_Hook_VClient_RenderView.LastWidth,
+    return advancedfx::Tf2PovFixes::ShouldSuppressHudPanel(
+        isolationActive, panelName, x, y, width, height,
+        g_Hook_VClient_RenderView.LastWidth,
         g_Hook_VClient_RenderView.LastHeight, childCount);
 }
 
@@ -281,7 +294,7 @@ void __fastcall Tf2VguiPanelPaintTraverseHook(void *self, void *edx, std::uintpt
 {
     if (!g_Tf2VguiPanelPaintTraverse)
         return;
-    if (Tf2PovPlayerEffectIsolationActive() && Tf2PovIsFullscreenHudOverlayPanel(self, panel))
+    if (Tf2PovShouldSuppressHudPanel(Tf2PovPlayerEffectIsolationActive(), self, panel))
         return;
     g_Tf2VguiPanelPaintTraverse(self, panel, forceRepaint, allowForce);
 }
@@ -467,7 +480,7 @@ const char *Tf2PovScreenOverlayStatus()
 {
     static char status[768];
     std::snprintf(status, sizeof(status),
-                  "Screen-overlay material hook: %s; full-screen HUD panel hook: %s; screen-fade output hook: %s",
+                  "Screen-overlay material hook: %s; HUD panel hook: %s; screen-fade output hook: %s",
                   g_Tf2ScreenOverlayStatus, g_Tf2HudOverlayStatus, g_Tf2ScreenFadeStatus);
     return status;
 }
