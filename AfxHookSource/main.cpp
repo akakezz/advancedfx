@@ -50,6 +50,7 @@
 #endif //#ifndef _WIN64
 
 #include "tf2/ClientToolsTf2.h"
+#include "Scrub001Observer.h"
 
 #ifndef _WIN64
 #include "momentum/ClientToolsMom.h"
@@ -964,6 +965,9 @@ void __fastcall new_CVClient_FrameStageNotify_TF2(void* This,
 	switch (curStage)
 	{
 	case SOURCESDK::TF2::FRAME_NET_UPDATE_END:
+		// CL_ProcessPacketEntities reaches FRAME_NET_UPDATE_END after it has
+		// appended the new CClientFrame to cl's rolling frame manager.
+		Scrub001Observer_OnClientFrameStage();
 		MirvFix_PlayerRepairFrameEnd();
 		MirvFix_PlayerAngleTraceFrame(0);
 		break;
@@ -976,6 +980,23 @@ void __fastcall new_CVClient_FrameStageNotify_TF2(void* This,
 		// Copy completed render poses only after the engine has drawn this frame.
 		// Capturing at RENDER_START could preempt Source's normal bone setup/interpolation.
 		AfxHookSource::CameraOverlay::SceneCacheFrame();
+
+		// Read-only SCRUB-001 telemetry. The parser reads the supplied demo file
+		// on a worker thread; this hook only samples the current engine tick.
+		bool scrubPlaying = g_VEngineClient && g_VEngineClient->IsPlayingDemo();
+		int scrubTick = -1;
+		int scrubTotalTicks = -1;
+		bool scrubPaused = false;
+		bool scrubSkipping = false;
+		if (scrubPlaying) {
+			scrubPaused = g_VEngineClient->IsPaused();
+			scrubSkipping = g_VEngineClient->IsSkippingDemo();
+			if (auto *demoInfo = g_VEngineClient->GetDemoInfoEx()) {
+				scrubTick = demoInfo->GetDemoPlaybackTick();
+				scrubTotalTicks = demoInfo->GetDemoPlaybackTotalTicks();
+			}
+		}
+		Scrub001Observer_OnEngineFrame(scrubPlaying, scrubTick, scrubTotalTicks, scrubPaused, scrubSkipping);
 		MirvFix_PlayerAngleTraceFrame(2);
 		Shared_AfterFrameRenderEnd();
 		break;
